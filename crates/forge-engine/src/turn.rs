@@ -5,8 +5,9 @@ use std::sync::Arc;
 use forge_cards::{CoreType, Supertype};
 
 use crate::decide::{Agent, Choice, Decision, Question};
-use crate::layers::Until;
+use crate::lasting::Until;
 use crate::poison::{DEADLY, poison};
+use crate::replace::{Attempt, Loss, What};
 use crate::rules::{CounterKind, Kw, Phase, Way, Zone};
 use crate::state::{CardId, Game, PlayerId, Target, Winner};
 
@@ -38,6 +39,27 @@ const HAND_SIZE: usize = 7;
 /// draw; telling such loops from ones a player chooses to continue is left to the caller.
 pub const LONGEST_TURN: u32 = 2000;
 
+pub(crate) const COMBAT: [Phase; 5] =
+    [Phase::BeginCombat, Phase::DeclareAttackers, Phase::DeclareBlockers, Phase::CombatDamage, Phase::EndCombat];
+
+/// The phase that usually comes next.
+pub(crate) fn after(phase: Phase) -> Phase {
+    match phase {
+        Phase::Untap => Phase::Upkeep,
+        Phase::Upkeep => Phase::Draw,
+        Phase::Draw => Phase::Main1,
+        Phase::Main1 => Phase::BeginCombat,
+        Phase::BeginCombat => Phase::DeclareAttackers,
+        Phase::DeclareAttackers => Phase::DeclareBlockers,
+        Phase::DeclareBlockers => Phase::CombatDamage,
+        Phase::CombatDamage => Phase::EndCombat,
+        Phase::EndCombat => Phase::Main2,
+        Phase::Main2 => Phase::End,
+        Phase::End => Phase::Cleanup,
+        Phase::Cleanup => Phase::Untap,
+    }
+}
+
 /// Something that doubles every turn soon has more permanents than anyone can deal with.
 pub const MOST_PERMANENTS: usize = 1000;
 
@@ -59,7 +81,10 @@ impl Game {
             if let Some(winner) = self.winner {
                 return Ok(Outcome::Finished(winner));
             }
-            self.active = self.next_player(self.active);
+            self.active = self.next_active(io)?;
+            self.next_turn_triggers();
+            let next = self.active;
+            self.end(|u| *u == Until::Turn(next));
         }
         Ok(Outcome::TurnLimit)
     }
@@ -72,10 +97,10 @@ impl Game {
             let mut mulligans = 0;
             loop {
                 let hand = self.player(p).hand.clone();
-                self.move_cards(&hand, Zone::Library);
+                self.move_cards(io, &hand, Zone::Library)?;
                 self.shuffle(io, p);
                 let top: Vec<_> = self.player(p).library.iter().take(HAND_SIZE).copied().collect();
-                self.move_cards(&top, Zone::Hand);
+                self.move_cards(io, &top, Zone::Hand)?;
                 if mulligans == HAND_SIZE || !self.ask_yes(io, p, Question::Mulligan, None)? {
                     break;
                 }
@@ -86,7 +111,7 @@ impl Game {
             let bottom = self.ask_cards(io, p, Question::Bottom, None, choices, n, n)?;
             for id in bottom {
                 let how = crate::events::Arrival { position: -1, ..Default::default() };
-                self.move_cards_with(&[id], Zone::Library, how);
+                self.move_cards_with(io, &[id], Zone::Library, &how)?;
             }
         }
         self.open_hands(io)?;
@@ -115,49 +140,173 @@ impl Game {
         let p = self.active;
         self.say(|g| format!("--- Turn {}: {} ---", g.turn, g.player(p).name));
         for p in &mut self.players {
-            (p.lands_played, p.life_lost) = (0, 0);
+            (p.lands_played, p.damage_taken, p.life_lost, p.expended) = (0, 0, 0, 0);
             (p.drawn, p.drawn_in_step, p.discarded, p.surveilled) = (0, 0, 0, 0);
         }
         self.creature_died = false;
         self.hit_players.clear();
+        self.cast_this_turn.clear();
         self.moves.clear();
+        self.mains = 0;
+        self.combats_over = 0;
         self.resolved = 0;
+        // also what is phased out
+        for id in [self.cards_in(Zone::Battlefield), self.cards_in(Zone::PhasedOut)].concat() {
+            let card = self.card_mut(id);
+            card.settled |= card.controller == p;
+        }
+        self.gone_uses.clear();
+        self.gone_memory.clear();
         for card in &mut self.cards {
             card.must_attack = None;
             card.uses.clear();
         }
 
-        self.end(|u| *u == Until::Turn(p));
-        self.phase = Phase::Untap;
-        self.do_phasing(p);
+        self.extra_phases.clear();
         let casts = std::mem::take(&mut self.casts);
-        if let Some(last) = self.last_active.replace(p) {
-            self.pass_time(casts.iter().filter(|c| **c == last).count());
-        }
-        self.refresh();
-        for id in self.battlefield.clone() {
-            if self.card(id).controller == p {
-                if !self.has(id, Kw::StaysTapped) {
-                    self.untap(id);
+        let spells = self.last_active.replace(p).map(|last| casts.iter().filter(|c| **c == last).count());
+        // whether anything attacked in the current combat
+        let mut attacked = false;
+        let mut phase = Phase::Untap;
+        loop {
+            self.phase = phase;
+            let begins = &mut Attempt::about_player(p, What::Phase(phase));
+            if self.replace(io, begins)?.is_some() {
+                if phase == Phase::BeginCombat {
+                    phase = Phase::EndCombat;
                 }
-                self.card_mut(id).settled = true;
+            } else {
+                if phase == Phase::Untap {
+                    self.do_phasing(p);
+                    spells.into_iter().for_each(|n| self.pass_time(n));
+                    self.refresh();
+                }
+                self.run_phase(io, phase, &mut attacked)?;
+            }
+            if self.winner.is_some() || phase == Phase::Cleanup {
+                return Ok(());
+            }
+            if std::mem::take(&mut self.turn_over) {
+                self.extra_phases.clear();
+                phase = Phase::Cleanup;
+                continue;
+            }
+            let extra = self.extra_phases.iter().rposition(|(after, _)| *after == phase);
+            phase = extra.map_or_else(|| after(phase), |i| self.extra_phases.remove(i).1);
+        }
+    }
+
+    /// Whose turn is next. Java: `PhaseHandler.getNextActivePlayer`.
+    fn next_active(&mut self, io: Io<'_, '_>) -> Result<PlayerId, Stop> {
+        loop {
+            let extra = self.extra_turns.pop();
+            let next = extra
+                .as_ref()
+                .map(|e| e.player)
+                .filter(|p| !self.player(*p).lost)
+                .unwrap_or_else(|| self.next_player(self.active));
+            let is_extra = !self.extra_turns.is_empty();
+            if self.replace(io, &mut Attempt::about_player(next, What::Turn { extra: is_extra }))?.is_none() {
+                // what is only about this turn
+                self.delayed.extend(extra.into_iter().flat_map(|e| e.triggers));
+                return Ok(next);
+            }
+            if extra.is_none() {
+                self.active = next;
             }
         }
+    }
 
-        self.untapped(p);
-
-        self.step(io, Phase::Upkeep)?;
-        // the whole first draw step of a two-player game is skipped
-        if (self.turn > 1 || self.players.len() != 2) && self.winner.is_none() {
-            self.phase = Phase::Draw;
-            self.draw(p, 1);
-            self.step(io, Phase::Draw)?;
+    fn run_phase(&mut self, io: Io<'_, '_>, phase: Phase, attacked: &mut bool) -> Result<(), Stop> {
+        let p = self.active;
+        match phase {
+            Phase::Untap => {
+                self.untap_step(io, p)?;
+                self.phase_event(Phase::Untap);
+                self.run_waiting(io)?;
+                self.end(|u| *u == Until::UntapOver(p));
+            }
+            Phase::Draw => {
+                // the whole first draw step of a two-player game is skipped
+                if self.turn == 1 && self.players.len() == 2 {
+                    return Ok(());
+                }
+                self.reset_triggers();
+                self.players.iter_mut().for_each(|p| p.drawn_in_step = 0);
+                self.draw(io, p, 1)?;
+                self.step(io, phase)?;
+            }
+            Phase::DeclareAttackers => {
+                self.frozen = true;
+                self.declare_attackers(io)?;
+                self.unfreeze(io)?;
+                self.phase_event(phase);
+                self.priority(io)?;
+                // with nothing attacking, the block and damage steps are skipped
+                let there = |c: &crate::state::Combat| c.attacks.iter().any(|a| self.on_battlefield(a.attacker));
+                *attacked = self.combat.as_ref().is_some_and(there);
+            }
+            Phase::DeclareBlockers if *attacked => {
+                self.frozen = true;
+                self.declare_blockers(io)?;
+                self.unfreeze(io)?;
+                self.phase_event(phase);
+                self.priority(io)?;
+            }
+            Phase::CombatDamage if *attacked => {
+                for first_strike in [true, false] {
+                    if self.winner.is_none() && !self.turn_over && self.combat_damage(io, first_strike)? {
+                        self.priority(io)?;
+                    }
+                }
+            }
+            Phase::DeclareBlockers | Phase::CombatDamage => {}
+            Phase::EndCombat => {
+                self.step(io, phase)?;
+                for id in self.battlefield.clone() {
+                    self.card_mut(id).marks.must_block.retain(|(_, this_combat)| !this_combat);
+                }
+                self.end(|u| *u == Until::EndOfCombat);
+                self.combat = None;
+                self.combats_over += 1;
+            }
+            Phase::Cleanup => self.cleanup(io)?,
+            Phase::Upkeep => {
+                self.step(io, phase)?;
+                for id in self.battlefield.clone() {
+                    let turn = self.turn;
+                    let card = self.card_mut(id);
+                    if card.controller == p && card.entered_turn < turn {
+                        card.new_since_upkeep = false;
+                    }
+                }
+            }
+            Phase::Main1 | Phase::BeginCombat | Phase::Main2 | Phase::End => self.step(io, phase)?,
         }
-        self.step(io, Phase::Main1)?;
-        self.fight(io)?;
-        self.step(io, Phase::Main2)?;
-        self.step(io, Phase::End)?;
-        self.cleanup(io)
+        Ok(())
+    }
+
+    /// Java: `Untap.doUntap`.
+    fn untap_step(&mut self, io: Io<'_, '_>, p: PlayerId) -> Result<(), Stop> {
+        let own: Vec<_> = self.battlefield.iter().copied().filter(|id| self.card(*id).controller == p).collect();
+        // decided for all of them before any untaps
+        let able = |id: &CardId| !self.card(*id).exerted_by.contains(&p) && self.can_untap(*id, Some(p));
+        let able: Vec<_> = own.iter().copied().filter(able).collect();
+        for id in able {
+            if !self.has(id, Kw::MayStayTapped) || self.ask_yes(io, p, Question::Untap, Some(id))? {
+                self.untap(id, Some(p));
+            }
+        }
+        for id in self.battlefield.clone() {
+            if self.card(id).controller != p && self.card(id).tapped && self.untaps_with(id, p) {
+                self.untap(id, Some(p));
+            }
+        }
+        self.untapped(p);
+        for id in self.battlefield.clone() {
+            self.card_mut(id).exerted_by.retain(|by| *by != p);
+        }
+        Ok(())
     }
 
     /// A step in which players get priority.
@@ -166,48 +315,16 @@ impl Game {
             return Ok(());
         }
         self.phase = phase;
+        self.reset_triggers();
         let active = self.active;
         match phase {
             Phase::Upkeep => self.end(|u| *u == Until::Upkeep(active)),
             Phase::End => self.end(|u| *u == Until::EndStepOf(active) || *u == Until::EndStep),
+            Phase::Main1 | Phase::Main2 => self.mains += 1,
             _ => {}
         }
         self.phase_event(phase);
         self.priority(io)
-    }
-
-    fn fight(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
-        self.step(io, Phase::BeginCombat)?;
-        if self.winner.is_some() {
-            return Ok(());
-        }
-        self.phase = Phase::DeclareAttackers;
-        self.declare_attackers(io)?;
-        self.priority(io)?;
-        // with nothing attacking, the block and damage steps are skipped
-        let attacked = self.combat.as_ref().is_some_and(|c| c.attacks.iter().any(|a| self.on_battlefield(a.attacker)));
-        if attacked {
-            if self.winner.is_none() {
-                self.phase = Phase::DeclareBlockers;
-                self.declare_blockers(io)?;
-                self.priority(io)?;
-            }
-            for first_strike in [true, false] {
-                if self.winner.is_none() {
-                    self.phase = Phase::CombatDamage;
-                    if self.combat_damage(io, first_strike)? {
-                        self.priority(io)?;
-                    }
-                }
-            }
-        }
-        self.step(io, Phase::EndCombat)?;
-        for id in self.battlefield.clone() {
-            self.card_mut(id).marks.must_block.retain(|(_, this_combat)| !this_combat);
-        }
-        self.combat = None;
-        self.end(|u| *u == Until::EndOfCombat);
-        Ok(())
     }
 
     /// CR 514: discard down to seven, then damage and "until end of turn" end together.
@@ -220,28 +337,32 @@ impl Game {
             let extra = hand.len().saturating_sub(most);
             let choices = hand.into_iter().map(Choice::Card).collect();
             let cards = self.ask_cards(io, p, Question::Discard, None, choices, extra, extra)?;
-            self.discard(&cards);
+            self.discard(io, &cards)?;
             // also what is phased out
             for id in [self.cards_in(Zone::Battlefield), self.cards_in(Zone::PhasedOut)].concat() {
+                let kept = self.keeps_damage(id);
                 let card = self.card_mut(id);
-                (card.damage, card.deathtouched) = (0, false);
+                (card.damage, card.deathtouched) = (if kept { card.damage } else { 0 }, false);
                 card.marks.must_block.clear();
+                (card.marks.crewed, card.marks.saddled) = Default::default();
             }
             self.end_of_turn();
-            self.no_longer_later(Phase::Cleanup);
-            let quiet = !self.settle(io)?;
+            let mut quiet = !self.state_actions(io)?;
+            self.phase_event(Phase::Cleanup);
+            self.run_waiting(io)?;
+            quiet &= self.pending.is_empty();
+            if !quiet {
+                self.settle(io)?;
+            }
             self.empty_pools();
             if quiet {
                 break;
             }
             // something happened, so players get priority and there is another cleanup step
             self.priority(io)?;
+            self.turn_over = false;
         }
         Ok(())
-    }
-
-    fn empty_pools(&mut self) {
-        self.players.iter_mut().for_each(|p| p.pool = [0; 6]);
     }
 
     /// CR 117: players act until all of them pass with an empty stack.
@@ -283,6 +404,10 @@ impl Game {
                         return Err(Stop::Endless);
                     }
                     self.resolve_top(io)?;
+                    if self.turn_over {
+                        self.empty_pools();
+                        return Ok(());
+                    }
                     (player, passes) = (self.active, 0);
                 }
                 continue;
@@ -294,7 +419,7 @@ impl Game {
                 _ => None,
             };
             if let Some((id, way)) = land {
-                self.play_land(player, id, way);
+                self.play_land(io, player, id, way)?;
                 failed.clear();
                 continue;
             }
@@ -317,12 +442,24 @@ impl Game {
         }
     }
 
-    /// Applies state-based actions and stacks triggers until nothing changes. True if anything did.
-    fn settle(&mut self, io: Io<'_, '_>) -> Result<bool, Stop> {
-        let mut changed = false;
+    /// Applies state-based actions and stacks triggers until nothing changes.
+    fn settle(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
         loop {
+            self.state_actions(io)?;
+            if self.winner.is_some() || !self.stack_triggers(io)? {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Applies state-based actions until nothing changes. True if anything did. Java:
+    /// `GameAction.checkStateEffects`.
+    pub(crate) fn state_actions(&mut self, io: Io<'_, '_>) -> Result<bool, Stop> {
+        let mut changed = false;
+        // an action that achieves nothing is not repeated forever
+        for _ in 0..9 {
             self.return_cards(io)?;
-            self.departed.clear();
+            self.reset_triggers();
             self.refresh();
             if cfg!(debug_assertions) {
                 self.check().map_err(Stop::Broken)?;
@@ -331,32 +468,35 @@ impl Game {
                 return Err(Stop::Endless);
             }
             self.leave_combat();
-            if self.winner.is_some() || !(self.state_based(io)? || self.stack_triggers(io)?) {
-                return Ok(changed);
+            if self.winner.is_some() {
+                break;
+            }
+            let mut again = self.state_based(io)?;
+            self.collect_triggers(false);
+            again |= self.run_waiting(io)?;
+            if !again {
+                break;
             }
             changed = true;
         }
+        Ok(changed)
     }
 
     /// One round of state-based actions (CR 704).
     fn state_based(&mut self, io: Io<'_, '_>) -> Result<bool, Stop> {
         let mut changed = false;
         for p in self.alive() {
-            let player = self.player(p);
-            let poison = self.count_on(Target::Player(p), &poison());
-            if player.life <= 0 || player.drew_from_empty || poison >= DEADLY {
-                self.say(|g| format!("{} loses the game", g.player(p).name));
-                self.player_mut(p).lost = true;
+            let decked = std::mem::take(&mut self.player_mut(p).drew_from_empty);
+            let poisoned = self.count_on(Target::Player(p), &poison()) >= DEADLY;
+            let loses =
+                decked && self.lose_game(io, p, Loss::NoCards)? || poisoned && self.lose_game(io, p, Loss::Poison)?;
+            if loses || self.player(p).life <= 0 && self.lose_game(io, p, Loss::NoLife)? {
                 changed = true;
             }
         }
-        let alive = self.alive();
-        if alive.len() <= 1 {
-            self.winner = Some(alive.first().copied());
+        self.check_over();
+        if self.winner.is_some() {
             return Ok(true);
-        }
-        if changed {
-            self.remove_losers();
         }
 
         let (mut dying, mut destroyed) = (Vec::new(), Vec::new());
@@ -377,13 +517,16 @@ impl Game {
         changed |= loose;
         self.bless();
         changed |= self.start_engines();
-        for id in &destroyed {
-            self.say(|g| format!("{} dies", g.name(*id)));
-        }
-        let mut gone = self.in_graveyard_order(io, &dying.into_iter().chain(fallen).collect::<Vec<_>>());
-        gone.extend(self.in_graveyard_order(io, &destroyed));
-        if !gone.is_empty() {
-            self.move_cards(&gone, Zone::Graveyard);
+        let gone = self.in_graveyard_order(io, &dying.into_iter().chain(fallen).collect::<Vec<_>>());
+        let destroyed = self.in_graveyard_order(io, &destroyed);
+        if !gone.is_empty() || !destroyed.is_empty() {
+            let opened = self.open_batch(&[&gone[..], &destroyed].concat());
+            self.move_cards(io, &gone, Zone::Graveyard)?;
+            for id in &destroyed {
+                self.card_mut(*id).deathtouched = false;
+            }
+            self.destroy(io, &destroyed, true)?;
+            self.close_batch(opened);
             changed = true;
         }
         changed |= self.legend_rule(io)?;
@@ -403,11 +546,11 @@ impl Game {
         }
         // CR 704.5q
         for id in self.battlefield.clone() {
-            let snap = self.snap(id);
-            let n = snap.counters(&CounterKind::P1P1).min(snap.counters(&CounterKind::M1M1));
+            let card = self.card(id);
+            let n = card.counters(&CounterKind::P1P1).min(card.counters(&CounterKind::M1M1));
             if n > 0 {
-                self.add_counters(id, &CounterKind::P1P1, -n);
-                self.add_counters(id, &CounterKind::M1M1, -n);
+                self.put_counters(id, &CounterKind::P1P1, -n);
+                self.put_counters(id, &CounterKind::M1M1, -n);
                 changed = true;
             }
         }
@@ -446,6 +589,7 @@ impl Game {
             .iter()
             .copied()
             .filter(|id| self.card(*id).rules.types.supertypes.contains(&Supertype::Legendary))
+            .filter(|id| !self.no_legend_rule(*id))
             .collect();
         for &id in &legends {
             let (p, name) = (self.card(id).controller, self.name(id).to_owned());
@@ -455,11 +599,31 @@ impl Game {
                 let choices = same.iter().copied().map(Choice::Card).collect();
                 let kept = self.ask_cards(io, p, Question::KeepLegend, None, choices, 1, 1)?;
                 let gone: Vec<_> = same.into_iter().filter(|o| !kept.contains(o)).collect();
-                self.move_cards(&gone, Zone::Graveyard);
+                self.move_cards(io, &gone, Zone::Graveyard)?;
                 return Ok(true);
             }
         }
         Ok(false)
+    }
+
+    /// Java: `Player.loseConditionMet`. False if the player can't lose now.
+    pub(crate) fn lose_game(&mut self, io: Io<'_, '_>, p: PlayerId, why: Loss) -> Result<bool, Stop> {
+        if self.player(p).lost || self.replace(io, &mut Attempt::about_player(p, What::LoseGame(why)))?.is_some() {
+            return Ok(false);
+        }
+        self.say(|g| format!("{} loses the game", g.player(p).name));
+        self.player_mut(p).lost = true;
+        Ok(true)
+    }
+
+    /// Whether at most one player is left.
+    pub(crate) fn check_over(&mut self) {
+        let alive = self.alive();
+        if alive.len() <= 1 && self.winner.is_none() {
+            self.winner = Some(alive.first().copied());
+        } else if alive.len() < self.players.len() && self.winner.is_none() {
+            self.remove_losers();
+        }
     }
 
     /// CR 800.4a: everything a player owns leaves with them.

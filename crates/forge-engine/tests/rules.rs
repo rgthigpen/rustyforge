@@ -1529,3 +1529,22 @@ fn a_card_remembers_wherever_it_goes() {
     p.run(1);
     assert_eq!((p.zone(bear), p.game.card(bear).remembered.len()), (Zone::Battlefield, 1), "{}", p.log());
 }
+
+/// What Java does, and surely not what it should do. See `Trigger::mixed_up`.
+#[test]
+fn effects_of_a_mutated_creature_with_the_same_name_are_mixed_up() {
+    let mut p = with_lands();
+    p.field(ME, &["Plains"]);
+    let nightwatch = p.field(ME, &["Museum Nightwatch"])[0];
+    p.hand(ME, &["Cubwarden"]);
+    p.hand(YOU, &["Shock"]);
+    p.moves(ME, &["cast Cubwarden with Mutate", "Cubwarden"]);
+    p.run(1);
+    let count = |p: &Position, name: &str| p.game.battlefield.iter().filter(|id| p.game.name(**id) == name).count();
+    // the trigger for mutating is fine
+    assert_eq!((count(&p, "Cat Token"), p.zone(nightwatch)), (2, Zone::Battlefield), "{}", p.log());
+    p.game.card_mut(nightwatch).damage = 3;
+    p.moves(YOU, &["cast Shock", "Cubwarden"]);
+    p.run(1);
+    assert_eq!((count(&p, "Cat Token"), count(&p, "Detective Token")), (4, 0), "{}", p.log());
+}

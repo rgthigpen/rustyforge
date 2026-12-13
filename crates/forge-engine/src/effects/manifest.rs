@@ -72,7 +72,7 @@ impl Act for Manifest {
                 From::Top => {
                     let top: Vec<_> = g.player(p).library.iter().take(n).copied().collect();
                     for id in top {
-                        made.extend(g.manifest(self, &[id], p));
+                        made.extend(g.manifest(io, self, &[id], p)?);
                     }
                 }
                 From::Dread => {
@@ -81,9 +81,9 @@ impl Act for Manifest {
                         let choices = top.iter().copied().map(Choice::Card).collect();
                         let question = Question::Find("a card to manifest".to_owned());
                         let Some(&id) = g.ask_cards(io, p, question, source, choices, 1, 1)?.first() else { continue };
-                        made.extend(g.manifest(self, &[id], p));
+                        made.extend(g.manifest(io, self, &[id], p)?);
                         top.retain(|c| *c != id);
-                        g.move_cards(&top, Zone::Graveyard);
+                        g.move_cards(io, &top, Zone::Graveyard)?;
                     }
                 }
                 From::These(d) => {
@@ -93,10 +93,10 @@ impl Act for Manifest {
                     }
                     if cards.iter().all(|id| g.card(*id).zone == Zone::Library) {
                         for id in cards {
-                            made.extend(g.manifest(self, &[id], p));
+                            made.extend(g.manifest(io, self, &[id], p)?);
                         }
                     } else {
-                        made.extend(g.manifest(self, &cards, p));
+                        made.extend(g.manifest(io, self, &cards, p)?);
                     }
                 }
                 From::Chosen(zone, filter) => {
@@ -106,7 +106,7 @@ impl Act for Manifest {
                     let choices = cards.into_iter().map(Choice::Card).collect();
                     let question = Question::Find("cards to manifest".to_owned());
                     let cards = g.ask_cards(io, p, question, source, choices, n, n)?;
-                    made.extend(g.manifest(self, &cards, p));
+                    made.extend(g.manifest(io, self, &cards, p)?);
                 }
             }
             if self.remember {
@@ -118,13 +118,13 @@ impl Act for Manifest {
 }
 
 impl Game {
-    fn manifest(&mut self, how: &Manifest, ids: &[CardId], p: PlayerId) -> Vec<Obj> {
+    fn manifest(&mut self, io: Io<'_, '_>, how: &Manifest, ids: &[CardId], p: PlayerId) -> Result<Vec<Obj>, Stop> {
         let face = if how.cloak { Face::Cloaked } else { Face::FaceDown };
         let how = Arrival { face: Some(face), tapped: how.tapped, controller: Some(p), ..Arrival::default() };
-        let moved = self.move_cards_with(ids, Zone::Battlefield, how);
+        let moved = self.move_cards_with(io, ids, Zone::Battlefield, &how)?;
         for o in &moved {
             self.card_mut(o.id).manifested = true;
         }
-        moved
+        Ok(moved)
     }
 }

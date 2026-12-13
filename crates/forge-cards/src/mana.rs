@@ -164,6 +164,11 @@ impl ManaSymbol {
         }
     }
 
+    /// Where Forge puts the symbol among the others, those that can be paid in the fewest ways first.
+    pub fn rank(self) -> usize {
+        SYMBOLS.iter().position(|(b, _)| *b == self.0).unwrap_or(SYMBOLS.len())
+    }
+
     pub const fn is_phyrexian(self) -> bool {
         self.0 & PHYREXIAN != 0
     }

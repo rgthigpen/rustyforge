@@ -927,3 +927,33 @@ ManaCost:1 W U
 Types:Sorcery
 A:SP$ ChangeZone | ValidTgts$ Creature | Origin$ Battlefield | Destination$ Library | LibraryPosition$ 0 | SpellDescription$ Put target creature on top of its owner's library.
 K:Awaken:4:4 W U
+
+Name:Museum Nightwatch
+ManaCost:3 W
+Types:Creature Centaur Soldier
+PT:3/2
+K:Disguise:1 W
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Card.Self | Execute$ TrigToken | TriggerDescription$ When CARDNAME dies, create a 2/2 white and blue Detective creature token.
+SVar:TrigToken:DB$ Token | TokenScript$ wu_2_2_detective
+
+Name:Cubwarden
+ManaCost:3 W
+Types:Creature Cat
+PT:3/5
+K:Mutate:2 W W
+K:Lifelink
+T:Mode$ Mutates | ValidCard$ Card.Self | Execute$ TrigToken | TriggerDescription$ Whenever this creature mutates, create two 1/1 white Cat creature tokens with lifelink.
+SVar:TrigToken:DB$ Token | TokenAmount$ 2 | TokenScript$ w_1_1_cat_lifelink | TokenOwner$ You
+
+Name:Cat Token
+ManaCost:no cost
+Types:Creature Cat
+Colors:white
+PT:1/1
+K:Lifelink
+
+Name:Detective Token
+ManaCost:no cost
+Types:Creature Human
+Colors:white,blue
+PT:2/2

@@ -1,7 +1,7 @@
 //! Playing cards while something resolves, and what leads there: madness and suspend.
 //! Java: `PlayEffect`, and the `Madness` and `Suspend` triggers in `CardFactoryUtil`.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use forge_cards::cost::Cost as ScriptCost;
 use forge_cards::script::Layout;
@@ -11,7 +11,8 @@ use super::{Act, Io};
 use crate::chars::mana_value;
 use crate::decide::{Choice, Question};
 use crate::events::Arrival;
-use crate::layers::{Until, What};
+use crate::lasting::Until;
+use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader, simple};
 use crate::rules::{
     AbilityChange, Alt, Amount, CardRules, Condition, Cost, CounterKind, Defined, Event, Face, Filter, Kw, KwSet, Op,
@@ -37,6 +38,8 @@ pub(crate) struct Terms {
     pub alt: Option<Alt>,
     /// Exiled instead of going to the graveyard from the stack.
     pub exile: bool,
+    /// The card that says so, and who gets an effect for that.
+    pub by: Option<(CardId, PlayerId)>,
     /// Paid in addition.
     pub raise: Option<Cost>,
 }
@@ -108,7 +111,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             n => Some(l.amount(n.unwrap_or("1"))?),
         },
         optional: r.flag("Optional")?,
-        terms: Terms { price, alt: None, exile, raise: None },
+        terms: Terms { price, alt: None, exile, by: None, raise: None },
         exiled: r.get("ReplaceGraveyardValid").map(|f| l.filter(f)).transpose()?,
         total: r.get("WithTotalCMC").map(|n| l.amount(n)).transpose()?,
         repeats: r.flag("AllowRepeats")?,
@@ -210,11 +213,11 @@ impl Play {
             let way = ways[i];
             most = most.map(|most| most - value(g, id, &way));
             if way.alt.is_none() && g.as_face(id, way.face).rules.is(CoreType::Land) {
-                g.play_land(p, id, way);
+                g.play_land(io, p, id, way)?;
                 played.push(id);
                 continue;
             }
-            let mut terms = self.terms.clone();
+            let mut terms = Terms { by: source.map(|id| (id, ctx.you)), ..self.terms.clone() };
             if let Some(f) = &self.exiled {
                 let spell = g.as_face(id, g.face_cast(id, way));
                 terms.exile &= g.matches(f, &Snap { zone: Zone::Stack, controller: p, ..Snap::clone(&spell) }, ctx);
@@ -265,6 +268,7 @@ impl Play {
                 }
             }
         }
+        out.retain(|way| g.can_be_cast_now(p, &g.as_face(id, g.face_cast(id, *way))));
         out.retain(|way| {
             let Some(f) = &self.spell else { return true };
             let snap = Snap {
@@ -290,7 +294,7 @@ impl Act for Miracle {
         let o = ctx.source.obj;
         if g.is_current(o) {
             let price = Price::Instead(Box::new(self.0.clone()));
-            let play = Play::one(Terms { price, alt: None, exile: false, raise: None });
+            let play = Play::one(Terms { price, alt: None, exile: false, by: None, raise: None });
             play.play(g, io, ctx, ctx.you, vec![o.id], Some(1))?;
         }
         Ok(())
@@ -311,10 +315,11 @@ impl Act for Madness {
             price: Price::Instead(Box::new(self.0.clone())),
             alt: Some(Alt::Madness),
             exile: false,
+            by: None,
             raise: None,
         });
         if play.play(g, io, ctx, ctx.you, vec![o.id], Some(1))?.is_empty() {
-            g.move_cards(&[o.id], Zone::Graveyard);
+            g.move_cards(io, &[o.id], Zone::Graveyard)?;
         }
         Ok(())
     }
@@ -329,7 +334,7 @@ impl Act for Tick {
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let o = ctx.source.obj;
         if g.is_current(o) {
-            g.add_counters(o.id, &time(), -1);
+            g.put_counters(o.id, &time(), -1);
         }
         Ok(())
     }
@@ -342,7 +347,8 @@ impl Act for PlaySuspended {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let o = ctx.source.obj;
         if g.is_current(o) {
-            let play = Play::one(Terms { price: Price::Free, alt: Some(Alt::Suspended), exile: false, raise: None });
+            let play =
+                Play::one(Terms { price: Price::Free, alt: Some(Alt::Suspended), exile: false, by: None, raise: None });
             play.play(g, io, ctx, ctx.you, vec![o.id], Some(1))?;
         }
         Ok(())
@@ -352,7 +358,7 @@ impl Act for PlaySuspended {
 impl Play {
     /// The player may cast one particular card for free, if it is one of these spells.
     pub(super) fn free(spell: Filter) -> Self {
-        let terms = Terms { price: Price::Free, alt: None, exile: false, raise: None };
+        let terms = Terms { price: Price::Free, alt: None, exile: false, by: None, raise: None };
         Self { spell: Some(spell), ..Self::one(terms) }
     }
 
@@ -384,15 +390,15 @@ impl Game {
     /// Puts an ability of a card in line that only exists in Java's code for a keyword.
     pub(crate) fn line_up(&mut self, id: CardId, act: Arc<dyn Act>, text: &str, conditions: Vec<Condition>) {
         let trigger = Trigger {
-            event: Event::Phase { phase: Phase::Upkeep, player: Filter(Vec::new()) },
-            effect: simple(Op::Act(act)),
-            optional: false,
             conditions,
-            per_turn: None,
-            text: text.to_owned(),
+            ..Trigger::new(
+                Event::Phase { phases: vec![Phase::Upkeep], player: Filter(Vec::new()), second_main: false },
+                simple(Op::Act(act)),
+                text.to_owned(),
+            )
         };
         let ctx = self.ctx(id);
-        self.pending.push(PendingTrigger { trigger: Arc::new(trigger), ctx, ask_first: false });
+        self.pending.push(PendingTrigger { trigger: Arc::new(trigger), ctx, ability: None, ask_first: false });
     }
 
     /// The first card a player draws in a turn can be revealed and cast.
@@ -416,9 +422,10 @@ impl Game {
         card.zone == Zone::Exile && card.rules.has_suspend && self.snap(id).counters(&time()) > 0
     }
 
-    pub(crate) fn suspend(&mut self, id: CardId, counters: i32) {
-        self.move_cards(&[id], Zone::Exile);
-        self.add_counters(id, &time(), counters);
+    pub(crate) fn suspend(&mut self, io: Io<'_, '_>, id: CardId, counters: i32) -> Result<(), Stop> {
+        self.move_cards(io, &[id], Zone::Exile)?;
+        self.add_counters(io, self.card(id).controller, id, &time(), counters)?;
+        Ok(())
     }
 
     /// The triggers of suspended cards at the beginning of their owner's upkeep.
@@ -457,18 +464,18 @@ pub(crate) enum Departure {
 struct Depart(Vec<Obj>, Departure);
 
 impl Act for Depart {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let mut cards: Vec<_> = self.0.iter().filter(|o| g.on_battlefield(**o)).map(|o| o.id).collect();
         match self.1 {
             Departure::Hand => {
-                g.move_cards(&cards, Zone::Hand);
+                g.move_cards(io, &cards, Zone::Hand)?;
             }
             Departure::Sacrifice => {
                 cards.retain(|id| g.card(*id).controller == ctx.you);
-                g.sacrifice(&cards);
+                g.sacrifice(io, &cards)?;
             }
             Departure::Exile | Departure::Warp => {
-                g.move_cards(&cards, Zone::Exile);
+                g.move_cards(io, &cards, Zone::Exile)?;
                 for id in cards {
                     let card = g.card_mut(id);
                     card.warped = self.1 == Departure::Warp && card.zone == Zone::Exile;
@@ -494,10 +501,10 @@ pub struct Later {
 struct SacrificeAfterFlash(Obj);
 
 impl Act for SacrificeAfterFlash {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, _: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, _: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let permanent = Obj { stay: self.0.stay + 1, ..self.0 };
         if g.on_battlefield(permanent) {
-            g.sacrifice(&[permanent.id]);
+            g.sacrifice(io, &[permanent.id])?;
         }
         Ok(())
     }
@@ -520,7 +527,7 @@ struct Rebound(Obj);
 impl Act for Rebound {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         if g.is_current(self.0) {
-            let play = Play::one(Terms { price: Price::Free, alt: None, exile: false, raise: None });
+            let play = Play::one(Terms { price: Price::Free, alt: None, exile: false, by: None, raise: None });
             play.play(g, io, ctx, ctx.you, vec![self.0.id], Some(1))?;
         }
         Ok(())
@@ -532,12 +539,12 @@ impl Act for Rebound {
 pub(crate) struct Unearth;
 
 impl Act for Unearth {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let o = ctx.source.obj;
         if !g.is_current(o) || g.card(o.id).zone != Zone::Graveyard {
             return Ok(());
         }
-        g.move_cards(&[o.id], Zone::Battlefield);
+        g.move_cards(io, &[o.id], Zone::Battlefield)?;
         if g.card(o.id).zone == Zone::Battlefield {
             g.card_mut(o.id).unearthed = true;
             g.leave_later(o.id, &[o.id], Departure::Exile, ctx.you);
@@ -546,18 +553,44 @@ impl Act for Unearth {
     }
 }
 
+/// What Forge keeps in the command zone although the rules here are kept elsewhere: it goes once the card it
+/// is about leaves this zone.
+fn notice(from: Zone) -> Arc<CardRules> {
+    let mut rules = super::effect_rules("CARDNAME's Effect".to_owned());
+    let event = Event::RememberedLeft { from: vec![from], to_any: true };
+    let end = Trigger::new(event, simple(Op::Act(Arc::new(super::effect::End))), String::new());
+    rules.triggers.push(Arc::new(Trigger { zones: Some(vec![Zone::Command]), immediate: true, ..end }));
+    rules.complete();
+    Arc::new(rules)
+}
+
+impl Game {
+    /// Says that a spell is exiled instead of going to a graveyard, which [`Game::leave_stack`] sees to. Java:
+    /// `PlayEffect.addReplaceGraveyardEffect`.
+    pub(crate) fn exiled_when_done(&mut self, id: CardId, by: CardId, you: PlayerId) {
+        static NOTICE: LazyLock<Arc<CardRules>> = LazyLock::new(|| notice(Zone::Stack));
+        self.card_mut(id).exile_after = true;
+        let (spell, host) = (self.obj(id), self.snap(by));
+        let effect = self.add_effect(Arc::clone(&NOTICE), you, &host, vec![Until::EndOfTurn]);
+        self.card_mut(effect).remembered.push(Target::Card(spell));
+    }
+}
+
 /// Makes a copy of the exiled source for each opponent, which has to attack them this turn.
 #[derive(Debug)]
 pub(crate) struct Encore(pub Arc<CardRules>);
 
 impl Act for Encore {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        static NOTICE: LazyLock<Arc<CardRules>> = LazyLock::new(|| notice(Zone::Battlefield));
         let opponents = g.opponents(ctx.you);
         let new = opponents.iter().map(|_| g.create(Arc::clone(&self.0), ctx.you, Zone::Nowhere, true));
         let tokens: Vec<_> = new.collect();
-        let made = g.move_cards(&tokens, Zone::Battlefield);
+        let made = g.move_cards(io, &tokens, Zone::Battlefield)?;
         for (o, opponent) in made.iter().zip(opponents) {
             g.card_mut(o.id).must_attack = Some(opponent);
+            let effect = g.add_effect(Arc::clone(&NOTICE), ctx.you, &ctx.source, vec![Until::EndOfTurn]);
+            g.card_mut(effect).remembered.extend([Target::Card(*o), Target::Player(opponent)]);
         }
         let haste = AbilityChange::keywords(KwSet::EMPTY.with(Kw::Haste));
         g.alter(made, vec![What::Abilities(Arc::new(haste))], vec![Until::EndOfTurn]);
@@ -571,10 +604,10 @@ impl Act for Encore {
 pub(crate) struct Ninjutsu;
 
 impl Act for Ninjutsu {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let o = ctx.source.obj;
         if g.is_current(o) && g.card(o.id).zone == Zone::Hand {
-            g.move_cards_with(&[o.id], Zone::Battlefield, Arrival { tapped: true, ..Arrival::default() });
+            g.move_cards_with(io, &[o.id], Zone::Battlefield, &Arrival { tapped: true, ..Arrival::default() })?;
             g.join_attack(o.id, o);
         }
         Ok(())
@@ -627,12 +660,13 @@ impl Game {
     }
 
     /// Exiles a spell that resolved, to be cast again in the next upkeep.
-    pub(crate) fn rebound(&mut self, id: CardId, you: PlayerId) {
+    pub(crate) fn rebound(&mut self, io: Io<'_, '_>, id: CardId, you: PlayerId) -> Result<(), Stop> {
         let name = self.name(id).to_owned();
-        self.move_cards(&[id], Zone::Exile);
+        self.move_cards(io, &[id], Zone::Exile)?;
         let text = format!("At the beginning of your next upkeep, you may cast {name} without paying its mana cost.");
         let ctx = Ctx { you, ..self.ctx(id) };
         self.later.push(Later { act: Arc::new(Rebound(self.obj(id))), ctx, text, when: Phase::Upkeep });
+        Ok(())
     }
 
     /// Puts what waited for this step in line.

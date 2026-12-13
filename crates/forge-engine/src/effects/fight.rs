@@ -4,49 +4,76 @@ use std::sync::Arc;
 
 use forge_cards::{ApiType, CoreType};
 
+use super::dying::Dying;
 use super::{Act, Io};
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{Defined, Op};
-use crate::state::{Ctx, Game, Step, Target};
+use crate::state::{Ctx, Game, Obj, Step, Target};
 use crate::turn::Stop;
 
 #[derive(Debug)]
 struct Fight {
     a: Defined,
-    b: Defined,
+    /// Without this the first two of the others.
+    b: Option<Defined>,
+    dying: Option<Dying>,
 }
+
+/// Java: `DamageResolveEffect`.
+#[derive(Debug)]
+struct Resolve;
 
 /// Java: `FightEffect`.
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
+    if api == ApiType::DamageResolve {
+        return Ok(Some(Op::Act(Arc::new(Resolve))));
+    }
     if api != ApiType::Fight {
         return Ok(None);
     }
-    match (r.get("Defined"), aim.targets) {
-        (Some(d), true) => {
-            aim.mark();
-            Ok(Some(Op::Act(Arc::new(Fight { a: l.defined(d)?, b: Defined::Targets }))))
-        }
-        _ => Err("param Fight without Defined and target".to_owned()),
-    }
+    let (a, b) = match (r.get("Defined"), aim.targets) {
+        (Some(d), true) => (l.defined(d)?, Some(Defined::Targets)),
+        (Some(d), false) => (l.defined_list(d)?, None),
+        (None, true) => (Defined::Targets, None),
+        (None, false) => return Err("param Fight without Defined and target".to_owned()),
+    };
+    aim.mark();
+    Ok(Some(Op::Act(Arc::new(Fight { a, b, dying: Dying::lower(l, r, aim.targets)? }))))
 }
 
 impl Act for Fight {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
-        let fighter = |d: &Defined| {
-            let o = *g.defined_cards(d, ctx, steps).first()?;
-            (g.on_battlefield(o) && g.card(o.id).rules.is(CoreType::Creature)).then(|| g.snap(o.id))
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let able = |o: &Obj| g.on_battlefield(*o) && g.card(o.id).rules.is(CoreType::Creature);
+        let fighters = |d: &Defined| {
+            let list = g.defined_cards(d, ctx, steps).into_iter().filter(able);
+            list.map(|o| g.snap(o.id)).collect::<Vec<_>>()
         };
-        if let (Some(a), Some(b)) = (fighter(&self.a), fighter(&self.b)) {
-            let hits = [
+        let a = fighters(&self.a);
+        let b = match &self.b {
+            Some(b) => fighters(b).into_iter().next(),
+            None => a.get(1).cloned(),
+        };
+        if let (Some(a), Some(b)) = (a.into_iter().next(), b) {
+            let hits = vec![
                 (Arc::clone(&a), Target::Card(b.obj), a.now.power),
                 (Arc::clone(&b), Target::Card(a.obj), b.now.power),
             ];
-            g.deal_damage(&hits, false);
+            g.deal(io, ctx, hits)?;
+            if let Some(dying) = &self.dying {
+                dying.begin(g, ctx, steps);
+            }
         }
         Ok(())
     }
 
     fn is_harmful(&self) -> bool {
         true
+    }
+}
+
+impl Act for Resolve {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let hits = ctx.gathered.take().unwrap_or_default();
+        g.deal_damage(io, &hits, false)
     }
 }

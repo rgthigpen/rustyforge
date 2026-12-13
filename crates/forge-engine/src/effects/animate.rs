@@ -12,8 +12,8 @@ use crate::continuous::{colors, hidden_keywords, lost_keywords, plain_keywords};
 use crate::decide::Question;
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader, zone};
-use crate::rules::{AbilityChange, Amount, ColorChange, Duration, KwSet, Losing, Op, Zone};
-use crate::state::{Ctx, Game, Step, Target};
+use crate::rules::{AbilityChange, Amount, ColorChange, Duration, KwSet, Losing, Op, Tag, Zone};
+use crate::state::{Ctx, Game, Paid, Root, Step, Target};
 use crate::turn::Stop;
 
 #[derive(Debug)]
@@ -66,6 +66,9 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     }
     for name in names("staticAbilities") {
         l.gain_static(name, &mut change.gain)?;
+    }
+    for name in names("Replacements") {
+        l.gain_replacement(name, &mut change.gain)?;
     }
     // whatever uses them has been translated together with them
     if let Some(name) = names("sVars").find(|name| l.svar(name).is_none()) {
@@ -131,7 +134,11 @@ impl Act for Animate {
         if !cards.is_empty() {
             g.at_end(&self.at_end, &cards, ctx);
         }
-        g.alter_at(time, cards, what, until);
+        g.alter_at(time, cards.clone(), what, until);
+        if matches!(&ctx.root, Some(Root::Activated(a)) if a.tag == Tag::Crew) {
+            let by: Vec<_> = ctx.paid.iter().filter(|(how, _)| *how == Paid::Tapped).map(|(_, c)| c.clone()).collect();
+            cards.iter().for_each(|o| g.ridden(o.id, false, by.clone()));
+        }
         Ok(())
     }
 

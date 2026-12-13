@@ -29,7 +29,9 @@ pub(crate) struct Granted {
 impl<'a> Lower<'a> {
     pub(crate) fn continuous(self, r: &Reader<'_>, conditions: Vec<Condition>) -> Lowered<Static> {
         let cda = r.flag("CharacteristicDefining")?;
-        let zones = r.get("EffectZone").map_or(Ok(vec![Zone::Battlefield]), zone_list)?;
+        let zones = r.get("EffectZone").map_or(Ok(vec![Zone::Battlefield]), zone_list);
+        // an effect is never anywhere else
+        let zones = if self.in_effect { vec![Zone::Command] } else { zones? };
         let filter = r.get("Affected").map(|f| self.filter(f)).transpose()?;
         let affected_zones = match r.get("AffectedZone") {
             None => vec![Zone::Battlefield],
@@ -246,7 +248,17 @@ impl<'a> Lower<'a> {
     pub(crate) fn gain_static(self, name: &str, gain: &mut Gained) -> Lowered<()> {
         match self.svar(name) {
             Some(SVar::Static(s)) => {
-                gain.statics.push(Arc::new(self.giving()?.static_ability(s)?));
+                gain.statics.extend(self.giving()?.static_ability(s)?.into_iter().map(Arc::new));
+                Ok(())
+            }
+            _ => Err(format!("sub-ability {name}")),
+        }
+    }
+
+    pub(crate) fn gain_replacement(self, name: &str, gain: &mut Gained) -> Lowered<()> {
+        match self.svar(name) {
+            Some(SVar::Replacement(r)) => {
+                gain.replacements.push(Arc::new(self.giving()?.replacement(r)?));
                 Ok(())
             }
             _ => Err(format!("sub-ability {name}")),
@@ -260,6 +272,7 @@ impl<'a> Lower<'a> {
         let (kws, named) = (std::mem::take(&mut rules.kws), std::mem::take(&mut rules.named));
         let (activated, triggers) = (std::mem::take(&mut rules.activated), std::mem::take(&mut rules.triggers));
         let statics = std::mem::take(&mut rules.statics);
+        let replacements = std::mem::take(&mut rules.replacements);
         let casting = Casting::take(&mut rules);
         // what an Aura does as a spell does not matter for one that already is a permanent
         if casting.enchant.is_some() {
@@ -272,13 +285,14 @@ impl<'a> Lower<'a> {
         Ok(match named.into_iter().next() {
             // what belongs to a keyword is listed with it
             Some(named) => Gained { kws, named: vec![named], ..Gained::default() },
-            None => Gained { kws, named: Vec::new(), activated, triggers, statics, casting },
+            None => Gained { kws, named: Vec::new(), activated, triggers, statics, replacements, casting },
         })
     }
 
     /// A keyword, remembering which abilities belong to it.
     pub(crate) fn named_keyword(self, k: &KeywordLine, rules: &mut CardRules) -> Lowered<()> {
-        let before = (rules.activated.len(), rules.triggers.len(), rules.statics.len(), rules.kws);
+        let before =
+            (rules.activated.len(), rules.triggers.len(), rules.statics.len(), rules.kws, rules.replacements.len());
         let had = Casting::take(rules);
         let read = self.keyword(k, rules);
         let added = Casting::take(rules);
@@ -292,6 +306,7 @@ impl<'a> Lower<'a> {
             triggers: rules.triggers[before.1..].to_vec(),
             statics: rules.statics[before.2..].to_vec(),
             casting: added,
+            replacements: rules.replacements[before.4..].to_vec(),
         };
         if gain != Gained::default() || rules.kws == before.3 && evergreen(&k.raw).is_none() {
             let redundant = k.keyword.is_some_and(|k| k.is_redundant());
@@ -313,14 +328,19 @@ impl<'a> Lower<'a> {
             Some("Perpetual") => Duration::Perpetual,
             Some("UntilEndOfCombat") => Duration::EndOfCombat,
             Some("UntilNextEndStep") => Duration::NextEndStep,
-            Some("UntilEndOfTurn") => Duration::EndOfTurn,
+            Some("EndOfTurn" | "UntilEndOfTurn" | "End of Turn") => Duration::EndOfTurn,
             Some("UntilYourNextTurn") => Duration::YourNextTurn,
             Some("UntilYourNextUpkeep") => Duration::YourNextUpkeep,
             Some("UntilYourNextEndStep") => Duration::YourNextEndStep,
             Some("UntilTheEndOfYourNextTurn") => Duration::EndOfYourNextTurn,
-            Some("UntilHostLeavesPlay" | "AsLongAsInPlay") => Duration::HostLeaves,
+            Some("UntilTheEndOfYourNextUntap") => Duration::EndOfYourNextUntap,
+            Some("ThisTurnAndNextTurn") => Duration::EndOfNextTurn,
+            Some("UntilHostLeavesPlay") => Duration::HostLeaves,
+            Some("AsLongAsInPlay") => Duration::WhileThere,
+            Some("UntilHostLeavesPlayOrEndOfCombat") => Duration::HostLeavesOrEndOfCombat,
             Some("UntilHostLeavesPlayOrEOT") => Duration::HostLeavesOrEndOfTurn,
-            Some("UntilLoseControlOfHost" | "AsLongAsControl") => Duration::WhileControlled,
+            Some("UntilLoseControlOfHost") => Duration::ControlLost,
+            Some("AsLongAsControl") => Duration::WhileControlled,
             Some("UntilUntaps") => Duration::WhileTapped,
             Some("UntilUnattached") => Duration::WhileAttached,
             Some(d) => return Err(r.bad(key, d)),
@@ -356,6 +376,7 @@ impl Gained {
         self.triggers.extend(more.triggers);
         self.statics.extend(more.statics);
         self.casting.add(more.casting);
+        self.replacements.extend(more.replacements);
     }
 }
 

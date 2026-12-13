@@ -18,7 +18,7 @@ Where to look, under `forge-game/src/main/java/forge/game`:
 | filters (`Creature.YouCtrl`) | `card/CardProperty.java`, `ForgeScript.java` |
 | triggers, replacements, statics | `trigger/`, `replacement/`, `staticability/` |
 | keywords | `keyword/`, `card/CardFactoryUtil.java` (most become ordinary triggers and abilities) |
-| costs and mana | `cost/`, `mana/`, `spellability/` |
+| costs and mana | `cost/`, `mana/`, `spellability/`; what Forge's AI does in `forge-ai`, `ComputerUtilMana.java` and `AiCostDecision.java` |
 | moving cards, state-based actions | `GameAction.java` |
 | turns, combat | `phase/PhaseHandler.java`, `combat/` |
 
@@ -36,11 +36,25 @@ else reads them.
   and what it does. `fight.rs` is the model. Related effects share a file. Add one line to
   `FAMILIES` in `effects/mod.rs`.
 - Triggers are `Event` in `rules.rs`, read in `lower.rs` and matched in `events.rs`.
+- A cost is a list of `Pay` parts in Forge's order, read in `lower/costs.rs` and paid in `pay.rs`.
+  `cost.rs` has what changes costs, `mana.rs` finds the mana. Pay through `Game::pay` with a `Bill`
+  that says what it is for; what was paid ends up in `Ctx::paid` and `Ctx::spent`.
+- A keyword that Forge turns into ordinary abilities in `CardFactoryUtil` can be read from the same
+  lines with `made_up` in `lower/extras.rs`.
 - Filters are `Prop`, amounts are `Count`, references are `Defined`: `rules.rs`, `lower.rs`, `chars.rs`.
 - `Card::whole` is a card with all its faces and `Card::printed` the face that counts now; `faces.rs`
   turns them over. Other ways to cast a card are `AltCast`, read and offered in `ways.rs`. An effect
   that lets a player cast something while it resolves goes through `effects/play.rs`.
 - If a group of keywords or statics needs more than a few lines, give it a file too.
+- Replacement effects are an `Occasion` (what a script waits for) and a `What` (what is about to
+  happen) in `replace.rs`. Whatever can be replaced has to ask `Game::replace` first, so anything that
+  moves cards, deals damage, changes life or puts counters takes `io` and returns a `Result`.
+- `CantX`, `MustX` and similar statics are `Rule` in `statics.rs`.
+- What a resolved spell leaves behind is a card in the command zone, made by `Game::add_effect`. How
+  long that and any other change lasts is a `Duration`, and `Game::until` in `lasting.rs` says what
+  ends it.
+- Events go through `Game::happen`. Their triggers are found and put on the stack later, when Java
+  does it: see `triggers.rs`.
 - `Card::rules` and `Card::now` are what a card is now; `Card::printed` is what it says. Whatever
   changes that is a `What` in `layers.rs`, where `Game::refresh` applies all of them in Java's order.
   A spell or ability that resolves uses `Game::alter` with what `Game::until` says about its
@@ -72,6 +86,8 @@ target/release/forge playable --names > target/known.txt     # before you start
    not adjust until it fits. If the replay needs to know something, `tools/lockstep/Record.java` can
    write it down and `crates/forge-cli/src/lockstep.rs` read it. `AI_ODDITY` is only for Forge's AI
    breaking Forge's own rules, shown in the Java source. Never use it to hide a difference.
+   Every one needs a line in [AI_BUGS.md](AI_BUGS.md) in the same commit: our own AI will be written
+   from that list. Other mistakes of Forge's AI that you notice go there too.
 5. The last lines say how many new cards were used in games that match. Cards that never came up are
    untested. Record more games with new seeds until new games show nothing new, and say what is left.
    Forge's AI never plays some cards; write a test in `crates/forge-engine/tests/rules.rs` for

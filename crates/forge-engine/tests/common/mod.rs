@@ -14,11 +14,19 @@ use forge_engine::state::CardId;
 use forge_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
 
 const TYPES: &str = "[BasicTypes]\nForest\nMountain\nIsland\nPlains\nSwamp\n[LandTypes]\nGate\n\
-    [EnchantmentTypes]\nAura\nCurse\n[SpellTypes]\nArcane\nAdventure\n[ArtifactTypes]\nEquipment\nBook\nFood\n\
-    [CreatureTypes]\nCleric\nRogue\nWarrior\nFrog\nHorror\nPhyrexian\nDemon\nWerewolf\nGoblin\nElf\nZombie\nBear\nBeast\nDinosaur\nWall\nBird\nTreefolk\nScarecrow\nGiant\nFaerie\nWizard\nHuman\nKnight\nDragon\nCat\nElemental\n";
+    [EnchantmentTypes]\nAura\nCurse\n[SpellTypes]\nArcane\nAdventure\n[ArtifactTypes]\nEquipment\nBook\nFood\nTreasure\nVehicle\nSpacecraft\n\
+    [CreatureTypes]\nCleric\nRogue\nWarrior\nFrog\nHorror\nPhyrexian\nDemon\nWerewolf\nGoblin\nElf\nZombie\nBear\nBeast\nDinosaur\nWall\nBird\nTreefolk\nScarecrow\nGiant\nFaerie\nWizard\nHuman\nKnight\nDragon\nCat\nElemental\n\
+    Skeleton\nTroll\nShaman\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nImp\nSiren\n";
 
 /// Every card the tests use, as Forge scripts them.
-const CARDS: [&str; 3] = [include_str!("cards.txt"), include_str!("layers.txt"), include_str!("mechanics.txt")];
+const CARDS: [&str; 6] = [
+    include_str!("cards.txt"),
+    include_str!("costs.txt"),
+    include_str!("crew.txt"),
+    include_str!("lasting.txt"),
+    include_str!("layers.txt"),
+    include_str!("mechanics.txt"),
+];
 
 pub const ME: PlayerId = PlayerId(0);
 pub const YOU: PlayerId = PlayerId(1);
@@ -39,6 +47,8 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             return Ok(rules(name));
         }
         Ok(rules(match script {
+            "w_1_1_cat_lifelink" => "Cat Token",
+            "wu_2_2_detective" => "Detective Token",
             "r_1_1_goblin" => "Goblin Token",
             "r_1_1_elemental" => "Elemental Token",
             "g_3_3_beast" => "Beast Token",
@@ -84,7 +94,9 @@ fn describe(g: &Game, c: &Choice) -> String {
         Choice::Player(p) => if *p == ME { "me" } else { "you" }.to_owned(),
         Choice::Attack(id, _) => format!("attack {}", g.name(*id)),
         Choice::Number(n) => n.to_string(),
-        Choice::Text(t) | Choice::Mode(t) | Choice::Trigger { text: t, .. } => t.clone(),
+        Choice::Text(t) | Choice::Mode(t) | Choice::Trigger { text: t, .. } | Choice::Replacement { text: t, .. } => {
+            t.clone()
+        }
         Choice::Yes => "yes".to_owned(),
         Choice::No => "no".to_owned(),
     }

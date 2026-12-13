@@ -9,9 +9,11 @@ use forge_cards::types::{TypeLine, TypeLists};
 use forge_cards::{CoreType, Keyword};
 
 use crate::decide::{Agent, Question};
+use crate::events::Arrival;
 use crate::lower::{CARD, Lower, Lowered, Missing, Tokens};
+use crate::replace::{Attempt, What};
 use crate::rules::{Alt, CardRules, Cost, CounterKind, Event, Face, Gained, Named, Way, Zone};
-use crate::state::{CardId, Chars, Game};
+use crate::state::{CardId, Chars, Game, Target};
 use crate::turn::Stop;
 
 /// Translates every face and puts them together the way Java's `CardFactory.readCard` does.
@@ -105,7 +107,9 @@ fn join(mut left: CardRules, right: CardRules) -> CardRules {
         triggers: all(&left.triggers, &right.triggers),
         statics: all(&left.statics, &right.statics),
         enters: all(&left.enters, &right.enters),
+        replacements: all(&left.replacements, &right.replacements),
         spell: None,
+        cast_only: Vec::new(),
         extra_cost: Cost::default(),
         ways: Vec::new(),
         face: Face::Original,
@@ -196,20 +200,36 @@ impl Game {
     }
 
     /// Turns a permanent face up. False if it was not face down.
-    pub(crate) fn turn_up(&mut self, id: CardId, counter: bool) -> bool {
+    pub(crate) fn turn_up(&mut self, io: &mut [Box<dyn Agent + '_>], id: CardId, counter: bool) -> Result<bool, Stop> {
         if !self.card(id).face.is_down() {
-            return false;
+            return Ok(false);
+        }
+        if !self.can_turn_up(id) {
+            return Ok(false);
         }
         self.show_face(id, Face::Original);
         let time = self.tick();
         self.card_mut(id).timestamp = time;
         self.say(|g| format!("{} is turned face up", g.name(id)));
         if counter {
-            self.add_counters(id, &CounterKind::P1P1, 1);
+            self.add_counters(io, self.card(id).controller, id, &CounterKind::P1P1, 1)?;
         }
         self.refresh();
+        let mut event = self.turning_up(id);
+        self.replace(io, &mut event)?;
+        self.refresh();
         self.turned_up_event(id);
-        true
+        Ok(true)
+    }
+
+    fn turning_up(&self, id: CardId) -> Attempt {
+        let (affected, card) = (Target::Card(self.obj(id)), Some(self.snap(id)));
+        Attempt { what: What::TurnUp, affected, card, outcome: None, counting: None }
+    }
+
+    /// Java: `Card.canBeTurnedFaceUp`.
+    pub(crate) fn can_turn_up(&self, id: CardId) -> bool {
+        !self.cant_happen(&self.turning_up(id))
     }
 
     /// Java: `Card.turnFaceDown`.
@@ -284,6 +304,7 @@ impl Game {
         id: CardId,
         to: Zone,
         failed: bool,
+        how: &Arrival,
     ) -> Result<(), Stop> {
         let card = self.card(id);
         let (owner, controller, rules) = (card.owner, card.controller, Arc::clone(&card.rules));
@@ -302,19 +323,19 @@ impl Game {
         if elsewhere && card.exile_after && self.ask_yes(io, controller, Question::ExileInstead, Some(id))? {
             // CR 616.1: whoever controls it chooses which replacement comes first, and then there is
             // nothing left for the other one
-            self.move_cards(&[id], Zone::Exile);
+            self.move_cards(io, &[id], Zone::Exile)?;
         } else if !failed && to != Zone::Exile && rules.types.has_subtype("Adventure") {
-            self.move_cards(&[id], Zone::Exile);
+            self.move_cards(io, &[id], Zone::Exile)?;
             self.card_mut(id).adventurer = Some(controller);
         } else if !failed && rules.types.has_subtype("Omen") {
-            self.move_cards(&[id], Zone::Library);
+            self.move_cards(io, &[id], Zone::Library)?;
             self.shuffle(io, owner);
         } else if !failed && to == Zone::Graveyard && alt == Some(Alt::Buyback) {
-            self.move_cards(&[id], Zone::Hand);
+            self.move_cards(io, &[id], Zone::Hand)?;
         } else if !failed && to == Zone::Graveyard && rebounds {
-            self.rebound(id, controller);
+            self.rebound(io, id, controller)?;
         } else {
-            self.move_cards(&[id], if spent { Zone::Exile } else { to });
+            self.move_cards_with(io, &[id], if spent { Zone::Exile } else { to }, how)?;
         }
         Ok(())
     }

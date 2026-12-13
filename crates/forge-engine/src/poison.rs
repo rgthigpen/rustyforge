@@ -3,6 +3,10 @@
 use crate::rules::{CardRules, CounterKind};
 use crate::state::{Game, PlayerId, Target};
 
+pub(crate) fn energy() -> CounterKind {
+    CounterKind::Named("ENERGY".into())
+}
+
 pub(crate) fn poison() -> CounterKind {
     CounterKind::Named("POISON".into())
 }

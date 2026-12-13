@@ -281,7 +281,7 @@ impl Act for Dig {
                     return Ok(());
                 }
             }
-            let question = || Question::Find(format!("cards to put into {:?}", self.to.0));
+            let question = || Question::Find(format!("looked-at cards to put into {:?}", self.to.0));
             let choices = |ids: &[CardId]| ids.iter().copied().map(Choice::Card).collect::<Vec<_>>();
             let any = matches!(self.take, Take::AnyNumber);
             let mut taken = if matches!(self.take, Take::All) {

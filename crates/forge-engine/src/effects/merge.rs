@@ -9,7 +9,7 @@ use super::{Act, Io};
 use crate::decide::{Choice, Question};
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{CardRules, Face, Op, Zone};
+use crate::rules::{CardRules, Face, Op, Trigger, Zone};
 use crate::state::{CardId, Ctx, Game, Obj, Step, Target};
 use crate::turn::Stop;
 
@@ -53,7 +53,7 @@ impl Act for Meld {
         let question = Question::Find("a card to meld".to_owned());
         let picked = g.ask_cards(io, you, question, Some(source.id), choices, 1, 1)?;
         let Some(&other) = picked.first().filter(|_| g.on_battlefield(source)) else { return Ok(()) };
-        g.move_cards(&[source.id, other], Zone::Exile);
+        g.move_cards(io, &[source.id, other], Zone::Exile)?;
         let ready = |id: CardId, name: &str| {
             let c = g.card(id);
             c.zone == Zone::Exile && !c.token && c.rules.name == name
@@ -123,8 +123,17 @@ impl Game {
         let Some(top) = parts.next() else { return CardRules::clone(own(id)) };
         // it only is what it shows now; turning it over works that out again
         let mut rules = CardRules { faces: Vec::new(), ..CardRules::clone(top) };
+        let on_top = top.triggers.clone();
         for part in parts {
+            let has = rules.triggers.len();
             rules.gain_all(part);
+            for t in &mut rules.triggers[has..] {
+                let same = |o: &&Arc<Trigger>| o.execute.is_some() && o.execute == t.execute;
+                let same = on_top.iter().find(same).filter(|o| !Arc::ptr_eq(&o.effect, &t.effect));
+                if let Some(same) = same.cloned() {
+                    Arc::make_mut(t).mixed_up = Some(same);
+                }
+            }
         }
         rules.complete();
         rules
@@ -156,7 +165,7 @@ impl Game {
             let time = self.tick();
             let c = self.card_mut(part);
             (c.zone, c.stay, c.timestamp, c.entered_turn) = (to, c.stay + 1, time, turn);
-            (c.controller, c.own_controller, c.cast, c.kicked) = (c.owner, c.owner, None, false);
+            (c.controller, c.own_controller, c.cast, c.extras) = (c.owner, c.owner, None, Default::default());
             c.came_from = Some(Zone::Battlefield);
             c.counters.clear();
         }

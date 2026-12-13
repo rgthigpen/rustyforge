@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use forge_cards::CoreType;
 
+use crate::cost::{Bill, Of};
 use crate::decide::{Agent, Choice, Question};
 use crate::effects::named;
 use crate::lower::simple;
@@ -89,7 +90,7 @@ impl Game {
 
     fn total_cost(&self, of: impl Fn(&Static, &Ctx) -> Option<Price>) -> Option<Cost> {
         let mut total: Option<Cost> = None;
-        for source in self.battlefield.iter().copied() {
+        for source in self.static_sources() {
             for s in &self.card(source).rules.statics {
                 if !matches!(**s, Static::AttackCost { .. } | Static::BlockCost { .. }) {
                     continue;
@@ -99,11 +100,7 @@ impl Game {
                 let total = total.get_or_insert_with(Cost::default);
                 match price {
                     Price::Mana(n) => total.mana.generic += self.amount(&n, &ctx, &[]).max(0),
-                    Price::Cost(cost) => {
-                        total.mana.generic += cost.mana.generic;
-                        total.mana.symbols.extend(&cost.mana.symbols);
-                        total.sacrifice = total.sacrifice.take().or(cost.sacrifice);
-                    }
+                    Price::Cost(cost) => total.add(&cost, true),
                 }
             }
         }
@@ -113,9 +110,10 @@ impl Game {
     /// Pays for a creature in combat. False if it is not paid for.
     pub(crate) fn pay_in_combat(&mut self, io: Io<'_, '_>, id: CardId, cost: &Cost) -> Result<bool, Stop> {
         let (p, ctx) = (self.card(id).controller, self.ctx(id));
-        Ok(self.can_pay(cost, 0, p, &ctx)
+        let bill = Bill { ctx: &ctx, payer: p, of: Of::Effect, steps: Some(&[]) };
+        Ok(self.can_pay(cost, &bill)
             && self.ask_yes(io, p, Question::PayAttack(id), Some(id))?
-            && self.pay(io, cost, 0, p, &ctx)?)
+            && self.pay(io, cost, &bill, None)?.is_some())
     }
 
     fn enlist(&mut self, io: Io<'_, '_>, p: PlayerId, id: CardId, attackers: &[CardId], ctx: &Ctx) -> Result<(), Stop> {
@@ -133,17 +131,14 @@ impl Game {
         self.tap(helper);
         let (by, card) = (self.snap(id), self.snap(helper));
         self.used_event(Use::Enlist, &by, &card);
-        let trigger = Trigger {
-            event: Event::Phase { phase: Phase::DeclareAttackers, player: Filter(Vec::new()) },
-            effect: simple(Op::Act(named::enlisted())),
-            optional: false,
-            conditions: Vec::new(),
-            per_turn: None,
-            text: ENLISTED.to_owned(),
-        };
+        let trigger = Trigger::new(
+            Event::Phase { phases: vec![Phase::DeclareAttackers], player: Filter(Vec::new()), second_main: false },
+            simple(Op::Act(named::enlisted())),
+            ENLISTED.to_owned(),
+        );
         let cause = Cause { card: Some(self.snap(helper)), ..Cause::default() };
         let ctx = Ctx { cause: Some(Arc::new(cause)), ..ctx.clone() };
-        self.pending.push(PendingTrigger { trigger: Arc::new(trigger), ctx, ask_first: false });
+        self.pending.push(PendingTrigger { trigger: Arc::new(trigger), ctx, ability: None, ask_first: false });
         Ok(())
     }
 }
