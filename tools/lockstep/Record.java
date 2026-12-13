@@ -472,8 +472,10 @@ public final class Record {
 
         @Override
         public ReplacementEffect chooseSingleReplacementEffect(List<ReplacementEffect> possible) {
+            // the AI takes things out of the list while it thinks
+            boolean several = possible.size() > 1;
             ReplacementEffect chosen = super.chooseSingleReplacementEffect(possible);
-            if (possible.size() > 1) {
+            if (several) {
                 out.line("replace", Recorder.who(player), chosen.getHostCard().getId(),
                         chosen.getParamOrDefault("Description", "").replace('\t', ' ').replace('\n', ' '));
             }

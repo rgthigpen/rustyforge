@@ -57,7 +57,7 @@ impl Game {
 
     fn can_cast(&self, p: PlayerId, id: CardId) -> bool {
         let rules = &self.card(id).rules;
-        let instant = rules.is(CoreType::Instant) || rules.kws.has(Kw::Flash);
+        let instant = rules.is(CoreType::Instant) || self.own_keywords(&self.snap(id)).has(Kw::Flash);
         if rules.mana_cost.is_none() || !(instant || self.sorcery_time(p)) {
             return false;
         }

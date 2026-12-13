@@ -470,7 +470,8 @@ impl Game {
             before.iter().for_each(&mut look);
         }
         for (i, c) in self.cards.iter().enumerate() {
-            let here = matches!(c.zone, Zone::Battlefield | Zone::Command | Zone::Graveyard | Zone::Exile | Zone::Stack);
+            let here =
+                matches!(c.zone, Zone::Battlefield | Zone::Command | Zone::Graveyard | Zone::Exile | Zone::Stack);
             if here && !c.rules.statics.is_empty() && !(back && c.zone == Zone::Battlefield) {
                 look(&self.snap(CardId(i as u32)));
             }

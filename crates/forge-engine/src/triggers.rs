@@ -179,11 +179,8 @@ impl Game {
                 && !used_up()
             {
                 // what happens at once is not a triggered ability
-                let more = if trigger.immediate {
-                    Some(0)
-                } else {
-                    self.trigger_count(trigger, source, &w.event, &w.before)
-                };
+                let more =
+                    if trigger.immediate { Some(0) } else { self.trigger_count(trigger, source, &w.event, &w.before) };
                 let Some(more) = more else { continue };
                 // each time counts against a limit, and an ability about to reach it does not trigger again
                 let left = trigger.per_turn.map(|n| n.saturating_sub(self.trigger_uses(now.obj, ability)));

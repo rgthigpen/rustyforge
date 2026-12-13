@@ -470,6 +470,21 @@ impl Game {
         }
     }
 
+    /// Keywords a card has wherever it is because of what it says about itself, such as flash while
+    /// you control something.
+    pub(crate) fn own_keywords(&self, snap: &Arc<Snap>) -> KwSet {
+        let mut kws = snap.now.kws;
+        for s in &snap.rules.statics {
+            if let Static::Continuous { affected: Affected::Source, modifiers, conditions } = &**s
+                && modifiers.kws != KwSet::EMPTY
+                && self.all_hold(conditions, &self.ctx_of(Arc::clone(snap)))
+            {
+                kws = kws.union(modifiers.kws);
+            }
+        }
+        kws
+    }
+
     /// Power and toughness that a card works out for itself count wherever it is.
     pub(crate) fn own_size(&self, snap: &Arc<Snap>) -> Option<(i32, i32)> {
         let mut size = None;

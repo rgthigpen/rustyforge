@@ -12,6 +12,7 @@ use std::rc::Rc;
 use std::{fs, io};
 
 use forge_cards::CoreType;
+use forge_engine::replace::Occasion;
 use forge_engine::rules::{Amount, Cmp, CounterKind, Kw, Phase, Prop, Zone};
 use forge_engine::state::{CardId, PlayerId, StackItem, Target};
 use forge_engine::{Agent, Choice, Decision, Game, Library, ManaSource, Question};
@@ -444,8 +445,21 @@ impl Follower {
                 let (a, b) = (self.java(*a)?, self.java(*b)?.to_string());
                 let i = self.find("damage", |r| r.id(1) == a)?;
                 let shares = self.records[i].get(2).split(',').filter_map(|s| s.split_once('='));
-                let share = shares.filter(|(id, _)| *id == b).find_map(|(_, n)| n.parse().ok());
-                number(share.unwrap_or(0))
+                let share = shares.filter(|(id, _)| *id == b).find_map(|(_, n)| n.parse().ok()).unwrap_or(0);
+                // ComputerUtilCombat.getEnoughDamageToKill counts what would change the damage, but how
+                // much is lethal does not depend on that
+                let least =
+                    d.choices.iter().filter_map(|c| if let Choice::Number(n) = c { Some(*n) } else { None }).min();
+                let changes = |c: &forge_engine::state::Card| {
+                    c.zone == Zone::Battlefield
+                        && c.rules.replacements.iter().any(|r| matches!(r.on, Occasion::Damaged { .. }))
+                };
+                if least.is_some_and(|least| share < least) && g.cards.iter().any(changes) {
+                    self.fail(format!(
+                        "{AI_ODDITY}it assigned less than lethal damage to a blocker and the rest past it"
+                    ));
+                }
+                number(share)
             }
             Question::May(_) => {
                 let r = self.next("confirm", |r| !r.get(2).starts_with("unless"))?;
@@ -903,7 +917,9 @@ fn replay(library: &Library, text: &str) -> Result<Replayed, String> {
         Err(stop) => Some(format!("{stop:?}")),
     });
     // Java stopping in the middle is not a difference
-    let problem = problem.filter(|p| !(left == 0 && p.starts_with("Java's game was already over")));
+    let unfinished =
+        |p: &String| p.starts_with("Java's game was already over") || cut_short && p.starts_with("question");
+    let problem = problem.filter(|p| !(left == 0 && unfinished(p)));
     let problem = problem.map(|p| {
         let log = game.log.as_deref().unwrap_or_default();
         let recent: Vec<_> = log.iter().rev().take(6).rev().map(|l| format!("    {l}")).collect();

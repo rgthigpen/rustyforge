@@ -1246,7 +1246,9 @@ impl<'a> Lower<'a> {
                     (Some("Enchanted" | "Equipped"), f) => {
                         Affected::AttachedTo(f.unwrap_or(Filter(vec![alternative(Base::Card)])))
                     }
-                    (Some("Self"), None) => Affected::Source,
+                    // only what defines the card itself works everywhere, which is what `Source` means
+                    (Some("Self"), None) if characteristic => Affected::Source,
+                    (Some("Self"), None) => Affected::SourceIf(self.filter("Card.Self")?),
                     (Some("Self"), Some(f)) => Affected::SourceIf(f),
                     (Some(d), _) => return Err(r.bad("AffectedDefined", d)),
                     (None, Some(f)) => Affected::Filter(f),

@@ -118,6 +118,10 @@ impl Game {
         self.creature_died = false;
         self.cast_this_turn.clear();
         self.resolved = 0;
+        for id in self.battlefield.clone() {
+            let card = self.card_mut(id);
+            card.settled |= card.controller == p;
+        }
         self.gone_uses.clear();
         for card in &mut self.cards {
             card.uses.clear();
@@ -215,9 +219,6 @@ impl Game {
     /// Java: `Untap.doUntap`.
     fn untap_step(&mut self, io: Io<'_, '_>, p: PlayerId) -> Result<(), Stop> {
         let own: Vec<_> = self.battlefield.iter().copied().filter(|id| self.card(*id).controller == p).collect();
-        for id in &own {
-            self.card_mut(*id).settled = true;
-        }
         // decided for all of them before any untaps
         let able: Vec<_> = own.iter().copied().filter(|id| self.can_untap(*id, Some(p))).collect();
         for id in able {
