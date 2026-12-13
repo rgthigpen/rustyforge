@@ -965,7 +965,11 @@ impl Act for Search {
         }
         for (place, ids) in batches {
             let moved = self.landing.land(g, io, ctx, steps, place, &ids)?;
-            for (old, _, new) in &moved {
+            for (old, zone, new) in &moved {
+                // a token that has left the battlefield stays where it is, and what it was remembered for too
+                if g.card(new.id).token && g.card(new.id).zone == *zone {
+                    continue;
+                }
                 self.landing.memory.note(g, ctx, *old, *new);
                 if self.landing.counts_later(place.0) && g.card(new.id).zone == Zone::Exile {
                     let amount = g.amount(&self.landing.counter_amount, ctx, steps);

@@ -738,3 +738,12 @@ ManaCost:1
 Types:Sorcery
 A:SP$ GainLife | LifeAmount$ X | SpellDescription$ You gain 1 life for each Swamp you control.
 SVar:X:Count$Valid Swamp.YouCtrl
+
+Name:There And Back
+ManaCost:1
+Types:Sorcery
+A:SP$ ChangeZone | ValidTgts$ Creature.YouCtrl | RememberChanged$ True | Origin$ Battlefield | Destination$ Exile | SubAbility$ DBReturn | SpellDescription$ Exile target creature you control. You may return that card to the battlefield. If you don't, you gain 1 life at the beginning of the next end step.
+SVar:DBReturn:DB$ ChangeZone | Defined$ Remembered | Origin$ All | Optional$ True | ForgetChanged$ True | Destination$ Battlefield | SubAbility$ DBDelayedTrigger
+SVar:DBDelayedTrigger:DB$ DelayedTrigger | RememberObjects$ Remembered | ConditionDefined$ Remembered | ConditionPresent$ Card | Mode$ Phase | Phase$ End Of Turn | Execute$ TrigGain | SubAbility$ DBCleanup
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 1
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True

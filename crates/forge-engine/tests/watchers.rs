@@ -914,3 +914,18 @@ fn tokens_go_by_the_words_of_what_makes_them() {
     assert_eq!((rules.name.as_str(), rules.colors), ("Elf Token", blue), "{}", p.log());
     assert!(rules.types.has_subtype("Elf") && !rules.types.has_subtype("Goblin"));
 }
+
+/// Java: `GameAction.changeZone` does not move a token that has left the battlefield, so that nothing is forgotten.
+#[test]
+fn a_token_does_not_come_back_and_is_still_remembered() {
+    for (field, name, life) in [(&["Goblin Printer"][..], "Goblin Token", 1), (&["Hill Giant"], "Hill Giant", 0)] {
+        // with only one creature there is nothing to choose
+        let mut moves = vec!["cast There And Back", "then yes"];
+        if life == 1 {
+            moves.splice(0..0, ["use Goblin Printer", "main2"]);
+        }
+        let mut p = watched("Fights", field, &["There And Back"], &moves);
+        p.run(1);
+        assert_eq!((p.life(ME), p.board(ME).contains(&name)), (20 + life, life == 0), "{}", p.log());
+    }
+}

@@ -450,7 +450,9 @@ impl Follower {
                 };
                 let here = &self.records[self.at.min(start)..start];
                 let moved = |id: JavaId| here.iter().any(|m| m.kind() == "move" && m.id(1) == id);
-                !list(r.get(3)).any(moved) || here.iter().any(paid)
+                // the same once more is when it did it, after it had only thought about it
+                let later = || here.iter().skip_while(|l| !std::ptr::eq(*l, r)).skip(1).any(|l| l.fields == r.fields);
+                !list(r.get(3)).any(moved) || here.iter().any(paid) || later()
             }
             // `AiController` returns every way to play a land at once: the other side, or what another effect
             // allows. `PhaseHandler` tries them all, and by the second one the card is on the battlefield
