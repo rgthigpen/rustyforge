@@ -448,6 +448,7 @@ impl Follower {
             Question::Enlist(_) => {
                 // Forge's AI pays nothing for an attacker that it does not enlist for
                 let Some(i) = self.find("attackcost", |r| Some(r.id(2)) == source) else { return Some(Vec::new()) };
+                self.check_enlisted_land(i);
                 let at = |id| d.choices.iter().position(|c| matches!(c, Choice::Card(x) if self.is(id, *x)));
                 list(self.records[i].get(4)).map(at).collect()
             }
@@ -1259,6 +1260,23 @@ impl Follower {
         }
     }
 
+    /// Java's AI chooses what to enlist before it pays what attacking costs, and can tap the same
+    /// creature for mana then: `CostEnlist.doPayment` does not mind that it is tapped already.
+    fn check_enlisted_land(&mut self, cost: usize) {
+        let enlisted: Vec<_> = list(self.records[cost].get(4)).collect();
+        // enlisting it taps it too, but that makes no mana
+        let before = &self.records[self.at..cost];
+        let for_mana = |id: &JavaId| {
+            before.iter().any(|r| r.kind() == "made" && r.get(3) == "ability" && r.id(2) == *id)
+                || before
+                    .windows(2)
+                    .any(|r| r[0].kind() == "tap" && r[0].id(1) == *id && matches!(r[1].kind(), "mana" | "color"))
+        };
+        if enlisted.iter().any(for_mana) {
+            self.fail(format!("{AI_ODDITY}it enlisted a creature already tapped for mana"));
+        }
+    }
+
     /// Forge's AI sometimes tries something that then fails, and gets priority again.
     fn skip_failed_actions(&mut self, g: &Game, p: PlayerId) -> bool {
         let mut failed = false;
@@ -1647,6 +1665,14 @@ impl Agent for Seat {
     }
 
     fn obvious(&mut self, _: &Game, d: &Decision) {
+        if let (Question::Enlist(_), Some(source)) = (&d.question, d.source) {
+            let mut f = self.0.borrow_mut();
+            let java = f.java(source);
+            if let Some(i) = f.find("attackcost", |r| Some(r.id(2)) == java) {
+                f.check_enlisted_land(i);
+            }
+            return;
+        }
         if d.choices.is_empty() || d.max == 0 {
             return;
         }
