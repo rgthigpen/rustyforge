@@ -24,6 +24,7 @@ import forge.game.GameActionUtil;
 import forge.game.GameEntity;
 import forge.game.GameObject;
 import forge.game.card.Card;
+import forge.game.card.sticker.Sticker;
 import forge.game.card.CardCollection;
 import forge.game.card.CardCollectionView;
 import forge.game.card.CardLists;
@@ -481,6 +482,31 @@ class RandomPlayer extends PlayerControllerAi {
     }
 
     @Override
+    public Sticker chooseSticker(List<Sticker> options, Card target, SpellAbility sa, boolean isOptional) {
+        if (!isRandom()) {
+            return super.chooseSticker(options, target, sa, isOptional);
+        }
+        int i = between(isOptional ? -1 : 0, options.size() - 1);
+        return i < 0 ? null : options.get(i);
+    }
+
+    @Override
+    public int chooseStickerNamePosition(Sticker sticker, Card target) {
+        return isRandom() && !target.stickerWouldFillBlank() ? between(0, target.getName().split(" ").length)
+                : super.chooseStickerNamePosition(sticker, target);
+    }
+
+    @Override
+    public int chooseSprocket(Card assignee, List<Integer> sprockets) {
+        return isRandom() ? sprockets.get(between(0, sprockets.size() - 1)) : super.chooseSprocket(assignee, sprockets);
+    }
+
+    @Override
+    public List<Card> chooseContraptionsToCrank(List<Card> contraptions) {
+        return isRandom() ? some(contraptions, between(0, contraptions.size())) : super.chooseContraptionsToCrank(contraptions);
+    }
+
+    @Override
     public Integer announceRequirements(SpellAbility ability, int min, int max, String announce) {
         if (!isRandom()) {
             return super.announceRequirements(ability, min, max, announce);
@@ -829,7 +855,7 @@ class RandomPlayer extends PlayerControllerAi {
             for (CostPart part : ability.getPayCosts().getCostParts()) {
                 // the whole hand is always there, and asking would put it in order twice
                 boolean chosen = part instanceof CostSacrifice || part instanceof CostReturn || part instanceof CostTapType
-                        || part instanceof CostDiscard && !part.getType().equals("Hand");
+                        || part instanceof CostExileFromStack || part instanceof CostDiscard && !part.getType().equals("Hand");
                 if (chosen && part.accept(trial) == null) {
                     return false;
                 }
@@ -881,6 +907,19 @@ class RandomPlayer extends PlayerControllerAi {
             }
             return of(CardLists.getValidCards(player.getCardsIn(ZoneType.Battlefield), cost.getType().split(";"), player, source, ability),
                     cost.getAbilityAmount(ability));
+        }
+
+        /** The AI gives up everything there, the sources of abilities too. */
+        @Override
+        public PaymentDecision visit(CostExileFromStack cost) {
+            List<SpellAbility> spells = new ArrayList<>();
+            for (SpellAbilityStackInstance si : player.getGame().getStack()) {
+                if (si.isSpell() && si.getSourceCard().isValid(cost.getType().split(";"), player, source, ability)) {
+                    spells.add(si.getSpellAbility());
+                }
+            }
+            int n = cost.getAbilityAmount(ability);
+            return spells.size() < n ? null : PaymentDecision.spellabilities(some(spells, n));
         }
 
         @Override

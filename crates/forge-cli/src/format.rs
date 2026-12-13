@@ -8,7 +8,7 @@ use forge_engine::commander::identity;
 use forge_engine::rng::JavaRandom;
 use forge_engine::rules::CardRules;
 
-use crate::games::{Deck, Pool, random_deck};
+use crate::games::{Deck, Pool, add_own_decks, random_deck};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Format {
@@ -112,5 +112,6 @@ fn commander_deck(pool: &Pool, rng: &mut JavaRandom) -> Cards {
     let colors: Vec<_> = (0..5).filter(|c| allowed.0 & (1 << c) != 0).collect();
     let basics = 100 - commanders.len() - main.len();
     main.extend((0..basics).map(|i| Arc::clone(&pool.basics[colors[i % colors.len()]])));
+    add_own_decks(&mut main, &pool.all, rng);
     Cards { commanders, main }
 }

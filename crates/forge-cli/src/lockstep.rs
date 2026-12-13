@@ -71,6 +71,8 @@ const MANA_GONE: &str = "it tapped something for mana that it had already sacrif
 const LEFT_SINCE: &str = "it doubles the counters on something that had left since it was chosen";
 const PAID_TWICE: &str = "it paid two parts of a cost with the same cards";
 
+/// `PlayerControllerAi.playSaFromPlayEffect` goes on with what has to be cast even if no targets were found.
+const NO_TARGETS: &str = "it chose no targets for a spell that it had to cast";
 /// Where an ability is said to be that has left the stack.
 const GONE: u64 = u64::MAX;
 const NO_EXTRA: &str = "it cast a spell without paying what that always costs in addition";
@@ -591,7 +593,14 @@ impl Follower {
             (6, "hand", &me.hand, false),
             (7, "graveyard", &me.graveyard, true),
             (8, "exile", &me.exile, false),
+            // older recordings do not have them either
+            (10, "attraction deck", &me.attraction_deck, true),
+            (11, "junkyard", &me.junkyard, true),
+            (12, "contraption deck", &me.contraption_deck, true),
         ] {
+            if i >= r.fields.len() && here.is_empty() {
+                continue;
+            }
             let mut java: Vec<_> = list(r.get(i)).map(|id| self.ids.get(&id).copied()).collect();
             let mut here: Vec<_> = here.iter().copied().map(Some).collect();
             if !ordered {
@@ -942,6 +951,10 @@ impl Follower {
                     self.fail(format!("{AI_ODDITY}it cast a spell without choosing any of its modes"));
                     return None;
                 }
+                if source.is_some_and(|id| self.was_aborted(id)) {
+                    self.fail(format!("{AI_ODDITY}{NO_TARGETS}"));
+                    return None;
+                }
                 let i = self.find("stack", |r| Some(r.id(2)) == source)?;
                 let targets = self.records[i].get(6).split(';').nth(*part)?.to_owned();
                 let before = self.records[..self.at].iter();
@@ -1129,8 +1142,10 @@ impl Follower {
                     about_it && player(r.get(1)) == Some(d.player)
                 });
                 // it is asked whether to play the card first, and can still fail to do it after that
+                let mut asked = None;
                 if picks.is_none_or(|r| r.get(3) != "refused") {
-                    self.next("confirm", |r| r.get(2).starts_with("action"));
+                    let asks = self.next("confirm", |r| r.get(2).starts_with("action"));
+                    asked = asks.filter(|r| r.get(3) == "yes").map(|r| r.get(2).to_owned());
                 }
                 let mut source = source;
                 if let (None, Some(copy)) = (source, d.source.filter(|id| g.card(*id).token)) {
@@ -1146,6 +1161,11 @@ impl Follower {
                     (r.get(9).to_owned(), r.get(10).to_owned())
                 });
                 let land = self.find("move", |r| Some(r.id(1)) == source && r.get(3) == "Battlefield");
+                // a card that was discovered does not go to the hand if it turns out that it can't be cast
+                let tried = self.find("move", |r| Some(r.id(1)) == source && r.get(3) == "Stack").is_some();
+                if tried && wanted.is_none() && asked.is_some_and(|by| self.discovers(&by)) {
+                    return Some(vec![0]);
+                }
                 let picked = d.choices.iter().position(|c| {
                     let Choice::CastAs(id, way) = c else { return false };
                     if g.as_face(*id, way.face).rules.is(CoreType::Land) {
@@ -1428,6 +1448,7 @@ impl Follower {
             Wanted::Colors => "colors",
             Wanted::Ability => "ability",
             Wanted::Vote => "vote",
+            Wanted::Sticker => "sticker",
             Wanted::Either => "binary",
         };
         player(r.get(1)) == Some(d.player) && r.get(3) == kind && d.source.is_none_or(|s| self.is(r.id(2), s))
@@ -1466,6 +1487,10 @@ impl Follower {
             Wanted::Number => Some(vec![find(&|c| *c == Choice::Number(text.parse().unwrap_or(i32::MIN)))?]),
             Wanted::Type | Wanted::Counter => {
                 Some(vec![find(&|c| matches!(c, Choice::Text(t) if t.eq_ignore_ascii_case(text)))?])
+            }
+            Wanted::Sticker => {
+                let fits = |c: &Choice| matches!(c, Choice::Text(t) if t == text);
+                if text == "-" { Some(Vec::new()) } else { Some(vec![find(&fits)?]) }
             }
             Wanted::Name => {
                 let named = find(&|c| *c == Choice::Text(text.to_owned()));
@@ -1930,7 +1955,9 @@ impl Follower {
         }
         let Some(card) = self.ids.get(&java).copied() else { return false };
         let paying = self.records[act..self.until].iter().find(|r| r.kind() == "paying" && r.id(2) == java);
-        let free = paying.is_some_and(|r| r.get(3) == "{0}");
+        // something else than mana can be the other cost
+        let other = self.records[act..self.until].iter().find(|r| r.kind() == "costs" && r.id(1) == java);
+        let free = paying.is_some_and(|r| r.get(3) == "{0}") && other.is_none_or(|r| r.get(4).is_empty());
         let offers = |c: &forge_engine::state::Card| {
             c.controller == p
                 && c.rules
@@ -2218,6 +2245,17 @@ impl Follower {
             && !later.any(|r| r.kind() == "paying" && r.id(2) == source)
     }
 
+    /// Whether this card went to the stack and right back. Java: `MagicStack.abortIllegalAddition`.
+    fn was_aborted(&self, id: JavaId) -> bool {
+        let start = self.records[..self.at].iter().rposition(|r| r.kind() == "state").unwrap_or(0);
+        let moves = self.records[start..self.until].iter().filter(|r| r.kind() == "move" || r.kind() == "stack");
+        let moves: Vec<_> = moves.collect();
+        moves.windows(2).any(|w| {
+            let moved = |r: &Record| r.kind() == "move" && r.id(1) == id;
+            moved(w[0]) && moved(w[1]) && w[0].get(3) == "Stack" && w[1].get(2) == "Stack"
+        })
+    }
+
     /// How much mana was paid beyond what else a special action of this card costs, if it has X in its cost.
     fn special_paid(&self, source: Option<JavaId>) -> Option<i32> {
         let own = |r: &Record| Some(r.id(2)) == source;
@@ -2232,6 +2270,13 @@ impl Follower {
         let (x, rest): (Vec<_>, Vec<_>) = symbols.partition(|s| *s == "X");
         let rest: i32 = rest.iter().map(|s| s.parse().unwrap_or(1)).sum();
         Some((paid.split(',').filter(|m| !m.is_empty()).count() as i32 - rest) / x.len() as i32)
+    }
+
+    /// Whether what `action 12` is about is an ability of card 12 that discovers.
+    fn discovers(&self, action: &str) -> bool {
+        let Some(id) = action.strip_prefix("action ").and_then(|id| id.parse::<JavaId>().ok()) else { return false };
+        let last = self.records[..self.until].iter().rev().find(|r| r.kind() == "stack" && r.id(2) == id);
+        last.is_some_and(|r| r.get(7).to_lowercase().contains("discover"))
     }
 
     /// How many counters or cards were given up for a triggered ability as it resolved, if any were.
@@ -2682,7 +2727,9 @@ fn which_ability(g: &Game, card: CardId, r: &Record) -> usize {
     let fit = |a: &Activated| {
         let cost = if a.cost_text.is_empty() { "T" } else { &a.cost_text };
         let makes_all = wanted.iter().all(|k| makes(a, *k));
-        (a.is_mana, makes_all, cost == r.get(4), same_text(g, card, &a.text, r.get(8)))
+        let (costs, says) = (cost == r.get(4), same_text(g, card, &a.text, r.get(8)));
+        // something else can have changed what it makes
+        (a.is_mana, costs && says, makes_all, costs, says)
     };
     let abilities = g.card(card).rules.activated.iter().enumerate();
     abilities.max_by_key(|(i, a)| (fit(a), std::cmp::Reverse(*i))).map_or(usize::MAX, |(i, _)| i)
@@ -3048,6 +3095,11 @@ impl Agent for Seat {
         f.match_new_tokens(g);
         let top = g.stack.last()?;
         let Some(r) = f.next("stack", |_| true).map(|r| r.fields.clone()) else {
+            let spell = f.ids.iter().find(|(_, id)| top.spell == Some(**id)).map(|(java, _)| *java);
+            if spell.is_some_and(|id| f.was_aborted(id)) {
+                f.fail(format!("{AI_ODDITY}{NO_TARGETS}"));
+                return None;
+            }
             f.fail(format!("stack: {} (p{}) went on it here but not in Java", top.ctx.source.rules.name, p.0));
             return None;
         };
@@ -3322,8 +3374,12 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
         }
     }
     for r in records.iter().filter(|r| r.kind() == "card") {
-        let rules = named(r.get(3))?;
+        let mut rules = named(r.get(3))?;
         let p = player(r.get(2)).ok_or("bad player")?;
+        // the printing of an Attraction decides which results visit it
+        if !r.get(5).is_empty() {
+            std::sync::Arc::make_mut(&mut rules).lights = r.get(5).split(',').filter_map(|l| l.parse().ok()).collect();
+        }
         let start = match r.get(4) {
             // some are there from the start, put there from an opening hand
             "Battlefield" => {
@@ -3332,6 +3388,9 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
             }
             "Hand" => Zone::Hand,
             "Command" => Zone::Command,
+            "AttractionDeck" => Zone::AttractionDeck,
+            "ContraptionDeck" => Zone::ContraptionDeck,
+            "StickerSheets" => Zone::StickerSheets,
             _ => Zone::Library,
         };
         let card = game.create(rules, p, Zone::Nowhere, false);
@@ -3368,7 +3427,8 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
     }
     for r in state_players(&records[first..]).filter(|_| !placed) {
         let p = player(r.get(1)).ok_or("bad player")?;
-        for (i, zone) in [(5, Zone::Library), (6, Zone::Hand)] {
+        let own = [(10, Zone::AttractionDeck), (12, Zone::ContraptionDeck), (13, Zone::StickerSheets)];
+        for (i, zone) in [(5, Zone::Library), (6, Zone::Hand)].into_iter().chain(own) {
             for id in list(r.get(i)) {
                 let card = *ids.get(&id).ok_or("unlisted card")?;
                 game.card_mut(card).zone = zone;
@@ -3480,6 +3540,8 @@ fn used(text: &str) -> [BTreeSet<&str>; 2] {
             "permanent" => (get(1), ""),
             "stack" => (get(2), get(3)),
             "act" => (get(3), get(1)),
+            // the sheet that a sticker is from
+            "choose" if get(3) == "sticker" && get(4) != "-" => (get(5), get(1)),
             _ => continue,
         };
         seen.insert(card);

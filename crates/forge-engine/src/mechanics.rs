@@ -38,6 +38,10 @@ pub struct Marks {
     pub room: Option<usize>,
     /// Who protects this battle.
     pub protector: Option<PlayerId>,
+    /// The sprocket a Contraption is on, or -1 if it needs a new one.
+    pub sprocket: i32,
+    /// An Attraction that was visited this turn.
+    pub visited: bool,
     /// The player it enchants.
     pub enchants: Option<PlayerId>,
     /// What was sacrificed for it as it entered.

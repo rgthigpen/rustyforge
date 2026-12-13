@@ -46,7 +46,9 @@ impl Act for Discover {
                     g.remember(ctx, [Target::Card(o)]);
                 }
                 let play = Play::free(up_to(n));
-                if play.play(g, io, ctx, p, vec![id], Some(1))?.is_empty() {
+                let (played, failed) = play.attempt(g, io, ctx, p, vec![id], Some(1))?;
+                // Java asks whether to cast it or put it into the hand, and that stays the answer
+                if played.is_empty() && !failed {
                     g.move_cards(io, &[id], Zone::Hand)?;
                 }
             }

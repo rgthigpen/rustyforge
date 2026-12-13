@@ -2294,22 +2294,10 @@ fn a_ciphered_card_is_copied_whenever_its_creature_deals_damage() {
     let mut p = with_lands();
     p.field(ME, &["Grizzly Bears"]);
     let slice = p.hand(ME, &["Shadow Slice"])[0];
-    p.moves(
-        ME,
-        &[
-            "cast Shadow Slice",
-            "you",
-            "yes",
-            "Grizzly Bears",
-            "attack Grizzly Bears",
-            "yes",
-            "cast Shadow Slice",
-            "you",
-        ],
-    );
+    p.moves(ME, &["cast Shadow Slice", "you", "yes", "Grizzly Bears", "attack Grizzly Bears", "yes", "you"]);
     p.run(1);
     assert_eq!((p.zone(slice), p.life(YOU)), (Zone::Exile, 20 - 3 - 2 - 3), "{}", p.log());
-    p.moves(ME, &["attack Grizzly Bears", "yes", "cast Shadow Slice", "you"]);
+    p.moves(ME, &["attack Grizzly Bears", "yes", "you"]);
     p.run(2);
     assert_eq!((p.zone(slice), p.life(YOU)), (Zone::Exile, 12 - 2 - 3), "{}", p.log());
 }
@@ -2398,7 +2386,7 @@ fn a_spell_can_be_given_casualty() {
 fn a_copy_of_a_card_with_a_chosen_name_can_be_cast() {
     let mut p = with_lands();
     p.hand(ME, &["The Duke of Midrange"]);
-    p.moves(ME, &["cast The Duke of Midrange", "Lightning Bolt", "cast Lightning Bolt", "you"]);
+    p.moves(ME, &["cast The Duke of Midrange", "Lightning Bolt", "you"]);
     p.run(1);
     assert_eq!(p.life(YOU), 17, "{}", p.log());
 }
@@ -2497,7 +2485,7 @@ fn equipment_can_be_taken_off_as_a_cost() {
     p.game.card_mut(hammer).attached_to = Some(bear);
     p.put(ME, Zone::Library, &["Shock"]);
     // it can be used only once, because it is attached to nothing after that
-    p.moves(ME, &["use Sunforger", "Shock", "cast Shock", "you"]);
+    p.moves(ME, &["use Sunforger", "Shock", "you"]);
     p.run(1);
     assert_eq!((p.life(YOU), p.game.card(hammer).attached_to), (18, None), "{}", p.log());
 }

@@ -157,6 +157,8 @@ pub enum Wanted {
     /// One of several things to do.
     Ability,
     Vote,
+    /// One of the player's stickers, as `Sheet STK1: text`.
+    Sticker,
     /// Between two things, the first of them as "yes".
     Either,
 }

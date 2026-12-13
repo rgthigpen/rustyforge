@@ -226,9 +226,23 @@ impl Play {
         io: Io<'_, '_>,
         ctx: &Ctx,
         p: PlayerId,
-        mut cards: Vec<CardId>,
+        cards: Vec<CardId>,
         amount: Option<i32>,
     ) -> Result<Vec<CardId>, Stop> {
+        Ok(self.attempt(g, io, ctx, p, cards, amount)?.0)
+    }
+
+    /// The same, and whether something could not be cast although somebody wanted to.
+    pub(super) fn attempt(
+        &self,
+        g: &mut Game,
+        io: Io<'_, '_>,
+        ctx: &Ctx,
+        p: PlayerId,
+        mut cards: Vec<CardId>,
+        amount: Option<i32>,
+    ) -> Result<(Vec<CardId>, bool), Stop> {
+        let mut failed = false;
         let source = Some(ctx.source.obj.id);
         let mut played = Vec::new();
         if self.spell.is_some() {
@@ -267,12 +281,19 @@ impl Play {
             let id = if self.copy {
                 let copy = g.create(Arc::clone(&g.card(id).whole), p, g.card(id).zone, true);
                 g.card_mut(copy).entered_turn = g.card(id).entered_turn;
+                io[g.who_decides(p)].copied(g, copy);
                 copy
             } else {
                 id
             };
             let choices = ways.iter().map(|way| Choice::CastAs(id, *way)).collect();
-            let picked = g.ask(io, p, Question::PlayAs, Some(id), choices, 0, 1)?.first().copied();
+            // Java: `getAbilityToPlay` only asks if there are several ways, and then takes no for an answer. What
+            // is optional can still be given up later, when it comes to targets and costs
+            let forced = |way: &Way| {
+                !self.optional && !crate::cast::may_be_declined(&g.as_face(id, way.face).rules, *way, &self.terms)
+            };
+            let min = usize::from(ways.len() == 1 && forced(&ways[0]));
+            let picked = g.ask(io, p, Question::PlayAs, Some(id), choices, min, 1)?.first().copied();
             if self.repeats {
                 // Java counts an attempt that comes to nothing
                 left -= i32::from(picked.is_none());
@@ -298,9 +319,10 @@ impl Play {
                 played.push(id);
             } else {
                 *g = before;
+                failed = true;
             }
         }
-        Ok(played)
+        Ok((played, failed))
     }
 
     /// Java: `AbilityUtils.getSpellsFromPlayEffect`.

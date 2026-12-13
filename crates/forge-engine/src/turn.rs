@@ -5,6 +5,7 @@ use std::sync::Arc;
 use forge_cards::{CoreType, Supertype};
 
 use crate::decide::{Agent, Choice, Decision, Question};
+use crate::effects::Sprocket;
 use crate::lasting::Until;
 use crate::poison::{DEADLY, poison};
 use crate::replace::{Attempt, Loss, What};
@@ -167,6 +168,7 @@ impl Game {
         for p in &mut self.players {
             (p.lands_played, p.damage_taken, p.life_lost, p.expended) = (0, 0, 0, 0);
             (p.drawn, p.drawn_in_step, p.crimes, p.ventured) = (0, 0, 0, 0);
+            (p.attractions_visited, p.rolls) = (0, 0);
             (p.discarded, p.surveilled, p.life_gained_this_turn) = (0, 0, 0);
             p.scried = 0;
             p.discarded_this_turn.clear();
@@ -206,6 +208,7 @@ impl Game {
             card.attacked_last_turn_of.retain(|q| Some(*q) != ended);
             card.attacked_last_turn_of.extend(ended.filter(|_| card.attacks_this_turn > 0));
             card.attacks_this_turn = 0;
+            card.marks.visited = false;
             card.taps_this_turn = 0;
         }
 
@@ -431,12 +434,16 @@ impl Game {
         self.reset_triggers();
         let active = self.active;
         match phase {
-            Phase::Upkeep => self.end(|u| *u == Until::Upkeep(active)),
+            Phase::Upkeep => {
+                self.end(|u| *u == Until::Upkeep(active));
+                self.crank_in_upkeep(io, active)?;
+            }
             Phase::End => self.end(|u| *u == Until::EndStepOf(active) || *u == Until::EndStep),
             Phase::Main1 | Phase::Main2 => {
                 self.mains += 1;
                 if self.mains == 1 {
                     self.add_lore(io)?;
+                    self.roll_to_visit(io, self.active)?;
                 }
             }
             Phase::BeginCombat => self.combats += 1,
@@ -662,6 +669,11 @@ impl Game {
             }
             if self.saga_is_over(id) {
                 sagas.push(id);
+            }
+            match self.check_sprocket(io, id)? {
+                Some(Sprocket::None) => walkers.push(id),
+                Some(Sprocket::New) => changed = true,
+                None => {}
             }
         }
         dying.extend(self.old_worlds());
