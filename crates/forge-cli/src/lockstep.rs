@@ -1911,6 +1911,12 @@ impl Follower {
                 let Some(i) = new.iter().position(|id| g.card(*id).printed.name == r.get(4)) else { return };
                 self.ids.insert(r.id(1), new.remove(i));
             }
+            if r.kind() == "move" && r.get(2) == "-" && r.get(3) == "Command" && !self.ids.contains_key(&r.id(1)) {
+                let dungeon = |id: &CardId| g.card(*id).rules.is(CoreType::Dungeon) && g.name(*id) == r.get(4);
+                if let Some(i) = new.iter().position(dungeon) {
+                    self.ids.insert(r.id(1), new.remove(i));
+                }
+            }
         }
     }
 
