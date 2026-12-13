@@ -20,7 +20,7 @@ const TYPES: &str = "[BasicTypes]\nForest\nMountain\nIsland\nPlains\nSwamp\n[Lan
     Skeleton\nTroll\nShaman\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nImp\nSiren\nMerfolk\nArtificer\nFlagbearer\nCyclops\nEfreet\nVampire\nMinotaur\nInsect\nMutant\nWolf\nAvatar\nDog\nEldrazi\nFungus\nGargoyle\nAdvisor\nNoble\nCitizen\nConstruct\nApe\nHomunculus\nTime\nVarmint\nBoar\nDevil\nMoonfolk\nWarlock\nBorg\nSpecter\nEye\nOgre\nSpider\nKavu\nOyster\nRebel\nHorse\nIllusion\nBerserker\nCentaur\nAssassin\nHydra\nMonger\nOctopus\nOrc\nPirate\nSymbiote\nUnicorn\nVillain\nDryad\nGoat\nKraken\nMercenary\nPhoenix\nSnake\nNinja\nOoze\nThopter\nTurtle\nRobot\nSphinx\nGolem\nBarbarian\nIncarnation\nMyr\nDruid\nAssembly-Worker\nCockatrice\nMouse\nShapeshifter\nSpike\nLhurgoyf\nDjinn\nElder\nBeholder\nWurm\nMonk\nScout\nGod\nHippogriff\nProcessor\nSorcerer\nSerpent\nTime Lord\nDoctor\nArcher\nCyberman\nGenasi\nDrake\nCrocodile\nRat\nScorpion\nTiefling\nTrilobite\nSurvivor\nNephilim\nElephant\nVedalken\nClown\nStarfish\n[WalkerTypes]\nJace\nKaito\n[BattleTypes]\nSiege\n";
 
 /// Every card the tests use, as Forge scripts them.
-const CARDS: [&str; 12] = [
+const CARDS: [&str; 13] = [
     include_str!("cards.txt"),
     include_str!("battles.txt"),
     include_str!("costs.txt"),
@@ -33,6 +33,7 @@ const CARDS: [&str; 12] = [
     include_str!("mechanics.txt"),
     include_str!("batch2.txt"),
     include_str!("seldom.txt"),
+    include_str!("rest.txt"),
 ];
 
 pub const ME: PlayerId = PlayerId(0);
@@ -59,7 +60,15 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             "b_1_1_bat_flying" | "u_1_1_faerie_flying" => "Bat Token",
             "w_1_1_cat_lifelink" => "Cat Token",
             "wu_2_2_detective" => "Detective Token",
-            "r_1_1_goblin" | "u_1_1_fish" | "r_3_3_ogre" | "g_1_1_saproling" | "w_1_1_soldier" => "Goblin Token",
+            "r_1_1_goblin"
+            | "u_1_1_fish"
+            | "r_3_3_ogre"
+            | "g_1_1_saproling"
+            | "w_1_1_soldier"
+            | "w_1_1_spirit_flying"
+            | "w_1_1_ally"
+            | "w_1_1_warrior"
+            | "b_1_1_rat" => "Goblin Token",
             "r_1_1_elemental" => "Elemental Token",
             "g_3_3_beast" => "Beast Token",
             "w_2_2_knight_vigilance" | "w_2_2_knight" => "Knight Token",

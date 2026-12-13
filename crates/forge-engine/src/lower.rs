@@ -3343,6 +3343,8 @@ impl<'a> Lower<'a> {
                         let trigger = Trigger {
                             tests: vec![itself, Test::Counter(CounterKind::Lore), Test::Amount(Cmp::Eq, n)],
                             chapter: Some(n),
+                            // nobody has to pay. Java: `TriggerHandler.runSingleTriggerInternal`
+                            optional: cost.as_ref().filter(|c| !c.mandatory).map(|_| Defined::You),
                             cost: cost.clone(),
                             ..Trigger::new(event, Arc::clone(&effect), &text)
                         };

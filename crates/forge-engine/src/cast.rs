@@ -90,8 +90,12 @@ impl Game {
             }
         };
         out.extend(self.specials(p).into_iter().map(|(id, kind)| Choice::Special(id, kind)));
+        // effects that somebody else can end
+        let others = self.players.iter().filter(|o| !std::ptr::eq(*o, player));
+        let others: Vec<_> = others.flat_map(|o| &o.command).copied().collect();
         for zone in [Zone::Battlefield, Zone::Hand, Zone::Graveyard, Zone::Exile, Zone::Command] {
-            for &id in own(zone) {
+            let others = if zone == Zone::Command { &others[..] } else { &[] };
+            for &id in own(zone).iter().chain(others) {
                 // some abilities are for anyone to use
                 let own = self.card(id).controller == p;
                 let usable = |a: &&Arc<Activated>| own || a.activator.is_some();
