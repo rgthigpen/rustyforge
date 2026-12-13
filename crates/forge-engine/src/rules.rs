@@ -728,6 +728,8 @@ pub enum Alt {
     Madness,
     Mayhem,
     MTMtE,
+    /// As if it had flash, for more.
+    MayFlash,
     Overload,
     Plotted,
     Prototype,
@@ -846,6 +848,7 @@ pub struct CardRules {
     pub foretell: bool,
     pub plot: Option<Cost>,
     pub madness: Option<Cost>,
+    pub miracle: Option<Cost>,
     pub rebound: bool,
     /// The mana cost, power and toughness of its smaller version.
     pub prototype: Option<(ManaCost, i32, i32)>,

@@ -92,8 +92,16 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
             let discard = Cost { mana, discard: Some((1, l.filter(what)?)), ..Cost::default() };
             way(alt, discard, Pays::WithExtras, Zone::Graveyard)
         }
-        Keyword::Buyback | Keyword::Entwine => {
-            let alt = if keyword == Keyword::Buyback { Alt::Buyback } else { Alt::Entwine };
+        Keyword::Miracle => {
+            rules.miracle = Some(cost()?);
+            return Ok(true);
+        }
+        Keyword::Buyback | Keyword::Entwine | Keyword::Mayflashcost => {
+            let alt = match keyword {
+                Keyword::Buyback => Alt::Buyback,
+                Keyword::Entwine => Alt::Entwine,
+                _ => Alt::MayFlash,
+            };
             let mana = l.script().mana_cost.clone().ok_or("keyword without a mana cost")?;
             let cost = Cost { mana, ..Cost::default() }.and(&cost()?);
             let instead = if alt == Alt::Entwine { Some(entwined(l)?) } else { None };

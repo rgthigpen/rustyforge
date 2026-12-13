@@ -328,6 +328,8 @@ public final class Record {
                 return "Entwine";
             } else if (sa.isJumpstart()) {
                 return "JumpStart";
+            } else if (sa.isOptionalCostPaid(OptionalCost.Flash)) {
+                return "MayFlash";
             } else if (sa.isOptionalCostPaid(OptionalCost.Retrace)) {
                 return "Retrace";
             } else if (sa.hasParam("Prototype")) {

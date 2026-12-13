@@ -242,7 +242,7 @@ impl Game {
                 {
                     continue;
                 }
-                self.pending.push(PendingTrigger { trigger: Arc::clone(trigger), ctx });
+                self.pending.push(PendingTrigger { trigger: Arc::clone(trigger), ctx, ask_first: false });
             }
         }
     }
@@ -453,6 +453,10 @@ impl Game {
             self.say(|g| format!("{} draws a card", g.player(p).name));
             let card = self.snap(id);
             let cause = Cause { card: Some(Arc::clone(&card)), player: Some(p), ..Cause::default() };
+            self.player_mut(p).drawn += 1;
+            if self.player(p).drawn == 1 {
+                self.offer_miracle(id);
+            }
             self.happen(&Happened::Drawn { card: &card, player: p }, &cause);
         }
     }
@@ -500,6 +504,14 @@ impl Game {
         for p in self.alive() {
             let (mut mine, rest): (Vec<_>, Vec<_>) = pending.into_iter().partition(|t| t.ctx.you == p);
             pending = rest;
+            let mut unwanted = Vec::new();
+            for (i, t) in mine.iter().enumerate().filter(|(_, t)| t.ask_first) {
+                let question = Question::May(t.trigger.text.clone());
+                if !self.ask_yes(io, p, question, Some(t.ctx.source.obj.id))? {
+                    unwanted.push(i);
+                }
+            }
+            unwanted.into_iter().rev().for_each(|i| drop(mine.remove(i)));
             mine.retain(|t| !io[usize::from(p.0)].leaves_out(self, t.ctx.source.obj.id, &t.trigger.text));
             if mine.len() > 1 {
                 let choices = mine.iter().map(|t| t.as_choice());

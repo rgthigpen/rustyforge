@@ -192,6 +192,7 @@ impl<'a> Lower<'a> {
             foretell: false,
             plot: None,
             madness: None,
+            miracle: None,
             suspend: None,
             rebound: false,
             prototype: None,

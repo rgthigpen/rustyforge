@@ -147,7 +147,8 @@ impl Game {
         let source = self.as_face(id, self.face_cast(id, way));
         let rules = &source.rules;
         let permit = self.may_play(way.permit);
-        let flash = permit.as_ref().is_some_and(|m| m.flash);
+        let flash = permit.as_ref().is_some_and(|m| m.flash)
+            || way.alt.is_some_and(|i| listed.rules.ways[i].alt == Alt::MayFlash);
         let instant = rules.is(CoreType::Instant) || rules.kws.has(Kw::Flash) || flash || self.flashes(p, &source);
         // CR 205.4e
         let legendary = !rules.is_permanent() && rules.types.supertypes.contains(&Supertype::Legendary);

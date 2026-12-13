@@ -162,6 +162,8 @@ pub struct Player {
     pub lands_played: u32,
     /// Life lost this turn, damage included.
     pub life_lost: i32,
+    /// Cards drawn this turn.
+    pub drawn: u32,
     pub drew_from_empty: bool,
     pub lost: bool,
 }
@@ -217,6 +219,8 @@ pub struct StackItem {
 pub struct PendingTrigger {
     pub trigger: Arc<Trigger>,
     pub ctx: Ctx,
+    /// Only goes on the stack if its controller wants that.
+    pub ask_first: bool,
 }
 
 impl PendingTrigger {

@@ -217,6 +217,22 @@ impl Play {
 
 // --- madness ---
 
+/// Cast it for its miracle cost, or keep it.
+#[derive(Debug)]
+struct Miracle(Cost);
+
+impl Act for Miracle {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let o = ctx.source.obj;
+        if g.is_current(o) {
+            let price = Price::Instead(Box::new(self.0.clone()));
+            let play = Play::one(Terms { price, alt: None, exile: false, raise: None });
+            play.play(g, io, ctx, ctx.you, vec![o.id], Some(1))?;
+        }
+        Ok(())
+    }
+}
+
 /// Cast it for its madness cost, or put it into the graveyard.
 #[derive(Debug)]
 struct Madness(Cost);
@@ -302,7 +318,16 @@ impl Game {
             text: text.to_owned(),
         };
         let ctx = self.ctx(id);
-        self.pending.push(PendingTrigger { trigger: Arc::new(trigger), ctx });
+        self.pending.push(PendingTrigger { trigger: Arc::new(trigger), ctx, ask_first: false });
+    }
+
+    /// The first card a player draws in a turn can be revealed and cast.
+    pub(crate) fn offer_miracle(&mut self, id: CardId) {
+        if let Some(cost) = self.card(id).rules.miracle.clone() {
+            let text = format!("{} - Miracle", self.name(id));
+            self.line_up(id, Arc::new(Miracle(cost)), &text, Vec::new());
+            self.pending.iter_mut().next_back().into_iter().for_each(|t| t.ask_first = true);
+        }
     }
 
     /// A card with madness was discarded into exile.
