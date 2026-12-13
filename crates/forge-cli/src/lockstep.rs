@@ -1118,6 +1118,8 @@ impl Follower {
                 let share = shares.filter(|(t, _)| this(t)).find_map(|(_, n)| n.parse().ok())?;
                 number(share)
             }
+            // `PlayerControllerAi.divideShield` gives nobody anything, and random players leave it at that
+            Question::Shield { .. } => number(0),
             // they go on the stack next
             Question::OrderCopies => {
                 let window = self.records[self.at..self.until].iter().filter(|r| !r.used && r.kind() == "stack");

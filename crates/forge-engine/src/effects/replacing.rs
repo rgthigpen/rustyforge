@@ -26,6 +26,7 @@ enum Change {
 #[derive(Debug)]
 struct Shrink {
     by: Amount,
+    divides: bool,
 }
 
 /// Java: `ReplaceSplitDamageEffect`.
@@ -33,6 +34,7 @@ struct Shrink {
 struct Redirect {
     up_to: Amount,
     to: Defined,
+    divides: bool,
 }
 
 /// Java: `ReplaceCounterEffect`.
@@ -59,7 +61,7 @@ pub(crate) fn shield_of(op: &Op) -> Option<Amount> {
 }
 
 pub(super) fn shrink(by: Amount) -> Arc<dyn Act> {
-    Arc::new(Shrink { by })
+    Arc::new(Shrink { by, divides: false })
 }
 
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>) -> Lowered<Option<Op>> {
@@ -89,11 +91,12 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>) -> Lowered<Optio
             })
         }
         (ApiType::ReplaceDamage, Some(T::DamageDone)) => {
-            Arc::new(Shrink { by: l.shield_amount(r.get("Amount").unwrap_or("1"))? })
+            Arc::new(Shrink { by: l.shield_amount(r.get("Amount").unwrap_or("1"))?, divides: r.flag("DivideShield")? })
         }
         (ApiType::ReplaceSplitDamage, Some(T::DamageDone)) => Arc::new(Redirect {
             up_to: l.shield_amount(r.get("VarName").unwrap_or("1"))?,
             to: l.defined(r.need("DamageTarget")?)?,
+            divides: r.flag("DivideShield")?,
         }),
         (ApiType::ReplaceCounter, Some(T::AddCounter)) => {
             // only asked if several players put counters at once
@@ -163,12 +166,20 @@ impl Game {
     }
 }
 
+/// How much of a shield was meant for what this damage is dealt to.
+fn share_of(ctx: &Ctx) -> i32 {
+    match ctx.attempt.as_ref().map(|e| &e.what) {
+        Some(What::Damage(d)) => d.share.unwrap_or(i32::MAX),
+        _ => i32::MAX,
+    }
+}
+
 impl Act for Shrink {
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let prevent = g.amount(&self.by, ctx, steps);
         let mut damage = ctx.attempt.as_ref().map_or(0, |e| e.amount());
         if prevent > 0 {
-            let n = damage.min(prevent);
+            let n = damage.min(prevent).min(share_of(ctx));
             damage -= n;
             g.use_shield(ctx, &self.by, prevent - n);
             g.card_mut(ctx.source.obj.id).prevented = n;
@@ -185,6 +196,10 @@ impl Act for Shrink {
     fn shield(&self) -> Option<Amount> {
         Some(self.by.clone())
     }
+
+    fn divides_shield(&self) -> bool {
+        self.divides
+    }
 }
 
 impl Act for Redirect {
@@ -193,7 +208,7 @@ impl Act for Redirect {
         let to = g.defined(&self.to, ctx, steps).first().copied();
         let mut damage = ctx.attempt.as_ref().map_or(0, |e| e.amount());
         if let (true, Some(to)) = (up_to > 0, to) {
-            let n = damage.min(up_to);
+            let n = damage.min(up_to).min(share_of(ctx));
             damage -= n;
             // an effect is over once its shield is used up, even if that is always 1
             if g.card(ctx.source.obj.id).effect_of.is_some() && up_to <= n {
@@ -215,6 +230,10 @@ impl Act for Redirect {
 
     fn shield(&self) -> Option<Amount> {
         Some(self.up_to.clone())
+    }
+
+    fn divides_shield(&self) -> bool {
+        self.divides
     }
 }
 

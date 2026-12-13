@@ -1027,7 +1027,7 @@ impl Game {
         }
         match kind {
             Special::Unmanifest => {
-                self.turn_up(io, id, false)?;
+                self.turn_up(io, id, p, false)?;
             }
             Special::Ignore => {
                 if let Some(host) = self.card(id).attached_to {
@@ -1039,7 +1039,7 @@ impl Game {
             Special::UnlockRight => self.unlock(id, p, Face::RightSplit),
             Special::TurnUp => {
                 let counter = self.card(id).whole.turn_up.as_ref().is_some_and(|(_, mega)| *mega);
-                self.turn_up(io, id, counter)?;
+                self.turn_up(io, id, p, counter)?;
             }
             Special::Suspend => {
                 let counters = self.card(id).whole.suspend.clone().map_or(0, |(n, _)| self.amount(&n, &ctx, &[]));

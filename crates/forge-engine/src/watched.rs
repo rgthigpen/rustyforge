@@ -214,6 +214,12 @@ pub enum Wish {
 /// What a trigger asks of an event.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Test {
+    /// The spell could target something else that matches.
+    OtherTarget(Filter),
+    /// How many spells of one of these kinds, which this one is too, its controller has cast this turn.
+    FirstOfKind(Vec<Filter>, Cmp, i32),
+    /// The object matches for the player who did it.
+    AsTheySee(Filter),
     /// Something under the key matches, or nothing does if `inverted`.
     Any {
         key: Key,
@@ -536,6 +542,9 @@ impl Lower<'_> {
             }
             T::CounterTypeAddedAll => any(&mut tests, "ValidObject", Key::Object)?,
             T::CounterPlayerAddedAll => {
+                if let Some(f) = r.get("ValidObjectToSource") {
+                    tests.push(Test::AsTheySee(self.filter(f)?));
+                }
                 any(&mut tests, "ValidSource", Key::Source)?;
                 any(&mut tests, "ValidObject", Key::Object)?;
             }
@@ -663,6 +672,16 @@ impl Lower<'_> {
                 }
                 if r.flag("IsSingleTarget")? {
                     tests.push(Test::SingleTarget);
+                }
+                if let Some(f) = r.get("CanTargetOtherCondition") {
+                    tests.push(Test::OtherTarget(self.filter(f)?));
+                }
+                if let Some(text) = r.get("ActivatorThisTurnCastEach") {
+                    let (cmp, Amount::Fixed(n)) = self.compare(text)? else {
+                        return Err(r.bad("ActivatorThisTurnCastEach", text));
+                    };
+                    let each = r.get("ValidCard").unwrap_or("Card").split(',').map(|f| self.filter(f));
+                    tests.push(Test::FirstOfKind(each.collect::<Lowered<_>>()?, cmp, n));
                 }
                 if let Some(text) = r.get("ActivatorThisTurnCast") {
                     let (cmp, Amount::Fixed(n)) = self.compare(text)? else {
@@ -815,6 +834,11 @@ impl Lower<'_> {
             let spell = Defined::Event(Key::SpellAbility);
             return match text {
                 "TriggeredSpellAbilityTargets" => Some(Ok(Defined::SpellTargets)),
+                // the players among them, and who controls the others
+                "TriggeredSpellAbilityTargetsOrController" => {
+                    let controllers = Defined::ControllerOf(Box::new(Defined::SpellTargets));
+                    Some(Ok(Defined::All(vec![Defined::SpellTargets, controllers])))
+                }
                 "TriggeredSpellAbility" => Some(Ok(spell)),
                 "TriggeredSpellAbilityController" => Some(Ok(Defined::ControllerOf(Box::new(spell)))),
                 _ => None,
@@ -904,6 +928,7 @@ impl Spell {
             targets: Vec::new(),
             controllers: Vec::new(),
             shares: Vec::new(),
+            chooser: None,
         };
         let parts = std::iter::successors(Some(&t.trigger.effect), |e| e.next.as_ref());
         let item = StackItem {
@@ -1144,6 +1169,34 @@ impl Game {
                     let targets = left.iter().map(|(_, t, n)| (t.clone(), *n)).collect();
                     cause = cause.weighted(Key::Targets, targets);
                     !left.is_empty()
+                }
+                // what the first part that has targets could target as well, as its controller sees it
+                Test::OtherTarget(f) => spell(&cause).is_some_and(|s| {
+                    let part = s.item.steps.iter().position(|p| p.effect.target.is_some() && !p.targets.is_empty());
+                    let Some((part, spec)) = part.and_then(|i| Some((i, s.item.steps[i].effect.target.as_ref()?)))
+                    else {
+                        return false;
+                    };
+                    let theirs = Ctx { targets: s.targets.clone(), ..s.item.ctx.clone() };
+                    let open = self.legal_targets(spec, &s.item.ctx, &s.item.steps[..part]);
+                    let others = open.iter().filter(|t| !s.item.steps[part].targets.contains(t));
+                    others.filter(|t| matches!(t, Target::Card(_))).any(|t| self.target_matches(f, *t, &theirs))
+                }),
+                // one of the kinds that it is
+                Test::FirstOfKind(each, cmp, n) => cause.card.as_ref().is_some_and(|card| {
+                    each.iter().filter(|f| self.matches(f, card, ctx)).any(|f| {
+                        let cast = self.cast_this_turn.iter().filter(|s| Some(s.controller) == cause.player);
+                        cmp.test(cast.filter(|s| self.matches(f, s, ctx)).count() as i32, *n)
+                    })
+                }),
+                // the filter means whoever did it by "you"
+                Test::AsTheySee(f) => {
+                    let by =
+                        cause.under(Key::Source).find_map(|t| if let Thing::Player(p) = t { Some(*p) } else { None });
+                    by.is_some_and(|you| {
+                        let theirs = Ctx { you, ..ctx.clone() };
+                        cause.under(Key::Object).any(|t| self.thing_matches(f, t, &theirs))
+                    })
                 }
                 Test::SingleTarget => spell(&cause).is_some_and(|s| distinct(&s.targets) == 1),
                 Test::LikeCause(f) => {

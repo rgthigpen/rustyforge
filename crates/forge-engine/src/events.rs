@@ -152,6 +152,7 @@ pub enum Happened {
     },
     TurnedUp {
         card: Arc<Snap>,
+        by: PlayerId,
     },
     Attached {
         what: Arc<Snap>,
@@ -995,10 +996,12 @@ impl Game {
             (Event::Moves { .. }, Happened::Moves) => true,
             (Event::Watched(mode), Happened::Watched(now)) => mode == now,
             (Event::Tapped { card: f }, Happened::Tapped { card })
-            | (Event::TurnedUp { card: f }, Happened::TurnedUp { card })
             | (Event::Plotted { card: f }, Happened::Plotted { card })
             | (Event::Mutated { card: f }, Happened::Mutated { card })
             | (Event::Transformed { card: f }, Happened::Transformed { card }) => self.matches(f, card, ctx),
+            (Event::TurnedUp { card: f, by_you }, Happened::TurnedUp { card, by }) => {
+                (!by_you || *by == ctx.you) && self.matches(f, card, ctx)
+            }
             (Event::Expended { player: f, amount: wanted }, Happened::Expended { player: p, amount }) => {
                 wanted == amount && player(f, *p)
             }
@@ -1308,10 +1311,10 @@ impl Game {
         self.happen(Happened::Plotted { card }, cause);
     }
 
-    pub(crate) fn turned_up_event(&mut self, id: CardId) {
+    pub(crate) fn turned_up_event(&mut self, id: CardId, by: PlayerId) {
         let card = self.snap(id);
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(card.controller), ..Cause::default() };
-        self.happen(Happened::TurnedUp { card }, cause);
+        self.happen(Happened::TurnedUp { card, by }, cause);
     }
 
     pub(crate) fn phased_in_event(&mut self, id: CardId) {

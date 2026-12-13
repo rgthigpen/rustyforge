@@ -1742,6 +1742,7 @@ impl<'a> Lower<'a> {
             "ChosenCardController" => controller(Defined::ChosenCards),
             "ChosenCardOwner" => owner(Defined::ChosenCards),
             "ChosenPlayer" | "Player.Chosen" => Defined::ChosenPlayer,
+            "ChoosingPlayer" => Defined::ModeChooser,
             "ActivePlayer" | "Player.Active" => Defined::ActivePlayer,
             "EffectSource" if self.in_effect => Defined::EffectSource,
             "OriginalHost" => Defined::OriginalHost,
@@ -2106,6 +2107,12 @@ impl<'a> Lower<'a> {
             let kinds = kinds.map(|t| CoreType::from_script(t).ok_or_else(|| r.bad("TargetsWithSharedTypes", t)));
             limits.push(TargetLimit::TypeOf(d, kinds.collect::<Lowered<_>>()?));
         }
+        match r.get("TargetsWithRelatedProperty") {
+            None => {}
+            Some("LEPower") => limits.push(TargetLimit::PowerUpTo),
+            Some("LECMC") => limits.push(TargetLimit::ManaValueUpTo),
+            Some(p) => return Err(r.bad("TargetsWithRelatedProperty", p)),
+        }
         if let Some(n) = r.get("MaxTotalTargetCMC") {
             limits.push(TargetLimit::TotalManaValue(self.amount(n)?));
         }
@@ -2317,6 +2324,12 @@ impl<'a> Lower<'a> {
                     repeat,
                     fresh,
                     random,
+                    // Java: `CharmEffect.makeChoices` only knows opponents
+                    by_opponent: match r.get("Chooser") {
+                        None => false,
+                        Some("Opponent") => true,
+                        Some(who) => return Err(r.bad("Chooser", who)),
+                    },
                 }
             }
             ApiType::Mana | ApiType::ManaReflected => {
@@ -2884,7 +2897,14 @@ impl<'a> Lower<'a> {
             }
             T::Transformed => Event::Transformed { card: need("ValidCard")? },
             T::BecomesPlotted => Event::Plotted { card: need("ValidCard")? },
-            T::TurnFaceUp => Event::TurnedUp { card: need("ValidCard")? },
+            T::TurnFaceUp => Event::TurnedUp {
+                card: need("ValidCard")?,
+                by_you: match r.get("ValidCause") {
+                    None => false,
+                    Some("SpellAbility.YouCtrl") => true,
+                    Some(v) => return Err(r.bad("ValidCause", v)),
+                },
+            },
             T::Attached => Event::Attached {
                 what: filter("ValidSource")?,
                 to: filter("ValidTarget")?,

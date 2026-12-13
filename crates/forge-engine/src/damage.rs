@@ -84,6 +84,8 @@ pub struct Damage {
     pub combat: bool,
     pub preventable: bool,
     pub prevented: i32,
+    /// How much of a shield that is divided is for this.
+    pub share: Option<i32>,
 }
 
 /// Damage to these takes away counters (CR 120.3c and 120.3h).
@@ -345,6 +347,7 @@ impl Game {
             combat,
             preventable,
             prevented: 0,
+            share: None,
         };
         let card = match target {
             Target::Card(o) => Some(self.snap(o.id)),
@@ -414,7 +417,17 @@ impl Game {
                         sources.push(id);
                     }
                 }
-                if total > left && sources.len() > 1 {
+                let shares = if r.divides && total > left {
+                    self.divide_shield(io, decider, &host, &blows, &mine, left)?
+                } else {
+                    None
+                };
+                let share = |blows: &[Blow], b: usize| {
+                    let target = blows[b].event.affected;
+                    shares.as_ref().map(|s| s.iter().find(|(t, _)| *t == target).map_or(0, |(_, n)| *n))
+                };
+                let many = sources.len() > 1;
+                if total > left && many {
                     let mut order = Vec::new();
                     while left > 0 && !sources.is_empty() {
                         let choices = sources.iter().copied().map(Choice::Card).collect();
@@ -422,11 +435,23 @@ impl Game {
                         let picked = self.ask(io, decider, question, Some(host.obj.id), choices, 1, 1)?;
                         let id = sources.remove(picked.first().copied().unwrap_or(0));
                         for b in mine.iter().filter(|b| blows[**b].source().obj.id == id) {
-                            left -= blows[*b].amount();
+                            let n = share(&blows, *b);
+                            if n == Some(0) {
+                                continue;
+                            }
+                            left -= n.unwrap_or_else(|| blows[*b].amount());
                             order.push(*b);
                         }
                     }
                     mine = order;
+                } else {
+                    mine.retain(|b| share(&blows, *b) != Some(0));
+                }
+                for b in &mine {
+                    // Java never takes that back
+                    if let (n @ Some(_), What::Damage(d)) = (share(&blows, *b), &mut blows[*b].event.what) {
+                        d.share = n;
+                    }
                 }
             }
 
@@ -500,6 +525,38 @@ impl Game {
         self.after_replacing_damage(io, &applied, &blows, combat)
     }
 
+    /// How much of a shield that is too small each player and permanent gets, or `None` if there is only one.
+    /// Java: `PlayerController.divideShield`.
+    fn divide_shield(
+        &self,
+        io: Io<'_, '_>,
+        decider: PlayerId,
+        host: &Snap,
+        blows: &[Blow],
+        mine: &[usize],
+        mut left: i32,
+    ) -> Result<Option<Vec<(Target, i32)>>, Stop> {
+        let mut dealt: Vec<(Target, i32)> = Vec::new();
+        for b in mine {
+            let (target, n) = (blows[*b].event.affected, blows[*b].amount());
+            match dealt.iter_mut().find(|(t, _)| *t == target) {
+                Some((_, sum)) => *sum += n,
+                None => dealt.push((target, n)),
+            }
+        }
+        if dealt.len() < 2 {
+            return Ok(None);
+        }
+        for (target, n) in &mut dealt {
+            let choices = (0..=left.min(*n)).map(Choice::Number).collect();
+            let question = Question::Shield { name: self.target_name(*target), of: *target };
+            let picked = self.ask(io, decider, question, Some(host.obj.id), choices, 1, 1)?;
+            *n = picked.first().map_or(0, |i| *i as i32);
+            left -= *n;
+        }
+        Ok(Some(dealt))
+    }
+
     /// What replacement effects do besides changing the damage. Java: `executeReplaceDamageBufferedSA`.
     fn after_replacing_damage(
         &mut self,
@@ -547,8 +604,15 @@ impl Game {
                         Target::Card(o) => Some(self.snap(o.id)),
                         Target::Player(_) | Target::Ability(_) => None,
                     };
-                    let what =
-                        Damage { amount: sum, sources, more_targets: targets, combat, preventable: true, prevented: 0 };
+                    let what = Damage {
+                        amount: sum,
+                        sources,
+                        more_targets: targets,
+                        combat,
+                        preventable: true,
+                        prevented: 0,
+                        share: None,
+                    };
                     let event = Attempt { what: What::Damage(what), affected, card, outcome: None, counting: None };
                     let host = self.known(a.host.obj).unwrap_or_else(|| Arc::clone(&a.host));
                     let ctx = self.replacing(&host, &event);

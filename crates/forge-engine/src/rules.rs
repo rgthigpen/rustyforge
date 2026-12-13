@@ -974,6 +974,8 @@ pub enum Defined {
     /// The other object of the event: what was damaged, the blocker, ...
     TriggerTarget,
     TriggerPlayer,
+    /// Who chose the modes, if that was an opponent.
+    ModeChooser,
     DefendingPlayer,
     /// Whom the source, or what it is attached to, is attacking.
     AttackedBySource,
@@ -1022,6 +1024,7 @@ impl Defined {
             | Self::Opponents
             | Self::Players
             | Self::TriggerPlayer
+            | Self::ModeChooser
             | Self::DefendingPlayer
             | Self::AttackedBySource
             | Self::ControllerOf(_)
@@ -1077,6 +1080,9 @@ pub struct TargetSpec {
 /// A rule about which targets go together.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TargetLimit {
+    /// No more than what the part before targets.
+    PowerUpTo,
+    ManaValueUpTo,
     /// Controlled, or owned outside the battlefield, by one of these players.
     ControllerIn(Defined),
     SameController,
@@ -1454,6 +1460,8 @@ pub enum Op {
         fresh: Option<Fresh>,
         /// Nobody chooses them, if these conditions hold.
         random: Option<Vec<Condition>>,
+        /// An opponent does, whom the player chooses first.
+        by_opponent: bool,
     },
     /// Attach the source to the target.
     AttachSource,
@@ -1935,6 +1943,8 @@ pub enum Event {
     },
     TurnedUp {
         card: Filter,
+        /// Only if you did it, or a spell or ability that you control.
+        by_you: bool,
     },
     /// An Aura or Equipment becomes attached to something.
     Attached {

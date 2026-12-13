@@ -209,6 +209,8 @@ pub struct Replacement {
     pub always: bool,
     /// How much damage it can take care of altogether.
     pub shield: Option<Amount>,
+    /// Whether somebody says how much of that each player and permanent gets if it is not enough for all.
+    pub divides: bool,
     pub split: Split,
     pub layer: Layer,
     /// Where the card has to be. `None` is anywhere.
@@ -252,6 +254,7 @@ impl Replacement {
             prevents: false,
             always: false,
             shield: None,
+            divides: false,
             split: Split::Neither,
             layer: Layer::Other,
             zones: None,
@@ -1170,8 +1173,10 @@ impl Lower<'_> {
             (Some("NextN"), _) | (_, Split::Damage) => now.as_ref().and_then(|e| crate::effects::shield_of(&e.op)),
             _ => None,
         };
+        let divides = now.as_ref().is_some_and(|e| matches!(&e.op, crate::rules::Op::Act(a) if a.divides_shield()));
         let replacement = Replacement {
             on,
+            divides,
             after,
             per_source: r.get("ExecuteMode") == Some("PerSource"),
             per_target: r.get("ExecuteMode") == Some("PerTarget"),

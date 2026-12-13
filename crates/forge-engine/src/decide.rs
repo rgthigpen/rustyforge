@@ -134,6 +134,11 @@ pub enum Question {
     UntapSome,
     /// Whether to untap a permanent that may stay tapped.
     Untap,
+    /// How much of a shield that can't take all the damage this player or permanent gets.
+    Shield {
+        name: String,
+        of: Target,
+    },
     /// Whose damage a shield that can't take all of it takes first.
     DamageSource,
     /// Which of several replacement effects is applied first.

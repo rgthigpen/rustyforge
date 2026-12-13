@@ -137,6 +137,7 @@ bad choice has to be made.
 | What happens | Java | Status |
 |---|---|---|
 | Never chooses new targets, so cards that change targets do nothing for it | `PlayerControllerAi.chooseNewTargetsFor` always returns `null` | Read in Java |
+| Gives nobody any of a shield that has to be divided, so it prevents nothing: Divine Deflection, Refraction Trap, Harm's Way and Shining Shoal, when more damage than that would be dealt to it and its creatures at once. Not seen in a game yet | `PlayerControllerAi.divideShield` returns an empty map, with a TODO that says so | Read in Java |
 | When two replacement effects could apply, mostly takes the first. An Adventure that another effect let it cast is therefore exiled without a way to cast the creature, and an Omen is exiled instead of shuffled into the library | `AiController.chooseSingleReplacementEffect` has no case for cards that change zones | Read in Java |
 | Leaves most of the 2,423 cards whose scripts say `AI:RemoveDeck:All` out of the decks it builds, because it cannot play them well | `CardAiHints` | Counted |
 

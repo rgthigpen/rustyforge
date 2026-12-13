@@ -3,7 +3,7 @@
 mod common;
 
 use common::{ME, Position, YOU};
-use forge_engine::rules::{CounterKind, Zone};
+use forge_engine::rules::{CounterKind, Kw, Zone};
 
 fn with_lands() -> Position {
     let mut p = Position::new();
@@ -836,4 +836,238 @@ fn last_night_together_adds_a_combat_for_two() {
 #[should_panic(expected = "never happened: [\"attack Raging Goblin\"]")]
 fn nobody_else_attacks_after_last_night_together() {
     last_night(&["attack Grizzly Bears", "attack Craw Wurm", "attack Raging Goblin"]);
+}
+
+/// The Wurm is not blocked and the Bears fight mine. A shield for two damage takes one from each.
+#[test]
+fn a_shield_is_divided_between_me_and_my_creature() {
+    let mut p = with_lands();
+    let mine = p.field(ME, &["Grizzly Bears"])[0];
+    p.field(YOU, &["Craw Wurm", "Hill Giant"]);
+    p.hand(ME, &["Divine Deflection"]);
+    p.run(1);
+    p.moves(ME, &["cast Divine Deflection", "2", "you", "Grizzly Bears blocks Hill Giant", "then 1", "then 1"]);
+    p.moves(YOU, &["attack Craw Wurm", "attack Hill Giant"]);
+    p.run(1);
+    // 5 of 6, and 2 of 3 are enough for the Bears
+    assert_eq!((p.life(ME), p.life(YOU)), (15, 18), "{}", p.log());
+    assert_eq!(p.zone(mine), Zone::Graveyard, "{}", p.log());
+}
+
+/// Whoever gets nothing of it is dealt all the damage.
+#[test]
+fn a_divided_shield_can_be_for_one_only() {
+    // whoever is asked about first can take all of it, and then nobody asks about the other
+    let cases = [(&["then 2"][..], 16, Zone::Graveyard), (&["then 0", "then 2"], 14, Zone::Battlefield)];
+    for (shares, life, zone) in cases {
+        let mut p = with_lands();
+        let mine = p.field(ME, &["Centaur Courser"])[0];
+        p.field(YOU, &["Craw Wurm", "Hill Giant"]);
+        p.hand(ME, &["Divine Deflection"]);
+        p.run(1);
+        let moves = ["cast Divine Deflection", "2", "you", "Centaur Courser blocks Hill Giant"];
+        p.moves(ME, &[&moves[..], shares].concat());
+        p.moves(YOU, &["attack Craw Wurm", "attack Hill Giant"]);
+        p.run(1);
+        assert_eq!((p.life(ME), p.zone(mine), p.life(YOU)), (life, zone, 18), "{}", p.log());
+    }
+}
+
+/// Everything that one source deals is divided in the same way, and dealt to somebody else instead.
+#[test]
+fn harms_way_moves_damage_away_from_several() {
+    let mut p = with_lands();
+    let mine = p.field(ME, &["Hill Giant"])[0];
+    p.hand(YOU, &["Earthquake"]);
+    p.hand(ME, &["Harm's Way"]);
+    p.run(1);
+    p.moves(YOU, &["cast Earthquake", "3"]);
+    p.moves(ME, &["respond", "cast Harm's Way", "you", "Earthquake", "then 1", "then 1"]);
+    p.run(1);
+    // 3 - 1 to me, 3 - 1 to the Giant, and 3 + 2 to them
+    assert_eq!((p.life(ME), p.life(YOU)), (18, 15), "{}", p.log());
+    assert_eq!((p.zone(mine), p.game.card(mine).damage), (Zone::Battlefield, 0), "{}", p.log());
+}
+
+#[test]
+fn an_opponent_chooses_the_mode_of_misfortune() {
+    let good = "Put a +1/+1 counter on each creature you control. You gain 4 life.";
+    let bad =
+        "You put a -1/-1 counter on each creature that player controls and CARDNAME deals 4 damage to that player.";
+    for (mode, lives, power) in [(good, (24, 20), 3), (bad, (20, 16), 2)] {
+        let mut p = with_lands();
+        let mine = p.field(ME, &["Grizzly Bears"])[0];
+        let theirs = p.field(YOU, &["Hill Giant"])[0];
+        p.hand(ME, &["Misfortune"]);
+        p.moves(ME, &["cast Misfortune"]);
+        p.moves(YOU, &[&format!("then {mode}")]);
+        p.run(1);
+        assert_eq!((p.life(ME), p.life(YOU)), lives, "{}", p.log());
+        assert_eq!(p.game.card(mine).now.power, power, "{}", p.log());
+        assert_eq!(p.game.card(theirs).now.power, if mode == good { 3 } else { 2 }, "{}", p.log());
+    }
+}
+
+/// Only creatures of whoever chose can be destroyed, and that player draws.
+#[test]
+fn fatal_lore_is_about_whoever_chose_its_mode() {
+    let mut p = with_lands();
+    p.field(ME, &["Grizzly Bears"]);
+    let theirs = p.field(YOU, &["Hill Giant", "Craw Wurm"]);
+    p.hand(ME, &["Fatal Lore"]);
+    p.moves(ME, &["cast Fatal Lore", "then Hill Giant", "then Craw Wurm"]);
+    p.moves(YOU, &["then You destroy up to two target creatures that opponent controls and that player draws up to three cards. Those creatures can't be regenerated.", "then 3"]);
+    p.run(1);
+    assert!(theirs.iter().all(|id| p.zone(*id) == Zone::Graveyard), "{}", p.log());
+    assert_eq!((p.game.player(ME).hand.len(), p.game.player(YOU).hand.len()), (0, 3), "{}", p.log());
+}
+
+// cards: Predator's Gambit
+#[test]
+fn auras_count_the_creatures_of_whoever_controls_their_host() {
+    let has = |others: &[&str], aura: &str, kw: Kw| {
+        let mut p = with_lands();
+        let giant = p.field(ME, &["Hill Giant"])[0];
+        p.field(ME, others);
+        p.field(YOU, &["Craw Wurm", "Raging Goblin"]);
+        p.hand(ME, &[aura]);
+        p.moves(ME, &[&format!("cast {aura}"), "Hill Giant"]);
+        p.run(1);
+        p.game.card(giant).now.kws.has(kw)
+    };
+    assert!(!has(&[], "Favorable Destiny", Kw::Shroud));
+    assert!(has(&["Grizzly Bears"], "Favorable Destiny", Kw::Shroud));
+    assert!(has(&[], "Predator's Gambit", Kw::Intimidate));
+    assert!(!has(&["Grizzly Bears"], "Predator's Gambit", Kw::Intimidate));
+}
+
+/// Old Man of the Sea gives a creature back as soon as it is stronger than he is.
+#[test]
+fn old_man_of_the_sea_keeps_the_weak() {
+    let mut p = with_lands();
+    p.field(ME, &["Old Man of the Sea"]);
+    let bears = p.field(YOU, &["Grizzly Bears"])[0];
+    p.moves(ME, &["use Old Man of the Sea", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.game.card(bears).controller, ME, "{}", p.log());
+    p.hand(YOU, &["Giant Growth"]);
+    p.moves(YOU, &["cast Giant Growth", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.game.card(bears).controller, YOU, "{}", p.log());
+    // it does not come back when it is weak again
+    p.run(1);
+    assert_eq!((p.game.card(bears).controller, p.game.card(bears).now.power), (YOU, 2), "{}", p.log());
+}
+
+#[test]
+fn rootwater_matriarch_keeps_what_is_enchanted() {
+    let mut p = with_lands();
+    p.field(ME, &["Rootwater Matriarch"]);
+    let bears = p.field(YOU, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Favorable Destiny"]);
+    p.moves(ME, &["cast Favorable Destiny", "Grizzly Bears", "main2", "use Rootwater Matriarch", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.game.card(bears).controller, ME, "{}", p.log());
+    p.hand(YOU, &["Naturalize"]);
+    p.moves(YOU, &["cast Naturalize", "Favorable Destiny"]);
+    p.run(1);
+    assert_eq!(p.game.card(bears).controller, YOU, "{}", p.log());
+}
+
+/// What I get is no stronger than what I give.
+#[test]
+fn spawnbroker_gets_nothing_stronger() {
+    let mut p = with_lands();
+    let giant = p.field(ME, &["Hill Giant"])[0];
+    let theirs = p.field(YOU, &["Craw Wurm", "Grizzly Bears"]);
+    p.hand(ME, &["Spawnbroker"]);
+    p.moves(ME, &["cast Spawnbroker", "Hill Giant", "then yes"]);
+    p.run(1);
+    let controllers = [giant, theirs[0], theirs[1]].map(|id| p.game.card(id).controller);
+    assert_eq!(controllers, [YOU, YOU, ME], "{}", p.log());
+}
+
+#[test]
+fn moraug_untaps_everything_for_another_combat() {
+    let mut p = with_lands();
+    p.field(ME, &["Moraug, Fury of Akoum", "Grizzly Bears"]);
+    p.hand(ME, &["Forest"]);
+    let (moraug, bears) = ("attack Moraug, Fury of Akoum", "attack Grizzly Bears");
+    // the added combat comes right after the main phase in which the land is played
+    p.moves(ME, &[moraug, bears, "main2", "play Forest", moraug, bears]);
+    p.run(1);
+    // each gets +1/+0 for each time it has attacked: 7 + 3, then 8 + 4
+    assert_eq!(p.life(YOU), 20 - 10 - 12, "{}", p.log());
+}
+
+/// Only what I turn up counts.
+#[test]
+fn growing_dread_watches_what_i_turn_up() {
+    let mut p = with_lands();
+    let mine = p.put(ME, Zone::Hand, &["Battering Craghorn"])[0];
+    let theirs = p.put(YOU, Zone::Hand, &["Battering Craghorn"])[0];
+    p.field(ME, &["Growing Dread"]);
+    p.moves(ME, &["cast Battering Craghorn with FaceDown", "main2", "special TurnUp Battering Craghorn"]);
+    p.run(1);
+    p.moves(YOU, &["cast Battering Craghorn with FaceDown", "main2", "special TurnUp Battering Craghorn"]);
+    p.run(1);
+    assert_eq!((counters(&p, mine), counters(&p, theirs)), (1, 0), "{}", p.log());
+}
+
+/// The first instant, the first sorcery and the first Otter each turn.
+#[test]
+fn alania_copies_the_first_of_each_kind() {
+    let mut p = with_lands();
+    p.field(ME, &["Alania, Divergent Storm"]);
+    p.hand(ME, &["Shock", "Shock", "Lava Spike"]);
+    let shock = ["main2", "cast Shock", "you", "then yes", "then you"];
+    p.moves(ME, &[&shock[..], &["cast Shock", "you", "cast Lava Spike", "you", "then yes", "then you"]].concat());
+    p.run(1);
+    // two copies, and each lets them draw a card
+    assert_eq!((p.life(YOU), p.game.player(YOU).hand.len()), (20 - 2 * 3 - 3 * 2, 2), "{}", p.log());
+}
+
+#[test]
+fn bold_plagiarist_gets_the_same_counters() {
+    let mut p = with_lands();
+    let thief = p.field(ME, &["Bold Plagiarist"])[0];
+    p.field(YOU, &["Grizzly Bears"]);
+    p.hand(YOU, &["Battlegrowth", "Battlegrowth"]);
+    p.run(1);
+    p.moves(YOU, &["cast Battlegrowth", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(counters(&p, thief), 1, "{}", p.log());
+    // not for a counter on mine
+    p.moves(YOU, &["cast Battlegrowth", "Bold Plagiarist"]);
+    p.run(2);
+    assert_eq!(counters(&p, thief), 2, "{}", p.log());
+}
+
+/// The copy is for a permanent of another opponent.
+#[test]
+fn exterminator_magmarch_needs_another_opponent() {
+    for (others, destroyed) in [(&["Craw Wurm"][..], 2), (&[], 1)] {
+        let mut p = Position::with_players(3);
+        p.field(ME, &["Swamp", "Swamp", "Swamp", "Exterminator Magmarch"]);
+        let first = p.field(YOU, &["Hill Giant", "Grizzly Bears"]);
+        let third = p.field(common::THIRD, others);
+        p.hand(ME, &["Murder"]);
+        p.moves(ME, &["cast Murder", "Hill Giant"]);
+        p.run(1);
+        let gone = first.iter().chain(&third).filter(|id| p.zone(**id) == Zone::Graveyard).count();
+        assert_eq!(gone, destroyed, "{}", p.log());
+        assert_eq!(p.zone(first[1]), Zone::Battlefield, "{}", p.log());
+    }
+}
+
+#[test]
+fn zevlor_copies_for_each_other_opponent() {
+    let mut p = Position::with_players(3);
+    p.field(ME, &["Mountain", "Mountain", "Mountain", "Zevlor, Elturel Exile"]);
+    let bears = p.field(common::THIRD, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["use Zevlor, Elturel Exile", "main2", "cast Shock", "you", "then Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.life(common::THIRD), p.life(ME)), (18, 20, 20), "{}", p.log());
+    assert_eq!(p.zone(bears), Zone::Graveyard, "{}", p.log());
 }

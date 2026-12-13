@@ -112,7 +112,7 @@ impl Game {
     }
 
     /// Whether this permanent has not left, though it may be phased out.
-    fn has_stayed(&self, o: Obj) -> bool {
+    pub(crate) fn has_stayed(&self, o: Obj) -> bool {
         self.is_current(o) && matches!(self.card(o.id).zone, Zone::Battlefield | Zone::PhasedOut)
     }
 

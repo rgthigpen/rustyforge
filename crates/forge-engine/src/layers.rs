@@ -16,8 +16,8 @@ use crate::lasting::Until;
 use crate::lower::{activated, simple};
 use crate::replace::Replacement;
 use crate::rules::{
-    Activated, Affected, Alt, AltCast, Amount, Base, CardRules, Cost, Count, Defined, Extra, Face, Filter, Kinds, Kw,
-    KwSet, Mummy, Op, PaysWith, Produced, Prop, Static, Trigger, Zone,
+    Activated, Affected, Alt, AltCast, Amount, Base, CardRules, Cmp, Cost, Count, Defined, Extra, Face, Filter, Kinds,
+    Kw, KwSet, Mummy, Op, PaysWith, Produced, Prop, Static, Trigger, Zone,
 };
 use crate::state::{Card, CardId, Chars, Ctx, Game, Obj, PlayerId, Snap, Target};
 
@@ -439,6 +439,19 @@ impl Lasting {
     }
 }
 
+/// Ends a change of control as soon as a number of the card compares like this to one of the permanent that did it.
+/// It only looks while that is there. Java: `Card.getStaticCommandList`.
+#[derive(Clone, Debug)]
+pub struct Watch {
+    pub source: Obj,
+    pub card: Obj,
+    /// The time of the change.
+    pub time: u64,
+    pub value: Amount,
+    pub cmp: Cmp,
+    pub to: Amount,
+}
+
 /// A static ability that applies now.
 struct Live {
     host: CardId,
@@ -793,7 +806,8 @@ impl Game {
         for _ in 0..10 {
             self.start_over();
             self.apply_statics();
-            if !self.correct_controllers() {
+            let ended = self.look_at_watches();
+            if !self.correct_controllers() && !ended {
                 break;
             }
         }
@@ -1290,6 +1304,23 @@ impl Game {
         };
         let waits = |i: usize| edges.iter().any(|(a, b)| *a == i && !reaches(*b, *a));
         (0..todo.len()).filter(|i| !waits(*i)).min_by_key(|i| live[todo[*i]].time).unwrap_or(0)
+    }
+
+    /// Java: `GameAction.checkStaticAbilities`, after all static abilities were applied. True if something ended.
+    fn look_at_watches(&mut self) -> bool {
+        if self.watches.is_empty() {
+            return false;
+        }
+        let mut watches = std::mem::take(&mut self.watches);
+        watches.retain(|w| self.has_stayed(w.source) && self.has_stayed(w.card));
+        let (over, left): (Vec<_>, _) = watches.into_iter().partition(|w| {
+            let (value, to) = (self.ctx(w.card.id), self.ctx(w.source.id));
+            self.on_battlefield(w.source)
+                && w.cmp.test(self.amount(&w.value, &value, &[]), self.amount(&w.to, &to, &[]))
+        });
+        self.watches = left;
+        over.iter().for_each(|w| self.end_changes_of(w.time));
+        !over.is_empty()
     }
 
     /// Java: `GameAction.controllerChangeZoneCorrection`, for everything whose controller is no

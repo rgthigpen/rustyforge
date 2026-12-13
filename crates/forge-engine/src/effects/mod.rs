@@ -104,6 +104,11 @@ pub trait Act: std::fmt::Debug + Send + Sync + std::panic::RefUnwindSafe {
         None
     }
 
+    /// Whether a player says how that is divided.
+    fn divides_shield(&self) -> bool {
+        false
+    }
+
     /// For effects that change mana: how.
     fn mana_change(&self) -> Option<&mana_change::ManaChange> {
         None
@@ -397,6 +402,7 @@ impl Game {
                 targets: Vec::new(),
                 controllers: Vec::new(),
                 shares: Vec::new(),
+                chooser: None,
             });
             next = e.next.as_ref();
         }
@@ -420,7 +426,13 @@ impl Game {
         let mut all = steps.to_vec();
         let mut next = Some(effect);
         while let Some(e) = next {
-            all.push(Step { effect: Arc::clone(e), targets: Vec::new(), shares: Vec::new(), controllers: Vec::new() });
+            all.push(Step {
+                effect: Arc::clone(e),
+                targets: Vec::new(),
+                shares: Vec::new(),
+                controllers: Vec::new(),
+                chooser: None,
+            });
             next = e.next.as_ref();
         }
         self.refresh();

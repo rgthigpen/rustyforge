@@ -10,7 +10,7 @@ use crate::amounts::{Group, Measure, Measured, Over, PlayerStat, Stat};
 use crate::annals::PlayerPastStat;
 use crate::lower::{Lower, Lowered};
 use crate::rules::{Amount, Count, Defined, Filter, Zone};
-use crate::state::{Ctx, Game, Snap, Step, Target};
+use crate::state::{CardId, Ctx, Game, Snap, Step, Target};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Tally {
@@ -34,6 +34,9 @@ pub enum Tally {
     },
     CrewSize,
     AttacksEver,
+    AttacksThisTurn,
+    /// The creatures of whoever controls what the source is attached to.
+    CreaturesOfHost,
     Regenerated,
 }
 
@@ -117,6 +120,8 @@ impl Lower<'_> {
             "TypesSharedWith" => Tally::TypesShared(self.defined(rest)?),
             "CrewSize" => Tally::CrewSize,
             "CardNumAttacksThisGame" => Tally::AttacksEver,
+            "CardNumAttacksThisTurn" => Tally::AttacksThisTurn,
+            "EnchantedControllerCreatures" => Tally::CreaturesOfHost,
             "RegeneratedThisTurn" => Tally::Regenerated,
             _ if word == "IsPrime" => Tally::Prime(self.amount(rest).map_err(|_| missing())?),
             _ => {
@@ -230,6 +235,13 @@ impl Game {
             }
             Tally::CrewSize => count(ctx.source.marks.crewed.by.len()),
             Tally::AttacksEver => self.annals.attacks.iter().find(|(o, _)| *o == ctx.source.obj).map_or(0, |(_, n)| *n),
+            Tally::AttacksThisTurn => count(self.card(ctx.source.obj.id).attacks_this_turn as usize),
+            Tally::CreaturesOfHost => {
+                let host = self.card(ctx.source.obj.id).attached_to.map(|h| self.card(h).controller);
+                let creature = |c: &crate::state::Card| c.rules.is(CoreType::Creature);
+                let theirs = |id: &&CardId| Some(self.card(**id).controller) == host && creature(self.card(**id));
+                count(self.battlefield.iter().filter(theirs).count())
+            }
             Tally::Regenerated => count(self.annals.regenerated.iter().filter(|o| **o == ctx.source.obj).count()),
         }
     }

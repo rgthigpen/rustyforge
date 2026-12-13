@@ -10,7 +10,7 @@ use crate::decide::{Choice, Question};
 use crate::lasting::Until;
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{AbilityChange, Defined, Duration, Filter, Op, Zone};
+use crate::rules::{AbilityChange, Amount, Cmp, Defined, Duration, Filter, Op, Zone};
 use crate::state::{Ctx, Game, Step, Target};
 use crate::turn::Stop;
 
@@ -37,6 +37,8 @@ struct Lose {
     /// Its controller loses control of the source.
     lost: bool,
     at: Option<Duration>,
+    /// Something about the permanent itself, compared with something about the source.
+    when: Option<(Amount, Cmp, Amount)>,
 }
 
 /// Several players get control of several permanents. Java: `ControlGainVariantEffect`.
@@ -114,6 +116,11 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             "EOT" => Duration::EndOfTurn,
             "EndOfCombat" => Duration::EndOfCombat,
             "UntilTheEndOfYourNextTurn" => Duration::EndOfYourNextTurn,
+            "StaticCommandCheck" => {
+                let (cmp, to) = l.compare(r.need("StaticCommandSVarCompare")?)?;
+                lose.when = Some((l.amount(r.need("StaticCommandCheckSVar")?)?, cmp, to));
+                continue;
+            }
             other => return Err(r.bad("LoseControl", other)),
         };
         if lose.at.replace(at).is_some() {
@@ -226,6 +233,10 @@ impl Act for GainControl {
             until.extend(self.lose.at.and_then(|at| g.until(at, ctx)).unwrap_or_default());
             let time = g.tick();
             g.alter_at(time, vec![o], vec![What::Control(who)], until);
+            if let Some((value, cmp, to)) = &self.lose.when {
+                let (value, cmp, to) = (value.clone(), *cmp, to.clone());
+                g.watches.push(crate::layers::Watch { source, card: o, time, value, cmp, to });
+            }
             if self.untap {
                 g.untap(o.id, None);
             }

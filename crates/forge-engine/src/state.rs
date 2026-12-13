@@ -631,6 +631,8 @@ pub struct Ctx {
     pub paid: Vec<(Paid, Arc<Snap>)>,
     /// The mana that was spent on it.
     pub spent: Arc<Vec<Mana>>,
+    /// Who chose the modes, if that was an opponent.
+    pub mode_chooser: Option<PlayerId>,
     /// For a mana ability being used while paying: the kinds of mana to choose.
     pub choose: Vec<usize>,
     /// For a mana ability: whether its cost included tapping.
@@ -691,6 +693,8 @@ pub struct Step {
     pub controllers: Vec<(CardId, PlayerId)>,
     /// Shares of a divided effect, matching `targets`.
     pub shares: Vec<i32>,
+    /// Who chose the modes, if that was an opponent.
+    pub chooser: Option<PlayerId>,
 }
 
 #[derive(Clone, Debug)]
@@ -897,6 +901,8 @@ pub struct Game {
     pub open_batch: Option<Batch>,
     /// Whose turns come next, the last one first. The first one is the normal turn after those.
     pub extra_turns: Vec<ExtraTurn>,
+    /// Changes of control that end once something about the card is so.
+    pub watches: Vec<crate::layers::Watch>,
     /// What happens as soon as it is this player's turn.
     pub at_turns: Vec<(PlayerId, Ctx, Arc<Effect>)>,
     /// Which phase comes next after a phase, if not the usual one, and what triggers only in that one. The last
@@ -1017,6 +1023,7 @@ impl Game {
             extra_turns: Vec::new(),
             turn_over: false,
             no_prevention: false,
+            watches: Vec::new(),
             at_turns: Vec::new(),
             extra_phases: Vec::new(),
             resolving: None,
