@@ -4,16 +4,22 @@ use std::sync::Arc;
 
 use crate::decide::{Agent, Question};
 use crate::rules::{CounterKind, Enters, Event, Kw, Phase, Zone};
-use crate::state::{AbilityRef, CardId, Cause, Ctx, Game, Obj, PendingTrigger, PlayerId, Snap, StackItem, Target};
+use crate::state::{
+    AbilityRef, CardId, Cause, Ctx, Game, Moved, Obj, PendingTrigger, PlayerId, Snap, StackItem, Target,
+};
 use crate::turn::Stop;
 
 /// How cards enter or move, where that is up to the effect moving them.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Arrival {
     pub controller: Option<PlayerId>,
     pub tapped: bool,
     pub attach_to: Option<CardId>,
-    pub bottom: bool,
+    /// Where in a library: 0 for the top, 1 for below the top card, ..., -1 for the bottom.
+    pub position: i32,
+    pub counters: Vec<(CounterKind, i32)>,
+    pub how: Option<Moved>,
+    pub exiled_with: Option<Obj>,
 }
 
 enum Happened<'a> {
@@ -48,7 +54,7 @@ impl Game {
             if leaving { self.battlefield.iter().map(|id| self.snap(*id)).collect() } else { Vec::new() };
         self.departed.extend(before.iter().filter(|s| s.zone == Zone::Battlefield).cloned());
         for (id, old) in ids.iter().zip(&before) {
-            self.move_one(*id, old, to, how);
+            self.move_one(*id, old, to, &how);
         }
         self.refresh();
 
@@ -65,15 +71,20 @@ impl Game {
             let event = Happened::Moved { from: old.zone, to, card: &card };
             let creature = card.types().is(forge_cards::CoreType::Creature);
             self.creature_died |= old.zone == Zone::Battlefield && to == Zone::Graveyard && creature;
+            if old.zone != to {
+                // on the battlefield it counts as what it is there, elsewhere as what it was before
+                let then = if to == Zone::Battlefield { self.snap(new.id) } else { Arc::clone(old) };
+                self.moves.push((then, old.zone, to));
+            }
             self.happen_after(&event, &cause, &field);
         }
         moved
     }
 
-    fn move_one(&mut self, id: CardId, old: &Arc<Snap>, to: Zone, how: Arrival) {
+    fn move_one(&mut self, id: CardId, old: &Arc<Snap>, to: Zone, how: &Arrival) {
         let owner = old.owner;
         // decided before the card is there, so it does not count itself
-        let (mut tapped, mut counters) = (how.tapped, Vec::new());
+        let (mut tapped, mut counters) = (how.tapped, how.counters.clone());
         if to == Zone::Battlefield {
             let mut ctx = self.ctx_of(Arc::clone(old));
             ctx.you = how.controller.unwrap_or(if old.zone == Zone::Stack { old.controller } else { owner });
@@ -93,6 +104,7 @@ impl Game {
             list.retain(|c| *c != id);
         }
         if old.zone == Zone::Battlefield {
+            self.host_left(old.obj);
             for other in self.battlefield.clone() {
                 if self.card(other).attached_to == Some(id) {
                     self.card_mut(other).attached_to = None;
@@ -117,6 +129,10 @@ impl Game {
         card.counters.clear();
         card.uses.clear();
         card.remembered.clear();
+        card.imprinted.clear();
+        card.exiled_with = how.exiled_with;
+        card.came_from = Some(old.zone);
+        card.how = how.how;
         if !(from_stack && to == Zone::Battlefield) {
             (card.x_paid, card.kicked) = (0, false);
         }
@@ -127,15 +143,22 @@ impl Game {
             card.attached_to = how.attach_to;
         }
         if let Some(list) = self.zone_list(owner, to) {
-            if to == Zone::Library && !how.bottom {
-                list.insert(0, id);
-            } else {
-                list.push(id);
+            match usize::try_from(how.position) {
+                Ok(at) if to == Zone::Library => list.insert(at.min(list.len()), id),
+                _ => list.push(id),
             }
         }
         for (kind, n) in counters {
             self.add_counters(id, &kind, n);
         }
+    }
+
+    /// What was moved only until this leaves the battlefield is on its way back.
+    fn host_left(&mut self, host: Obj) {
+        let (gone, rest) = std::mem::take(&mut self.until_left).into_iter().partition(|u| u.host == host);
+        self.until_left = rest;
+        let gone: Vec<crate::state::UntilLeft> = gone;
+        self.returning.extend(gone.into_iter().flat_map(|u| u.cards));
     }
 
     pub(crate) fn add_counters(&mut self, id: CardId, kind: &CounterKind, n: i32) {
@@ -363,18 +386,21 @@ impl Game {
         }
     }
 
-    pub(crate) fn draw(&mut self, p: PlayerId, n: i32) {
+    pub(crate) fn draw(&mut self, p: PlayerId, n: i32) -> Vec<Obj> {
+        let mut drawn = Vec::new();
         for _ in 0..n {
             let Some(&id) = self.player(p).library.first() else {
                 self.player_mut(p).drew_from_empty = true;
-                return;
+                break;
             };
-            self.move_cards(&[id], Zone::Hand);
+            drawn.extend(self.move_cards(&[id], Zone::Hand));
+            self.player_mut(p).drawn += 1;
             self.say(|g| format!("{} draws a card", g.player(p).name));
             let card = self.snap(id);
             let cause = Cause { card: Some(Arc::clone(&card)), player: Some(p), ..Cause::default() };
             self.happen(&Happened::Drawn { card: &card, player: p }, &cause);
         }
+        drawn
     }
 
     pub(crate) fn sacrifice(&mut self, ids: &[CardId]) {
@@ -397,15 +423,19 @@ impl Game {
         self.move_cards(&ids, Zone::Graveyard);
     }
 
-    pub(crate) fn discard(&mut self, ids: &[CardId]) {
+    pub(crate) fn discard(&mut self, ids: &[CardId]) -> Vec<Obj> {
         for id in ids {
             self.say(|g| format!("{} discards {}", g.player(g.card(*id).owner).name, g.name(*id)));
         }
-        for o in self.move_cards(ids, Zone::Graveyard) {
+        let how = Arrival { how: Some(Moved::Discarded), ..Arrival::default() };
+        let gone = self.move_cards_with(ids, Zone::Graveyard, how);
+        for o in &gone {
             let card = self.snap(o.id);
+            self.player_mut(card.owner).discarded += 1;
             let cause = Cause { card: Some(Arc::clone(&card)), player: Some(card.owner), ..Cause::default() };
             self.happen(&Happened::Discarded { card: &card, player: card.owner }, &cause);
         }
+        gone
     }
 
     // --- the stack ---

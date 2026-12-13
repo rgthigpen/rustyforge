@@ -62,10 +62,25 @@ pub struct Card {
     pub kicked: bool,
     /// Cards and players its abilities refer to later. Lasts while it stays in this zone.
     pub remembered: Vec<Target>,
+    /// Cards its abilities have set aside to refer to later, apart from what it remembers.
+    pub imprinted: Vec<Target>,
+    /// What exiled it, for abilities about the cards exiled with something.
+    pub exiled_with: Option<Obj>,
+    /// The zone it came from when it last moved, and how.
+    pub came_from: Option<Zone>,
+    pub how: Option<Moved>,
     /// Uses this turn of abilities that have a limit.
     pub uses: Vec<(AbilityRef, u32)>,
     /// What it was just before it last moved.
     pub last: Option<Arc<Snap>>,
+}
+
+/// A special way of reaching a graveyard, which some cards ask about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Moved {
+    Discarded,
+    Milled,
+    Surveilled,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +111,10 @@ pub struct Snap {
     pub x_paid: i32,
     pub kicked: bool,
     pub remembered: Vec<Target>,
+    pub imprinted: Vec<Target>,
+    pub exiled_with: Option<Obj>,
+    pub came_from: Option<Zone>,
+    pub how: Option<Moved>,
     pub uses: Vec<(AbilityRef, u32)>,
 }
 
@@ -121,6 +140,9 @@ pub struct Player {
     /// White, blue, black, red, green, colorless.
     pub pool: [i32; 6],
     pub lands_played: u32,
+    /// Cards drawn and discarded this turn.
+    pub drawn: i32,
+    pub discarded: i32,
     pub drew_from_empty: bool,
     pub lost: bool,
 }
@@ -197,6 +219,13 @@ pub struct Lasting {
     pub until_end_of_turn: bool,
 }
 
+/// Cards moved "until this leaves the battlefield", each with the zone it goes back to.
+#[derive(Clone, Debug)]
+pub struct UntilLeft {
+    pub host: Obj,
+    pub cards: Vec<(Obj, Zone)>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Attack {
     pub attacker: Obj,
@@ -231,6 +260,12 @@ pub struct Game {
     /// What left the battlefield during the current effect. Some of its abilities still trigger.
     pub departed: Vec<Arc<Snap>>,
     pub creature_died: bool,
+    /// Every card that changed zones this turn, as it was on arrival, and the zones.
+    pub moves: Vec<(Arc<Snap>, Zone, Zone)>,
+    /// Cards that come back when something leaves the battlefield.
+    pub until_left: Vec<UntilLeft>,
+    /// Those of them that are about to.
+    pub returning: Vec<(Obj, Zone)>,
     /// Spells and abilities that resolved this turn.
     pub resolved: u32,
     pub rng: JavaRandom,
@@ -256,6 +291,9 @@ impl Game {
             pending: Vec::new(),
             departed: Vec::new(),
             creature_died: false,
+            moves: Vec::new(),
+            until_left: Vec::new(),
+            returning: Vec::new(),
             resolved: 0,
             rng: JavaRandom::new(seed),
             timestamp: 0,
@@ -294,6 +332,10 @@ impl Game {
             x_paid: 0,
             kicked: false,
             remembered: Vec::new(),
+            imprinted: Vec::new(),
+            exiled_with: None,
+            came_from: None,
+            how: None,
             uses: Vec::new(),
             last: None,
         });
@@ -397,6 +439,10 @@ impl Game {
             x_paid: c.x_paid,
             kicked: c.kicked,
             remembered: c.remembered.clone(),
+            imprinted: c.imprinted.clone(),
+            exiled_with: c.exiled_with,
+            came_from: c.came_from,
+            how: c.how,
             uses: c.uses.clone(),
         })
     }
@@ -404,7 +450,10 @@ impl Game {
     /// Like [`Game::snap`], also working out the size of a card that sets its own, which counts in
     /// every zone. Counting cards uses plain snapshots, or such cards would count each other forever.
     pub(crate) fn sized_snap(&self, id: CardId) -> Arc<Snap> {
-        let snap = self.snap(id);
+        self.sized(self.snap(id))
+    }
+
+    pub(crate) fn sized(&self, snap: Arc<Snap>) -> Arc<Snap> {
         let size = if snap.zone == Zone::Battlefield { None } else { self.own_size(&snap) };
         let Some((power, toughness)) = size else { return snap };
         let mut sized = Snap::clone(&snap);
@@ -440,7 +489,13 @@ impl Game {
             Zone::Graveyard => from(|p| &p.graveyard),
             Zone::Exile => from(|p| &p.exile),
             Zone::Battlefield => self.battlefield.clone(),
-            Zone::Stack => self.stack.iter().filter_map(|s| s.spell).collect(),
+            // a spell stays there while it resolves
+            Zone::Stack => {
+                let listed: Vec<_> = self.stack.iter().filter_map(|s| s.spell).collect();
+                let ids = (0..self.cards.len()).map(|i| CardId(i as u32));
+                let rest = ids.filter(|id| self.card(*id).zone == Zone::Stack && !listed.contains(id));
+                listed.iter().copied().chain(rest).collect()
+            }
             Zone::Nowhere => Vec::new(),
         }
     }

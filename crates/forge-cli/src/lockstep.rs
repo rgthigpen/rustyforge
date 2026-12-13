@@ -341,10 +341,13 @@ impl Follower {
                 let picked = modes.iter().map(|m| d.choices.iter().position(|c| *c == Choice::Mode(m.clone())));
                 picked.collect()
             }
-            Question::Target { part, .. } => {
+            Question::Target { part, chosen, .. } => {
                 let i = self.find("stack", |r| Some(r.id(2)) == source)?;
                 let targets = self.records[i].get(6).split(';').nth(*part)?.to_owned();
-                let wanted = targets.split(',').filter(|t| !t.is_empty() && *t != "-").map(|t| {
+                // some are chosen one at a time
+                let left = if d.max == 1 || *chosen > 0 { (*chosen, 1) } else { (0, usize::MAX) };
+                let named = targets.split(',').filter(|t| !t.is_empty() && *t != "-");
+                let wanted = named.skip(left.0).take(left.1).map(|t| {
                     let t = self.target(t)?;
                     d.choices.iter().position(|c| match (c, t) {
                         (Choice::Card(id), Target::Card(o)) => *id == o.id,
@@ -424,9 +427,21 @@ impl Follower {
                     self.next("confirm", |r| r.get(2).starts_with("unless") && player(r.get(1)) == Some(d.player))?;
                 yes_no(r.get(3) == "yes")
             }
-            Question::Discard | Question::Sacrifice | Question::Find(_) | Question::KeepLegend => self.moved(g, d),
-            Question::ScryBottom | Question::ScryTop => {
-                let bottom = d.question == Question::ScryBottom;
+            Question::Discard | Question::Find(_) => match self.picked(d) {
+                Some(answer) => answer,
+                None => self.moved(g, d),
+            },
+            Question::Reveal | Question::Who => self.picked(d)?,
+            Question::Sacrifice | Question::KeepLegend => self.moved(g, d),
+            Question::DiscardInstead => {
+                let i = self.find("picks", |r| r.get(3) == "unless" && player(r.get(1)) == Some(d.player))?;
+                yes_no(list(self.records[i].get(4)).count() == 1)
+            }
+            Question::DrawUpTo => {
+                number(self.next("number", |r| player(r.get(1)) == Some(d.player))?.get(3).parse().ok()?)
+            }
+            Question::ScryBottom | Question::ScryTop | Question::Surveil => {
+                let bottom = d.question != Question::ScryTop;
                 let i = self.find("scry", |r| player(r.get(1)) == Some(d.player))?;
                 let cards: Vec<_> = list(self.records[i].get(if bottom { 3 } else { 2 })).collect();
                 // the order on top is only asked for if more than one card stays there
@@ -437,12 +452,14 @@ impl Follower {
                     .map(|id| d.choices.iter().position(|c| matches!(c, Choice::Card(x) if self.is(*id, *x))));
                 picked.collect()
             }
+            Question::AttachTo if let Some(answer) = self.picked_host(d) => Some(answer),
             Question::AttachTo => {
                 let aura = self.java(d.source?)?;
                 let next = self.records[self.until..].iter();
                 let host = next.filter(|r| r.kind() == "permanent").find(|r| r.id(1) == aura)?.id(10);
                 Some(vec![d.choices.iter().position(|c| matches!(c, Choice::Card(id) if self.is(host, *id)))?])
             }
+            Question::Arrange if let Some(order) = self.ordered(d) => Some(order),
             Question::Arrange if self.moved_order(d).is_some() => self.moved_order(d),
             Question::Arrange => {
                 let cards: Vec<_> =
@@ -496,6 +513,68 @@ impl Follower {
             }
         }
         answer
+    }
+
+    /// What Forge's AI picked when asked for the same thing, if the recording has that. It picks one
+    /// at a time until it has enough or wants no more, or a whole list at once.
+    fn picked(&mut self, d: &Decision) -> Option<Option<Vec<usize>>> {
+        let source = d.source.and_then(|id| self.java(id));
+        let mut out = Vec::new();
+        let mut found = false;
+        while out.len() < d.max {
+            let same = |r: &Record| player(r.get(1)) == Some(d.player) && (r.get(2) == "-" || Some(r.id(2)) == source);
+            let Some(r) = self.next("picks", same) else { break };
+            found = true;
+            let (all, ids) = (r.get(3) != "one", r.get(4).to_owned());
+            for id in ids.split(',').filter(|id| !id.is_empty()) {
+                let Some(target) = self.target(id) else { return Some(None) };
+                let Some(i) = d.choices.iter().position(|c| is_choice(c, target)) else { return Some(None) };
+                out.push(i);
+            }
+            if all || ids.is_empty() {
+                break;
+            }
+        }
+        found.then_some(Some(out))
+    }
+
+    /// What an Aura or Equipment was attached to.
+    fn picked_host(&mut self, d: &Decision) -> Option<Vec<usize>> {
+        let fits = |f: &Self, r: &Record| {
+            let target = f.target(r.get(4))?;
+            d.choices.iter().position(|c| is_choice(c, target))
+        };
+        let i = (self.at..self.until).find(|i| {
+            let r = &self.records[*i];
+            !r.used && r.kind() == "picks" && player(r.get(1)) == Some(d.player) && fits(self, r).is_some()
+        })?;
+        self.records[i].used = true;
+        fits(self, &self.records[i]).map(|i| vec![i])
+    }
+
+    /// The order this player put exactly these cards in.
+    fn ordered(&mut self, d: &Decision) -> Option<Vec<usize>> {
+        let order = |f: &Self, r: &Record| -> Option<Vec<usize>> {
+            let at = |id| d.choices.iter().position(|c| matches!(c, Choice::Card(x) if f.is(id, *x)));
+            let order: Vec<_> = list(r.get(3)).map(at).collect::<Option<_>>()?;
+            (order.len() == d.choices.len()).then_some(order)
+        };
+        let i = (self.at..self.until).find(|i| {
+            let r = &self.records[*i];
+            !r.used && r.kind() == "order" && player(r.get(1)) == Some(d.player) && order(self, r).is_some()
+        })?;
+        self.records[i].used = true;
+        order(self, &self.records[i])
+    }
+
+    /// The order in which all of these cards moved next.
+    fn order_moved(&self, cards: &[CardId]) -> Option<Vec<CardId>> {
+        let mut order: Vec<CardId> = Vec::new();
+        for r in self.records[self.at..self.until].iter().filter(|r| r.kind() == "move") {
+            let id = self.ids.get(&r.id(1)).copied();
+            order.extend(id.filter(|id| cards.contains(id) && !order.contains(id)));
+        }
+        (order.len() == cards.len()).then_some(order)
     }
 
     /// Forge's AI sometimes tries something that then fails, and gets priority again.
@@ -589,6 +668,14 @@ impl Follower {
             return (0..d.choices.len()).find(|i| !picked.contains(i)).map(|i| vec![i]);
         }
         Some(picked)
+    }
+}
+
+fn is_choice(c: &Choice, t: Target) -> bool {
+    match (c, t) {
+        (Choice::Card(id), Target::Card(o)) => *id == o.id,
+        (Choice::Player(p), Target::Player(q)) => *p == q,
+        _ => false,
     }
 }
 
@@ -755,7 +842,43 @@ impl Agent for Seat {
                 Decision { player: PlayerId(0), question: Question::Discard, source: None, choices, min: n, max: n };
             return f.moved(g, &d).map(|picked| picked.into_iter().map(|i| from[i]).collect());
         }
-        f.arranged(from)
+        f.order_moved(from).or_else(|| f.arranged(from))
+    }
+
+    fn revealed(&mut self, _: &Game, _: PlayerId, from: &[CardId], n: usize) -> Option<Vec<CardId>> {
+        let mut f = self.0.borrow_mut();
+        let shown = |f: &Follower, r: &Record| -> Option<Vec<CardId>> {
+            let ids: Vec<_> = list(r.get(2)).map(|id| f.ids.get(&id).copied()).collect::<Option<_>>()?;
+            (ids.len() == n && ids.iter().all(|id| from.contains(id))).then_some(ids)
+        };
+        let i = (f.at..f.until).find(|i| {
+            let r = &f.records[*i];
+            !r.used && r.kind() == "reveal" && shown(&f, r).is_some()
+        })?;
+        // every player is shown them
+        let cards = f.records[i].get(2).to_owned();
+        while f.next("reveal", |r| r.get(2) == cards).is_some() {}
+        shown(&f, &f.records[i])
+    }
+
+    fn move_order(&mut self, _: &Game, cards: &[CardId]) -> Option<Vec<CardId>> {
+        self.0.borrow().order_moved(cards)
+    }
+
+    fn obvious(&mut self, _: &Game, d: &Decision) {
+        if d.choices.is_empty() || d.max == 0 {
+            return;
+        }
+        let mut f = self.0.borrow_mut();
+        match d.question {
+            Question::Discard | Question::Find(_) | Question::Reveal | Question::Who => {
+                f.picked(d);
+            }
+            Question::AttachTo => {
+                f.picked_host(d);
+            }
+            _ => {}
+        }
     }
 
     fn shuffled(&mut self, _: &Game, p: PlayerId) -> Option<Vec<CardId>> {
