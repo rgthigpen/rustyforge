@@ -1108,3 +1108,194 @@ fn an_ion_storm_is_paid_with_counters_on_something_else() {
     p.run(1);
     assert_eq!(p.life(YOU), 18, "{}", p.log());
 }
+
+#[test]
+fn a_meletis_charlatan_copies_for_whoever_cast_it() {
+    let mut p = with_lands();
+    p.field(YOU, &["Meletis Charlatan", "Leonin Lightscribe"]);
+    let cleric = p.field(ME, &["Leonin Lightscribe"])[0];
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["cast Shock", "you"]);
+    p.moves(YOU, &["respond", "use Meletis Charlatan"]);
+    p.run(1);
+    // the copy is mine, wherever it goes
+    assert!(p.log().contains("me copies Shock"), "{}", p.log());
+    // once for the spell and once for its copy
+    let triggers = p.log().matches("Leonin Lightscribe triggers").count();
+    assert_eq!((p.zone(cleric), triggers), (Zone::Battlefield, 2), "{}", p.log());
+}
+
+#[test]
+fn patriarchs_bidding_returns_the_chosen_types_of_everybody() {
+    let mut p = with_lands();
+    let bears = [ME, YOU].map(|who| p.put(who, Zone::Graveyard, &["Grizzly Bears"])[0]);
+    let wurm = p.put(ME, Zone::Graveyard, &["Craw Wurm"])[0];
+    p.hand(ME, &["Patriarch's Bidding"]);
+    p.moves(ME, &["cast Patriarch's Bidding", "Bear"]);
+    p.moves(YOU, &["Bear"]);
+    p.run(1);
+    let there = bears.map(|id| (p.zone(id), p.game.card(id).controller));
+    assert_eq!(there, [(Zone::Battlefield, ME), (Zone::Battlefield, YOU)], "{}", p.log());
+    assert_eq!(p.zone(wurm), Zone::Graveyard);
+}
+
+#[test]
+fn ad_nauseam_goes_on_as_long_as_one_likes() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp", "Swamp", "Swamp", "Swamp", "Swamp"]);
+    p.hand(ME, &["Ad Nauseam"]);
+    p.moves(ME, &["cast Ad Nauseam", "yes", "yes", "no"]);
+    p.run(1);
+    assert_eq!(p.game.cards_in(Zone::Hand).len(), 3, "{}", p.log());
+}
+
+#[test]
+fn a_gaze_of_pain_trades_combat_damage_for_something_else() {
+    let mut p = with_lands();
+    p.field(ME, &["Craw Wurm"]);
+    let angel = p.field(YOU, &["Serra Angel"])[0];
+    p.hand(ME, &["Gaze of Pain"]);
+    p.moves(ME, &["cast Gaze of Pain", "attack Craw Wurm", "Serra Angel", "yes"]);
+    p.run(1);
+    assert_eq!((p.zone(angel), p.life(YOU)), (Zone::Graveyard, 20), "{}", p.log());
+}
+
+#[test]
+fn what_is_hunted_down_is_blocked() {
+    let mut p = with_lands();
+    p.field(ME, &["Craw Wurm"]);
+    let bears = p.field(YOU, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Hunt Down"]);
+    p.moves(ME, &["cast Hunt Down", "Craw Wurm", "Grizzly Bears", "attack Craw Wurm"]);
+    p.run(1);
+    assert_eq!((p.zone(bears), p.life(YOU)), (Zone::Graveyard, 20), "{}", p.log());
+}
+
+#[test]
+fn the_second_spell_hurts_with_an_ichneumon_druid() {
+    let mut p = with_lands();
+    p.field(ME, &["Ichneumon Druid"]);
+    p.hand(YOU, &["Shock", "Shock", "Shock"]);
+    p.moves(YOU, &["cast Shock", "me", "main1", "cast Shock", "me", "main2", "cast Shock", "me"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (14, 12), "{}", p.log());
+}
+
+#[test]
+fn tragic_arrogance_leaves_one_of_each_kind() {
+    let mut p = with_lands();
+    for who in [ME, YOU] {
+        p.field(who, &["Craw Wurm", "Grizzly Bears", "Trinisphere", "Door to Nothingness"]);
+    }
+    p.hand(ME, &["Tragic Arrogance"]);
+    p.moves(ME, &["cast Tragic Arrogance"]);
+    p.run(1);
+    assert_eq!([p.board(ME).len(), p.board(YOU).len()], [15 + 2, 15 + 2], "{}", p.log());
+}
+
+#[test]
+fn kynaios_and_tiro_let_everybody_play_a_land_or_draw() {
+    for (land, cards) in [(&["Forest"][..], 0), (&[][..], 1)] {
+        let mut p = with_lands();
+        p.field(ME, &["Kynaios and Tiro of Meletis"]);
+        p.hand(YOU, land);
+        p.moves(YOU, land);
+        p.run(1);
+        assert_eq!(p.game.player(YOU).hand.len(), cards, "{}", p.log());
+    }
+}
+
+#[test]
+fn a_retriever_counts_corrupted_opponents() {
+    for (poison, returned) in [(3, 1), (2, 0)] {
+        let mut p = with_lands();
+        let retriever = p.field(ME, &["Glissa's Retriever"])[0];
+        p.game.player_mut(YOU).counters = vec![(forge_engine::rules::CounterKind::Named("POISON".into()), poison)];
+        let wurm = p.put(ME, Zone::Graveyard, &["Craw Wurm"])[0];
+        p.hand(ME, &["Wrath of God"]);
+        p.moves(ME, &["cast Wrath of God", "Craw Wurm"]);
+        p.run(1);
+        assert_eq!(p.zone(retriever), Zone::Exile, "{}", p.log());
+        assert_eq!(usize::from(p.zone(wurm) == Zone::Hand), returned, "{}", p.log());
+    }
+}
+
+#[test]
+fn a_captive_audience_enters_on_the_other_side() {
+    let mut p = with_lands();
+    let audience = p.hand(ME, &["Captive Audience"])[0];
+    p.moves(ME, &["cast Captive Audience"]);
+    p.run(4);
+    assert_eq!(p.game.card(audience).controller, YOU, "{}", p.log());
+    // the first of its modes, and none of them twice
+    assert_eq!(p.log().matches("Captive Audience triggers").count(), 2, "{}", p.log());
+}
+
+#[test]
+fn everything_is_dealt_out_in_a_thieves_auction() {
+    let mut p = with_lands();
+    p.hand(ME, &["Thieves' Auction"]);
+    p.field(YOU, &["Craw Wurm", "Grizzly Bears"]);
+    p.field(ME, &["Mountain"]);
+    p.moves(ME, &["cast Thieves' Auction"]);
+    p.run(1);
+    assert_eq!([p.board(ME).len(), p.board(YOU).len()], [17, 16], "{}", p.log());
+    assert!(p.game.cards_in(Zone::Exile).is_empty(), "{}", p.log());
+}
+
+#[test]
+fn a_lotus_vale_costs_two_untapped_lands() {
+    for (lands, zone) in [(&["Forest", "Forest"][..], Zone::Battlefield), (&["Forest"][..], Zone::Graveyard)] {
+        let mut p = Position::new();
+        p.field(ME, lands);
+        let vale = p.hand(ME, &["Lotus Vale"])[0];
+        p.moves(ME, &["play Lotus Vale"]);
+        p.run(1);
+        assert_eq!(p.zone(vale), zone, "{}", p.log());
+    }
+}
+
+#[test]
+fn a_moment_of_silence_skips_combat() {
+    let mut p = with_lands();
+    p.field(ME, &["Raging Goblin"]);
+    p.hand(YOU, &["Moment of Silence", "Taunt"]);
+    p.moves(YOU, &["cast Moment of Silence", "me", "cast Taunt", "me"]);
+    p.moves(ME, &["nothing"]);
+    p.run(3);
+    // the goblin has to attack in the third turn, and that is not skipped
+    assert_eq!(p.life(YOU), 19, "{}", p.log());
+}
+
+#[test]
+fn a_wild_defiance_answers_instants() {
+    let mut p = with_lands();
+    p.field(ME, &["Wild Defiance"]);
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    p.hand(YOU, &["Shock"]);
+    p.moves(YOU, &["cast Shock", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.zone(bears), Zone::Battlefield, "{}", p.log());
+}
+
+#[test]
+fn a_fugitive_druid_notices_aura_spells_only() {
+    for (spell, cards) in [("Rancor", 1), ("Verdant Rebirth", 0)] {
+        let mut p = with_lands();
+        p.field(YOU, &["Fugitive Druid"]);
+        p.hand(ME, &[spell]);
+        p.moves(ME, &[&format!("cast {spell}"), "Fugitive Druid"]);
+        p.run(1);
+        assert_eq!(p.game.player(YOU).hand.len(), cards, "{spell}\n{}", p.log());
+    }
+}
+
+#[test]
+fn reconnaissance_takes_an_attacker_back() {
+    let mut p = with_lands();
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    p.field(ME, &["Reconnaissance"]);
+    p.moves(ME, &["attack Grizzly Bears", "use Reconnaissance"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.game.card(bears).tapped), (20, false), "{}", p.log());
+}
