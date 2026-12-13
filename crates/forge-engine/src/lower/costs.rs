@@ -630,12 +630,18 @@ impl Lower<'_> {
             "Spell" => SaBase::Spell,
             "Activated" => SaBase::Activated,
             "SpellAbility" => SaBase::Any,
+            "Static" => SaBase::Special,
             other => return Err(format!("filter ability {other}")),
         };
         let props = props.split('+').filter(|p| !p.is_empty()).map(|p| {
             let (negated, name) = p.strip_prefix('!').map_or((false, p), |n| (true, n));
             let prop = match name {
                 "ManaAbility" => SaProp::ManaAbility,
+                "Foretelling" => SaProp::Special(SpecialFor::Foretell),
+                "Plotting" => SaProp::Special(SpecialFor::Plot),
+                "Unlock" => SaProp::Special(SpecialFor::Unlock),
+                "isTurnFaceUp" => SaProp::Special(SpecialFor::TurnUp),
+                "MorphUp" => SaProp::Special(SpecialFor::MorphUp),
                 "Loyalty" => SaProp::Loyalty,
                 "hasTapCost" => SaProp::Taps,
                 "Equip" => SaProp::Tag(Tag::Equip),

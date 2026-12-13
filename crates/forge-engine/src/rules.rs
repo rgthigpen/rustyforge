@@ -578,6 +578,14 @@ pub enum Count {
     CombatsOver,
     /// How many have begun.
     Combats,
+    /// Spells cast in the turn before this one: all of them, or the most by one player.
+    SpellsLastTurn {
+        by_one: bool,
+    },
+    /// How many players have the most life, or the most cards in hand.
+    Leaders {
+        hand: bool,
+    },
     /// How many of the lowest dice will not count.
     IgnoredRolls,
     /// The highest of the dice that were just rolled.
@@ -1282,6 +1290,7 @@ pub enum SaProp {
 pub enum SpecialFor {
     Unlock,
     Foretell,
+    Plot,
     /// In whatever way.
     TurnUp,
     /// For a morph or megamorph cost.

@@ -164,6 +164,9 @@ pub enum Occasion {
         left: Option<(Cmp, Amount)>,
     },
     /// As it is turned face up. It already has been, unless this says that it can't be.
+    Transforms {
+        card: Option<Filter>,
+    },
     TurnsUp {
         card: Option<Filter>,
     },
@@ -352,6 +355,8 @@ pub enum What {
     /// By this creature, if not by the player.
     Assemble(Option<Arc<Snap>>),
     TurnUp,
+    /// It has transformed already, and only now something happens because of that.
+    Transform,
     /// The kinds of mana made for a player by the ability of another. `planned` is the color to pick
     /// if there is a choice.
     Mana {
@@ -824,6 +829,7 @@ impl Game {
                 player(f) && by.as_ref().is_none_or(fits)
             }
             (Occasion::TurnsUp { card: f }, What::TurnUp) => card(f),
+            (Occasion::Transforms { card: f }, What::Transform) => card(f),
             (Occasion::ManaMade { card: f, player: to, by: who, amount }, What::Mana { made, player: p, by, .. }) => {
                 let fits = |f: &Option<Filter>, p| f.as_ref().is_none_or(|f| self.player_matches(f, p, ctx));
                 let n = made.len() as i32;
@@ -913,6 +919,7 @@ impl Occasion {
                 | (Self::Assembles { .. }, What::Assemble(_))
                 | (Self::Rolls { .. }, What::Roll(_))
                 | (Self::TurnsUp { .. }, What::TurnUp)
+                | (Self::Transforms { .. }, What::Transform)
                 | (Self::ManaMade { .. }, What::Mana { .. })
                 | (Self::ManaLost { .. }, What::LoseMana)
                 | (Self::LosesCounters { .. }, What::LoseCounters { .. })
@@ -1061,6 +1068,7 @@ impl Lower<'_> {
             },
             T::LoseMana => Occasion::ManaLost { player: filter("ValidPlayer")? },
             T::TurnFaceUp => Occasion::TurnsUp { card: filter("ValidCard")? },
+            T::Transform => Occasion::Transforms { card: filter("ValidCard")? },
             T::RollDice => Occasion::Rolls {
                 player: filter("ValidPlayer")?,
                 sides: r.get("ValidSides").map(|n| n.parse().map_err(|_| r.bad("ValidSides", n))).transpose()?,

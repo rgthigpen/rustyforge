@@ -988,7 +988,7 @@ impl Game {
                 now && !self.split_second() && !self.cant_cast(p, &self.snap(id), self.sorcery_time(p))
             }
             Special::TurnUp | Special::Unmanifest => self.can_turn_up(id),
-            Special::Foretell => self.active == p,
+            Special::Foretell => self.active == p || self.can_foretell_any_turn(p, id),
             Special::Ignore => true,
             Special::Plot | Special::UnlockLeft | Special::UnlockRight => self.sorcery_time(p),
         };

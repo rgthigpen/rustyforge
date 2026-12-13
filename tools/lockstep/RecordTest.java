@@ -1,0 +1,91 @@
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+
+import forge.GuiDesktop;
+import forge.StaticData;
+import forge.card.CardType;
+import forge.deck.Deck;
+import forge.game.Game;
+import forge.game.GameRules;
+import forge.game.GameType;
+import forge.game.Match;
+import forge.game.card.Card;
+import forge.game.player.Player;
+import forge.game.player.RegisteredPlayer;
+import forge.game.zone.ZoneType;
+import forge.gui.GuiBase;
+import forge.ai.LobbyPlayerAi;
+import forge.localinstance.properties.ForgePreferences.FPref;
+import forge.model.FModel;
+
+/**
+ * Types are only written down when they change. So what is written down on trial and then taken back must be written
+ * again, and what went back to what it was must not.
+ *
+ * <p>Usage, with the same folder and class path as Record: RecordTest
+ */
+public final class RecordTest {
+    private static Record.Recorder recorder;
+
+    /** What another state says about types. */
+    private static List<String> state() {
+        int from = recorder.lines.size();
+        recorder.state();
+        return new ArrayList<>(recorder.lines.subList(from, recorder.lines.size())).stream().filter(l -> l.startsWith("is\t")).toList();
+    }
+
+    private static void expect(String what, boolean right, Object said) {
+        System.out.println((right ? "right: " : "WRONG: ") + what + " " + said);
+        if (!right) {
+            System.exit(1);
+        }
+    }
+
+    public static void main(String[] args) {
+        GuiBase.setInterface(new GuiDesktop());
+        FModel.initialize(null, preferences -> {
+            preferences.setPref(FPref.LOAD_CARD_SCRIPTS_LAZILY, false);
+            preferences.setPref(FPref.UI_LANGUAGE, "en-US");
+            return null;
+        });
+        List<RegisteredPlayer> players = new ArrayList<>();
+        for (String name : List.of("p0", "p1")) {
+            players.add(new RegisteredPlayer(new Deck(name)).setPlayer(new LobbyPlayerAi(name, null)));
+        }
+        Game game = new Match(new GameRules(GameType.Constructed), players, "Test").createGame();
+        recorder = new Record.Recorder();
+        recorder.game = game;
+        Player p = game.getPlayers().get(0);
+        Card forest = Card.fromPaperCard(StaticData.instance().getCommonCards().getCard("Forest"), p);
+        p.getZone(ZoneType.Battlefield).add(forest);
+        game.getPhaseHandler().devModeSet(forge.game.phase.PhaseType.MAIN1, p);
+        CardType creature = CardType.parse("Creature Elemental", true);
+
+        expect("a new permanent is written down", state().size() == 1, recorder.lines.size());
+        expect("it is not written down again", state().isEmpty(), "");
+        // it becomes a creature while something is tried out, and stays one
+        int mark = recorder.lines.size();
+        forest.addChangedCardTypes(creature, null, false, Set.of(), 1, 0, true, false);
+        List<String> tried = state();
+        expect("a change is written down", tried.size() == 1 && tried.get(0).contains("Creature"), tried);
+        recorder.forget(mark);
+        List<String> again = state();
+        expect("what was taken back is written down again", again.equals(tried), again);
+        // now it stops being one, and that is taken back together with the line about it
+        mark = recorder.lines.size();
+        forest.removeChangedCardTypes(1, 0);
+        expect("so is the end of it", state().size() == 1, "");
+        recorder.forget(mark);
+        forest.addChangedCardTypes(creature, null, false, Set.of(), 2, 0, true, false);
+        expect("nothing is written down if it is as it was", state().isEmpty(), "");
+        // two looks at the same game are equal, whatever has been written down between them
+        List<String> before = recorder.snapshot();
+        state();
+        expect("a snapshot does not depend on what was written", before.equals(recorder.snapshot()), "");
+        expect("it has all types", before.stream().anyMatch(l -> l.startsWith("is\t")), "");
+        recorder.check();
+        System.out.println("the recorder forgets what it takes back");
+        System.exit(0);
+    }
+}

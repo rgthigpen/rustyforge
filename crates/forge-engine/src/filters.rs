@@ -102,6 +102,7 @@ pub enum Fact {
         cmp: Cmp,
         n: Amount,
     },
+    MostCardsInHand,
     /// About players: how much more or less they have than another one.
     Compared {
         what: Owned,
@@ -315,6 +316,7 @@ impl Game {
             | Fact::Criminal
             | Fact::MostLife
             | Fact::Holds { .. }
+            | Fact::MostCardsInHand
             | Fact::OpponentOf(_)
             | Fact::Compared { .. }
             | Fact::HitBy { .. }

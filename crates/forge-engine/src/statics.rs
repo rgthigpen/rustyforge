@@ -129,6 +129,11 @@ pub enum Rule {
         /// Only because of a spell or ability of one of these players that is resolving.
         by: Option<Filter>,
     },
+    /// Players can foretell cards in the turns of others too.
+    ForetellAnyTurn {
+        player: Option<Filter>,
+        card: Option<Filter>,
+    },
     /// Loyalty abilities of these can be activated twice a turn.
     TwiceLoyal(Option<Filter>),
     /// These can't be attached to those.
@@ -406,6 +411,9 @@ impl Lower<'_> {
                     vec![Rule::CantSacrifice { card: filter("ValidCard")?, by }]
                 }
                 M::NumLoyaltyAct if r.flag("Twice")? => vec![Rule::TwiceLoyal(filter("ValidCard")?)],
+                M::ForetellAnyTurn => {
+                    vec![Rule::ForetellAnyTurn { player: filter("ValidPlayer")?, card: filter("ValidCard")? }]
+                }
                 M::CantPutCounter => {
                     let kind = r.get("CounterType").map(crate::lower::any_counter_kind).transpose()?;
                     // Java does not look at that here
@@ -831,6 +839,15 @@ impl Game {
         }
         let card = self.snap(id);
         self.any_law(None, |rule, ctx| matches!(rule, Rule::TwiceLoyal(c) if self.fits(c, &card, ctx)))
+    }
+
+    /// Java: `StaticAbilityForetell.canForetellAnyTurn`.
+    pub(crate) fn can_foretell_any_turn(&self, p: PlayerId, id: CardId) -> bool {
+        let of = |f: &Option<Filter>, ctx: &Ctx| f.as_ref().is_none_or(|f| self.player_matches(f, p, ctx));
+        self.any_law(None, |rule, ctx| {
+            let Rule::ForetellAnyTurn { player, card } = rule else { return false };
+            of(player, ctx) && self.fits(card, &self.snap(id), ctx)
+        })
     }
 
     pub(crate) fn cant_sacrifice(&self, id: CardId) -> bool {

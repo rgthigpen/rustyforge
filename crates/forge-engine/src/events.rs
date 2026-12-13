@@ -827,6 +827,11 @@ impl Game {
         if self.holding_moves == 0 && !self.table.moves.is_empty() {
             let there = &self.table.there;
             self.departed.retain(|gone| there.contains(&gone.obj));
+            // what only goes to the command zone is in no such table, and then nothing is listed anew. Java:
+            // `GameAction.moveTo` leaves out the parameters with the table for that zone
+            if self.table.moves.iter().any(|(_, to, ..)| *to != Zone::Command) {
+                self.seen_leaving.extend(there);
+            }
         }
     }
 
@@ -1327,7 +1332,7 @@ impl Game {
         }
         let time = self.tick();
         let card = self.card_mut(id);
-        (card.attached_to, card.timestamp) = (Some(host), time);
+        (card.attached_to, card.marks.enchants, card.timestamp) = (Some(host), None, time);
         if self.could_be_replaced(&What::Do { what: Doing::Attach, n: 1, to: None, cards: Vec::new() }) {
             self.just_attached.push((self.obj(id), self.obj(host)));
         }
@@ -1776,6 +1781,10 @@ impl Game {
 
     /// CR 603.3: the active player's triggers go on the stack first. False if there were none.
     pub(crate) fn stack_triggers(&mut self, io: Io<'_, '_>) -> Result<bool, Stop> {
+        // an effect of a player who has lost goes on, but Java: `MagicStack.chooseOrderOfSimultaneousStackEntry`
+        // has nobody put its triggers on the stack
+        let alive = self.alive();
+        self.pending.retain(|t| alive.contains(&t.ctx.you));
         if self.pending.is_empty() {
             return Ok(false);
         }
