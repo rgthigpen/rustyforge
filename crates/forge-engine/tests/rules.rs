@@ -1005,3 +1005,40 @@ fn an_adventure_that_would_be_exiled_anyway_goes_where_its_controller_wants() {
         assert_eq!(p.game.card(knight).adventurer.is_some(), again, "{}", p.log());
     }
 }
+
+#[test]
+fn a_sorcery_can_return_as_the_creature_on_its_back() {
+    let mut p = with_lands();
+    p.field(ME, &["Island", "Island"]);
+    let card = p.put(ME, Zone::Graveyard, &["Startled Awake"])[0];
+    p.moves(ME, &["use Startled Awake"]);
+    p.run(1);
+    assert_eq!((p.zone(card), p.game.name(card)), (Zone::Battlefield, "Persistent Nightmare"), "{}", p.log());
+}
+
+#[test]
+fn cards_can_get_counters_in_exile() {
+    let mut p = with_lands();
+    let blade = p.hand(ME, &["Arc Blade"])[0];
+    p.moves(ME, &["cast Arc Blade", "you"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.zone(blade)), (18, Zone::Exile), "{}", p.log());
+    assert_eq!(p.game.card(blade).counters.iter().map(|(_, n)| *n).collect::<Vec<_>>(), [3]);
+}
+
+#[test]
+fn a_spell_goes_on_without_its_card() {
+    let mut p = with_lands();
+    p.field(ME, &["Island", "Island"]);
+    // Forge puts the card that is cast into the graveyard with the others, while its spell is still there
+    let spell = p.put(YOU, Zone::Library, &["Precognitive Perception"])[0];
+    let library = p.game.player(YOU).library.clone();
+    p.hand(ME, &["Talent of the Telepath"]);
+    let hand = p.game.player(ME).hand.len();
+    p.game.player_mut(YOU).library =
+        std::iter::once(spell).chain(library.into_iter().filter(|c| *c != spell)).collect();
+    p.moves(ME, &["main1", "cast Talent of the Telepath", "cast Precognitive Perception"]);
+    p.run(1);
+    assert_eq!(p.zone(spell), Zone::Graveyard, "{}", p.log());
+    assert_eq!(p.game.player(ME).hand.len(), hand - 1 + 3, "{}", p.log());
+}

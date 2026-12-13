@@ -231,8 +231,10 @@ impl Game {
 
     fn exilable(&self, cost: &Cost, p: PlayerId, ctx: &Ctx) -> Vec<CardId> {
         let Some((_, filter)) = &cost.exile_graves else { return Vec::new() };
+        // the source can be one of them, unless it has to be exiled besides them
+        let besides = cost.exile_from_grave.then_some(ctx.source.obj.id);
         let cards = self.player(p).graveyard.iter().copied();
-        cards.filter(|id| *id != ctx.source.obj.id && self.matches(filter, &self.snap(*id), ctx)).collect()
+        cards.filter(|id| Some(*id) != besides && self.matches(filter, &self.snap(*id), ctx)).collect()
     }
 
     /// Pays a cost that [`Game::can_pay`] allowed. False if it turns out to be impossible.

@@ -607,3 +607,40 @@ PT:1/1
 K:Flying
 T:Mode$ ChangesZone | Origin$ Library | Destination$ Graveyard | ValidCard$ Card.Self | OptionalDecider$ You | Execute$ TrigChange | TriggerDescription$ When CARDNAME is put into your graveyard from your library, you may put it onto the battlefield.
 SVar:TrigChange:DB$ ChangeZone | Origin$ Graveyard | Destination$ Battlefield | Defined$ TriggeredCardLKICopy
+
+Name:Startled Awake
+ManaCost:2 U U
+Types:Sorcery
+A:SP$ Mill | NumCards$ 13 | ValidTgts$ Opponent | SpellDescription$ Target opponent mills thirteen cards.
+A:AB$ ChangeZone | Cost$ 3 U U | Origin$ Graveyard | Destination$ Battlefield | Transformed$ True | ActivationZone$ Graveyard | SorcerySpeed$ True | SpellDescription$ Return CARDNAME from your graveyard onto the battlefield transformed. Activate only as a sorcery.
+AlternateMode:DoubleFaced
+ALTERNATE
+Name:Persistent Nightmare
+ManaCost:no cost
+Colors:blue
+Types:Creature Nightmare
+PT:1/1
+K:Skulk
+
+Name:Arc Blade
+ManaCost:3 R R
+Types:Sorcery
+K:Suspend:3:2 R
+A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 2 | SubAbility$ DBChange | SpellDescription$ CARDNAME deals 2 damage to any target. Exile CARDNAME with three time counters on it.
+SVar:DBChange:DB$ ChangeZone | Origin$ Stack | Destination$ Exile | WithCountersType$ TIME | WithCountersAmount$ 3
+
+Name:Precognitive Perception
+ManaCost:3 U U
+Types:Instant
+A:SP$ Scry | ScryNum$ 3 | ConditionPlayerTurn$ True | ConditionPhases$ Main1,Main2 | ConditionDefined$ Self | ConditionPresent$ Card.wasCast | SubAbility$ DBDraw | SpellDescription$ Draw three cards.
+SVar:DBDraw:DB$ Draw | NumCards$ 3 | SpellDescription$ Addendum — If you cast this spell during your main phase, instead scry 3, then draw three cards.
+
+Name:Talent of the Telepath
+ManaCost:2 U U
+Types:Sorcery
+A:SP$ PeekAndReveal | ValidTgts$ Opponent | NoPeek$ True | PeekAmount$ 7 | RememberRevealed$ True | SubAbility$ TelepathCast | SpellDescription$ Target opponent reveals the top seven cards of their library. You may cast an instant or sorcery spell from among them without paying its mana cost. Then that player puts the rest into their graveyard. Spell mastery — If there are two or more instant and/or sorcery cards in your graveyard, you may cast up to two instant and/or sorcery spells from among the revealed cards instead of one.
+SVar:TelepathCast:DB$ Play | ValidZone$ Library | Valid$ Card.IsRemembered | ValidSA$ Instant,Sorcery | Controller$ You | WithoutManaCost$ True | Optional$ True | Amount$ X | SubAbility$ DBChangeZone
+SVar:DBChangeZone:DB$ ChangeZone | Origin$ Library | Destination$ Graveyard | Defined$ Remembered | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+SVar:X:Count$Compare Y GE2.2.1
+SVar:Y:Count$ValidGraveyard Instant.YouOwn,Sorcery.YouOwn

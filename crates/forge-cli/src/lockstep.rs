@@ -312,7 +312,7 @@ impl Follower {
         out: &mut Vec<String>,
     ) {
         let name = &s.ctx.source.rules.name;
-        let here = if s.spell.is_some() {
+        let here = if s.spell.is_some() || s.lost_card {
             "spell"
         } else if s.trigger.is_some() {
             "trigger"
@@ -460,6 +460,12 @@ impl Follower {
                 yes_no(self.find("pending", |r| Some(r.id(2)) == source && r.get(3).ends_with("Miracle")).is_some())
             }
             Question::PlayAs => {
+                // `PlayEffect` first asks which card to play. If there is only one it says that this is not
+                // optional, but takes no for an answer, and that is not a question of its own here.
+                self.next("picks", |r| {
+                    let about_it = r.get(3) == "refused" || list(r.get(4)).any(|c| Some(c) == source);
+                    about_it && player(r.get(1)) == Some(d.player)
+                });
                 // it is asked whether to play the card first, and can still fail to do it after that
                 self.next("confirm", |r| r.get(2).starts_with("action"));
                 let mut source = source;

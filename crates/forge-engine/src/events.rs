@@ -22,6 +22,8 @@ pub(crate) struct Arrival {
     pub counters: Vec<(CounterKind, i32)>,
     pub how: Option<Moved>,
     pub exiled_with: Option<Obj>,
+    /// Moved from the stack by something that does not stop the spell.
+    pub spell_goes_on: bool,
     /// The face it shows there, if not the usual one.
     pub face: Option<Face>,
 }
@@ -85,11 +87,9 @@ impl Game {
         // decided before any of them is there, so they do not count each other
         let mut entries = Vec::new();
         for (id, old) in ids.iter().zip(&before) {
-            entries.push(if to(old) == Zone::Battlefield {
-                self.entering(*id, old, &how)
-            } else {
-                Entering::default()
-            });
+            let elsewhere = || Entering { counters: how.counters.clone(), ..Entering::default() };
+            let there = to(old) == Zone::Battlefield;
+            entries.push(if there { self.entering(*id, old, &how) } else { elsewhere() });
         }
         for ((id, old), entry) in ids.iter().zip(&before).zip(entries) {
             self.move_one(*id, old, to(old), &how, entry);
@@ -204,11 +204,15 @@ impl Game {
         card.uses.clear();
         card.remembered.clear();
         card.imprinted.clear();
-        card.exiled_with = how.exiled_with;
+        // Java: `SpellAbilityEffect.handleExiledWith`
+        card.exiled_with = how.exiled_with.filter(|_| !card.token);
         card.came_from = Some(old.zone);
         card.how = how.how;
         if !(from_stack && to == Zone::Battlefield) {
-            (card.x_paid, card.kicked, card.cast) = (0, false, None);
+            // a spell that goes on without its card still knows how it was cast
+            if !how.spell_goes_on {
+                (card.x_paid, card.kicked, card.cast) = (0, false, None);
+            }
         }
         (card.adventurer, card.transformed) = (None, 0);
         (card.foretold, card.plotted, card.exile_after) = (false, false, false);
@@ -659,7 +663,14 @@ impl Game {
                 if let Some(steps) = self.choose_steps(io, p, &t.trigger.effect, &t.ctx)? {
                     self.say(|_| format!("{} triggers: {}", t.ctx.source.rules.name, t.trigger.text));
                     let text = t.trigger.text.clone();
-                    self.stack.push(StackItem { spell: None, ctx: t.ctx, steps, trigger: Some(t.trigger), text });
+                    self.stack.push(StackItem {
+                        spell: None,
+                        lost_card: false,
+                        ctx: t.ctx,
+                        steps,
+                        trigger: Some(t.trigger),
+                        text,
+                    });
                     io[usize::from(p.0)].stacked(self, p);
                 }
             }

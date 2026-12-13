@@ -234,6 +234,8 @@ pub struct Step {
 pub struct StackItem {
     /// The card, if this is a spell.
     pub spell: Option<CardId>,
+    /// A spell whose card an effect put somewhere else without stopping it.
+    pub lost_card: bool,
     pub ctx: Ctx,
     pub steps: Vec<Step>,
     /// Set for triggered abilities.

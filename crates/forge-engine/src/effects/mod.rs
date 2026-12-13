@@ -348,7 +348,7 @@ impl Game {
             Some(face) => g.as_face(id, face).rules.enchant.clone(),
             None => g.card(id).rules.enchant.clone(),
         };
-        let here: Vec<_> = ids.iter().copied().filter(|id| self.can_move(*id, to)).collect();
+        let here: Vec<_> = ids.iter().copied().filter(|id| self.can_move(*id, to, how.face)).collect();
         if to != Zone::Battlefield || here.iter().all(|id| enchants(self, *id, &how).is_none()) {
             self.move_cards_with(&here, to, how);
             return Ok(ids.iter().map(|id| self.obj(*id)).collect());
@@ -376,9 +376,12 @@ impl Game {
     }
 
     /// Instants and sorceries cannot enter the battlefield, and tokens that have left it stay gone.
-    fn can_move(&self, id: CardId, to: Zone) -> bool {
+    /// What counts is the face that would be there.
+    fn can_move(&self, id: CardId, to: Zone, face: Option<Face>) -> bool {
         let c = self.card(id);
-        let spell = c.rules.is(CoreType::Instant) || c.rules.is(CoreType::Sorcery);
+        let there = face.map(|f| self.as_face(id, f));
+        let rules = there.as_ref().map_or(&c.rules, |s| &s.rules);
+        let spell = rules.is(CoreType::Instant) || rules.is(CoreType::Sorcery);
         !(to == Zone::Battlefield && spell)
             && !(c.token && !matches!(c.zone, Zone::Battlefield | Zone::Stack | Zone::Nowhere))
     }

@@ -297,7 +297,14 @@ impl Game {
         }
         let aimed = self.aimed(&steps);
         self.say(|g| format!("{} casts {}{aimed}", g.player(p).name, g.name(id)));
-        self.stack.push(StackItem { spell: Some(id), ctx, steps, trigger: None, text: self.name(id).to_owned() });
+        self.stack.push(StackItem {
+            spell: Some(id),
+            lost_card: false,
+            ctx,
+            steps,
+            trigger: None,
+            text: self.name(id).to_owned(),
+        });
         io[usize::from(p.0)].stacked(self, p);
         self.use_permit(way.permit);
         self.cast_event(id, p);
@@ -319,7 +326,14 @@ impl Game {
         self.count_use(id, AbilityRef::Activated(index));
         let aimed = self.aimed(&steps);
         self.say(|g| format!("{} activates {}{aimed}", g.player(p).name, g.name(id)));
-        self.stack.push(StackItem { spell: None, ctx, steps, trigger: None, text: ability.text.clone() });
+        self.stack.push(StackItem {
+            spell: None,
+            lost_card: false,
+            ctx,
+            steps,
+            trigger: None,
+            text: ability.text.clone(),
+        });
         io[usize::from(p.0)].stacked(self, p);
         Ok(true)
     }

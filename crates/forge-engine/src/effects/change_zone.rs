@@ -33,6 +33,9 @@ struct Landing {
     transformed: bool,
     /// They come back when the source leaves the battlefield.
     until_left: bool,
+    /// Whether a spell that is moved is taken off the stack. Java: `ChangeZoneEffect` only does that
+    /// for cards in known zones. One that is moved by a search still resolves.
+    ends_spell: bool,
     other: Option<OtherPlace>,
     memory: Memory,
 }
@@ -188,6 +191,7 @@ impl Landing {
                 Some("UntilHostLeavesPlay") => true,
                 Some(d) => return Err(r.bad("Duration", d)),
             },
+            ends_spell: true,
             other,
             memory: Memory::read(r)?,
         })
@@ -249,6 +253,7 @@ impl Landing {
             position,
             counters: self.counters.iter().map(|k| (k.clone(), amount)).collect(),
             exiled_with: g.exiling(ctx, to),
+            spell_goes_on: !self.ends_spell,
             face: self.transformed.then_some(Face::Backside),
             ..Arrival::default()
         };
@@ -256,8 +261,18 @@ impl Landing {
         let ids = &able[..];
         let before: Vec<_> = ids.iter().map(|id| (g.obj(*id), g.card(*id).zone)).collect();
         for id in ids {
-            let spell = g.card(*id).zone == Zone::Stack;
-            g.stack.retain(|s| !spell || s.spell != Some(*id));
+            if g.card(*id).zone == Zone::Stack && self.ends_spell {
+                g.stack.retain(|s| s.spell != Some(*id));
+            } else {
+                let permanent = g.card(*id).rules.is_permanent();
+                for s in g.stack.iter_mut().filter(|s| s.spell == Some(*id)) {
+                    if permanent {
+                        // Forge would bring it back from there; no card that can be played gets here
+                        return Err(Stop::Broken("a permanent spell lost its card".to_owned()));
+                    }
+                    (s.spell, s.lost_card) = (None, true);
+                }
+            }
             g.say(|g| format!("{} goes to {to:?}", g.name(*id)));
         }
         let (mut how, mut entering) = (how, Vec::new());
@@ -479,7 +494,7 @@ fn search(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<Op> {
             different.push(what);
         }
     }
-    let landing = Landing::read(l, r)?;
+    let landing = Landing { ends_spell: false, ..Landing::read(l, r)? };
     if !landing.counters.is_empty() && !matches!(landing.to, Zone::Battlefield | Zone::Exile) {
         return Err("param ChangeZone WithCountersType".to_owned());
     }

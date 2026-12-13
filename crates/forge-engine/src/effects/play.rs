@@ -149,12 +149,18 @@ impl Play {
             cards.retain(|id| !self.ways(g, ctx, p, *id).is_empty());
         }
         let mut left = amount.unwrap_or(cards.len() as i32);
+        // then it is enough to ask whether to play it
         let single = cards.len() == 1 && left == 1 && self.optional;
         while !cards.is_empty() && left > 0 {
-            let choices = cards.iter().copied().map(Choice::Card).collect();
-            let min = usize::from(single || !self.optional);
-            let question = Question::Find("a card to play".to_owned());
-            let Some(&id) = g.ask_cards(io, p, question, source, choices, min, 1)?.first() else { break };
+            let id = if single {
+                cards[0]
+            } else {
+                let choices = cards.iter().copied().map(Choice::Card).collect();
+                let question = Question::Find("a card to play".to_owned());
+                let min = usize::from(!self.optional);
+                let Some(&id) = g.ask_cards(io, p, question, source, choices, min, 1)?.first() else { break };
+                id
+            };
             cards.retain(|c| *c != id);
             let ways = self.ways(g, ctx, p, id);
             if ways.is_empty() {
