@@ -148,12 +148,15 @@ with those first. The boards have no bands, no battles and at most three players
 Rulings that are copied as they are, because Java is the spec, but that look like mistakes in it. Mistakes of
 its AI belong in [AI_BUGS.md](AI_BUGS.md).
 
+An entry needs a recorded game that shows it, or a small Java test that runs the code. Reading the source is not
+enough: one entry that came from reading alone turned out to be wrong.
+
 | What happens | Java | Seen |
 |---|---|---|
 | Any number of counters of any kind are removed, and more count as removed than there were: three +1/+1 counters can be chosen as three, then two, then one. Eventide's Shadow draws that many cards | `CountersRemoveEffect.removeAnyType`, line 255: `tgtCounters.remove(chosenType)` is called on a `Multiset` and takes away one, not all of the kind. The comment above it says that nobody should be able to choose the same kind again | Seed 6103600, games 62, 68 and 107 |
 | Grip of Chaos can make a triggered ability its own target. It then asks and does nothing instead of fizzling | `SpellAbility.canTargetSpellAbility` takes the ability out of its `WrappedAbility` before `this.equals(topSA)`, but `this` is still the wrapper, which has another id. Activated abilities are not wrapped and leave themselves out | Seed 6104200, game 237 |
-| "Battle Cry" with a capital C has no trigger. Only Syr Joshua and Syr Saxon gives it with that spelling | `CardFactoryUtil`, line 678, looks for `keyword.equals("Battle cry")` | Read in the source |
-| Brazen Bluff always exiles the spell, although its controller may say no | `ChangeZoneEffect.removeFromStack` does not look at `Optional$` | Random games |
+| "Battle Cry" with a capital C has no trigger. Only Syr Joshua and Syr Saxon gives it with that spelling | `CardFactoryUtil`, line 678, looks for `keyword.equals("Battle cry")` | Seed 7370000, game 567: two of them attack together in turn 8, one with another creature in turn 10. Nothing triggers and every attacker keeps its size |
+| Brazen Bluff always exiles the spell, although its controller may say no | `ChangeZoneEffect.removeFromStack` does not look at `Optional$` | Seed 7380000, games 191 and 274 of the first run of 360: it resolves, nobody is asked, the spell is exiled |
 
 ## Refused for a reason
 
