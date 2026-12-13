@@ -1290,7 +1290,9 @@ impl Game {
             for (o, _, then) in now.into_iter().filter(|(o, ..)| self.is_current(*o)).collect::<Vec<_>>() {
                 ids.push(o.id);
                 if let Some((effect, ctx)) = then {
-                    self.run_nested(io, &effect, &mut Ctx { recalled: vec![Target::Card(o)], ..ctx }, &[])?;
+                    // Java knows it by its number, so as what it is about to become
+                    let next = Obj { stay: o.stay + 1, ..o };
+                    self.run_nested(io, &effect, &mut Ctx { recalled: vec![Target::Card(next)], ..ctx }, &[])?;
                 }
             }
             for id in &ids {

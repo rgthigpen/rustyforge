@@ -974,9 +974,10 @@ impl Game {
                     s.source.obj.id == ctx.source.obj.id && s.item.trigger.as_ref().is_some_and(same)
                 }),
                 Test::FirstMove(to, f) => {
-                    let now: Vec<_> = cause.moves.iter().map(|(.., after)| after.obj).collect();
+                    // `Test::Moved` comes first and has found them
+                    let now: Vec<_> = cause.under(Key::Cards).filter_map(card_of).map(|o| o.id).collect();
                     let there = |m: &crate::state::MoveNote| to.as_ref().is_none_or(|to| to.contains(&m.to));
-                    let before = self.moves.iter().filter(|m| there(m) && !now.contains(&m.after.obj));
+                    let before = self.moves.iter().filter(|m| there(m) && !now.contains(&m.after.obj.id));
                     !before.into_iter().any(|m| self.matches(f, &m.after, ctx))
                 }
                 Test::FirstDiscard(f) => {

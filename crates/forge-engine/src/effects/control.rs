@@ -91,6 +91,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     let op: Arc<dyn Act> = match api {
         ApiType::Branch => {
             aim.mark();
+            // Java does not look at that
+            r.get("Defined");
             let (cmp, to) = l.compare(r.get("BranchConditionSVarCompare").unwrap_or("GE1"))?;
             let condition = Condition { value: l.amount(r.need("BranchConditionSVar")?)?, cmp, to };
             Arc::new(Branch { condition, yes: nested("TrueSubAbility")?, no: nested("FalseSubAbility")? })
