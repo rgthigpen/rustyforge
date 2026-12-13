@@ -5,7 +5,7 @@ use std::sync::Arc;
 use forge_cards::ability::{Ability, AbilityKind, StaticAbility};
 use forge_cards::cost::Cost as ScriptCost;
 use forge_cards::keyword::{KeywordArgs, KeywordCost, KeywordLine};
-use forge_cards::mana::{ManaCost, ManaSymbol};
+use forge_cards::mana::{Colors, ManaCost, ManaSymbol};
 use forge_cards::{ApiType, CoreType, Keyword};
 
 use crate::decide::Agent;
@@ -91,6 +91,10 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
             let mana = l.script().mana_cost.clone().ok_or("keyword without a mana cost")?;
             let discard = Cost { mana, discard: Some((1, l.filter(what)?)), ..Cost::default() };
             way(alt, discard, Pays::WithExtras, Zone::Graveyard)
+        }
+        Keyword::Embalm | Keyword::Eternalize => {
+            rules.mummy = Some((cost()?, keyword == Keyword::Eternalize));
+            return Ok(true);
         }
         Keyword::Miracle => {
             rules.miracle = Some(cost()?);
@@ -337,6 +341,29 @@ pub(crate) fn fuse(left: &CardRules, right: &CardRules) -> Option<AltCast> {
         instead: Some(spell),
         conditions: Vec::new(),
     })
+}
+
+/// Exiles the card from the graveyard for a token that is a copy of it, but a Zombie. Java: `Embalm`
+/// and `Eternalize` in `CardFactoryUtil.addSpellAbility`.
+pub(crate) fn mummy(card: &CardRules, cost: Cost, eternal: bool) -> Activated {
+    let mut types = (*card.types).clone();
+    if !types.has_subtype("Zombie") {
+        types.subtypes.push("Zombie".to_owned());
+    }
+    let (power, toughness) = if eternal { (4, 4) } else { (card.power, card.toughness) };
+    let token = CardRules {
+        mana_cost: None,
+        colors: if eternal { Colors::BLACK } else { Colors::WHITE },
+        types: Arc::new(types),
+        power,
+        toughness,
+        ..card.clone()
+    };
+    let make = Op::Token { token: Arc::new(token), amount: Amount::Fixed(1), owner: Defined::You, tapped: false };
+    let text = if eternal { "Eternalize" } else { "Embalm" };
+    let cost = Cost { exile_from_grave: true, ..cost };
+    let ability = activated(cost, simple(make), text.to_owned());
+    Activated { zone: Zone::Graveyard, sorcery_speed: true, ..ability }
 }
 
 /// The card with the numbers and colours of its prototype. Java: `CardFactory.getCloneStates`.

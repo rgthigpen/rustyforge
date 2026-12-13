@@ -196,6 +196,7 @@ impl<'a> Lower<'a> {
             suspend: None,
             rebound: false,
             prototype: None,
+            mummy: None,
             exiled_instead: false,
             daybound: false,
             nightbound: false,
@@ -251,6 +252,10 @@ impl<'a> Lower<'a> {
             note(self.replacement(r, &mut rules));
         }
         self.basic_land_mana(&mut rules);
+        if let Some((cost, eternal)) = rules.mummy.take() {
+            let ability = crate::ways::mummy(&rules, cost, eternal);
+            rules.activated.push(Arc::new(ability));
+        }
         if let Some(small) = rules.prototype.take() {
             rules.faces.push(Arc::new(crate::ways::prototype(&rules, &small)));
         }

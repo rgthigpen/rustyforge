@@ -850,6 +850,9 @@ pub struct CardRules {
     pub madness: Option<Cost>,
     pub miracle: Option<Cost>,
     pub rebound: bool,
+    /// What it costs to make a Zombie of it from the graveyard, and whether that is a black 4/4
+    /// instead of a white one.
+    pub mummy: Option<(Cost, bool)>,
     /// The mana cost, power and toughness of its smaller version.
     pub prototype: Option<(ManaCost, i32, i32)>,
     /// Time counters and cost.
