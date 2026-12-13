@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -87,9 +88,10 @@ import org.apache.commons.lang3.tuple.ImmutablePair;
  * Plays Forge's AI against itself and writes down everything needed to replay the games elsewhere:
  * the whole state each time a player gets priority, and every choice in between.
  *
- * <p>Usage: Record DECKS OUT GAMES SEED PART PARTS [WHO]. WHO is ai for two players of Forge's AI, random for two
- * {@link RandomPlayer}s, or mixed for one of each. Records every game i with i % PARTS == PART. It uses the decks DECKS/i-0.dck and DECKS/i-1.dck and
- * is written to OUT/i.txt. Run it in forge-gui-desktop with user.home set to a scratch folder.
+ * <p>Usage: Record DECKS OUT GAMES SEED PART PARTS. Records every game i with i % PARTS == PART. It uses the decks
+ * DECKS/i-0.dck and DECKS/i-1.dck and is written to OUT/i.txt. Run it in forge-gui-desktop with user.home set to a
+ * scratch folder. The property decides is ai for players of Forge's AI, random for {@link RandomPlayer}s, or mixed for
+ * every other one of them.
  *
  * <p>Lines are tab-separated. Cards are written as their Forge id, players as p0 and p1.
  * The reader is crates/forge-cli/src/lockstep.rs.
@@ -109,7 +111,7 @@ public final class Record {
         long seed = Long.parseLong(args[3]);
         int part = Integer.parseInt(args[4]);
         int parts = Integer.parseInt(args[5]);
-        String who = args.length > 6 ? args[6] : "ai";
+        String decides = System.getProperty("decides", "ai");
         Files.createDirectories(out);
 
         GuiBase.setInterface(new GuiDesktop());
@@ -129,7 +131,7 @@ public final class Record {
             Path file = out.resolve(i + ".txt");
             final int n = i;
             Recorder recorder = new Recorder();
-            Future<?> job = pool.submit(() -> play(recorder, List.of(deck(decks, n, 0), deck(decks, n, 1)), seed + n, who));
+            Future<?> job = pool.submit(() -> play(recorder, List.of(deck(decks, n, 0), deck(decks, n, 1)), seed + n, decides));
             String end = "done";
             try {
                 job.get(60, TimeUnit.SECONDS);
@@ -137,6 +139,11 @@ public final class Record {
                 failed++;
                 Throwable cause = e.getCause() == null ? e : e.getCause();
                 end = "failed " + cause;
+                if (e instanceof ExecutionException) {
+                    // Java itself broke in the middle of something, which nobody can follow
+                    cause.printStackTrace(System.out);
+                    recorder.forget(recorder.asked);
+                }
                 job.cancel(true);
                 if (recorder.game != null) {
                     recorder.game.setGameOver(GameEndReason.Draw);
@@ -182,14 +189,14 @@ public final class Record {
         return deck;
     }
 
-    private static void play(Recorder recorder, List<Deck> decks, long seed, String who) {
+    private static void play(Recorder recorder, List<Deck> decks, long seed, String decides) {
         MyRandom.setRandom(new Random(seed));
         GameRules rules = new GameRules(GameType.Constructed);
         rules.setAppliedVariants(EnumSet.of(GameType.Constructed));
         List<RegisteredPlayer> players = new ArrayList<>();
         for (int i = 0; i < decks.size(); i++) {
             // in mixed games they take turns at being the random one
-            boolean random = who.equals("random") || who.equals("mixed") && (seed + i) % 2 == 0;
+            boolean random = decides.equals("random") || decides.equals("mixed") && (seed + i) % 2 == 0;
             Random dice = random ? new Random(seed * 31 + i) : null;
             players.add(new RegisteredPlayer(decks.get(i)).setPlayer(new RecordingPlayer("p" + i, recorder, dice)));
         }

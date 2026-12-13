@@ -57,6 +57,8 @@ const UNDERASSIGNED: &str = "Forge's AI broke the rules: it did not assign letha
 
 const OTHER_X: &str = "it chose a target for another X than it paid";
 
+/// Mana is always paid by `ComputerUtilMana`, for a random player too.
+const MANA_GONE: &str = "it tapped something for mana that it had already sacrificed";
 const PAID_TWICE: &str = "it paid two parts of a cost with the same cards";
 
 const DYING_BLOCKER: &str = "a dying blocker used an ability when that is not allowed";
@@ -120,7 +122,9 @@ impl Follower {
     /// wrong, if only with the recorder.
     fn fail(&mut self, problem: String) {
         let problem = match problem.strip_prefix(AI_ODDITY) {
-            Some(what) if self.acting.is_some_and(|p| self.is_random(p)) => format!("{RANDOM_ODDITY}{what}"),
+            Some(what) if what != MANA_GONE && self.acting.is_some_and(|p| self.is_random(p)) => {
+                format!("{RANDOM_ODDITY}{what}")
+            }
             _ => problem,
         };
         self.problem.get_or_insert(problem);
@@ -652,7 +656,12 @@ impl Follower {
             Question::X if !self.records[self.at..self.until].iter().any(|r| !r.used && r.kind() == "stack") => {
                 // a triggered ability that wants X life as it resolves; only the life says how much
                 let next = self.records[self.until..].iter();
-                let next = next.take(3).find(|r| r.kind() == "player" && player(r.get(1)) == Some(d.player))?;
+                let next = next.take(3).find(|r| r.kind() == "player" && player(r.get(1)) == Some(d.player));
+                let Some(next) = next else {
+                    // whoever gives all of it has lost before there is another state
+                    let over = self.records[self.at..].iter().any(|r| r.kind() == "over");
+                    return d.choices.len().checked_sub(1).filter(|_| over).map(|i| vec![i]);
+                };
                 number(g.player(d.player).life - next.get(2).parse::<i32>().ok()?)
             }
             Question::X => {
@@ -839,7 +848,12 @@ impl Follower {
             }
             Question::May(_) => {
                 let r = self.next("confirm", |r| !r.get(2).starts_with("unless"))?;
-                yes_no(r.get(3) == "yes")
+                let (wanted, trigger) = (r.get(3) == "yes", r.get(2).starts_with("trigger"));
+                // it can be wanted and then not be paid for
+                let refused = |r: &Record| {
+                    trigger && player(r.get(1)) == Some(d.player) && Some(r.id(2)) == source && r.get(3) == "no"
+                };
+                yes_no(wanted && !self.find("cost", refused).is_some_and(|i| self.follows_confirm(i)))
             }
             Question::PayUnless { .. } => {
                 let r =
@@ -1133,7 +1147,7 @@ impl Follower {
         self.acting_for_mana = self.records[i].get(5) == "mana";
         self.paid_with.clear();
         if self.tapped_when_gone(i) {
-            self.fail(format!("{AI_ODDITY}it tapped something for mana that it had already sacrificed"));
+            self.fail(format!("{AI_ODDITY}{MANA_GONE}"));
             return None;
         }
         if self.sacrificed_twice(i) {
@@ -1708,6 +1722,11 @@ impl Follower {
         let wanted = if r.get(3) == "entity" { r.get(4) } else { r.get(3) }.to_owned();
         let target = self.target(&wanted)?;
         d.choices.iter().position(|c| is_choice(c, target)).map(|i| vec![i])
+    }
+
+    /// Whether the line before this one, which is used up, was about wanting the same trigger.
+    fn follows_confirm(&self, i: usize) -> bool {
+        i > 0 && self.records[i - 1].used && self.records[i - 1].kind() == "confirm"
     }
 
     /// Whether a triggered ability with a cost was paid for: wanted first, and then possible.
@@ -2529,7 +2548,10 @@ fn replay(library: &Library, text: &str) -> Result<Replayed, String> {
     }
     let mut done = replay_with(library, text, true)?;
     if let (None, Some(what)) = (&done.problem, &done.other_x) {
-        let blame = if text.matches("\nrandom\t").count() == 2 { RANDOM_ODDITY } else { AI_ODDITY };
+        // nobody else could have done it if all of them are random
+        let first = text.split("\nstate\t").nth(1).unwrap_or_default();
+        let all = first.matches("\nplayer\t").count();
+        let blame = if text.matches("\nrandom\t").count() >= all { RANDOM_ODDITY } else { AI_ODDITY };
         done.problem = Some(format!("{blame}it chose X again for a triggered ability\n  of {what}"));
     }
     Ok(done)

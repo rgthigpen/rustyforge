@@ -14,7 +14,7 @@ use crate::decide::{Choice, Question};
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind, zone, zones};
 use crate::rules::{Amount, CardRules, Condition, CounterKind, Defined, Face, Filter, Op, Zone};
-use crate::state::{CardId, Ctx, Game, Obj, PlayerId, Root, Step, Target, UntilLeft};
+use crate::state::{CardId, Ctx, Game, Obj, PlayerId, Step, Target, UntilLeft};
 use crate::turn::Stop;
 
 /// What happens to the cards that are moved, whichever way they were found.
@@ -203,7 +203,8 @@ impl Landing {
     /// Whether the effect does nothing because its source is gone and cannot leave again.
     fn is_too_late(&self, g: &Game, ctx: &Ctx) -> bool {
         let here = |z| g.is_current(ctx.source.obj) && g.card(ctx.source.obj.id).zone == z;
-        self.until_left && !here(Zone::Battlefield) && !here(Zone::Stack)
+        // phased out it has not left
+        self.until_left && ![Zone::Battlefield, Zone::PhasedOut, Zone::Stack].into_iter().any(here)
     }
 
     /// The zone and the place in a library, once the player who decides that has chosen.
@@ -280,13 +281,20 @@ impl Landing {
         }
         let (mut how, mut entering) = (how, Vec::new());
         for id in ids {
-            let types = &g.card(*id).rules.types;
+            let there = how.face.map_or_else(|| g.snap(*id), |face| g.as_face(*id, face));
+            let types = &there.rules.types;
             if self.attach_to.is_some()
                 && to == Zone::Battlefield
                 && (types.has_subtype("Aura") || types.has_subtype("Equipment"))
             {
+                // what it can be attached to depends on the face that it will show
+                let usual = g.card(*id).face;
+                let turned = how.face.is_some_and(|face| g.show_face(*id, face));
                 let hosts = self.hosts(g, ctx, steps, *id, control);
-                if hosts.is_empty() && g.card(*id).rules.enchant.is_some() {
+                if turned {
+                    g.show_face(*id, usual);
+                }
+                if hosts.is_empty() && there.rules.enchant.is_some() {
                     continue;
                 }
                 let choices = hosts.into_iter().map(Choice::Card).collect();
@@ -335,7 +343,9 @@ impl Landing {
         }
         let gone = moved.iter().filter(|(_, from, o)| g.card(o.id).zone != *from && !g.card(o.id).token);
         let cards: Vec<_> = gone.map(|(_, from, o)| (*o, *from)).collect();
-        if g.on_battlefield(ctx.source.obj) {
+        if g.on_battlefield(ctx.source.obj)
+            || g.is_current(ctx.source.obj) && g.card(ctx.source.obj.id).zone == Zone::PhasedOut
+        {
             g.until_left.push(UntilLeft { host: ctx.source.obj, cards });
         } else {
             g.returning.extend(cards);
@@ -581,7 +591,7 @@ fn move_all(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
 /// Java: `equalsWithGameTimestamp` in both ways to resolve a `ChangeZoneEffect`. A triggered ability
 /// refers to the card as it was when that triggered, which is after it moved.
 fn lost_itself(g: &Game, ctx: &Ctx, what: &Defined) -> bool {
-    *what == Defined::Source && matches!(ctx.root, Some(Root::Activated(_))) && !g.is_current(ctx.source.obj)
+    *what == Defined::Source && !g.is_current(ctx.source.obj)
 }
 
 impl Act for Known {

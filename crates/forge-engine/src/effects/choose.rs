@@ -255,6 +255,9 @@ impl Game {
             let cards = list.iter().filter_map(|t| if let Target::Card(o) = t { Some(o.id) } else { None });
             cards.collect::<Vec<_>>()
         };
+        // Java still has what is resolving on the stack
+        add(ctx.source.obj.id);
+        cards(&ctx.targets).into_iter().for_each(&mut add);
         for item in self.stack.iter().rev() {
             add(item.ctx.source.obj.id);
             let about =

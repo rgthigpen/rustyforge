@@ -1699,7 +1699,13 @@ impl<'a> Lower<'a> {
                 op
             }
             ApiType::PutCounter => Op::PutCounters {
-                what: aim.defined_first("Self")?,
+                // Java: `AbilityUtils.getDefinedPlayers` takes a name that it does not know for everyone
+                what: match aim.defined_first("Self")? {
+                    what if r.get("Defined").is_some_and(|d| d.starts_with("AttachedBy ")) => {
+                        Defined::All(vec![Defined::Players, what])
+                    }
+                    what => what,
+                },
                 kind: counter_kind(r.need("CounterType")?)?,
                 amount: amount("CounterNum", "1")?,
             },

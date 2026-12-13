@@ -550,6 +550,7 @@ impl Game {
         let mut ctx = Ctx { you: p, x: u.x, ..self.ctx(u.card) };
         let attached = |id: &CardId| self.card(*id).attached_to == Some(u.card);
         ctx.attached = self.battlefield.iter().copied().filter(attached).collect();
+        let Some(steps) = self.choose_steps(io, p, &ability.effect, &ctx)? else { return Ok(false) };
         let bill = Bill { ctx: &ctx, payer: p, of: Of::Ability(ability), steps: Some(&[]) };
         let Some(receipt) = self.pay(io, &ability.cost, &bill, spend)? else { return Ok(false) };
         ctx.paid = receipt.cards;
@@ -557,7 +558,6 @@ impl Game {
         ctx.choose.clone_from(&u.made);
         ctx.tapped_for_mana = ability.cost.has(&Pay::Tap);
         self.count_use(u.card, AbilityRef::activated(&rules, u.ability));
-        let Some(steps) = self.choose_steps(io, p, &ability.effect, &ctx)? else { return Ok(false) };
         self.run_steps(io, &mut ctx, &steps, 0, &ability.text)?;
         Ok(true)
     }

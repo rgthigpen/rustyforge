@@ -497,9 +497,15 @@ impl Game {
             }
             Op::PutCounters { what, kind, amount: n } => {
                 let n = amount(self, n);
-                let objects = self.with_counters(what, ctx, steps).into_iter();
-                let cards = objects.filter(|t| matches!(t, Target::Card(_)));
-                let puts = cards.map(|t| (t, kind.clone(), n));
+                // Java: `getDefinedEntities`. With several names the same card can be there twice
+                let objects: Vec<_> = match what {
+                    Defined::All(list) => list.iter().flat_map(|d| self.with_counters(d, ctx, steps)).collect(),
+                    what => {
+                        let objects = self.with_counters(what, ctx, steps).into_iter();
+                        objects.filter(|t| matches!(t, Target::Card(_))).collect()
+                    }
+                };
+                let puts = objects.into_iter().map(|t| (t, kind.clone(), n));
                 self.put_counters(io, puts.collect(), ctx.you)?;
             }
             Op::PutCountersAll { whose, filter, kind, amount: n } => {

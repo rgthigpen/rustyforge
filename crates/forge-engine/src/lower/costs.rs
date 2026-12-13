@@ -333,9 +333,11 @@ impl Lower<'_> {
             matches!(&p.pay, Pay::Mill | Pay::Draw(_) | Pay::ToLibrary { .. })
                 || matches!(&p.pay, Pay::Exile { from, .. } if from.contains(&Zone::Library))
         });
+        // Java: `SpellAbility.isManaAbility`, which only looks at the first effect for targets
         let is_mana = !library
+            && !loyalty
             && !self.touches_library(a)
-            && effect.chain().all(|e| e.target.is_none())
+            && effect.target.is_none()
             && effect.chain().any(|e| matches!(e.op, Op::Mana(_)));
         Ok(Activated {
             cost_text: a.params.get("Cost").unwrap_or_default().to_owned(),

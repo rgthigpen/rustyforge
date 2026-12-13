@@ -1,10 +1,10 @@
 #!/bin/sh
 # Records games played by Forge and replays them here, comparing every state.
 #
-# Usage: [PLAYERS=ai|random|mixed] tools/lockstep.sh FORGE_CHECKOUT FORGE_JAR [GAMES] [SEED] [KNOWN]
+# Usage: [DECIDES=ai|random|mixed] tools/lockstep.sh FORGE_CHECKOUT FORGE_JAR [GAMES] [SEED] [KNOWN]
 #
-# PLAYERS says who plays: Forge's AI on both sides unless told otherwise, two players that do anything
-# the rules allow (RandomPlayer.java), or one of each.
+# DECIDES says who decides: Forge's AI for every player unless told otherwise, players that do anything
+# the rules allow (RandomPlayer.java), or the two in turns around the table.
 #
 # KNOWN is a list from an earlier `forge playable --names`; half of each deck is then cards that have
 # become playable since. FORGE_JAR only supplies libraries; Forge itself is compiled from the checkout
@@ -12,6 +12,8 @@
 # home folder, so neither the checkout nor a real Forge profile is touched. Only one recording runs at
 # a time on a machine; others wait for it.
 set -eu
+# not only for the recorder, which would be late to say so
+case ${DECIDES:-ai} in ai | random | mixed) ;; *) echo "DECIDES is ai, random or mixed" >&2 && exit 2 ;; esac
 [ -n "${5:-}" ] && known=$(cd "$(dirname "$5")" && pwd)/$(basename "$5") || known=
 cd "$(dirname "$0")/.."
 forge=$(cd "$1" && pwd) jar=$2 games=${3:-100} seed=${4:-1}
@@ -45,9 +47,9 @@ part=0
 while [ "$part" -lt "$parts" ]; do
     mkdir -p "$out/home/$part"
     (cd "$forge/forge-gui-desktop" &&
-        "${jdk}java" -Xmx2g -Djava.awt.headless=true -Duser.home="$out/home/$part" \
+        "${jdk}java" -Xmx2g -Djava.awt.headless=true -Duser.home="$out/home/$part" -Ddecides="${DECIDES:-ai}" \
             -cp "$out/recorder:$classes:$jar" \
-            Record "$out/decks" "$out/games" "$games" "$seed" "$part" "$parts" "${PLAYERS:-ai}") > "$out/record-$part.log" 2>&1 &
+            Record "$out/decks" "$out/games" "$games" "$seed" "$part" "$parts") > "$out/record-$part.log" 2>&1 &
     part=$((part + 1))
 done
 wait

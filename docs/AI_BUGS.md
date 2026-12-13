@@ -45,6 +45,7 @@ some lists against this (`sacrificed`, `discarded`), but mana is not part of the
 | Pays two parts of one cost with the same cards. The second time nothing moves: the cumulative upkeep of Jötun Grunt, where the cards for every age counter are chosen before any of them has moved | `CostPayment.payComputerCosts` decides every part before it pays any | Read in Java |
 | Taps something for mana after it was sacrificed for other mana: Blightsoil Druid or Centaur Nurturer, sacrificed to Phyrexian Tower | mana payment | Traced |
 | Taps an artifact for mana and counts the same one for "tap another artifact": Network Terminal with a Talisman | mana payment | Traced |
+| Breaks off the game when it pays for Station and its creatures have no power: those are taken away only after they were counted | `ComputerUtil.chooseTapType` | Traced, with a random player that paid with the AI's code |
 | Exiles a card from its graveyard for mana, and the same one again for the cost that the mana is for: Molt Tender with Great Arashin City | mana payment | Traced |
 
 **In Rust:** choose and pay one part at a time, or take what is already chosen out of every later

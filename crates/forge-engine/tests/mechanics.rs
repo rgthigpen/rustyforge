@@ -798,3 +798,82 @@ fn as_many_cards_are_drawn_as_were_discarded_to_pay() {
     assert!(old.iter().all(|id| p.zone(*id) == Zone::Graveyard), "{}", p.log());
     assert_eq!(p.game.player(ME).hand.len(), 2, "{}", p.log());
 }
+
+#[test]
+fn a_card_named_twice_gets_counters_twice() {
+    let mut p = Position::new();
+    let golem = p.field(ME, &["Serrated Biskelion"])[0];
+    p.moves(ME, &["use Serrated Biskelion", "Serrated Biskelion"]);
+    p.run(1);
+    assert_eq!(p.zone(golem), Zone::Graveyard, "{}", p.log());
+}
+
+#[test]
+fn a_name_that_java_does_not_know_for_players_is_everyone() {
+    let mut p = Position::new();
+    let aura = p.field(ME, &["Krasis Incubation"])[0];
+    let bear = p.field(ME, &["Grizzly Bears"])[0];
+    p.game.card_mut(aura).attached_to = Some(bear);
+    p.field(ME, &["Forest", "Forest", "Island"]);
+    p.moves(ME, &["use Krasis Incubation"]);
+    p.run(1);
+    assert_eq!((poison(&p, ME), poison(&p, YOU), p1p1(&p, bear)), (2, 2, 2), "{}", p.log());
+}
+
+#[test]
+fn the_next_creature_spell_is_only_one() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest"; 5]);
+    let bears = p.hand(ME, &["Grizzly Bears", "Grizzly Bears"]);
+    p.hand(ME, &["Savage Summoning"]);
+    p.moves(ME, &["cast Savage Summoning", "cast Grizzly Bears", "cast Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(bears.iter().map(|id| p1p1(&p, *id)).sum::<i32>(), 1, "{}", p.log());
+}
+
+#[test]
+fn a_mana_ability_can_have_targets_after_the_mana() {
+    let mut p = Position::new();
+    let engine = p.field(ME, &["Witch Engine"])[0];
+    let spell = p.hand(ME, &["Serrated Biskelion"])[0];
+    p.moves(ME, &["cast Serrated Biskelion"]);
+    p.run(1);
+    assert_eq!((p.zone(spell), p.game.card(engine).controller), (Zone::Battlefield, YOU), "{}", p.log());
+}
+
+#[test]
+fn a_creature_can_return_as_an_aura() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain"]);
+    let rogue = p.field(ME, &["Vengeful Strangler"])[0];
+    let bear = p.field(YOU, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["cast Shock", "Vengeful Strangler"]);
+    p.run(1);
+    assert_eq!((p.zone(rogue), p.game.card(rogue).attached_to), (Zone::Battlefield, Some(bear)), "{}", p.log());
+}
+
+#[test]
+fn what_is_phased_out_has_not_left_the_battlefield() {
+    let mut p = Position::new();
+    p.field(ME, &["Plains"; 4]);
+    // only with the ability that exiles until the Angel leaves
+    let mut angel = common::rules("Angel of Condemnation");
+    std::sync::Arc::make_mut(&mut angel).activated.remove(0);
+    p.game.place(angel, ME, Zone::Battlefield);
+    let bear = p.field(YOU, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Galadriel's Dismissal"]);
+    p.moves(ME, &["use Angel of Condemnation", "Grizzly Bears", "cast Galadriel's Dismissal", "Angel of Condemnation"]);
+    p.run(1);
+    assert_eq!(p.zone(bear), Zone::Exile, "{}", p.log());
+}
+
+#[test]
+fn a_permanent_can_phase_out_itself_without_a_target() {
+    let mut p = Position::new();
+    p.field(ME, &["Plains", "Plains"]);
+    let ship = p.hand(ME, &["U.S.S. Defiant, Mirror Migrant"])[0];
+    p.moves(ME, &["cast U.S.S. Defiant, Mirror Migrant"]);
+    p.run(1);
+    assert_eq!(p.zone(ship), Zone::PhasedOut, "{}", p.log());
+}

@@ -33,16 +33,49 @@ import forge.game.card.CounterType;
 import forge.game.combat.Combat;
 import forge.game.combat.CombatUtil;
 import forge.game.cost.Cost;
+import forge.game.cost.CostAddMana;
+import forge.game.cost.CostBehold;
+import forge.game.cost.CostBeholdExile;
+import forge.game.cost.CostBlight;
+import forge.game.cost.CostChooseColor;
+import forge.game.cost.CostChooseCreatureType;
+import forge.game.cost.CostCollectEvidence;
+import forge.game.cost.CostDamage;
 import forge.game.cost.CostDecisionMakerBase;
 import forge.game.cost.CostDiscard;
+import forge.game.cost.CostDraw;
 import forge.game.cost.CostEnlist;
+import forge.game.cost.CostExert;
+import forge.game.cost.CostExile;
+import forge.game.cost.CostExileFromStack;
+import forge.game.cost.CostExiledMoveToGrave;
+import forge.game.cost.CostFlipCoin;
+import forge.game.cost.CostForage;
+import forge.game.cost.CostGainControl;
+import forge.game.cost.CostGainLife;
+import forge.game.cost.CostMill;
 import forge.game.cost.CostPart;
 import forge.game.cost.CostPartMana;
+import forge.game.cost.CostPayEnergy;
+import forge.game.cost.CostPayLife;
+import forge.game.cost.CostPayShards;
 import forge.game.cost.CostPayment;
 import forge.game.cost.CostPromiseGift;
+import forge.game.cost.CostPutCardToLib;
+import forge.game.cost.CostPutCounter;
+import forge.game.cost.CostPutCounterYou;
+import forge.game.cost.CostRemoveAnyCounter;
+import forge.game.cost.CostRemoveCounter;
 import forge.game.cost.CostReturn;
+import forge.game.cost.CostReveal;
+import forge.game.cost.CostRevealChosen;
+import forge.game.cost.CostRollDice;
 import forge.game.cost.CostSacrifice;
 import forge.game.cost.CostTap;
+import forge.game.cost.CostTapType;
+import forge.game.cost.CostUnattach;
+import forge.game.cost.CostUntap;
+import forge.game.cost.CostUntapType;
 import forge.game.cost.PaymentDecision;
 import forge.game.keyword.Keyword;
 import forge.game.mana.ManaConversionMatrix;
@@ -502,7 +535,11 @@ class RandomPlayer extends PlayerControllerAi {
 
     @Override
     public CostDecisionMakerBase getCostDecisionMaker(Player p, SpellAbility ability, boolean effect, String prompt) {
-        return isRandom() ? new RandomCosts(p, ability, effect) : super.getCostDecisionMaker(p, ability, effect, prompt);
+        if (!isRandom()) {
+            return super.getCostDecisionMaker(p, ability, effect, prompt);
+        }
+        RandomCosts costs = new RandomCosts(p, ability, effect);
+        return costs.possible() ? costs : new Refusal(p, ability, effect);
     }
 
     @Override
@@ -542,25 +579,18 @@ class RandomPlayer extends PlayerControllerAi {
             return left.size() < n ? null : PaymentDecision.card(new CardCollection(some(left, n)));
         }
 
-        /** Whether the whole cost was looked at. */
-        private boolean checked;
-
-        /** Looks before the first part is paid: nobody gets back what they discarded for half a cost. */
+        /** Nobody gets back what they gave up for half a cost, so the whole of it is looked at before anything. */
         private boolean possible() {
-            if (checked) {
-                return true;
-            }
-            checked = true;
             // a trigger was never asked whether it can be paid for, and mana that is not enough would be given back
             if (ability.isTrigger() && !ComputerUtilCost.canPayCost(ability, player, isEffect())) {
                 return false;
             }
             // one of its own, as the AI's part of it remembers what it has given away
             RandomCosts trial = new RandomCosts(player, ability, isEffect());
-            trial.checked = true;
             for (CostPart part : ability.getPayCosts().getCostParts()) {
                 // the whole hand is always there, and asking would put it in order twice
-                boolean chosen = part instanceof CostSacrifice || part instanceof CostReturn || part instanceof CostDiscard && !part.getType().equals("Hand");
+                boolean chosen = part instanceof CostSacrifice || part instanceof CostReturn || part instanceof CostTapType
+                        || part instanceof CostDiscard && !part.getType().equals("Hand");
                 if (chosen && part.accept(trial) == null) {
                     return false;
                 }
@@ -569,20 +599,7 @@ class RandomPlayer extends PlayerControllerAi {
         }
 
         @Override
-        public PaymentDecision visit(CostTap cost) {
-            return possible() ? super.visit(cost) : null;
-        }
-
-        @Override
-        public PaymentDecision visit(CostPartMana cost) {
-            return possible() ? super.visit(cost) : null;
-        }
-
-        @Override
         public PaymentDecision visit(CostSacrifice cost) {
-            if (!possible()) {
-                return null;
-            }
             if (cost.payCostFromSource() || "All".equals(cost.getAmount()) || cost.getType().contains("+With")) {
                 return super.visit(cost);
             }
@@ -591,10 +608,21 @@ class RandomPlayer extends PlayerControllerAi {
         }
 
         @Override
-        public PaymentDecision visit(CostDiscard cost) {
-            if (!possible()) {
-                return null;
+        public PaymentDecision visit(CostTapType cost) {
+            String type = cost.getType();
+            if (type.contains("+withTotalPowerGE") || type.contains("sharesCreatureTypeWith")) {
+                return super.visit(cost);
             }
+            CardCollection open = CardLists.filter(player.getCardsIn(ZoneType.Battlefield), CardPredicates.CAN_TAP);
+            open = CardLists.getValidCards(open, type.split(";"), player, source, ability);
+            if (!cost.canTapSource) {
+                open.remove(source);
+            }
+            return of(open, cost.getAbilityAmount(ability));
+        }
+
+        @Override
+        public PaymentDecision visit(CostDiscard cost) {
             String type = cost.getType();
             if (cost.payCostFromSource() || type.equals("LastDrawn") || type.equals("Hand") || type.equals("Random") || type.contains("+")
                     || type.contains("DifferentNames")) {
@@ -609,9 +637,6 @@ class RandomPlayer extends PlayerControllerAi {
 
         @Override
         public PaymentDecision visit(CostReturn cost) {
-            if (!possible()) {
-                return null;
-            }
             if (cost.payCostFromSource()) {
                 return super.visit(cost);
             }
@@ -627,6 +652,213 @@ class RandomPlayer extends PlayerControllerAi {
         @Override
         public PaymentDecision visit(CostPromiseGift cost) {
             return PaymentDecision.players(some(cost.getPotentialPlayers(player, ability), 1));
+        }
+    }
+
+    /** Pays nothing at all. */
+    private static final class Refusal extends AiCostDecision {
+        Refusal(Player p, SpellAbility sa, boolean effect) {
+            super(p, sa, effect);
+        }
+
+        @Override
+        public PaymentDecision visit(CostAddMana cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostBehold cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostBeholdExile cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostBlight cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostChooseColor cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostChooseCreatureType cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostCollectEvidence cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostDamage cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostDiscard cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostDraw cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostEnlist cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostExert cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostExile cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostExileFromStack cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostExiledMoveToGrave cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostFlipCoin cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostForage cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostGainControl cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostGainLife cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostMill cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostPartMana cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostPayEnergy cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostPayLife cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostPayShards cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostPromiseGift cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostPutCardToLib cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostPutCounter cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostPutCounterYou cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostRemoveAnyCounter cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostRemoveCounter cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostReturn cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostReveal cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostRevealChosen cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostRollDice cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostSacrifice cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostTap cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostTapType cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostUnattach cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostUntap cost) {
+            return null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostUntapType cost) {
+            return null;
         }
     }
 
