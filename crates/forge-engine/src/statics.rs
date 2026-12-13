@@ -127,6 +127,13 @@ pub enum Rule {
         /// Only because of a spell or ability of one of these players that is resolving.
         by: Option<Filter>,
     },
+    /// Such abilities can be activated for this instead of what they cost.
+    AbilityCost {
+        ability: SaFilter,
+        card: Option<Filter>,
+        player: Option<Filter>,
+        cost: Box<Cost>,
+    },
     /// Players can foretell cards in the turns of others too.
     ForetellAnyTurn {
         player: Option<Filter>,

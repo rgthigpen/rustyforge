@@ -83,6 +83,8 @@ pub enum Question {
     OrderCopies,
     /// Whether to use a "may" ability.
     May(String),
+    /// What to pay for an ability: its own cost, or what something else allows instead.
+    AbilityCost,
     /// Whether to reveal a card that was just drawn, for its miracle cost.
     Miracle,
     PayUnless {

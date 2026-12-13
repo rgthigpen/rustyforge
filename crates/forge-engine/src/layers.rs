@@ -7,7 +7,7 @@
 
 use std::sync::{Arc, LazyLock};
 
-use forge_cards::mana::Colors;
+use forge_cards::mana::{Colors, ManaCost};
 use forge_cards::types::{TypeChange, TypeLine};
 use forge_cards::{CoreType, Supertype};
 
@@ -391,6 +391,9 @@ pub enum What {
     Copy(Arc<CardRules>, Memory),
     Control(PlayerId),
     Name(Arc<str>),
+    /// Another mana cost, or with `true` this in addition, which also adds its colors. Java: `PerpetualManaCost`
+    /// and `PerpetualIncorporate`.
+    Mana(Arc<ManaCost>, bool),
     Types(Arc<TypeChange>),
     Colors(ColorChange),
     Abilities(Arc<AbilityChange>),
@@ -646,7 +649,7 @@ impl Card {
         let base = self.base();
         let named = renamed(&base.name, &self.stickers);
         let matters = |w: &What| match w {
-            What::Name(_) | What::Types(_) | What::Colors(_) => true,
+            What::Name(_) | What::Mana(..) | What::Types(_) | What::Colors(_) => true,
             What::Abilities(a) => a.changes_rules(),
             _ => false,
         };
@@ -667,6 +670,14 @@ impl Card {
                     lost_land_types |= change.clear.lands && !a.cda;
                 }
                 What::Name(name) => rules.name = name.to_string(),
+                What::Mana(mana, false) => rules.mana_cost = Some(ManaCost::clone(mana)),
+                What::Mana(more, true) => {
+                    if let Some(mana) = &mut rules.mana_cost {
+                        mana.generic += more.generic;
+                        mana.symbols.extend(&more.symbols);
+                    }
+                    rules.colors = more.symbols.iter().fold(rules.colors, |all, s| all.union(s.colors()));
+                }
                 What::Colors(c) => rules.colors = if c.add { Colors(rules.colors.0 | c.colors.0) } else { c.colors },
                 _ => {}
             }
@@ -939,7 +950,8 @@ impl Game {
         let mut out: Vec<Live> = Vec::new();
         for s in &c.rules.statics {
             if let Static::Continuous { zones, cda, .. } = &**s
-                && (*cda || zones.contains(&c.zone))
+                // Java: `StaticAbility.zonesCheck`
+                && (*cda && c.zone != Zone::PhasedOut || zones.contains(&c.zone))
             {
                 let nth = out.iter().filter(|l| Arc::ptr_eq(&l.ability, s)).count();
                 let ability = Arc::clone(s);
@@ -1489,7 +1501,7 @@ impl What {
         match self {
             Self::Copy(..) => Layer::Copy,
             Self::Control(_) => Layer::Control,
-            Self::Name(_) => Layer::Names,
+            Self::Name(_) | Self::Mana(..) => Layer::Names,
             Self::Types(_) => Layer::Types,
             Self::Colors(_) => Layer::Colors,
             Self::Abilities(_) => Layer::Abilities,

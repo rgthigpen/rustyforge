@@ -1446,6 +1446,16 @@ impl Follower {
                     self.next("confirm", |r| r.get(2).starts_with("unless") && player(r.get(1)) == Some(d.player))?;
                 yes_no(r.get(3) == "yes")
             }
+            // Java offers it as an ability of its own, with the other cost for its text
+            Question::AbilityCost => {
+                let source = source?;
+                let acts = self.records[..self.until].iter().rev().filter(|r| r.kind() == "act" && r.get(2) == "use");
+                let act = acts.into_iter().find(|r| r.used && r.id(3) == source)?;
+                let card = d.source?;
+                let own = g.card(card).rules.activated.iter().any(|a| same_text(g, card, &a.text, act.get(4)));
+                let i = if own { 0 } else { d.choices.len() - 1 };
+                Some(vec![i])
+            }
             Question::Miracle => {
                 let asked = format!("trigger {}", source?);
                 self.next("confirm", |r| r.get(2) == asked);
