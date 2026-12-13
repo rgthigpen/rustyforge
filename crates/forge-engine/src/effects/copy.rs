@@ -431,7 +431,7 @@ impl Become {
     fn arrives(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, o: Obj, rules: &Arc<CardRules>) -> Result<(), Stop> {
         let Some(event) = ctx.attempt.as_deref_mut() else { return Ok(()) };
         let Some(card) = &mut event.card else { return Ok(()) };
-        let rules = g.rules_as_it_arrives(o.id, card.controller, rules);
+        let rules = g.rules_as_it_arrives(o.id, card.controller, rules, None);
         let card = Arc::make_mut(card);
         card.now = crate::state::Chars::of(&rules);
         card.rules = Arc::clone(&rules);

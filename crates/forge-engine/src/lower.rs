@@ -2283,6 +2283,8 @@ impl<'a> Lower<'a> {
     /// An amount that can be the name of a shield, which then gets smaller with use.
     pub(crate) fn shield_amount(self, text: &str) -> Lowered<Amount> {
         match self.face.svars.get(text) {
+            // an effect stores how much it is, such as what was paid
+            Some(_) if self.is_named_by_effect(text) && !self.in_effect => self.amount(text),
             Some(SVar::Number(n)) if text.parse::<i32>().is_err() => Ok(Amount::Count(Box::new(Count::Shield(*n)))),
             Some(SVar::Expr(e)) => self.expr(e),
             _ => self.amount(text),

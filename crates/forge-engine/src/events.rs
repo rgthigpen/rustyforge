@@ -1380,7 +1380,12 @@ impl Game {
     pub(crate) fn destroy(&mut self, io: Io<'_, '_>, ids: &[CardId], regenerate: bool) -> Result<(), Stop> {
         let ids: Vec<_> = ids.iter().copied().filter(|id| !self.has(*id, Kw::Indestructible)).collect();
         let (opened, n) = (self.open_batch(&ids), ids.len());
+        let there: Vec<_> = ids.iter().map(|id| self.obj(*id)).collect();
         for id in ids {
+            // umbra armor may have been destroyed for something else before its turn
+            if !there.contains(&self.obj(id)) {
+                continue;
+            }
             let mut event = Attempt {
                 what: What::Destroy { regenerate },
                 affected: Target::Card(self.obj(id)),

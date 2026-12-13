@@ -558,7 +558,11 @@ impl Game {
             Rule::CantAttack { card: c, whom, unless } => {
                 self.fits(c, &card, ctx)
                     && self.fits_target(whom, defender, ctx)
-                    && !(unless.is_some() && self.fits_target(unless, defender, ctx))
+                    && !(unless.is_some()
+                        // who controls what is attacked
+                        && self
+                            .defending_player(defender)
+                            .is_some_and(|p| self.fits_target(unless, Target::Player(p), ctx)))
             }
             _ => false,
         })

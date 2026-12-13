@@ -359,3 +359,50 @@ Name:Borrowed Library
 ManaCost:1
 Types:Enchantment
 S:Mode$ Continuous | Affected$ Card.TopLibrary+OppOwn | AffectedZone$ Library | MayPlay$ True | MayPlayIgnoreType$ True | Description$ You may play the top card of each opponent's library, and you may spend mana as though it were mana of any color to cast spells this way.
+
+Name:Paid Leak
+ManaCost:1 U
+Types:Enchantment
+T:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | Execute$ DBPay | TriggerZones$ Battlefield | TriggerDescription$ At the beginning of your upkeep, you may pay any amount of mana. CARDNAME deals 2 damage to you. Prevent X of that damage, where X is the amount of mana that you paid this way.
+R:Event$ DamageDone | ActiveZones$ Battlefield | ValidSource$ Card.Self | ReplaceWith$ DBReplace | PreventionEffect$ True | Secondary$ True
+SVar:DBReplace:DB$ ReplaceDamage | Amount$ PaidAmount
+SVar:DBPay:DB$ ChooseNumber | Defined$ You | ChooseAnyNumber$ True | ListTitle$ amount of mana to pay | SubAbility$ DBStore
+SVar:DBStore:DB$ StoreSVar | SVar$ PaidAmount | Type$ CountSVar | Expression$ Y | UnlessCost$ Y | UnlessPayer$ You | UnlessSwitched$ True | SubAbility$ DBDmg
+SVar:DBDmg:DB$ DealDamage | Defined$ You | NumDmg$ 2 | SubAbility$ DBReset | StackDescription$ None
+SVar:DBReset:DB$ StoreSVar | SVar$ PaidAmount | Type$ Number | Expression$ 0
+SVar:Y:Count$ChosenNumber
+SVar:PaidAmount:Number$0
+
+Name:Fitting Golem
+ManaCost:3
+Types:Artifact Creature Golem
+PT:2/2
+K:ETBReplacement:Other:ChooseCT
+SVar:ChooseCT:DB$ ChooseType | Type$ Creature | SpellDescription$ As CARDNAME enters, choose a creature type.
+S:Mode$ Continuous | AffectedDefined$ Self | AddType$ ChosenType | Description$ CARDNAME is the chosen type in addition to its other types.
+
+Name:Bear Trainer
+ManaCost:2
+Types:Artifact
+K:ETBReplacement:Other:AddExtraCounter:Mandatory:Battlefield:Creature.Bear+Other+YouCtrl
+SVar:AddExtraCounter:DB$ PutCounter | ETB$ True | Defined$ ReplacedCard | CounterType$ P1P1 | CounterNum$ 1 | SpellDescription$ Each other Bear you control enters with an additional +1/+1 counter on it.
+
+Name:Shy Toad
+ManaCost:1 R
+Types:Creature Goblin
+PT:2/2
+S:Mode$ CantAttack | ValidCard$ Card.Self | UnlessDefender$ hasFewerCreaturesInPlayThanYou | Description$ CARDNAME can't attack unless you control more creatures than defending player.
+T:Mode$ Attacks | ValidCard$ Card.Self | Execute$ TrigDraw | CheckSVar$ X | SVarCompare$ GE1 | TriggerDescription$ Whenever CARDNAME attacks, if defending player has a card in hand, you gain 1 life.
+SVar:TrigDraw:DB$ GainLife | Defined$ You | LifeAmount$ 1
+SVar:X:Count$ValidHand Card.DefenderCtrl
+
+Name:Jace's Torch
+ManaCost:1 R
+Types:Enchantment
+S:Mode$ Continuous | Affected$ Planeswalker.YouCtrl | AddAbility$ PWMana | Description$ Planeswalkers you control have "[+1]: Add {R}."
+SVar:PWMana:AB$ Mana | Cost$ AddCounter<1/LOYALTY> | Planeswalker$ True | Produced$ R | SpellDescription$ Add {R}.
+
+Name:Great Fall
+ManaCost:2
+Types:Sorcery
+A:SP$ DestroyAll | ValidCards$ Permanent.nonLand | SpellDescription$ Destroy all nonland permanents.

@@ -335,13 +335,14 @@ impl Lower<'_> {
         if from.is_some_and(|z| z != zone) || !matches!(zone, Zone::Battlefield | Zone::Hand | Zone::Graveyard) {
             return Err("param ActivationZone".to_owned());
         }
-        // CR 605.1a: any part of it that makes mana is enough, if it has no targets and paying for it
-        // does not touch a library
+        // CR 605.1a: any part of it that makes mana is enough, if it has no targets, paying for it does
+        // not touch a library, and it is not a loyalty ability
         let library = cost.parts.iter().any(|p| {
             matches!(&p.pay, Pay::Mill | Pay::Draw(_) | Pay::ToLibrary { .. })
                 || matches!(&p.pay, Pay::Exile { from, .. } if from.contains(&Zone::Library))
         });
         let is_mana = !library
+            && !loyalty
             && effect.chain().all(|e| e.target.is_none())
             && effect.chain().any(|e| matches!(e.op, Op::Mana(_)));
         Ok(Activated {

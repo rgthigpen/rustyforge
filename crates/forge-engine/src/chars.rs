@@ -160,10 +160,12 @@ impl Game {
             Prop::Monocolor => card.rules.colors.count() == 1,
             Prop::Kw(k) => card.now.kws.has(*k),
             Prop::DefenderControls => {
+                // Java: `Combat.getDefendingPlayerRelatedTo`, which asks for what an Aura or Equipment is on
+                let host = self.card(ctx.source.obj.id).attached_to.unwrap_or(ctx.source.obj.id);
                 let attacks = self.combat.iter().flat_map(|c| &c.attacks);
                 attacks
-                    .filter(|a| a.attacker.id == ctx.source.obj.id)
-                    .any(|a| a.defender == Target::Player(card.controller))
+                    .filter(|a| a.attacker.id == host)
+                    .any(|a| self.defending_player(a.defender) == Some(card.controller))
             }
             Prop::Tapped => card.tapped,
             Prop::Token => card.token,

@@ -601,3 +601,71 @@ fn its_controller_chooses_why_an_adventure_is_exiled() {
         assert_eq!(p.game.card(knight).adventurer.is_some(), again, "{}", p.log());
     }
 }
+
+#[test]
+fn damage_is_prevented_by_what_was_paid_before() {
+    for (paid, left) in [("2", 20), ("1", 19), ("0", 18)] {
+        let mut p = with_lands();
+        p.field(ME, &["Paid Leak"]);
+        p.moves(ME, &[paid, "yes"]);
+        p.run(1);
+        assert_eq!(p.life(ME), left, "{}", p.log());
+    }
+}
+
+/// CR 614.12: how something enters depends on what it will be.
+#[test]
+fn the_type_chosen_for_a_card_decides_how_it_enters() {
+    for (kind, counters) in [("Bear", 1), ("Elf", 0)] {
+        let mut p = with_lands();
+        p.field(ME, &["Bear Trainer"]);
+        let golem = p.hand(ME, &["Fitting Golem"])[0];
+        p.moves(ME, &["cast Fitting Golem", kind]);
+        p.run(1);
+        assert_eq!(p.game.snap(golem).counters(&CounterKind::P1P1), counters, "{}", p.log());
+    }
+}
+
+/// Java: `StaticAbilityCantAttackBlock` and `Combat.getDefendingPlayerRelatedTo`.
+#[test]
+fn the_controller_of_an_attacked_planeswalker_is_the_defending_player() {
+    let mut p = with_lands();
+    p.field(ME, &["Shy Toad"]);
+    let walker = p.field(YOU, &["Fading Walker"])[0];
+    p.game.card_mut(walker).counters = vec![(CounterKind::Loyalty, 5)];
+    p.hand(YOU, &["Shock"]);
+    p.moves(ME, &["attack Shy Toad at Fading Walker"]);
+    p.run(1);
+    assert_eq!(p.game.snap(walker).counters(&CounterKind::Loyalty), 3, "{}", p.log());
+    assert_eq!(p.life(ME), 21, "{}", p.log());
+}
+
+/// CR 605.1a
+#[test]
+fn a_loyalty_ability_that_makes_mana_uses_the_stack() {
+    let mut p = with_lands();
+    p.field(ME, &["Jace's Torch"]);
+    let walker = p.field(ME, &["Fading Walker"])[0];
+    p.game.card_mut(walker).counters = vec![(CounterKind::Loyalty, 5)];
+    let torch = |a: &std::sync::Arc<forge_engine::rules::Activated>| a.text.contains("Add {R}");
+    p.run(1);
+    let rules = &p.game.card(walker).rules;
+    assert!(rules.activated.iter().filter(|a| torch(a)).all(|a| a.loyalty && !a.is_mana));
+    assert_eq!(rules.activated.iter().filter(|a| torch(a)).count(), 1);
+}
+
+/// Both are destroyed, but umbra armor only once, and then at that moment.
+#[test]
+fn umbra_armor_saves_a_creature_when_everything_is_destroyed() {
+    let mut p = with_lands();
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    let umbra = p.hand(ME, &["Hyena Umbra"])[0];
+    let other = p.field(ME, &["Jace's Torch"])[0];
+    p.hand(ME, &["Great Fall"]);
+    p.moves(ME, &["cast Hyena Umbra", "cast Great Fall"]);
+    p.run(1);
+    assert_eq!((p.zone(bears), p.zone(umbra)), (Zone::Battlefield, Zone::Graveyard), "{}", p.log());
+    let gone = &p.game.player(ME).graveyard;
+    let at = |id| gone.iter().position(|c| *c == id);
+    assert!(at(umbra) < at(other), "{gone:?} {}", p.log());
+}

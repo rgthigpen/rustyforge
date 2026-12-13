@@ -1245,15 +1245,16 @@ impl Game {
 
     /// What a card would be on the battlefield, which decides how it enters (CR 614.12).
     pub(crate) fn rules_on_arrival(&self, id: CardId, controller: PlayerId) -> Arc<CardRules> {
-        self.rules_as_it_arrives(id, controller, &self.card(id).rules)
+        self.rules_as_it_arrives(id, controller, &self.card(id).rules, None)
     }
 
-    /// The same for a card that has these rules at the moment.
+    /// The same for a card that has these rules at the moment, and for which this has been chosen.
     pub(crate) fn rules_as_it_arrives(
         &self,
         id: CardId,
         controller: PlayerId,
         rules: &Arc<CardRules>,
+        chosen: Option<&crate::state::Chosen>,
     ) -> Arc<CardRules> {
         // only worth trying if something could take abilities away, or make it something else
         let takes = |s: &Arc<Static>| match &**s {
@@ -1275,6 +1276,9 @@ impl Game {
         let card = ahead.card_mut(id);
         (card.zone, card.timestamp) = (Zone::Battlefield, time);
         (card.controller, card.own_controller, card.side) = (controller, controller, controller);
+        if let Some(chosen) = chosen {
+            card.chosen = chosen.clone();
+        }
         ahead.battlefield.push(id);
         ahead.refresh();
         Arc::clone(&ahead.card(id).rules)

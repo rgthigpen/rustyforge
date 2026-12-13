@@ -1000,7 +1000,18 @@ impl Follower {
                 }
                 Paying::Exile | Paying::Return | Paying::ToLibrary | Paying::ToGraveyard => self.moved(g, d),
                 // without a line about it nobody can tell, and it does not matter
-                Paying::Reveal => self.paid_with(d, "Revealed").or_else(|| Some((0..d.min).collect())),
+                Paying::Reveal => {
+                    // a special action has no line about its costs
+                    let known =
+                        |f: &Self, id| d.choices.iter().position(|c| matches!(c, Choice::Card(x) if f.is(id, *x)));
+                    let shown = |f: &Self, r: &Record| list(r.get(2)).filter_map(|id| known(f, id)).collect::<Vec<_>>();
+                    let answer = self.paid_with(d, "Revealed").filter(|cards| cards.len() >= d.min);
+                    let shown = || {
+                        let i = self.find("reveal", |r| shown(self, r).len() == d.min)?;
+                        Some(shown(self, &self.records[i]))
+                    };
+                    answer.or_else(shown).or_else(|| Some((0..d.min).collect()))
+                }
                 Paying::Exert => self.paid_with(d, "Exerted"),
                 Paying::Forage => {
                     let for_mana = self.paid_with.iter().find(|(card, _)| Some(*card) == d.source);
@@ -2441,8 +2452,17 @@ impl Agent for Seat {
         false
     }
 
-    fn graveyard_order(&mut self, g: &Game, _: PlayerId, cards: &[CardId]) -> Option<Vec<CardId>> {
+    fn graveyard_order(&mut self, g: &Game, p: PlayerId, cards: &[CardId]) -> Option<Vec<CardId>> {
         let f = self.0.borrow();
+        // what the player said, if it was about exactly these cards
+        let said = |r: &Record| {
+            let order = list(r.get(3)).map(|id| f.ids.get(&id).copied()).collect::<Option<Vec<_>>>()?;
+            (order.len() == cards.len() && order.iter().all(|id| cards.contains(id))).then_some(order)
+        };
+        let about = |r: &&Record| r.kind() == "order" && r.get(2) == "Graveyard" && player(r.get(1)) == Some(p);
+        if let Some(order) = f.records[f.at..f.until].iter().filter(about).find_map(said) {
+            return Some(order);
+        }
         let moved = f.records[f.at..f.until].iter().filter(|r| r.kind() == "move" && r.get(2) == "Battlefield");
         let mut order: Vec<CardId> = Vec::new();
         for id in moved.filter_map(|r| f.ids.get(&r.id(1)).copied()) {

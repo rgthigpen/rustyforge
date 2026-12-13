@@ -14,7 +14,7 @@ use crate::effects::Io;
 use crate::events::{Arrival, By};
 use crate::lower::{Lower, Lowered, Reader, any_zones, counter_kind, phases};
 use crate::rules::{Amount, CardRules, Cmp, Condition, CounterKind, Defined, Effect, Filter, Phase, Prop, Zone};
-use crate::state::{Card, CardId, Ctx, Game, Moved, PlayerId, Snap, Target};
+use crate::state::{Card, CardId, Chars, Ctx, Game, Moved, PlayerId, Snap, Target};
 use crate::turn::Stop;
 
 /// In the order they are applied.
@@ -358,7 +358,15 @@ impl Game {
         };
         let (host, r) = possible.remove(chosen);
         self.applying.push((host.obj.id, Arc::clone(&r)));
+        let chosen = |event: &Attempt| match &event.what {
+            What::Move { to: Zone::Battlefield, how, .. } => (how.chosen.types.clone(), how.chosen.colors),
+            _ => (None, None),
+        };
+        let before = chosen(event);
         let mut outcome = self.apply(io, event, &host, &r, decider)?;
+        if chosen(event) != before {
+            self.enters_as_chosen(event);
+        }
         if outcome.is_none() && !possible.is_empty() {
             outcome = self.replace(io, event)?;
         } else if outcome == Some(Outcome::Updated) {
@@ -371,6 +379,15 @@ impl Game {
         }
         self.applying.retain(|(id, a)| !(*id == host.obj.id && Arc::ptr_eq(a, &r)));
         Ok(outcome)
+    }
+
+    /// What was chosen for a card can make it something that other effects are about. Java looks at a copy
+    /// of it on the battlefield every time: `ReplacementHandler.getReplacementList`.
+    fn enters_as_chosen(&self, event: &mut Attempt) {
+        let (What::Move { how, .. }, Some(card)) = (&event.what, &mut event.card) else { return };
+        let rules = self.rules_as_it_arrives(card.obj.id, card.controller, &card.rules, Some(&how.chosen));
+        let card = Arc::make_mut(card);
+        (card.now, card.rules) = (Chars::of(&rules), rules);
     }
 
     /// Other cards that would change where this goes from the stack, instead of what the card itself says.
