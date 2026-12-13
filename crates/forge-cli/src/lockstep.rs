@@ -1387,7 +1387,9 @@ impl Follower {
                     .collect();
                 // the surest matches first, so that the others are left for what is not so clear
                 let mut places = vec![None; window.len()];
-                for (text, cause) in [(true, true), (true, false), (false, true), (false, false)] {
+                // Java does not always name all that it was about
+                let ways = [(true, 2), (true, 1), (true, 0), (false, 2), (false, 0)];
+                for (text, cause) in ways {
                     for (place, i) in
                         window.iter().enumerate().filter(|(p, _)| places[*p].is_none()).collect::<Vec<_>>()
                     {
@@ -1403,7 +1405,11 @@ impl Follower {
                             let Choice::Trigger { source, about, text: t } = c else { return false };
                             self.is(r.id(2), *source)
                                 && (!text || same_text(g, *source, t, r.get(7)) || same_end(t, r.get(7)))
-                                && (!cause || about.iter().all(|t| causes.contains(&plain(g, *t))))
+                                && match cause {
+                                    2 => about.iter().all(|t| causes.contains(&plain(g, *t))),
+                                    1 => about.iter().any(|t| causes.contains(&plain(g, *t))),
+                                    _ => true,
+                                }
                         };
                         let open = |i: &usize| !places.contains(&Some(*i)) && same(&d.choices[*i]);
                         places[place] = (0..d.choices.len()).find(open);
