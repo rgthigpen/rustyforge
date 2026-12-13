@@ -96,7 +96,6 @@ public final class Record {
         int part = Integer.parseInt(args[4]);
         int parts = Integer.parseInt(args[5]);
         int players = args.length > 6 ? Integer.parseInt(args[6]) : 2;
-        GameType type = args.length > 7 && args[7].equals("commander") ? GameType.Commander : GameType.Constructed;
         Files.createDirectories(out);
 
         GuiBase.setInterface(new GuiDesktop());
@@ -105,6 +104,8 @@ public final class Record {
             preferences.setPref(FPref.UI_LANGUAGE, "en-US");
             return null;
         });
+        // only possible once Forge knows its language
+        GameType type = args.length > 7 && args[7].equals("commander") ? GameType.Commander : GameType.Constructed;
 
         ExecutorService pool = Executors.newSingleThreadExecutor(r -> {
             Thread t = new Thread(r, "Game");
