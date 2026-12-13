@@ -36,6 +36,7 @@ import forge.card.ColorSet;
 import forge.deck.Deck;
 import forge.deck.DeckSection;
 import forge.game.Game;
+import forge.game.GameActionUtil;
 import forge.game.GameEndReason;
 import forge.game.GameEntity;
 import forge.game.GameObject;
@@ -44,10 +45,12 @@ import forge.game.GameType;
 import forge.game.Match;
 import forge.game.ability.ApiType;
 import forge.game.card.Card;
+import forge.game.card.sticker.Sticker;
 import forge.game.card.CardCollection;
 import forge.game.card.CardCollectionView;
 import forge.game.card.CounterType;
 import forge.game.combat.Combat;
+import forge.game.combat.CombatUtil;
 import forge.card.mana.ManaCost;
 import forge.card.mana.ManaCostShard;
 import forge.game.cost.Cost;
@@ -94,7 +97,8 @@ import org.apache.commons.lang3.tuple.ImmutablePair;
  * <p>Usage: Record DECKS OUT GAMES SEED PART PARTS [PLAYERS [commander]]. Records every game i with i % PARTS == PART.
  * It uses the decks DECKS/i-0.dck, DECKS/i-1.dck and so on, and is written to OUT/i.txt. There are two players and no
  * commanders by default. Run it in forge-gui-desktop with user.home set to a scratch folder. The property decides is ai
- * for players of Forge's AI, random for {@link RandomPlayer}s, or mixed for every other one of them.
+ * for players of Forge's AI, random for {@link RandomPlayer}s, or mixed for every other one of them. With the property
+ * offers it also writes down what each player could have done, and hand is how many cards they start with.
  *
  * <p>Lines are tab-separated. Cards are written as their Forge id, players as p0 and p1.
  * The reader is crates/forge-cli/src/lockstep.rs.
@@ -102,6 +106,10 @@ import org.apache.commons.lang3.tuple.ImmutablePair;
 public final class Record {
     private static final int MAX_TURNS = 20;
     private static final int MAX_SECONDS = 30;
+    /** Whether to write down what could be done each time. It makes recordings several times as large. */
+    private static final boolean OFFERS = Boolean.getBoolean("offers");
+    /** How many cards players start with and can keep, if not 7. With more of them more is compared. */
+    private static final int HAND = Integer.getInteger("hand", 0);
     private static final List<Keyword> KEYWORDS = List.of(Keyword.FLYING, Keyword.REACH, Keyword.TRAMPLE, Keyword.HASTE,
             Keyword.VIGILANCE, Keyword.FIRST_STRIKE, Keyword.DOUBLE_STRIKE, Keyword.DEATHTOUCH, Keyword.LIFELINK,
             Keyword.DEFENDER, Keyword.MENACE, Keyword.FLASH, Keyword.HEXPROOF, Keyword.SHROUD, Keyword.INDESTRUCTIBLE,
@@ -142,7 +150,7 @@ public final class Record {
             Future<?> job = pool.submit(() -> play(recorder, all, type, seed + n, decides));
             String end = "done";
             try {
-                job.get((long) MAX_SECONDS * players, TimeUnit.SECONDS);
+                job.get((OFFERS ? 3L : 1L) * MAX_SECONDS * players, TimeUnit.SECONDS);
             } catch (Exception e) {
                 failed++;
                 Throwable cause = e.getCause() == null ? e : e.getCause();
@@ -180,11 +188,16 @@ public final class Record {
             DeckSection section = null;
             for (String line : Files.readAllLines(decks.resolve(game + "-" + player + ".dck"))) {
                 if (line.startsWith("[")) {
-                    section = line.equalsIgnoreCase("[Main]") ? DeckSection.Main : line.equalsIgnoreCase("[Commander]") ? DeckSection.Commander : null;
+                    section = line.equalsIgnoreCase("[Main]") ? DeckSection.Main
+                            : line.equalsIgnoreCase("[Commander]") ? DeckSection.Commander
+                            : line.equalsIgnoreCase("[Attractions]") ? DeckSection.Attractions
+                            : line.equalsIgnoreCase("[Contraptions]") ? DeckSection.Contraptions
+                            : line.equalsIgnoreCase("[Stickers]") ? DeckSection.Stickers : null;
                 } else if (section != null && !line.isBlank()) {
                     int space = line.indexOf(' ');
                     String name = line.substring(space + 1);
-                    PaperCard card = StaticData.instance().getCommonCards().getCard(name);
+                    PaperCard card = section == DeckSection.Main || section == DeckSection.Commander ? StaticData.instance().getCommonCards().getCard(name)
+                            : printing(name, game + deck.getOrCreate(section).countAll());
                     // cards without a printing cannot be in a deck; the recording lists what was used
                     if (card != null) {
                         deck.getOrCreate(section).add(card, Integer.parseInt(line.substring(0, space)));
@@ -195,6 +208,12 @@ public final class Record {
             throw new java.io.UncheckedIOException(e);
         }
         return deck;
+    }
+
+    /** One of the printings of an Attraction, which are visited for different results, or of a Contraption. */
+    private static PaperCard printing(String name, int n) {
+        List<PaperCard> all = StaticData.instance().getVariantCards().getAllCards(name);
+        return all.isEmpty() ? null : all.get(n % all.size());
     }
 
     private static void play(Recorder recorder, List<Deck> decks, GameType type, long seed, String decides) {
@@ -214,6 +233,9 @@ public final class Record {
             boolean random = decides.equals("random") || decides.equals("mixed") && (seed + i) % 2 == 0;
             Random dice = random ? new Random(seed * 31 + i) : null;
             RegisteredPlayer player = type == GameType.Commander ? RegisteredPlayer.forCommander(decks.get(i)) : new RegisteredPlayer(decks.get(i));
+            if (HAND > 0) {
+                player.setStartingHand(HAND);
+            }
             players.add(player.setPlayer(new RecordingPlayer("p" + i, recorder, dice)));
         }
         Match match = new Match(rules, players, "Lockstep");
@@ -400,8 +422,21 @@ public final class Record {
                     for (Card c : p.getCardsIn(ZoneType.Battlefield)) {
                         line("card", c.getId(), who(p), c.getName(), "Battlefield");
                     }
+                    for (ZoneType z : List.of(ZoneType.ContraptionDeck, ZoneType.StickerSheets)) {
+                        for (Card c : p.getCardsIn(z)) {
+                            line("card", c.getId(), who(p), c.getName(), z);
+                        }
+                    }
+                    // the printing decides which results of a die visit it
+                    for (Card c : p.getCardsIn(ZoneType.AttractionDeck)) {
+                        line("card", c.getId(), who(p), c.getName(), "AttractionDeck",
+                                c.getAttractionLights().stream().sorted().map(String::valueOf).collect(Collectors.joining(",")));
+                    }
                 }
                 line("writes", "effects");
+                if (HAND > 0) {
+                    line("hand", HAND);
+                }
                 for (Player p : game.getPlayers()) {
                     if (p.getController() instanceof RandomPlayer r && r.isRandom()) {
                         line("random", who(p));
@@ -433,7 +468,9 @@ public final class Record {
                 line("player", who(p), p.getLife(), p.getLandsPlayedThisTurn(), Arrays.toString(pool).replaceAll("[\\[\\] ]", ""),
                         ids(p.getCardsIn(ZoneType.Library)), ids(p.getCardsIn(ZoneType.Hand)),
                         ids(p.getCardsIn(ZoneType.Graveyard)), ids(p.getCardsIn(ZoneType.Exile)),
-                        p.getCounters().entrySet().stream().map(k -> k.getElement() + "=" + k.getCount()).sorted().collect(Collectors.joining(",")));
+                        p.getCounters().entrySet().stream().map(k -> k.getElement() + "=" + k.getCount()).sorted().collect(Collectors.joining(",")),
+                        ids(p.getCardsIn(ZoneType.AttractionDeck)), ids(p.getCardsIn(ZoneType.Junkyard)),
+                        ids(p.getCardsIn(ZoneType.ContraptionDeck)), ids(p.getCardsIn(ZoneType.StickerSheets)));
             }
             for (Player p : game.getPlayers()) {
                 if (!p.getCommanders().isEmpty()) {
@@ -741,6 +778,44 @@ public final class Record {
         }
 
         @Override
+        public Sticker chooseSticker(List<Sticker> options, Card target, SpellAbility sa, boolean isOptional) {
+            Sticker s = super.chooseSticker(options, target, sa, isOptional);
+            out.line("choose", Recorder.who(player), target.getId(), "sticker", s == null ? "-" : s.toString().replace('\t', ' '),
+                    s == null ? "-" : s.getSheet().getId());
+            return s;
+        }
+
+        @Override
+        public int chooseStickerNamePosition(Sticker sticker, Card target) {
+            int n = super.chooseStickerNamePosition(sticker, target);
+            if (!target.stickerWouldFillBlank()) {
+                out.line("choose", Recorder.who(player), target.getId(), "number", n);
+            }
+            return n;
+        }
+
+        @Override
+        public Integer chooseRollToIgnore(List<Integer> rolls) {
+            return chose(null, "number", () -> super.chooseRollToIgnore(rolls), n -> n);
+        }
+
+        @Override
+        public int chooseSprocket(Card assignee, List<Integer> sprockets) {
+            int n = super.chooseSprocket(assignee, sprockets);
+            out.line("choose", Recorder.who(player), assignee.getId(), "number", n);
+            return n;
+        }
+
+        @Override
+        public List<Card> chooseContraptionsToCrank(List<Card> contraptions) {
+            List<Card> cranked = super.chooseContraptionsToCrank(contraptions);
+            if (!contraptions.isEmpty()) {
+                out.line("choose", Recorder.who(player), 0, "entity", targets(cranked));
+            }
+            return cranked;
+        }
+
+        @Override
         public Integer announceRequirements(SpellAbility sa, int min, int max, String title) {
             if (sa.getApi() != ApiType.ChooseNumber) {
                 return super.announceRequirements(sa, min, max, title);
@@ -793,8 +868,50 @@ public final class Record {
             return chose(sa, "colors", () -> super.chooseColors(message, sa, min, max, options), ColorSet::getColor);
         }
 
+        /**
+         * Writes down everything that a person could do now: an {@code offers} line, and for each of them an
+         * {@code offer} line with the fields of an {@code act} line. Two more say whether the AI finds the mana for it
+         * ({@code yes}, or {@code mana} if not, which does not mean that nobody could pay), and what can be paid in
+         * addition.
+         */
+        private void offers() {
+            int mark = out.lines.size();
+            // looking does not change the game, and that includes its dice
+            Random dice = MyRandom.getRandom();
+            MyRandom.setRandom(new Random(0));
+            List<Object[]> found = new ArrayList<>();
+            try {
+                for (Map.Entry<SpellAbility, Boolean> allowed : allowed().entrySet()) {
+                    SpellAbility sa = allowed.getKey();
+                    String extra = sa.isSpell() ? GameActionUtil.getOptionalCostValues(sa).stream().map(o -> o.getType().name()).distinct()
+                            .collect(Collectors.joining(",")) : "";
+                    Object[] act = act(sa);
+                    Object[] offer = Arrays.copyOf(act, act.length + 2);
+                    offer[0] = "offer";
+                    offer[act.length] = allowed.getValue() ? "yes" : "mana";
+                    offer[act.length + 1] = extra.isEmpty() ? "-" : extra;
+                    found.add(offer);
+                }
+            } finally {
+                MyRandom.setRandom(dice);
+                out.forget(mark);
+            }
+            out.line("offers", Recorder.who(player));
+            found.forEach(out::line);
+        }
+
+        private Object[] act(SpellAbility sa) {
+            String kind = sa.isLandAbility() ? "land" : sa.isSpell() ? "cast" : sa instanceof AbilityStatic ? "special" : "use";
+            return new Object[] { "act", Recorder.who(player), kind, sa.getHostCard().getId(), Recorder.text(sa), sa.isManaAbility() ? "mana" : "-",
+                    sa.getParamOrDefault("Cost", ""), sa.getCardStateName(), Recorder.way(sa), sa.getMayPlay() == null ? "-" : sa.getMayPlay().getHostCard().getId(),
+                    sa.getMayPlay() != null && (sa.getMayPlay().hasParam("MayPlayWithoutManaCost") || sa.getMayPlay().hasParam("MayPlayAltManaCost")) ? "other" : "-" };
+        }
+
         @Override
         public List<SpellAbility> chooseSpellAbilityToPlay() {
+            if (OFFERS) {
+                offers();
+            }
             List<SpellAbility> chosen = super.chooseSpellAbilityToPlay();
             if (chosen == null) {
                 out.line("pass", Recorder.who(player));
@@ -804,10 +921,7 @@ public final class Record {
 
         @Override
         public boolean playChosenSpellAbility(SpellAbility sa) {
-            String kind = sa.isLandAbility() ? "land" : sa.isSpell() ? "cast" : sa instanceof AbilityStatic ? "special" : "use";
-            out.line("act", Recorder.who(player), kind, sa.getHostCard().getId(), Recorder.text(sa), sa.isManaAbility() ? "mana" : "-",
-                    sa.getParamOrDefault("Cost", ""), sa.getCardStateName(), Recorder.way(sa), sa.getMayPlay() == null ? "-" : sa.getMayPlay().getHostCard().getId(),
-                    sa.getMayPlay() != null && (sa.getMayPlay().hasParam("MayPlayWithoutManaCost") || sa.getMayPlay().hasParam("MayPlayAltManaCost")) ? "other" : "-");
+            out.line(act(sa));
             if (!isRandom()) {
                 return super.playChosenSpellAbility(sa);
             }
@@ -832,8 +946,17 @@ public final class Record {
             return done;
         }
 
+        /** Every attack that is allowed by itself, and every block. What all of them have to be together is left out. */
+        private void fights(String kind, Iterable<Card> creatures, Function<Card, Stream<String>> options) {
+            if (OFFERS) {
+                out.line(kind, Recorder.who(player), StreamSupport.stream(creatures.spliterator(), false).flatMap(options).collect(Collectors.joining(",")));
+            }
+        }
+
         @Override
         public void declareAttackers(Player attacker, Combat combat) {
+            fights("mayattack", CombatUtil.getPossibleAttackers(attacker), c -> combat.getDefenders().stream()
+                    .filter(d -> CombatUtil.canAttack(c, d)).map(d -> c.getId() + ">" + Recorder.target(d)));
             super.declareAttackers(attacker, combat);
             // the second list has the bands of more than one
             out.line("attack", Recorder.who(player), combat.getAttackers().stream()
@@ -844,6 +967,10 @@ public final class Record {
 
         @Override
         public void declareBlockers(Player defender, Combat combat) {
+            fights("mayblock", defender.getCreaturesInPlay(), b -> combat.getAttackers().stream()
+                    .filter(x -> defender.equals(combat.getDefenderPlayerByAttacker(x)) && CombatUtil.canBlock(x, b, combat)
+                            && CombatUtil.canBlockMoreCreatures(b, combat.getAttackersBlockedBy(b)))
+                    .map(x -> x.getId() + "<" + b.getId()));
             super.declareBlockers(defender, combat);
             out.line("block", Recorder.who(player), combat.getAttackers().stream()
                     .map(a -> a.getId() + "<" + combat.getBlockers(a).stream().map(b -> String.valueOf(b.getId())).collect(Collectors.joining("+")))

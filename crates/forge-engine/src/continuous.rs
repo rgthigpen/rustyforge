@@ -10,8 +10,8 @@ use forge_cards::types::{Cleared, TypeChange};
 use crate::lower::{Lower, Lowered, Missing, Reader, evergreen, measures_size, special_flags, zone};
 use crate::rules::{
     AbilityChange, Affected, Alternative, Amount, Base, Blocks, CardRules, Casting, ColorChange, Condition,
-    CopiedAbilities, Count, Duration, GIVER, Gained, Kw, KwSet, LandPlays, Losing, MaxHand, Modifiers, Named, Pays,
-    SharedKeywords, Static, UntapLimit, Zone,
+    CopiedAbilities, CopiedKind, Count, Duration, GIVER, Gained, Kw, KwSet, LandPlays, Losing, MaxHand, Modifiers,
+    Named, Pays, SharedKeywords, Static, UntapLimit, Zone,
 };
 
 /// How scripts say "its mana cost" in a keyword for other cards.
@@ -68,14 +68,18 @@ impl<'a> Lower<'a> {
         let abilities = self.static_abilities(r)?;
         let copied_from = || r.get("GainsAbilitiesOfZones").map_or(Ok(vec![Zone::Battlefield]), zone_list);
         let copies = match (r.get("GainsAbilitiesOf"), r.get("GainsTriggerAbsOf")) {
+            // `GainsStickerAbilitiesOf` has no place here. Java makes new triggers every time it looks at static
+            // abilities, and all of them trigger: `StaticAbilityContinuous.applyContinuousAbility`
             (None, None) => None,
             (Some(f), None) => {
                 if r.get("GainsValidAbilities").is_some_and(|v| v != "Activated") {
                     return Err("param Continuous GainsValidAbilities".to_owned());
                 }
-                Some(CopiedAbilities { of: self.filter(f)?, zones: copied_from()?, triggers: false })
+                Some(CopiedAbilities { of: self.filter(f)?, zones: copied_from()?, what: CopiedKind::Activated })
             }
-            (None, Some(f)) => Some(CopiedAbilities { of: self.filter(f)?, zones: copied_from()?, triggers: true }),
+            (None, Some(f)) => {
+                Some(CopiedAbilities { of: self.filter(f)?, zones: copied_from()?, what: CopiedKind::Triggered })
+            }
             (Some(f), Some(_)) => return Err(r.bad("GainsAbilitiesOf", f)),
         };
         let modifiers = Modifiers {

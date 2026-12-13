@@ -59,6 +59,7 @@ Forge checkout or a Forge profile.
   playable cards and replays the games here. Life, zones, library order, permanents, the stack and
   combat have to be equal each time a player gets priority. Where they differ, this engine is wrong.
   With `DECIDES=random` in front, Java plays anything that its rules allow, and not only what its AI likes.
+  With `OFFERS=true`, everything that each player could have done is compared as well.
 - `tools/parity.sh FORGE_CHECKOUT FORGE_JAR` compares how both read every card script.
 
 After updating the Forge checkout, refresh the list of effects, triggers and keywords:

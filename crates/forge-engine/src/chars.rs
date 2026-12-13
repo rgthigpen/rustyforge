@@ -80,7 +80,9 @@ impl Game {
             Base::Core(t) => types.is(*t),
             Base::Super(t) => types.supertypes.contains(t),
             Base::Sub(t) => types.has_subtype(t),
-            Base::Player | Base::You | Base::Opponent => return false,
+            // one card has this as its subtype, and Java only looks at the word
+            Base::You => types.has_subtype("You"),
+            Base::Player | Base::Opponent => return false,
         };
         let holds = base && a.props.iter().all(|(negated, p)| self.prop_holds(p, card, ctx) != *negated);
         // "Any" describes what can be damaged; its opposite is not a thing
@@ -529,12 +531,14 @@ impl Game {
             Count::SourcePower => source().now.power,
             Count::SourceToughness => source().now.toughness,
             Count::SourceCounters(kind) => source().counters(kind),
+            Count::Stickers(what) => what.count(&source().stickers, source().chosen.types.as_deref()),
             Count::AllSourceCounters => source().counters.iter().map(|(_, n)| n).sum(),
             Count::TriggerCardPower => ctx
                 .cause
                 .as_ref()
                 .and_then(|c| c.card.as_ref())
                 .map_or(0, |c| self.known(c.obj).map_or(c.now.power, |k| k.now.power)),
+            Count::HighestRoll => ctx.cause.as_ref().and_then(|c| c.die).map_or(0, |d| d.highest),
             Count::TriggerAmount => ctx.cause.as_ref().map_or(0, |c| c.amount),
             Count::Remembered => {
                 len(&self.memory(ctx).iter().filter(|t| matches!(t, Target::Card(_))).collect::<Vec<_>>())
@@ -611,6 +615,11 @@ impl Game {
                 i32::from(bigger)
             }
             Count::CombatsOver => self.combats_over,
+            Count::IgnoredRolls => match ctx.attempt.as_ref().map(|e| &e.what) {
+                Some(What::Roll(r)) => r.ignored,
+                _ => 0,
+            },
+            Count::Combats => i32::try_from(self.combats).unwrap_or(i32::MAX),
             Count::Unspent(kinds) => {
                 let pool = &self.player(ctx.you).pool;
                 pool.iter().filter(|m| kinds & (1 << m.kind) != 0).count() as i32
@@ -706,6 +715,8 @@ impl Game {
             PlayerTrait::Drawn => player.drawn,
             PlayerTrait::Discarded => player.discarded,
             PlayerTrait::LandsPlayed => i32::try_from(player.lands_played).unwrap_or(i32::MAX),
+            PlayerTrait::AttractionsVisited => player.attractions_visited,
+            PlayerTrait::Rolls => player.rolls,
             PlayerTrait::Speed => self.player(p).standing.speed,
             PlayerTrait::Tempted => self.player(p).standing.tempted,
             PlayerTrait::Counters(kind) => self.count_on(Target::Player(p), kind),
@@ -817,6 +828,15 @@ impl Game {
             Trait::Counters(kind) => c.counters(kind),
             Trait::CommanderCasts => self.commander_casts(c.obj.id),
             Trait::AllCounters => c.counters.iter().map(|(_, n)| n).sum(),
+            Trait::AllTypes => {
+                let types = c.types();
+                let own = types.subtypes.iter().map(String::as_str).chain(creature_types(c));
+                len(&own.collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>())
+                    + len(&types.core)
+                    + len(&types.supertypes)
+            }
+            Trait::StickerPower => c.stickers.iter().map(|s| s.sticker.size.0).sum(),
+            Trait::StickerToughness => c.stickers.iter().map(|s| s.sticker.size.1).sum(),
             Trait::X => c.x_paid,
             Trait::Intensity => c.rules.intensity + c.intensity,
             Trait::Symbols(colors) => symbols(c, *colors),
@@ -1210,6 +1230,7 @@ impl Game {
             }
             Defined::ReplacedSource => match ctx.attempt.as_ref().map(|e| &e.what) {
                 Some(What::Damage(d)) => d.sources.iter().map(|s| Target::Card(s.obj)).collect(),
+                Some(What::Assemble(by)) => by.iter().map(|s| Target::Card(s.obj)).collect(),
                 _ => Vec::new(),
             },
             Defined::AttackedBySource => {
@@ -1400,7 +1421,7 @@ const OTHER_SUBTYPES: &[&str] = &[
     "Plains", "Island", "Swamp", "Mountain", "Forest", "Cave", "Desert", "Gate", "Lair", "Locus", "Mine", "Planet",
     "Power-Plant", "Sphere", "Tower", "Town", "Urza's", "Adventure", "Arcane", "Chorus", "Lesson", "Omen", "Trap",
     "Vengeance", "Aura", "Background", "Cartouche", "Case", "Class", "Curse", "Plan", "Role", "Room", "Rune", "Saga",
-    "Shrine", "Shard", "Attraction", "Blood", "Bobblehead", "Book", "Clue", "Communicator", "Equipment", "Food",
+    "Shrine", "Shard", "Attraction", "Contraption", "Blood", "Bobblehead", "Book", "Clue", "Communicator", "Equipment", "Food",
     "Fortification", "Gold", "Heartwood", "Incubator", "Infinity", "Junk", "Lander", "Map", "Mutagen", "Powerstone",
     "Spacecraft", "Stone", "Treasure", "Vehicle", "Vibranium",
 ];
