@@ -43,6 +43,7 @@ enum Happened<'a> {
     Transformed { card: &'a Snap },
     TurnedUp { card: &'a Snap },
     Unlocked { card: &'a Snap, player: PlayerId, door: Face },
+    FullyUnlocked { card: &'a Snap, player: PlayerId },
 }
 
 impl Game {
@@ -306,6 +307,7 @@ impl Game {
             }
             (Event::LifeGained { player: f }, Happened::LifeGained { player: p }) => player(f, *p),
             (Event::Drawn { card: f, player: by }, Happened::Drawn { card: c, player: p })
+            | (Event::FullyUnlocked { card: f, player: by }, Happened::FullyUnlocked { card: c, player: p })
             | (Event::Sacrificed { card: f, player: by }, Happened::Sacrificed { card: c, player: p })
             | (Event::Discarded { card: f, player: by }, Happened::Discarded { card: c, player: p }) => {
                 card(f, c) && player(by, *p)
@@ -339,6 +341,7 @@ impl Game {
         }
         let card = self.sized_snap(id);
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(player), ..Cause::default() };
+        self.cascade(id);
         self.happen(&Happened::Cast { card: &card, player }, &cause);
     }
 
@@ -352,6 +355,9 @@ impl Game {
         let card = self.snap(id);
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(player), ..Cause::default() };
         self.happen(&Happened::Unlocked { card: &card, player, door }, &cause);
+        if card.rules.face == Face::Original {
+            self.happen(&Happened::FullyUnlocked { card: &card, player }, &cause);
+        }
     }
 
     pub(crate) fn turned_up_event(&mut self, id: CardId) {

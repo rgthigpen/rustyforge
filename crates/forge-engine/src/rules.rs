@@ -222,6 +222,8 @@ pub enum Prop {
     /// Foretold and in exile, or cast from there.
     Foretold,
     FaceDown,
+    /// Its script has a keyword that starts like this. Only for keywords nothing can grant yet.
+    Keyword(&'static str),
     CastFor(Alt),
 }
 
@@ -624,6 +626,11 @@ pub enum Event {
         player: Option<Filter>,
         door: Option<Face>,
     },
+    /// Both doors of a Room are open now.
+    FullyUnlocked {
+        card: Option<Filter>,
+        player: Option<Filter>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -887,6 +894,10 @@ pub struct CardRules {
     pub madness: Option<Cost>,
     pub miracle: Option<Cost>,
     pub rebound: bool,
+    /// Every keyword as the script has it.
+    pub keywords: Vec<String>,
+    /// How many times it has cascade.
+    pub cascade: u32,
     /// What it costs to make a token of it from the graveyard.
     pub mummy: Option<(Cost, Mummy)>,
     /// The mana cost, power and toughness of its smaller version.

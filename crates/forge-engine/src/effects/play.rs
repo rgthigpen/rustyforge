@@ -46,7 +46,7 @@ enum Cards {
 }
 
 #[derive(Clone, Debug)]
-struct Play {
+pub(super) struct Play {
     cards: Cards,
     who: Defined,
     spell: Option<Filter>,
@@ -134,7 +134,7 @@ impl Act for Play {
 
 impl Play {
     /// Lets `p` play some of these cards. Returns those that were played.
-    fn play(
+    pub(super) fn play(
         &self,
         g: &mut Game,
         io: Io<'_, '_>,
@@ -307,6 +307,12 @@ impl Act for PlaySuspended {
 }
 
 impl Play {
+    /// The player may cast one particular card for free, if it is one of these spells.
+    pub(super) fn free(spell: Filter) -> Self {
+        let terms = Terms { price: Price::Free, alt: None, exile: false, raise: None };
+        Self { spell: Some(spell), ..Self::one(terms) }
+    }
+
     /// The player may cast one particular card.
     fn one(terms: Terms) -> Self {
         Self {

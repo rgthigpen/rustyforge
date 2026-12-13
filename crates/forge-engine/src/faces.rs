@@ -89,6 +89,7 @@ fn join(mut left: CardRules, right: CardRules) -> CardRules {
         colors: left.colors.union(right.colors),
         types: Arc::new(types),
         kws: left.kws.union(right.kws),
+        keywords: all(&left.keywords, &right.keywords),
         activated: all(&left.activated, &right.activated),
         triggers: all(&left.triggers, &right.triggers),
         statics: all(&left.statics, &right.statics),

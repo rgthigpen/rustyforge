@@ -195,6 +195,8 @@ impl<'a> Lower<'a> {
             miracle: None,
             suspend: None,
             rebound: false,
+            keywords: f.keywords.iter().map(|k| k.raw.clone()).collect(),
+            cascade: 0,
             prototype: None,
             mummy: None,
             exiled_instead: false,
@@ -529,6 +531,12 @@ impl<'a> Lower<'a> {
             "foretold" => return yes(Prop::Foretold),
             "madness" => return yes(Prop::CastFor(Alt::Madness)),
             _ => {}
+        }
+        for (prefix, negated) in [("without", true), ("with", false)] {
+            let keyword = name.strip_prefix(prefix).and_then(|k| crate::ways::KEYWORDS.iter().find(|w| **w == k));
+            if let Some(keyword) = keyword {
+                return Ok((negated, Prop::Keyword(keyword)));
+            }
         }
         if let Some(p) = self.cast_prop(name) {
             return yes(p);
@@ -1128,6 +1136,7 @@ impl<'a> Lower<'a> {
             T::Discarded => Event::Discarded { card: filter("ValidCard")?, player: filter("ValidPlayer")? },
             T::Transformed => Event::Transformed { card: need("ValidCard")? },
             T::TurnFaceUp => Event::TurnedUp { card: need("ValidCard")? },
+            T::FullyUnlock => Event::FullyUnlocked { card: filter("ValidCard")?, player: filter("ValidPlayer")? },
             T::UnlockDoor => Event::Unlocked {
                 card: filter("ValidCard")?,
                 player: filter("ValidPlayer")?,
@@ -1346,6 +1355,7 @@ impl<'a> Lower<'a> {
             // the two halves are put together where the card is
             (Keyword::Fuse, KeywordArgs::None) => {}
             (Keyword::Aftermath, KeywordArgs::None) => rules.aftermath = true,
+            (Keyword::Cascade, KeywordArgs::None) => rules.cascade += 1,
             (Keyword::Rebound, KeywordArgs::None) => rules.rebound = true,
             (Keyword::Daybound, KeywordArgs::None) => rules.daybound = true,
             (Keyword::Nightbound, KeywordArgs::None) => rules.nightbound = true,

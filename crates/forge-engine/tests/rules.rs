@@ -812,3 +812,22 @@ fn a_ninja_takes_the_place_of_an_attacker() {
     assert_eq!(p.life(YOU), 18);
     assert!(p.game.card(ninja).tapped);
 }
+
+#[test]
+fn cascade_finds_a_cheaper_spell() {
+    let mut p = with_lands();
+    p.hand(ME, &["Bloodbraid Elf"]);
+    let before = p.game.player(ME).library.len();
+    for name in ["Shock", "Craw Wurm", "Forest"] {
+        let card = p.game.place(rules(name), ME, Zone::Nowhere);
+        p.game.card_mut(card).zone = Zone::Library;
+        p.game.player_mut(ME).library.insert(0, card);
+    }
+    p.moves(ME, &["cast Bloodbraid Elf", "cast Shock", "you"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 18, "{}", p.log());
+    // the Forest and the Wurm went to the bottom
+    let library = &p.game.player(ME).library;
+    assert_eq!(library.len(), before + 2);
+    assert!(library[before..].iter().any(|id| p.game.name(*id) == "Craw Wurm"));
+}

@@ -18,6 +18,23 @@ use crate::rules::{
 use crate::state::{AbilityRef, CardId, Ctx, Game, PlayerId, Snap};
 use crate::turn::Stop;
 
+/// What filters ask for with `withFlashback` and the like.
+pub(crate) const KEYWORDS: &[&str] = &[
+    "Awaken",
+    "Cascade",
+    "Disturb",
+    "Embalm",
+    "Flashback",
+    "Foretell",
+    "Madness",
+    "Megamorph",
+    "Morph",
+    "Mutate",
+    "Suspend",
+    "Unearth",
+    "Warp",
+];
+
 /// Reads a keyword, or says `false` if it is not one of these.
 pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> Lowered<bool> {
     let Some(keyword) = k.keyword else { return Ok(false) };

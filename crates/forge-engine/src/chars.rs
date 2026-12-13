@@ -274,6 +274,7 @@ impl Game {
             }),
             Prop::Foretold => card.foretold,
             Prop::CastByYou => card.cast.is_some_and(|c| c.by == ctx.you),
+            Prop::Keyword(k) => card.rules.keywords.iter().any(|have| have.starts_with(k)),
             Prop::FaceDown => card.rules.face == Face::FaceDown,
             Prop::CastFor(alt) => card.cast.is_some_and(|c| c.alt == Some(*alt)),
         }
