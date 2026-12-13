@@ -27,7 +27,10 @@ impl Lower<'_> {
         match self.face.svars.get("X") {
             None => Ok(None),
             Some(SVar::Expr(e)) if e.source == "Count" && e.body == "xPaid" && e.operators.is_empty() => Ok(None),
-            Some(SVar::Expr(e)) => self.expr(e).map(Some).map_err(|e| format!("cost with X from {e}")),
+            Some(SVar::Expr(e)) => {
+                let x = self.expr(e).map_err(|e| format!("cost with X from {e}"))?;
+                Ok(Some(x).filter(|x| *x != Amount::Count(Box::new(Count::XPaid))))
+            }
             Some(_) => Err("cost with a calculated X".to_owned()),
         }
     }
@@ -410,6 +413,10 @@ impl Lower<'_> {
             }),
             CostKind::CollectEvidence => Pay::Evidence,
             CostKind::FlipCoin => Pay::Flip,
+            CostKind::RollDice => Pay::Roll {
+                sides: part.arg(1).and_then(|n| n.parse().ok()).ok_or_else(missing)?,
+                name: part.arg(2).ok_or_else(missing)?.to_owned(),
+            },
             CostKind::AddMana => {
                 let kind = Colors::from_name(&crate::lower::color_name(part.arg(1).unwrap_or_default()));
                 Pay::AddMana(kind.filter(|c| c.count() == 1).ok_or_else(missing)?.0.trailing_zeros() as usize)
@@ -506,6 +513,7 @@ impl Lower<'_> {
                 Some(a) => Some(self.filter(a)?),
             },
             not_while_paying: r.flag("InstantSpeed")?,
+            with_creatures: r.get("TapCreaturesForMana").is_some(),
             per_turn: match r.get("ActivationLimit") {
                 None => forecast.then_some(1),
                 Some(n) => Some(n.parse().map_err(|_| r.bad("ActivationLimit", n))?),
@@ -590,9 +598,12 @@ impl Lower<'_> {
             "Color" => false,
             other => return Err(r.bad("ColorOrType", other)),
         };
-        if r.get("Produced").is_some() {
-            return Err("param ManaReflected Produced".to_owned());
-        }
+        let each = match r.get("Produced") {
+            None => false,
+            // Java: `AbilityManaPart.isComboMana`
+            Some("Combo") => true,
+            Some(_) => return Err("param ManaReflected Produced".to_owned()),
+        };
         let valid = || {
             let text = r.need("Valid")?;
             Ok::<_, String>(match text.strip_prefix("Defined.") {
@@ -603,12 +614,13 @@ impl Lower<'_> {
                 },
             })
         };
-        Ok(Kinds::Like(match property {
+        let like = match property {
             "Is" if !colorless => Like::ColorOf(valid()?),
             "Produce" => Like::MadeBy { cards: valid()?, colorless },
             "Produced" => Like::Made { colorless },
             other => return Err(r.bad("ReflectProperty", other)),
-        }))
+        };
+        Ok(if each { Kinds::LikeEach(like) } else { Kinds::Like(like) })
     }
 
     /// One alternative of `RestrictValid$` (Java: `AbilityManaPart.meetsManaRestrictions`).

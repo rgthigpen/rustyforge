@@ -16,7 +16,7 @@ use crate::rules::{
     Amount, Cost, CounterKind, Deed, Filter, Kw, Owners, Part, Pay, Phase, Prop, Static, Tag, Together, What, Zone,
 };
 use crate::state::{
-    AbilityKind, AbilityRef, CardId, Ctx, Game, Mana, Moved, Paid, PlayerId, Root, Snap, StackItem, Target,
+    AbilityKind, AbilityRef, CardId, Ctx, Game, Mana, Moved, Paid, PaidFor, PlayerId, Root, Snap, StackItem, Target,
 };
 use crate::turn::Stop;
 
@@ -32,6 +32,8 @@ pub(crate) struct Receipt {
     pub mana: Vec<Mana>,
     /// How many counters were removed.
     pub counters: i32,
+    /// What dice showed, under the name that the script has for it.
+    pub rolled: Vec<(String, i32)>,
 }
 
 /// The two ways permanents are used for costs. Something can be tapped and then sacrificed, but
@@ -146,7 +148,7 @@ impl Game {
                     self.payable_with(part, bill).iter().map(|id| self.tap_power(&self.snap(*id), bill)).sum::<i32>();
                 power >= n
             }
-            Pay::Exert(What::Source) | Pay::Flip | Pay::ChooseColor | Pay::AddMana(_) => true,
+            Pay::Exert(What::Source) | Pay::Flip | Pay::Roll { .. } | Pay::ChooseColor | Pay::AddMana(_) => true,
             Pay::PlayerCounters(_) | Pay::Exile { what: What::All, .. } => true,
             Pay::HalfLife => payer.life <= 0 || !self.cant_pay_life(bill.payer),
             // Java: `CostSacrifice.canPay` wants every one of them to go
@@ -423,7 +425,8 @@ impl Game {
         bill: &Bill<'_>,
         spend: Option<&Spend>,
     ) -> Result<Option<Receipt>, Stop> {
-        self.paying.push((bill.source(), bill.is_spell(), false));
+        let cycles = matches!(bill.of, Of::Ability(a) if a.tag == Tag::Cycling);
+        self.paying.push(PaidFor { card: bill.source(), spell: bill.is_spell(), teamwork: false, cycles });
         let receipt = self.pay_all(io, cost, bill, spend);
         self.paying.pop();
         receipt
@@ -454,8 +457,8 @@ impl Game {
         }
         for part in rest {
             self.between_parts(bill);
-            if let Some((_, spell, together)) = self.paying.last_mut() {
-                *together = *spell && matches!(part.pay, Pay::TapOthers { power: true, .. });
+            if let Some(now) = self.paying.last_mut() {
+                now.teamwork = now.spell && matches!(part.pay, Pay::TapOthers { power: true, .. });
             }
             if !self.pay_part(io, part, bill, &mut receipt)? {
                 return Ok(None);
@@ -694,6 +697,10 @@ impl Game {
             Pay::HalfLife => {
                 let half = (self.player(p).life + 1).div_euclid(2).max(0);
                 self.lose_life(io, p, half)?;
+            }
+            Pay::Roll { sides, name } => {
+                let rolls = self.roll_for(io, p, (n, *sides, 0), 0, false, false)?;
+                receipt.rolled.push((name.clone(), rolls.iter().sum()));
             }
             Pay::Flip => {
                 for _ in 0..n {

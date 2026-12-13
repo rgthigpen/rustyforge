@@ -30,10 +30,9 @@ pub(crate) fn lower(card: &Card, types: &TypeLists, tokens: Tokens<'_>) -> Resul
         Layout::Transform | Layout::Modal => Face::Backside,
         Layout::Split => Face::RightSplit,
         Layout::Flip => Face::Flipped,
-        Layout::Adventure | Layout::Omen => Face::Secondary,
+        Layout::Adventure | Layout::Omen | Layout::Vengeance => Face::Secondary,
         Layout::Prepare => Face::PreparedSpell,
         Layout::Specialize => return specialized(card, one(front), one),
-        layout => return Err(vec![format!("layout {layout:?}")]),
     };
     let Some(back) = card.face(1) else { return Err(vec!["layout with a missing face".to_owned()]) };
     let (mut front, mut back) = match (one(front), one(back)) {

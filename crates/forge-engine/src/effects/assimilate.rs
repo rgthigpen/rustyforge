@@ -3,7 +3,6 @@
 use std::sync::Arc;
 
 use forge_cards::ApiType;
-use forge_cards::ability::SVar;
 use forge_cards::compile::line;
 use forge_cards::params::Params;
 
@@ -19,7 +18,7 @@ const BORG: &str =
 
 /// What happens to a permanent, and then to cards that are elsewhere. Each leaves the others alone.
 #[derive(Debug)]
-struct Assimilate([Op; 4]);
+struct Assimilate(Vec<Op>);
 
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
     if api != ApiType::Assimilate {
@@ -31,11 +30,6 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     } else {
         format!(" | Defined$ {}", r.get("Defined").unwrap_or("Self"))
     };
-    // what was found in a library is still there, and this would leave it there
-    let looks = |a: &forge_cards::ability::Ability| a.params.iter().any(|(_, v)| v.contains("Library"));
-    if !aim.targets && l.script().svars.iter().any(|(_, v)| matches!(v, SVar::Ability(a) if looks(a))) {
-        return Err("effect Assimilate from a library".to_owned());
-    }
     let mut face = l.script().clone();
     face.svars.insert("AssimilateAnimate", line(BORG));
     let own = l.with_face(&face);
@@ -50,11 +44,15 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     let enters = "Origin$ Graveyard,Exile | Destination$ Battlefield | GainControl$ True \
                   | WithCountersType$ P1P1 | WithCountersAmount$ 1 | StaticEffect$ AssimilateAnimate";
     let borg = "Types$ Artifact,Creature,Borg | RemoveCreatureTypes$ True | Duration$ Permanent";
-    Ok(Some(Op::Act(Arc::new(Assimilate([
+    let found = "Origin$ Library | Destination$ Battlefield | GainControl$ True | WithCountersType$ P1P1 \
+                 | WithCountersAmount$ 1 | StaticEffect$ AssimilateAnimate";
+    Ok(Some(Op::Act(Arc::new(Assimilate(vec![
         part(ApiType::GainControl, "NewController$ You")?,
         part(ApiType::PutCounter, "CounterType$ P1P1 | CounterNum$ 1")?,
         part(ApiType::Animate, borg)?,
         part(ApiType::ChangeZone, enters)?,
+        // what something has found there, which is no target
+        if aim.targets { Op::Nothing } else { part(ApiType::ChangeZone, found)? },
     ])))))
 }
 

@@ -29,6 +29,8 @@ struct MakeCard {
     conjures: bool,
     /// Whoever makes it can also leave it.
     optional: bool,
+    /// Turned face down where they arrive.
+    face_down: bool,
 }
 
 #[derive(Debug)]
@@ -96,6 +98,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         conjures: r.flag("Conjure")?,
         // Java only asks if there is a question
         optional: r.get("Optional").is_some() && r.get("OptionPrompt").is_some(),
+        face_down: r.get("FaceDown").is_some(),
     }))))
 }
 
@@ -191,6 +194,11 @@ impl Act for MakeCard {
                     all
                 }
             };
+            if self.face_down {
+                for o in &made {
+                    g.show_face(o.id, crate::rules::Face::FaceDown);
+                }
+            }
             if self.remember {
                 g.remember(ctx, made.iter().copied().map(Target::Card).collect::<Vec<_>>());
             }

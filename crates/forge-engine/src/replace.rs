@@ -44,6 +44,8 @@ pub enum Occasion {
         not_to: Option<Vec<Zone>>,
         fizzled: Option<bool>,
         discarded: Option<bool>,
+        /// Whether it was discarded to pay for cycling.
+        cycled: Option<bool>,
         /// Who can be behind it in which way. Nobody means that the source allowed it.
         by: Option<Vec<(By, Option<Filter>)>>,
     },
@@ -226,6 +228,7 @@ impl Replacement {
             not_to: None,
             fizzled: None,
             discarded: None,
+            cycled: None,
             by: None,
         };
         Self { conditions, effect: Some(effect), outcome: Outcome::Updated, ..Self::new(on, text) }
@@ -590,7 +593,7 @@ impl Game {
         let has = |zones: &Option<Vec<Zone>>, z: &Zone| zones.as_ref().is_none_or(|l| l.contains(z));
         match (&r.on, &event.what) {
             (
-                Occasion::Moved { card: f, was: w, from, to, not_to, fizzled, discarded, by },
+                Occasion::Moved { card: f, was: w, from, to, not_to, fizzled, discarded, cycled, by },
                 What::Move { was, from: here, to: there, how },
             ) => {
                 // nothing that affects others applies while its own card enters
@@ -601,6 +604,7 @@ impl Game {
                     && card(f)
                     && w.as_ref().is_none_or(|f| self.matches(f, was, ctx))
                     && fizzled.is_none_or(|f| how.fizzled == Some(f))
+                    && cycled.is_none_or(|c| self.paying.last().is_some_and(|p| p.cycles) == c)
                     && discarded.is_none_or(|d| (how.how == Some(Moved::Discarded)) == d)
                     && by.as_ref().is_none_or(|l| {
                         how.by.is_some_and(|(by, p)| {
@@ -845,6 +849,7 @@ impl Lower<'_> {
                 not_to: zones("ExcludeDestination")?,
                 fizzled: only("Fizzle"),
                 discarded: only("Discard"),
+                cycled: only("Cycling"),
                 by: r.get("ValidCause").map(|f| cx.moved_by(f, &r)).transpose()?,
             },
             T::Destroy => Occasion::Destroyed { card: filter("ValidCard")?, shield: r.flag("Regeneration")? },

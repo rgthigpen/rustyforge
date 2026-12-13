@@ -1235,7 +1235,7 @@ impl Game {
         *taps += 1;
         let first = *taps == 1;
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(card.controller), ..Cause::default() };
-        let helps = self.paying.last().is_some_and(|(.., teamwork)| *teamwork);
+        let helps = self.paying.last().is_some_and(|p| p.teamwork);
         let cause = cause.flag(Flag::Helping, helps);
         let cause = cause.flag(Flag::FirstTime, first).with(Key::Player, by.map(Thing::Player));
         self.happen(Happened::Tapped { card }, cause);
@@ -1628,7 +1628,7 @@ impl Game {
             self.player_mut(player).sacrificed_this_turn.push(Arc::clone(&s));
             let cause = Cause { card: Some(Arc::clone(&s)), player: Some(player), ..Cause::default() };
             let emerges = |id: CardId| self.card(id).rules.ways.iter().any(|w| w.alt == crate::rules::Alt::Emerge);
-            let helps = self.paying.iter().any(|(id, spell, _)| *spell && emerges(*id));
+            let helps = self.paying.iter().any(|p| p.spell && emerges(p.card));
             let cause = cause.flag(Flag::Helping, helps);
             self.happen(Happened::Sacrificed { card: s, player }, cause);
         }

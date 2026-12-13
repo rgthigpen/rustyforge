@@ -128,7 +128,7 @@ impl Game {
         match c.whole.layout {
             Layout::Split => faces.extend([Face::LeftSplit, Face::RightSplit]),
             Layout::Modal => faces.push(Face::Backside),
-            Layout::Adventure | Layout::Omen => faces.push(Face::Secondary),
+            Layout::Adventure | Layout::Omen | Layout::Vengeance => faces.push(Face::Secondary),
             _ => {}
         }
         let mut out = Vec::new();
@@ -791,6 +791,7 @@ impl Game {
         ctx.spent = Arc::new(receipt.mana);
         ctx.paid = receipt.cards;
         ctx.counters_paid = receipt.counters;
+        receipt.rolled.iter().for_each(|(name, n)| ctx.set(name, *n));
         let riders = ctx.paid.iter().filter(|(how, _)| *how == Paid::Tapped).map(|(_, c)| Arc::clone(c));
         let riders: Vec<_> = riders.collect();
         self.count_use(id, used);

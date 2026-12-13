@@ -204,7 +204,7 @@ fn never(around: &Around, rules: &Arc<CardRules>) -> Vec<String> {
     // what an effect has to prepare first, and what can only be played from exile, is not looked at
     let faces: &[Face] = match rules.layout {
         Layout::Split => &[Face::LeftSplit, Face::RightSplit],
-        Layout::Adventure | Layout::Omen => &[Face::Original, Face::Secondary],
+        Layout::Adventure | Layout::Omen | Layout::Vengeance => &[Face::Original, Face::Secondary],
         Layout::Modal => &[Face::Original, Face::Backside],
         _ => &[Face::Original],
     };

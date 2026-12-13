@@ -320,6 +320,9 @@ pub(crate) struct Lower<'a> {
     /// How many abilities give the one that is being translated. With any, it is for other cards,
     /// so its text is not about this one.
     pub(crate) giving: u8,
+    /// The given ability that is being translated, by where its script is, as long as nothing else can be the one
+    /// that resolves.
+    pub(crate) inside: usize,
     /// Numbers that are announced as a cost is paid, which are its X.
     pub(crate) x_names: &'a [&'a str],
     /// Whether the triggered ability has an X of its own, which is chosen as it resolves.
@@ -339,6 +342,7 @@ impl<'a> Lower<'a> {
             recalls: false,
             reflexive: false,
             giving: 0,
+            inside: 0,
             x_names: &[],
             own_x: false,
         }
@@ -361,7 +365,12 @@ impl<'a> Lower<'a> {
         if self.giving >= 6 {
             return Err("ability that gives itself".to_owned());
         }
-        Ok(Self { giving: self.giving + 1, ..self })
+        Ok(Self { giving: self.giving + 1, inside: 0, ..self })
+    }
+
+    /// Whether something of this name gives itself, so that it can take what resolves.
+    pub(crate) fn gives_itself(self, name: &str) -> bool {
+        self.inside != 0 && self.svar(name).is_some_and(|s| std::ptr::from_ref(s).addr() == self.inside)
     }
 
     /// The same for lines that something stands for.
@@ -505,6 +514,8 @@ impl<'a> Lower<'a> {
             let own = self.amount(loyalty).and_then(|n| self.enters_with_own(CounterKind::Loyalty, n));
             note(own.map(|r| rules.replacements.push(Arc::new(r))));
         }
+        // it can only be cast from a graveyard and is exiled then. Java: `CardFactoryUtil.setupVengeanceAbility`
+        rules.aftermath |= f.types.has_subtype("Vengeance");
         if f.types.is(CoreType::Battle) {
             note(self.battle(&mut rules));
         }
@@ -585,6 +596,12 @@ impl<'a> Lower<'a> {
         if text == "CostCountersRemoved" {
             return Ok(Amount::Count(Box::new(Count::CountersPaid)));
         }
+        // Java: `AbilityUtils.calculateAmount` takes a name that nobody has explained for zero, so the second ability of
+        // Dyfed, the Guiding Hand never untaps anything
+        let takes_x = |a: &Ability| a.params.get("Cost").is_some_and(|c| c.starts_with("SubCounter<X/LOYALTY"));
+        if text == "X" && self.svar("X").is_none() && self.face.abilities.iter().any(takes_x) {
+            return Ok(Amount::Fixed(0));
+        }
         if text == "AFLifeLost" {
             return Ok(Amount::Count(Box::new(Count::LifeLostThisWay)));
         }
@@ -652,7 +669,9 @@ impl<'a> Lower<'a> {
     fn is_named_by_effect(self, name: &str) -> bool {
         let keys = ["ResultSVar", "ChosenSVar", "OtherSVar", "ExcessSVar"];
         let writes = |a: &Ability| {
+            let rolled = |c: &str| c.contains("RollDice<") && c.contains(&format!("/{name}>"));
             keys.iter().any(|k| a.params.get(k) == Some(name))
+                || a.params.get("Cost").is_some_and(rolled)
                 || a.api == ApiType::StoreSVar && a.params.get("SVar") == Some(name)
                 || name == "X" && chance::counts_flips(a)
                 || a.api == ApiType::PutSticker && ["StickerUniqueVowels", "StickersPlaced"].contains(&name)
@@ -2065,7 +2084,15 @@ impl<'a> Lower<'a> {
         // Java: `EarthbendEffect.buildSpellAbility`
         let own = (api == ApiType::Earthbend).then_some("Land.YouCtrl");
         let Some(filter) = r.get("ValidTgts").or(own) else { return Ok(None) };
-        let filter = self.filter(filter)?;
+        let mut filter = self.filter(filter)?;
+        if let Some(text) = r.get("ValidAfterStack") {
+            // Java: `SpellAbility.isLegalAfterStack` is only asked once everything is paid, and then the player gets
+            // it all back. Here nobody can choose such a target in the first place
+            let like =
+                text.strip_prefix("Ability.IsTargeting Player.").ok_or_else(|| r.bad("ValidAfterStack", text))?;
+            let prop = self.player_prop(like)?;
+            filter.0.iter_mut().for_each(|a| a.props.push((false, prop.clone())));
+        }
         let moves = matches!(api, ApiType::ChangeZone | ApiType::ChangeZoneAll);
         let players = filter.0.iter().any(|a| matches!(a.base, Base::Player | Base::You | Base::Opponent | Base::Any));
         let zones = match (r.get("TgtZone"), r.get("Origin")) {
@@ -2539,6 +2566,14 @@ impl<'a> Lower<'a> {
         let targets = r.get("ValidTgts").is_some();
         let holds =
             |m| Condition { value: Amount::Count(Box::new(Count::Measured(m))), cmp: Cmp::Ge, to: Amount::Fixed(1) };
+        if let Some(f) = r.get("ConditionTargetValidTargeting") {
+            let such = crate::watched::SpellFilter::aimed_at(self.filter(f)?);
+            out.push(holds(Measured::Spells(Defined::Targets, Box::new(such))));
+        }
+        if r.get("ConditionTargetsSingleTarget").is_some() {
+            let one = crate::watched::SpellFilter::with_one_target();
+            out.push(holds(Measured::Spells(Defined::Targets, Box::new(one))));
+        }
         // Java only looks for a second kind of card if there is a first
         if let (Some(_), Some(second)) = (r.get("ConditionPresent"), r.get("ConditionPresent2")) {
             let filter = self.filter(second)?;
@@ -2607,6 +2642,16 @@ impl<'a> Lower<'a> {
     // --- abilities ---
 
     pub(crate) fn ability(self, a: &Ability, rules: &mut CardRules) -> Lowered<()> {
+        // the number that the player names as it is activated, under the name that the script has for it
+        let number = |n: &&str| match self.face.svars.get(n) {
+            Some(SVar::Number(_)) => true,
+            Some(SVar::Expr(e)) => e.source == "Number",
+            _ => false,
+        };
+        let named = a.params.get("Announce").filter(|n| *n != "X" && self.x_names.is_empty()).filter(number);
+        if let Some(name) = named {
+            return Lower { x_names: &[name], ..self }.ability(a, rules);
+        }
         let r = Reader::new(a.api.name(), &a.params);
         r.get("Cost");
         if matches!(a.api, ApiType::PermanentCreature | ApiType::PermanentNoncreature) {
@@ -3493,6 +3538,7 @@ pub(crate) fn activated(cost: Cost, effect: Arc<Effect>, text: String) -> Activa
         per_game: None,
         activator: None,
         not_while_paying: false,
+        with_creatures: false,
         conditions: Vec::new(),
         cost_text: String::new(),
         text,

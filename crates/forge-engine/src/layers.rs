@@ -460,6 +460,10 @@ impl Live {
 }
 
 /// CR 305.6: basic land types come with a mana ability.
+pub(crate) fn is_land_mana(a: &Arc<Activated>) -> bool {
+    LAND_MANA.iter().any(|(_, mana)| Arc::ptr_eq(a, mana))
+}
+
 static LAND_MANA: LazyLock<[(&str, Arc<Activated>); 5]> = LazyLock::new(|| {
     [
         ("Plains", Colors::WHITE),

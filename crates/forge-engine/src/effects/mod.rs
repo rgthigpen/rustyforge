@@ -40,6 +40,7 @@ mod dying;
 mod earthbend;
 mod effect;
 mod entering;
+mod exchange_text;
 mod fight;
 mod gain_control;
 mod gone;
@@ -166,6 +167,7 @@ const FAMILIES: &[Family] = &[
     merge::lower,
     play::lower,
     pump::lower,
+    exchange_text::lower,
     fight::lower,
     effect::lower,
     shield::lower,

@@ -237,6 +237,8 @@ impl Lower<'_> {
                 let valid = if valid.is_empty() { "Creature.YouCtrl" } else { &valid };
                 let other = more.strip_prefix("AlternateCost$ ").map(str::to_owned);
                 let more = if other.is_some() { "" } else { more };
+                // what Shredder's Armor has there is not a parameter: it lacks a colon, so Java never sees the limit
+                let more = if more.contains('$') { more } else { "" };
                 let more = if more.is_empty() { String::new() } else { format!(" | {more}") };
                 // a card can have one for creatures and one for something else
                 let what = if what.is_empty() { "creature" } else { &what };

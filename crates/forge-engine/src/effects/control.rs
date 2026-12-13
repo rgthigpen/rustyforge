@@ -605,7 +605,8 @@ pub(super) fn lower_more(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'
                 (None, None) => Pool::In(crate::lower::zone(r.need("Zone")?)?),
             };
             Arc::new(Piles {
-                who: aim.who("You")?,
+                // Java: `getTargetPlayers`, and only a separator and a chooser of their own keep it from mattering
+                who: aim.targets_first("You")?,
                 pool,
                 valid: r.get("ValidCards").map(|f| l.filter(f)).transpose()?,
                 separator: with("Separator")?,

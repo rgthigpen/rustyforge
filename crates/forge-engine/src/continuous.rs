@@ -279,9 +279,10 @@ impl<'a> Lower<'a> {
     }
 
     pub(crate) fn gain_ability(self, name: &str, gain: &mut Gained) -> Lowered<()> {
+        let here = self.svar(name).map_or(0, |s| std::ptr::from_ref(s).addr());
         match self.svar(name) {
             Some(SVar::Ability(a)) if a.kind == AbilityKind::Activated => {
-                let mut gained = self.gained(|l, rules| l.ability(a, rules))?;
+                let mut gained = self.gained(|l, rules| Self { inside: here, ..l }.ability(a, rules))?;
                 for a in gained.activated.iter_mut().filter(asks_for_giver) {
                     Arc::make_mut(a).giver = Some(GIVER);
                 }
@@ -293,9 +294,10 @@ impl<'a> Lower<'a> {
     }
 
     pub(crate) fn gain_trigger(self, name: &str, gain: &mut Gained) -> Lowered<()> {
+        let here = self.svar(name).map_or(0, |s| std::ptr::from_ref(s).addr());
         match self.svar(name) {
             Some(SVar::Trigger(t)) => {
-                let mut trigger = self.giving()?.trigger(t)?;
+                let mut trigger = Self { inside: here, ..self.giving()? }.trigger(t)?;
                 trigger.giver = asks_for_giver(&trigger).then_some(GIVER);
                 gain.triggers.push(Arc::new(trigger));
                 Ok(())

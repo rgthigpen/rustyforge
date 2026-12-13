@@ -71,6 +71,7 @@ impl Dying {
             not_to: None,
             fizzled: None,
             discarded: None,
+            cycled: None,
             by: None,
         };
         let mut rules = effect_rules("CARDNAME's Effect".to_owned());
@@ -102,6 +103,7 @@ impl Dying {
             not_to: Some(vec![Zone::Exile]),
             fizzled: None,
             discarded: None,
+            cycled: None,
             by: None,
         };
         let mut rules = effect_rules("CARDNAME's Effect".to_owned());

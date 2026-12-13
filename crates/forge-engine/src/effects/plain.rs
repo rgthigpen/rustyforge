@@ -6,10 +6,12 @@ use forge_cards::ApiType;
 
 use super::{Act, Io};
 use crate::decide::{Choice, Question, Wanted};
+use crate::lasting::Until;
+use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::quirks::Quirk;
 use crate::rules::{Defined, Filter, Op, Zone};
-use crate::state::{Ctx, Game, Step};
+use crate::state::{Ctx, Game, Root, Step};
 use crate::turn::Stop;
 
 #[derive(Debug)]
@@ -20,6 +22,10 @@ enum Plain {
     Vanish(Defined),
     /// The same for every card like this, wherever it is.
     VanishAll(Filter),
+    /// The source does not have the ability that says this any more. Java: `LosePerpetualEffect`.
+    LoseThis,
+    /// Players use a mana ability of each permanent of a kind. Java: `ActivateAbilityEffect`.
+    TapForMana { who: Defined, kind: String },
     /// Java: `GameDrawEffect`.
     Draw,
     /// Java: `DrainManaEffect`.
@@ -50,6 +56,10 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 None => Plain::Vanish(aim.who("Self")?),
             }
         }
+        ApiType::ActivateAbility if r.get("ManaAbility").is_some() => {
+            Plain::TapForMana { who: aim.who("Self")?, kind: r.get("Type").unwrap_or("Card").to_owned() }
+        }
+        ApiType::LosePerpetual => Plain::LoseThis,
         ApiType::GameDrawn => Plain::Draw,
         ApiType::DrainMana => Plain::LoseMana {
             who: aim.who("You")?,
@@ -71,6 +81,45 @@ impl Act for Plain {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         match self {
             Self::Nothing => {}
+            Self::TapForMana { who, kind } => {
+                for p in g.defined_players(who, ctx, steps) {
+                    let own = |g: &Game, id: &crate::state::CardId| {
+                        g.card(*id).controller == p && (kind == "Card" || g.snap(*id).types().has(kind))
+                    };
+                    let cards: Vec<_> = g.battlefield.iter().copied().filter(|id| own(g, id)).collect();
+                    for id in cards {
+                        let open = g.actions(p, true).into_iter();
+                        let open: Vec<_> = open.filter(|c| matches!(c, Choice::MakeMana(i, _) if *i == id)).collect();
+                        if open.is_empty() {
+                            continue;
+                        }
+                        let question = Question::Choose(Wanted::Ability);
+                        let picked = g.ask(io, p, question, Some(ctx.source.obj.id), open.clone(), 1, 1)?;
+                        if let Some(Choice::MakeMana(id, i)) = picked.first().map(|i| open[*i].clone()) {
+                            g.make_mana(io, p, id, i)?;
+                        }
+                    }
+                }
+            }
+            Self::LoseThis => {
+                let Some(Root::Trigger(this)) = &ctx.root else { return Ok(()) };
+                let id = ctx.source.obj.id;
+                let gives = |what: &What| {
+                    let What::Abilities(change) = what else { return false };
+                    change.gain.triggers.iter().any(|t| Arc::ptr_eq(&t.effect, &this.effect))
+                };
+                // Java ends the first one that it finds
+                let found = g.lasting.iter().position(|l| {
+                    l.affected.iter().any(|o| o.id == id) && l.what.iter().any(gives) && l.until.contains(&Until::Never)
+                });
+                if let Some(at) = found {
+                    g.lasting[at].affected.retain(|o| o.id != id);
+                    if g.lasting[at].affected.is_empty() {
+                        g.lasting.remove(at);
+                    }
+                    g.refresh();
+                }
+            }
             Self::Vanish(d) => {
                 for o in g.defined_cards(d, ctx, steps) {
                     if g.is_current(o) {

@@ -36,6 +36,8 @@ struct Animate {
     name: Option<Arc<str>>,
     /// It loses the ability that does this.
     lose_this: bool,
+    /// They get the ability that does this.
+    itself: bool,
     /// Its controller can end it for this at any time.
     revert: Option<Cost>,
     remember: bool,
@@ -67,11 +69,20 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         gain: granted.gain,
     };
     let names = |key: &str| r.get(key).into_iter().flat_map(|v| v.split(',')).map(str::trim);
+    let mut itself = false;
     for name in names("Abilities") {
-        l.gain_ability(name, &mut change.gain)?;
+        if l.gives_itself(name) {
+            itself = true;
+        } else {
+            l.gain_ability(name, &mut change.gain)?;
+        }
     }
     for name in names("Triggers") {
-        l.gain_trigger(name, &mut change.gain)?;
+        if l.gives_itself(name) {
+            itself = true;
+        } else {
+            l.gain_trigger(name, &mut change.gain)?;
+        }
     }
     for name in names("staticAbilities") {
         l.gain_static(name, &mut change.gain)?;
@@ -80,6 +91,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         l.gain_replacement(name, &mut change.gain)?;
     }
     // whatever uses them has been translated together with them
+    r.get("AddSVar");
     if let Some(name) = names("sVars").find(|name| l.svar(name).is_none()) {
         return Err(format!("sub-ability {name}"));
     }
@@ -117,6 +129,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         },
         name: r.get("Name").map(Arc::from),
         lose_this,
+        itself,
         revert,
         abilities: (change != AbilityChange::default()).then(|| Arc::new(change)),
         hidden: hidden.union(granted.hidden),
@@ -165,11 +178,16 @@ impl Act for Animate {
             let none = ColorChange { chosen: false, ..change };
             what.push(What::Colors(g.with_chosen_color(change, ctx).unwrap_or(none)));
         }
-        if self.lose_this || self.revert.is_some() {
+        if self.lose_this || self.itself || self.revert.is_some() {
             // these depend on what is resolving
             let mut change = self.abilities.as_deref().cloned().unwrap_or_default();
             if let (true, Some(Root::Activated(this))) = (self.lose_this, &ctx.root) {
                 change.lose_this = Some(Arc::clone(this));
+            }
+            match &ctx.root {
+                Some(Root::Activated(this)) if self.itself => change.gain.activated.push(Arc::clone(this)),
+                Some(Root::Trigger(this)) if self.itself => change.gain.triggers.push(Arc::clone(this)),
+                _ => {}
             }
             if let Some(cost) = &self.revert {
                 let end = simple(Op::Act(Arc::new(EndChanges(time))));

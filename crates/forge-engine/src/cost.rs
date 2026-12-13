@@ -530,10 +530,13 @@ impl Game {
             own.truncate(most);
             out.water = own;
         }
-        if !bill.is_spell() {
+        // Java: `CostAdjustment.adjust`, for `TapCreaturesForMana$`
+        let helped = matches!(bill.of, Of::Ability(a) if a.with_creatures);
+        if !bill.is_spell() && !helped {
             return out;
         }
         let pays = self.card_of(bill).rules.pays_with;
+        let pays = if helped { crate::rules::PaysWith { convoke: true, ..Default::default() } } else { pays };
         let untapped = |t: CoreType| {
             let own = self.battlefield.iter().copied();
             own.filter(move |id| {

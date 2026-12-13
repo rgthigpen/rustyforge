@@ -580,6 +580,7 @@ impl Game {
             Kinds::Identity => vec![vec![self.identity_mana(ctx.you); n]].into_iter().filter(|o| o[0] != 0).collect(),
             Kinds::Fixed(kinds) => vec![kinds.iter().cycle().take(n * kinds.len()).map(|k| 1 << k).collect()],
             Kinds::Like(like) => one(self.like(like, ctx)),
+            Kinds::LikeEach(like) => vec![vec![self.like(like, ctx); n]].into_iter().filter(|o| o[..] != [0]).collect(),
             Kinds::Chosen { or, each } => {
                 let set = or | self.chosen_colors(ctx).0;
                 if !*each || set.count_ones() < 2 { one(set) } else { vec![vec![set; n]] }
@@ -764,11 +765,12 @@ impl Game {
                 ctx.choose.drain(..(n - 1).min(ctx.choose.len()));
                 kinds.extend(chosen.iter().cycle().take(if chosen.is_some() { n } else { 0 }));
             }
-            Kinds::Identity | Kinds::Each(_) | Kinds::Different(_) | Kinds::Chosen { .. } => {
+            Kinds::Identity | Kinds::Each(_) | Kinds::Different(_) | Kinds::Chosen { .. } | Kinds::LikeEach(_) => {
                 let mut set = match &made.kinds {
                     Kinds::Each(set) | Kinds::Different(set) => *set,
                     Kinds::Chosen { or, .. } => or | self.chosen_colors(ctx).0,
                     Kinds::Identity => self.identity_mana(ctx.you),
+                    Kinds::LikeEach(like) => self.like(like, ctx),
                     _ => 0,
                 };
                 for _ in 0..n {

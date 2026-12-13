@@ -1191,6 +1191,8 @@ pub enum Kinds {
     Identity,
     /// All of it one kind that other cards have or could make.
     Like(Like),
+    /// The same, with each chosen separately.
+    LikeEach(Like),
     /// The chosen color, or one of these kinds. `each` is chosen separately.
     Chosen { or: u8, each: bool },
     /// One of each color among these cards.
@@ -1650,6 +1652,11 @@ pub enum Pay {
     Unattach(What),
     /// Flip this many coins.
     Flip,
+    /// Roll this many dice, and write the sum down under this name. Java: `CostRollDice`.
+    Roll {
+        sides: i32,
+        name: String,
+    },
     /// Add mana of this kind.
     AddMana(usize),
     /// Half of the payer's life, rounded up.
@@ -1682,6 +1689,7 @@ impl Pay {
             Self::AddMana(_) => 5,
             Self::PutCounters(..) | Self::PlayerCounters(_) => 6,
             Self::Flip => 22,
+            Self::Roll { .. } => 5,
             Self::HalfLife | Self::Life | Self::Energy => 7,
             Self::Damage | Self::Counters(..) | Self::AnyCounters(..) | Self::ChooseColor => 8,
             Self::Discard(_) | Self::Return(_) | Self::ToLibrary { .. } => 10,
@@ -1884,6 +1892,8 @@ pub struct Activated {
     pub activator: Option<Filter>,
     /// A mana ability that cannot be used while paying for something.
     pub not_while_paying: bool,
+    /// Creatures can be tapped instead of paying mana, as with convoke.
+    pub with_creatures: bool,
     pub conditions: Vec<Condition>,
     /// The cost as the script has it.
     pub cost_text: String,

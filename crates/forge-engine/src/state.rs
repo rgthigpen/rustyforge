@@ -825,6 +825,15 @@ impl Combat {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PaidFor {
+    pub card: CardId,
+    pub spell: bool,
+    /// Creatures are being tapped for teamwork.
+    pub teamwork: bool,
+    pub cycles: bool,
+}
+
 /// How a game ended. `None` is a draw.
 pub type Winner = Option<PlayerId>;
 
@@ -893,9 +902,8 @@ pub struct Game {
     pub cast_this_turn: Vec<Arc<Snap>>,
     /// Whether the cards that are being discarded were chosen at random.
     pub discards_at_random: bool,
-    /// What is being paid for right now, the last one first of all: the card, whether it is a spell, and whether
-    /// creatures are tapped for teamwork. Java: `Game.costPaymentStack`.
-    pub paying: Vec<(CardId, bool, bool)>,
+    /// What is being paid for right now. Java: `Game.costPaymentStack`.
+    pub paying: Vec<PaidFor>,
     /// What these spells targeted.
     pub aimed_this_turn: Vec<(Obj, Vec<Target>)>,
     /// Creatures as they were when they attacked this turn, and what they attacked.

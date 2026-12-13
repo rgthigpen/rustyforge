@@ -118,6 +118,16 @@ pub enum SpellKind {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpellFilter(Vec<(SpellBase, Vec<(bool, SpellProp)>)>);
 
+impl SpellFilter {
+    pub(crate) fn aimed_at(f: Filter) -> Self {
+        Self(vec![(SpellBase::Any, vec![(false, SpellProp::AimedAt(f))])])
+    }
+
+    pub(crate) fn with_one_target() -> Self {
+        Self(vec![(SpellBase::Any, vec![(false, SpellProp::NumTargets(Cmp::Eq, 1))])])
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SpellBase {
     Any,
@@ -154,6 +164,8 @@ enum SpellProp {
     SingleTarget,
     /// One of its targets is one of these.
     Targeting(Defined),
+    /// One of its targets is like this.
+    AimedAt(Filter),
     Loyalty,
     ManaAbility,
     /// How much mana was spent on it.
@@ -796,6 +808,10 @@ impl Lower<'_> {
                 _ => None,
             };
         }
+        if text == "TriggeredTargetHostCard" && mode == TriggerType::BecomesTarget {
+            // a spell is known by its card here
+            return Some(Ok(Defined::Event(Key::Target)));
+        }
         if text == "TriggeredSourceSAController"
             && matches!(mode, TriggerType::BecomesTarget | TriggerType::BecomesTargetOnce)
         {
@@ -975,6 +991,7 @@ impl Game {
                         let wanted = self.defined(d, ctx, &[]);
                         s.targets.iter().any(|t| wanted.iter().any(|w| crate::chars::same(*w, *t)))
                     }
+                    SpellProp::AimedAt(f) => s.targets.iter().any(|t| self.target_matches(f, *t, ctx)),
                     SpellProp::Loyalty => s.item.loyalty,
                     SpellProp::ManaAbility => matches!(&s.item.ctx.root, Some(Root::Activated(a)) if a.is_mana),
                     SpellProp::ManaSpent(cmp, n) => cmp.test(s.mana().len() as i32, self.amount(n, ctx, &[])),

@@ -27,7 +27,6 @@ pub(crate) const KEYWORDS: &[&str] = &[
     "Awaken",
     "Blitz",
     "Cascade",
-    "Cumulative",
     "Disturb",
     "Embalm",
     "Flanking",
@@ -456,6 +455,15 @@ pub(crate) fn cost_for_others(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Cond
         None => Permitted::Anyone,
         Some(_) => return Err("static AlternativeCost for other cards".to_owned()),
     };
+    // Highway Reaver gives itself this while it is on the battlefield, and it only works in a graveyard. So it never
+    // does anything
+    if l.giving > 0 && spells == "Activated.Unearth" && r.get("EffectZone") == Some("Graveyard") {
+        r.get("AffectedZone");
+        r.get("Cost");
+        let nothing = Some(crate::rules::Filter(Vec::new()));
+        let rule = crate::statics::Rule::CantPutCounter { card: nothing, kind: None };
+        return Ok(Static::Law(crate::statics::Law { rule, conditions, zones: None, ignore: None }));
+    }
     if !spells.starts_with("Spell") {
         return Err("static AlternativeCost for other cards".to_owned());
     }

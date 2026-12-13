@@ -181,7 +181,7 @@ fn copied(g: &Game, s: &Snap, token: bool) -> (CardRules, Face) {
     let shown = s.base.face;
     let all = match s.original.layout {
         _ if shown.is_down() => false,
-        Layout::Flip | Layout::Adventure | Layout::Omen | Layout::Prepare | Layout::Split => true,
+        Layout::Flip | Layout::Adventure | Layout::Omen | Layout::Vengeance | Layout::Prepare | Layout::Split => true,
         Layout::Transform | Layout::Modal => token,
         _ => false,
     };

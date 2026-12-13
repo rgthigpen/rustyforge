@@ -10,6 +10,7 @@ use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{Defined, Filter, Op, TargetSpec, Zone};
 use crate::state::{Ctx, Game, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
+use crate::watched::SpellFilter;
 
 /// Java: `ChangeTargetsEffect`.
 #[derive(Debug)]
@@ -19,6 +20,8 @@ struct ChangeTargets {
     /// Whoever chooses; the controller of the effect if this is nobody.
     chooser: Option<Defined>,
     to: To,
+    /// Everything like this on the stack instead.
+    valid: Option<SpellFilter>,
 }
 
 #[derive(Debug)]
@@ -48,12 +51,20 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         r.get("TargetType");
     }
     Ok(Some(Op::Act(Arc::new(ChangeTargets {
-        what: match r.get("Defined").filter(|_| !aim.targets) {
+        valid: match r.get("Defined").and_then(|d| d.strip_prefix("ValidStack ")).filter(|_| !aim.targets) {
+            Some(f) => Some(l.spell_filter(f)?),
+            None => None,
+        },
+        what: match r.get("Defined").filter(|d| !aim.targets && !d.starts_with("ValidStack ")) {
             Some(d) => {
                 aim.mark();
                 l.defined(d)?
             }
-            None => aim.targets_first("Self")?,
+            None if aim.targets => aim.targets_first("Self")?,
+            None => {
+                aim.mark();
+                Defined::Source
+            }
         },
         optional: r.flag("Optional")?,
         chooser: r.get("Chooser").map(|d| l.defined_with(d, aim.targets)).transpose()?,
@@ -71,7 +82,11 @@ impl Act for ChangeTargets {
                 None => return Ok(()),
             },
         };
-        for at in g.places_of(&self.what, ctx, steps) {
+        let places = match &self.valid {
+            Some(f) => g.places_like(f, ctx),
+            None => g.places_of(&self.what, ctx, steps),
+        };
+        for at in places {
             let name = g.target_name(g.stack[at].as_target(g));
             let question = Question::May(format!("change the targets of {name}"));
             if self.optional && !g.ask_yes(io, chooser, question, source)? {

@@ -60,6 +60,7 @@ impl Exit {
             not_to: (to.is_none() && !matches!(self, Self::Omen)).then(|| vec![Zone::Exile]),
             fizzled: None,
             discarded: None,
+            cycled: None,
             by: None,
         };
         let effect = Some(simple(Op::Act(Arc::new(self))));
@@ -112,7 +113,8 @@ impl Game {
             _ => {}
         }
         if rules.aftermath {
-            out.push(Exit::Exile.instead_of(None, "Aftermath"));
+            let name = if rules.types.has_subtype("Vengeance") { "Vengeance" } else { "Aftermath" };
+            out.push(Exit::Exile.instead_of(None, name));
         }
         if failed {
             return out;
