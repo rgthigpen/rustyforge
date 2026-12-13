@@ -952,3 +952,51 @@ Types:Creature Elemental
 PT:0/0
 K:etbCounter:P1P1:X
 SVar:X:Count$xPaid
+
+Name:Lightning Storm
+ManaCost:1 R R
+Types:Instant
+A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ X | SpellDescription$ CARDNAME deals X damage to any target, where X is 3 plus the number of charge counters on CARDNAME.
+SVar:X:Count$CardCounters.CHARGE/Plus.3
+A:AB$ PutCounter | Cost$ Discard<1/Land> | CounterType$ CHARGE | CounterNum$ 2 | Defined$ Self | ActivationZone$ Stack | SubAbility$ DBChangeTarget | Activator$ Player | SpellDescription$ Put two charge counters on CARDNAME. You may choose a new target for it. Any player may activate this ability but only if CARDNAME is on the stack.
+SVar:DBChangeTarget:DB$ ChangeTargets | Defined$ SourceFirstSpell | Optional$ True
+
+Name:City in a Bottle
+ManaCost:2
+Types:Artifact
+T:Mode$ Always | TriggerZones$ Battlefield | IsPresent$ Permanent.!token+setARN+Other | Execute$ TrigSac | TriggerDescription$ Whenever one or more other nontoken permanents with a name originally printed in the Arabian Nights expansion are on the battlefield, their controllers sacrifice them.
+SVar:TrigSac:DB$ SacrificeAll | ValidCards$ Permanent.!token+setARN+Other
+S:Mode$ CantPlayLand | ValidCard$ Card.setARN | Description$ Players can't cast spells or play lands with a name originally printed in the Arabian Nights expansion.
+S:Mode$ CantBeCast | ValidCard$ Card.setARN
+SVar:NonStackingEffect:True
+
+Name:Border Guardian
+ManaCost:4
+Types:Artifact Creature Knight
+PT:1/1
+T:Mode$ SpellCast | ValidCard$ Card.BorderColorSilver | ValidActivatingPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigPutCounter | TriggerDescription$ Whenever you cast a silver-bordered spell, put a +1/+1 counter on CARDNAME.
+SVar:TrigPutCounter:DB$ PutCounter | Defined$ Self | CounterType$ P1P1 | CounterNum$ 1
+T:Mode$ SpellCast | ValidCard$ Card.BorderColorBlack | ValidActivatingPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigUnblock | TriggerDescription$ Whenever you cast a black-bordered spell, CARDNAME can't be blocked this turn.
+SVar:TrigUnblock:DB$ Effect | RememberObjects$ Self | ExileOnMoved$ Battlefield | StaticAbilities$ Unblockable
+SVar:Unblockable:Mode$ CantBlockBy | ValidAttacker$ Card.IsRemembered | Description$ EFFECTSOURCE can't be blocked this turn.
+T:Mode$ SpellCast | ValidCard$ Card.BorderColorWhite | ValidActivatingPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigDS | TriggerDescription$ Whenever you cast a white-bordered spell, CARDNAME gains double strike until end of turn.
+SVar:TrigDS:DB$ Pump | Defined$ Self | KW$ Double Strike
+
+Name:Ass Whuppin'
+ManaCost:1 W B
+Types:Sorcery
+A:SP$ Destroy | ValidTgts$ Permanent.BorderColorSilver | TgtPrompt$ Select target silver-bordered permanent | SpellDescription$ Destroy target silver-bordered permanent in any game you can see from your seat.
+
+Name:Spatula of the Ages
+ManaCost:4
+Types:Artifact
+A:AB$ ChangeZone | Cost$ 4 T Sac<1/CARDNAME> | Origin$ Hand | Destination$ Battlefield | ChangeType$ Permanent.BorderColorSilver | ChangeNum$ 1 | SpellDescription$ You may put a silver-bordered permanent card from your hand onto the battlefield.
+
+Name:Karn Liberated
+ManaCost:7
+Types:Legendary Planeswalker Karn
+Loyalty:6
+A:AB$ ChangeZone | Cost$ AddCounter<4/LOYALTY> | Planeswalker$ True | ValidTgts$ Player | Origin$ Hand | Destination$ Exile | ChangeType$ Card | ChangeNum$ 1 | Chooser$ Targeted | Hidden$ True | IsCurse$ True | Mandatory$ True | SpellDescription$ Target player exiles a card from their hand.
+A:AB$ ChangeZone | Cost$ SubCounter<3/LOYALTY> | Planeswalker$ True | ValidTgts$ Permanent | Origin$ Battlefield | Destination$ Exile | SpellDescription$ Exile target permanent.
+A:AB$ RestartGame | Cost$ SubCounter<14/LOYALTY> | Planeswalker$ True | Ultimate$ True | RestrictFromZone$ Exile | RestrictFromValid$ Card.!ExiledWithSource,Spell,Card.Aura | SubAbility$ ReturnFromExile | SpellDescription$ Restart the game, leaving in exile all non-Aura permanent cards exiled with CARDNAME. Then put those cards onto the battlefield under your control.
+SVar:ReturnFromExile:DB$ ChangeZoneAll | ChangeType$ Permanent.nonAura+ExiledWithSource | Origin$ Exile | Destination$ Battlefield | GainControl$ True

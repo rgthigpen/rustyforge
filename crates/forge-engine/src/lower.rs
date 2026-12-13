@@ -9,6 +9,7 @@ use std::sync::Arc;
 use forge_cards::ability::{Ability, AbilityKind, SVar, StaticAbility};
 use forge_cards::compile::{Card, Face};
 use forge_cards::cost::Cost as ScriptCost;
+use forge_cards::editions::Border;
 use forge_cards::expr::Expr;
 use forge_cards::filter::{Alternative as ScriptAlternative, Filter as ScriptFilter};
 use forge_cards::keyword::{KeywordArgs, KeywordCost, KeywordLine};
@@ -1417,6 +1418,10 @@ impl<'a> Lower<'a> {
             "DoubleFaced" => return yes(Prop::DoubleFaced),
             "CanTransform" => return yes(Prop::CanTransform),
             "AdventureCard" => return yes(Prop::AdventureCard),
+            "BorderColorBlack" => return yes(Prop::Border(Border::Black)),
+            "BorderColorWhite" => return yes(Prop::Border(Border::White)),
+            "BorderColorSilver" => return yes(Prop::Border(Border::Silver)),
+            "setARN" | "setATQ" | "setHML" => return yes(Prop::FirstIn(name["set".len()..].to_owned())),
             "IsPrepared" => return yes(Prop::Prepared),
             "faceDown" => return yes(Prop::FaceDown),
             "faceUp" => return no(Prop::FaceDown),

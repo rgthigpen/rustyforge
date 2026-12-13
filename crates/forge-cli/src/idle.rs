@@ -64,7 +64,8 @@ fn look_at(library: &Library, entry: &Entry, script: &str, found: &mut Found) {
     let translated = |text: &str| {
         let (raw, _) = RawCard::parse(text);
         let (card, _) = compile(&raw, &library.cards.types, |_| None);
-        let changed = Entry { path: entry.path.clone(), raw, card, problems: Vec::new() };
+        let changed =
+            Entry { path: entry.path.clone(), raw, card, problems: Vec::new(), printed: entry.printed.clone() };
         library.rules(&changed).ok().map(|rules| format!("{rules:?}"))
     };
     // some take a face from another card

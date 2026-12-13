@@ -93,9 +93,11 @@ impl Game {
         // effects that somebody else can end
         let others = self.players.iter().filter(|o| !std::ptr::eq(*o, player));
         let others: Vec<_> = others.flat_map(|o| &o.command).copied().collect();
-        for zone in [Zone::Battlefield, Zone::Hand, Zone::Graveyard, Zone::Exile, Zone::Command] {
+        let spells: Vec<_> = self.stack.iter().filter_map(|s| s.spell).collect();
+        for zone in [Zone::Battlefield, Zone::Hand, Zone::Graveyard, Zone::Exile, Zone::Command, Zone::Stack] {
             let others = if zone == Zone::Command { &others[..] } else { &[] };
-            for &id in own(zone).iter().chain(others) {
+            let own = if zone == Zone::Stack { &spells[..] } else { own(zone) };
+            for &id in own.iter().chain(others) {
                 // some abilities are for anyone to use
                 let own = self.card(id).controller == p;
                 let usable = |a: &&Arc<Activated>| own || a.activator.is_some();

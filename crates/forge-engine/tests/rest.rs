@@ -4,6 +4,7 @@
 mod common;
 
 use common::{ME, Position, YOU};
+use forge_cards::editions::{Border, Printed};
 use forge_engine::PlayerId;
 use forge_engine::rules::{CounterKind, Kw, Zone};
 use forge_engine::state::CardId;
@@ -713,4 +714,41 @@ fn dragons_wait_in_exile() {
     p.run(1);
     let eggs = p.game.player(ME).exile.len();
     assert_eq!(eggs, 1, "{}", p.log());
+}
+
+#[test]
+fn a_storm_grows_on_the_stack() {
+    let mut p = with("Mountain", 3, &[]);
+    p.field(YOU, &["Grizzly Bears"]);
+    p.hand(ME, &["Lightning Storm", "Mountain", "Mountain"]);
+    p.hand(YOU, &["Mountain"]);
+    p.moves(ME, &["cast Lightning Storm", "you", "use Lightning Storm"]);
+    p.moves(YOU, &["respond", "use Lightning Storm", "then yes", "me"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (13, 20), "{}", p.log());
+}
+
+#[test]
+fn editions_matter() {
+    let printed = |name: &str, first: &str, border| {
+        let mut rules = (*common::rules(name)).clone();
+        rules.printed = Printed { first: Some(first.into()), border };
+        std::sync::Arc::new(rules)
+    };
+    let mut p = with("Forest", 0, &["City in a Bottle"]);
+    for (name, first) in [("Grizzly Bears", "LEA"), ("Hill Giant", "ARN")] {
+        p.game.place(printed(name, first, Border::Black), YOU, Zone::Battlefield);
+    }
+    p.run(1);
+    assert_eq!(p.board(YOU), ["Grizzly Bears"], "{}", p.log());
+
+    let mut p = with("Forest", 0, &["Border Guardian"]);
+    for border in [Border::Silver, Border::White, Border::Gold] {
+        p.game.place(printed("Ornithopter", "LEA", border), ME, Zone::Hand);
+        p.moves(ME, &["cast Ornithopter"]);
+    }
+    p.run(1);
+    let guardian = p.game.snap(find(&p, "Border Guardian"));
+    assert!(guardian.now.kws.has(Kw::DoubleStrike) || p.log().contains("triggers"), "{}", p.log());
+    assert_eq!(guardian.now.power, 2, "{}", p.log());
 }

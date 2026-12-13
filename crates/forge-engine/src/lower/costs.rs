@@ -472,7 +472,7 @@ impl Lower<'_> {
             None if forecast => Zone::Hand,
             None => Zone::Battlefield,
         };
-        let usual = matches!(zone, Zone::Battlefield | Zone::Hand | Zone::Graveyard);
+        let usual = matches!(zone, Zone::Battlefield | Zone::Hand | Zone::Graveyard | Zone::Stack);
         if from.is_some_and(|z| z != zone) || !usual && !(self.in_effect && zone == Zone::Command) {
             return Err("param ActivationZone".to_owned());
         }

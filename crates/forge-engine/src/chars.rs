@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use forge_cards::editions::Border;
 use forge_cards::mana::Colors;
 use forge_cards::script::Layout;
 use forge_cards::{CoreType, Supertype};
@@ -240,6 +241,14 @@ impl Game {
             }
             Prop::CanTransform => {
                 matches!(self.card(card.obj.id).whole.layout, Layout::Transform | Layout::Modal)
+            }
+            // Java looks for the name that it has now, which only matters if something gives it another one
+            Prop::FirstIn(code) => {
+                !card.rules.name.is_empty() && card.rules.printed.first.as_deref().is_none_or(|first| first == code)
+            }
+            Prop::Border(border) => {
+                let black = card.rules.is(CoreType::Land) && card.types().supertypes.contains(&Supertype::Basic);
+                *border == if black { Border::Black } else { card.rules.printed.border }
             }
             Prop::AdventureCard => card.rules.layout == Layout::Adventure,
             Prop::Prepared => card.prepared,

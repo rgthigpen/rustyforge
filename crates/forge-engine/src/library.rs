@@ -51,7 +51,12 @@ impl Library {
 
     /// The rules of a card, or everything that is missing to play it.
     pub fn rules(&self, entry: &Entry) -> Result<CardRules, Vec<Missing>> {
-        lower(&entry.card, &self.types, &|name| self.token(name))
+        let mut rules = lower(&entry.card, &self.types, &|name| self.token(name))?;
+        for face in &mut rules.faces {
+            Arc::make_mut(face).printed = entry.printed.clone();
+        }
+        rules.printed = entry.printed.clone();
+        Ok(rules)
     }
 
     pub fn find(&self, name: &str) -> Result<Arc<CardRules>, DeckError> {
@@ -82,7 +87,7 @@ impl Library {
         let result = match entry {
             None => Err(format!("token {name}")),
             Some(entry) => {
-                let rules = lower(&entry.card, &self.types, &|name| self.token(name));
+                let rules = self.rules(entry);
                 let kind = if name.starts_with(CARD) { "made card" } else { "token" };
                 rules.map(Arc::new).map_err(|m| format!("{kind} with {}", m.join(", ")))
             }

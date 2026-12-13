@@ -364,6 +364,10 @@ pub enum Prop {
     DoubleFaced,
     CanTransform,
     AdventureCard,
+    /// The oldest edition that has a card with this name is this one, or no edition has any. Java: `set...`.
+    FirstIn(String),
+    /// Java: `BorderColor...`. Basic lands are black there.
+    Border(forge_cards::editions::Border),
     Prepared,
     WasCast,
     /// Cast from this zone, belonging to `you` or else to its controller, if that matters.
@@ -2711,6 +2715,8 @@ pub struct CardRules {
     pub other_lights: Vec<Vec<u8>>,
     /// The decks that something in its script takes cards from, so that its player needs them.
     pub needs_decks: Vec<Zone>,
+    /// Which editions have it. Tokens have none and count as black.
+    pub printed: forge_cards::editions::Printed,
     /// The other faces. Only the front has them.
     pub faces: Vec<Arc<CardRules>>,
     /// Set where the mana value does not come from the mana cost: the back of a transforming card has

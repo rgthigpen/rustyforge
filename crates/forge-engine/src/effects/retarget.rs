@@ -56,6 +56,11 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             None => None,
         },
         what: match r.get("Defined").filter(|d| !aim.targets && !d.starts_with("ValidStack ")) {
+            // Java: `MagicStack.getSpellMatchingHost`
+            Some("SourceFirstSpell") => {
+                aim.mark();
+                Defined::Source
+            }
             Some(d) => {
                 aim.mark();
                 l.defined(d)?
