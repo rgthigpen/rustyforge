@@ -51,6 +51,13 @@ pub enum Starts {
     NextTurnOf(PlayerId),
 }
 
+/// Everything that decides whether it triggers said yes.
+fn noticed(trigger: &Trigger) {
+    crate::seen::worked(&trigger.event);
+    crate::seen::worked(&trigger.conditions);
+    crate::seen::worked(&trigger.tests);
+}
+
 impl Game {
     /// Something happened. Triggers are looked for now, unless the stack is frozen.
     pub(crate) fn happen(&mut self, event: Happened, cause: Cause) {
@@ -152,6 +159,7 @@ impl Game {
                 None => d.trigger.event == Event::Reflexive,
             };
             if fires && self.all_hold(&d.trigger.conditions, &ctx) {
+                noticed(&d.trigger);
                 self.delayed.retain(|x| x.number != d.number);
                 if d.trigger.immediate {
                     self.run_trigger_now(io, &d.trigger, ctx)?;
@@ -262,8 +270,7 @@ impl Game {
                 // each time counts against a limit, and an ability about to reach it does not trigger again
                 let left = trigger.per_turn.map(|n| n.saturating_sub(self.trigger_uses(now.obj, ability)));
                 let times = if left.is_some_and(|n| n < 2) { 1 } else { 1 + more };
-                crate::seen::worked(&trigger.event);
-                crate::seen::worked(&trigger.conditions);
+                noticed(trigger);
                 // Java: `TriggerHandler.runSingleTrigger`. What does not ask for the battlefield triggers for each
                 // card of a merged permanent.
                 if let (Event::ZoneChange { from, .. }, Happened::Moved { card, .. }) = (&trigger.event, &w.event)

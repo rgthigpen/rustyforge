@@ -182,12 +182,22 @@ impl Position {
         let mut agents: Vec<Box<dyn Agent>> =
             self.moves.iter().map(|m| Box::new(Scripted(Rc::clone(m))) as Box<dyn Agent>).collect();
         let until = self.game.turn + turns;
+        let shown = std::env::var_os("FORGE_SHOWN");
+        if shown.is_some() {
+            forge_engine::seen::start();
+        }
         let outcome = self.game.resume(&mut agents, until).unwrap_or_else(|e| panic!("{e:?}\n{}", self.log()));
         self.game.check().unwrap_or_else(|e| panic!("{e}\n{}", self.log()));
         for m in &self.moves {
             assert!(!m.borrow().iter().any(|m| is_move(m)), "never happened: {:?}\n{}", m.borrow(), self.log());
         }
         self.moves.iter().for_each(|m| m.borrow_mut().clear());
+        // what is at work in tests counts for `forge proven` too
+        if let Some(file) = shown {
+            let all: String = forge_engine::seen::all().iter().map(|block| format!("{block}\n")).collect();
+            let file = std::fs::OpenOptions::new().create(true).append(true).open(file);
+            file.and_then(|mut f| std::io::Write::write_all(&mut f, all.as_bytes())).expect("FORGE_SHOWN");
+        }
         outcome
     }
 
