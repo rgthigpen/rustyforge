@@ -3,7 +3,6 @@
 
 use std::sync::Arc;
 
-use forge_cards::mana::ManaCost;
 use forge_cards::{StaticMode, TriggerType};
 
 use crate::cost::{Bill, Of};
@@ -187,7 +186,7 @@ pub enum Rule {
         card: Option<Filter>,
         player: Option<Filter>,
         extra: Extra,
-        cost: Cost,
+        cost: Box<Cost>,
     },
     /// Only mana from such cards can be spent to cast the card itself, or only from others.
     ManaFrom {
@@ -467,10 +466,13 @@ impl Lower<'_> {
                     if r.get("ValidSA") != Some("Spell") {
                         return Err("static OptionalCost for other cards".to_owned());
                     }
-                    let mut cost = self.extra(r.need("Cost")?)?;
-                    let pip = ManaCost::parse(r.need("ReduceColor")?).map_err(|e| r.bad("ReduceColor", &e))?;
-                    cost.less.push((Amount::Fixed(1), Some(pip)));
-                    vec![Rule::OffersExtra { card: filter("ValidCard")?, player: filter("Activator")?, extra, cost }]
+                    let cost = self.extra(r.need("Cost")?)?;
+                    vec![Rule::OffersExtra {
+                        card: filter("ValidCard")?,
+                        player: filter("Activator")?,
+                        extra,
+                        cost: Box::new(cost),
+                    }]
                 }
                 M::ManaRestriction => vec![Rule::ManaFrom {
                     source: self.filter(r.need("ValidSource")?)?,
@@ -783,8 +785,21 @@ impl Game {
         before: &[Arc<Snap>],
         moves: &mut Option<Vec<MovedTogether>>,
     ) -> Option<usize> {
+        let (silent, more) = self.trigger_counts(trigger, ctx, (event, cause), before, moves);
+        (!silent).then_some(more)
+    }
+
+    /// Whether it does not trigger, and how many more times it does if that is not so.
+    pub(crate) fn trigger_counts(
+        &self,
+        trigger: &Trigger,
+        ctx: &Ctx,
+        (event, cause): (&Happened, &Cause),
+        before: &[Arc<Snap>],
+        moves: &mut Option<Vec<MovedTogether>>,
+    ) -> (bool, usize) {
         if !self.knows(|r| matches!(r, Rule::TriggersAgain(_) | Rule::NoTriggers(_))) {
-            return Some(0);
+            return (false, 0);
         }
         let source = &ctx.source;
         let mode = trigger.event.mode();
@@ -816,11 +831,12 @@ impl Game {
                 }
             }
         }
+        let mut never = false;
         for (own, law) in &laws {
             let Rule::NoTriggers(about) = &law.rule else { continue };
             let silent = about_it(about, own)
                 && match event {
-                    Happened::Moved { from, to, card } => {
+                    Happened::Moved { from, to, card, .. } => {
                         // something put into a graveyard from anywhere still notices that
                         let anywhere = (Zone::Battlefield, Zone::Graveyard) == (*from, *to)
                             && matches!(&trigger.event, Event::ZoneChange { from: None, card, .. } if *card == Filter::itself());
@@ -848,7 +864,8 @@ impl Game {
                 };
             if silent {
                 crate::seen::worked(*law);
-                return None;
+                never = true;
+                break;
             }
         }
         let mut more = 0;
@@ -858,7 +875,9 @@ impl Game {
             let again = source.zone == Zone::Battlefield
                 && about_it(about, own)
                 && match event {
-                    Happened::Moved { from, to, card } => self.fits(&about.cause, card, own) && zones(about, from, to),
+                    Happened::Moved { from, to, card, .. } => {
+                        self.fits(&about.cause, card, own) && zones(about, from, to)
+                    }
                     Happened::Moves => {
                         let all = moves.as_ref().unwrap_or(&cause.moves);
                         // the one that caused this has to be one that the rule is about
@@ -884,7 +903,7 @@ impl Game {
                 more += 1;
             }
         }
-        Some(more)
+        (never, more)
     }
 
     // --- spells and abilities ---

@@ -62,7 +62,6 @@ const COMPUTED: &[&str] = &[
     "ShieldAmount",
     "Revealed",
     "Sunburst",
-    "CostCountersRemoved",
     "CasualtyPaid",
     "EnergyToPay",
     "ModsThisTurn",
@@ -232,6 +231,10 @@ pub(crate) struct Lower<'a> {
     /// How many abilities give the one that is being translated. With any, it is for other cards,
     /// so its text is not about this one.
     pub(crate) giving: u8,
+    /// Numbers that are announced as a cost is paid, which are its X.
+    pub(crate) x_names: &'a [&'a str],
+    /// Whether the triggered ability has an X of its own, which is chosen as it resolves.
+    pub(crate) own_x: bool,
 }
 
 impl<'a> Lower<'a> {
@@ -246,6 +249,8 @@ impl<'a> Lower<'a> {
             in_effect: false,
             recalls: false,
             giving: 0,
+            x_names: &[],
+            own_x: false,
         }
     }
 
@@ -300,6 +305,7 @@ impl<'a> Lower<'a> {
             toughness: f.toughness.as_ref().map_or(0, |s| s.base),
             sized: f.power.is_some() || f.toughness.is_some(),
             kws: KwSet::EMPTY,
+            no_creature: None,
             named: Vec::new(),
             spell: None,
             cast_only: Vec::new(),
@@ -460,6 +466,12 @@ impl<'a> Lower<'a> {
         if let Ok(n) = text.parse() {
             return Ok(Amount::Fixed(n));
         }
+        if self.x_names.contains(&text) {
+            return Ok(Amount::Count(Box::new(Count::XPaid)));
+        }
+        if text == "CostCountersRemoved" {
+            return Ok(Amount::Count(Box::new(Count::CountersPaid)));
+        }
         if text == "AFLifeLost" {
             return Ok(Amount::Count(Box::new(Count::LifeLostThisWay)));
         }
@@ -550,6 +562,10 @@ impl<'a> Lower<'a> {
                 } else if let Some(("Morbid", rest)) = e.body.split_once('.') {
                     let (yes, no) = rest.split_once('.').ok_or_else(missing)?;
                     count(Count::Morbid(self.amount(yes)?, self.amount(no)?))
+                } else if let Some(("AltCost", rest)) = e.body.split_once('.') {
+                    let (yes, no) = rest.split_once('.').ok_or_else(missing)?;
+                    let paid = self.filter_with("Card", Prop::CastFor(Alt::AltCost))?;
+                    count(Count::SourceIs(paid, self.amount(yes)?, self.amount(no)?))
                 } else if let Some((name @ ("OptionalGenericCostPaid" | "Bargain"), rest)) = e.body.split_once('.') {
                     let (yes, no) = rest.split_once('.').ok_or_else(missing)?;
                     let extra = if name == "Bargain" { Extra::Bargain } else { Extra::Generic };
@@ -599,7 +615,7 @@ impl<'a> Lower<'a> {
                 } else {
                     match e.body.as_str() {
                         // the X of the spell that was cast, not of the card that noticed
-                        "xPaid" if self.trigger == Some(TriggerType::SpellCast) => {
+                        "xPaid" if self.trigger == Some(TriggerType::SpellCast) && !self.own_x => {
                             count(Count::Of(Group::TriggerCard, Measure::Each(Fold::Sum, Trait::X)))
                         }
                         "xPaid" => count(Count::XPaid),
@@ -610,6 +626,7 @@ impl<'a> Lower<'a> {
                         "ChosenSize" => count(Count::ChosenSize),
                         "ImprintedSize" => count(Count::ImprintedSize),
                         "TimesKicked" => count(Count::TimesKicked),
+                        "ManaPool:All" => count(Count::Unspent(63)),
                         body if paid_times(body).is_some() => {
                             count(Count::Extra(paid_times(body).ok_or_else(missing)?))
                         }
@@ -862,7 +879,10 @@ impl<'a> Lower<'a> {
             "Devotion" | "DevotionDual" => (|| {
                 let mut colors = rest.split('.').map(|c| Colors::from_name(c).filter(|c| c.count() == 1));
                 let colors = colors.try_fold(Colors::NONE, |all, c| Some(all.union(c?)));
-                let symbols = Trait::Symbols(colors.ok_or_else(|| format!("count Count$Devotion {rest}"))?);
+                let symbols = match colors {
+                    _ if rest == "Chosen" => Trait::ChosenSymbols,
+                    colors => Trait::Symbols(colors.ok_or_else(|| format!("count Count$Devotion {rest}"))?),
+                };
                 let cards = Group::Cards(vec![Zone::Battlefield], self.filter("Card.YouCtrl")?);
                 count(Count::Of(cards, Measure::Each(Fold::Sum, symbols)))
             })(),
@@ -1106,6 +1126,16 @@ impl<'a> Lower<'a> {
                 return yes(Prop::ControlledBy(Whose::Defined(Defined::EnchantedPlayer)));
             }
             "IsRingbearer" => return yes(Prop::RingBearer),
+            _ if name.starts_with("canProduceManaColor ") => {
+                let kinds = match &name["canProduceManaColor ".len()..] {
+                    "Colorless" => Some(crate::rules::COLORLESS_MANA),
+                    color => Colors::from_name(color).filter(|c| c.count() == 1).map(|c| c.0),
+                };
+                return yes(Prop::Makes(kinds.ok_or_else(|| format!("filter {name}"))?));
+            }
+            "hasManaAbility" => return yes(Prop::ActivatedForMana(true)),
+            "hasNonManaActivatedAbility" => return yes(Prop::ActivatedForMana(false)),
+            "TriggeredCrew" => return yes(Prop::In(Defined::TriggerTarget)),
             "IsSaddled" => return yes(Prop::Saddled),
             "IsSuspected" => return yes(Prop::Suspected),
             "IsSolved" => return yes(Prop::Solved),
@@ -1576,11 +1606,17 @@ impl<'a> Lower<'a> {
         }
         let r = Reader::new(a.api.name(), &a.params);
         let free = r.get("Cost") == Some("0");
-        let cost = a.cost.as_ref().map(|c| self.cost(c)).transpose()?;
-        if cost.as_ref().is_some_and(|c| c.mana.symbols.contains(&ManaSymbol::X)) {
-            return Err("cost with X in a trigger".to_owned());
+        let announced = r.get("Announce");
+        let l = Lower { x_names: announced.as_slice(), ..self };
+        let mut cost = a.cost.as_ref().map(|c| l.cost(c)).transpose()?;
+        if announced.is_some() && cost.as_ref().is_none_or(|c| c.times_x.is_none()) {
+            return Err(format!("param {} Announce", a.api));
         }
-        let effect = self.effect_from(a, &r)?;
+        if let Some(cost) = &mut cost {
+            l.own_changes(&r, cost)?;
+        }
+        let own_x = cost.as_ref().is_some_and(Cost::asks_x);
+        let effect = Lower { own_x, ..l }.effect_from(a, &r)?;
         r.finish()?;
         Ok((effect, cost.filter(|_| !free)))
     }
@@ -1804,6 +1840,7 @@ impl<'a> Lower<'a> {
                 aim.mark();
                 Op::AttachSource
             }
+            ApiType::Unattach => Op::Act(Arc::new(crate::effects::Unattach(who("Self")?))),
             ApiType::Sacrifice if r.get("Echo").or_else(|| r.get("CumulativeUpkeep")).is_some() => {
                 r.get("SacValid");
                 let cumulative = r.get("Echo").is_none();
@@ -2312,8 +2349,9 @@ impl<'a> Lower<'a> {
                 card: filter("ValidCard")?,
                 player: filter("Activator")?,
                 made: match r.get("Produced") {
-                    None => 63,
-                    Some(text) => mana_kinds(text).ok_or_else(|| r.bad("Produced", text))?,
+                    None => Some(63),
+                    Some("ChosenColor") => None,
+                    Some(text) => Some(mana_kinds(text).ok_or_else(|| r.bad("Produced", text))?),
                 },
             },
             T::Discarded => Event::Discarded {
@@ -2357,6 +2395,8 @@ impl<'a> Lower<'a> {
         // the turn cannot change before the ability resolves
         let turn = [("PlayerTurn", true), ("OpponentTurn", false)].into_iter();
         let turn: Vec<_> = turn.filter(|(key, _)| r.get(key).is_some()).map(|(_, yes)| your_turn(yes)).collect();
+        // a phase is what the event of this one is about
+        let during = if mode == T::Phase { None } else { r.get("Phase").map(phases).transpose()? };
         let immediate = r.get("Static").is_some();
         let zones = match (r.get("TriggerZones"), mode) {
             (Some(z), _) => Some(any_zones(z)?),
@@ -2397,11 +2437,12 @@ impl<'a> Lower<'a> {
             event,
             effect,
             // who does not want to pay does not have to
-            optional: decider.or_else(|| cost.as_ref().map(|_| Defined::You)),
+            optional: decider.or_else(|| cost.as_ref().filter(|c| !c.mandatory).map(|_| Defined::You)),
             controller,
             cost,
             tests,
             chapter: None,
+            phases: during,
             recheck: r.get("NoResolvingCheck").is_none() && mode != T::Always,
             resolves_per_turn: match r.get("ResolvedLimit") {
                 None => None,
@@ -2469,6 +2510,16 @@ impl<'a> Lower<'a> {
         match r.get("Condition") {
             None => {}
             Some(c) => conditions.push(self.named_condition(c)?),
+        }
+        if let Some(names) = r.get("Phases") {
+            let value = Amount::Count(Box::new(Count::During(phases(names)?)));
+            conditions.push(Condition { value, cmp: Cmp::Eq, to: Amount::Fixed(1) });
+        }
+        match r.get("PlayerTurn") {
+            None => {}
+            Some("You") => conditions.push(self.named_condition("PlayerTurn")?),
+            Some("Opponent") => conditions.push(self.named_condition("NotPlayerTurn")?),
+            Some(who) => return Err(r.bad("PlayerTurn", who)),
         }
         if let Some(n) = r.get("Station") {
             let to = Amount::Fixed(n.parse().map_err(|_| r.bad("Station", n))?);
@@ -2574,7 +2625,7 @@ impl<'a> Lower<'a> {
         let simple = Cost { mana: cost.mana.clone(), parts: cost.parts.clone(), ..Cost::default() };
         // these are the parts that can be added up
         if cost != simple
-            || cost.parts.iter().any(|p| !matches!(p.pay, Pay::Sacrifice(_)))
+            || cost.parts.iter().any(|p| !matches!(p.pay, Pay::Sacrifice(_) | Pay::Return(_) | Pay::Life))
             || cost.mana.symbols.contains(&ManaSymbol::X)
         {
             return Err("cost to attack".to_owned());

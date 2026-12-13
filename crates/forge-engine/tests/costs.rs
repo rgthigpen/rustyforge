@@ -528,3 +528,20 @@ fn spectacle_works_from_exile() {
     p.run(1);
     assert_eq!((p.zone(spell), tapped(&p, ME)), (Zone::Graveyard, 2), "{}", p.log());
 }
+
+#[test]
+fn what_a_permission_costs_is_lost_with_a_choice_of_costs() {
+    // Forge asks for no sacrifice then, whoever casts the spell; see `spell_costs`
+    for (spell, left) in [("Caustic Exhale", true), ("Shock", false)] {
+        let mut p = with(&["Swamp", "Swamp", "Mountain", "Into the Pit"]);
+        p.field(YOU, &["Grizzly Bears"]);
+        let card = p.put(ME, Zone::Library, &[spell])[0];
+        let library = &mut p.game.player_mut(ME).library;
+        library.retain(|id| *id != card);
+        library.insert(0, card);
+        p.moves(ME, &[&format!("cast {spell}"), "Grizzly Bears"]);
+        p.run(1);
+        assert_eq!(p.zone(card), Zone::Graveyard, "{}", p.log());
+        assert_eq!(p.board(ME).contains(&"Into the Pit"), left, "{}", p.log());
+    }
+}

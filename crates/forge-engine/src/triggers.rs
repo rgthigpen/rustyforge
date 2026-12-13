@@ -126,7 +126,7 @@ impl Game {
             for t in immediate {
                 if self.use_trigger(&t) {
                     let (once, host) = (t.trigger.once, t.ctx.source.obj.id);
-                    self.run_trigger_now(io, &t.trigger, t.ctx)?;
+                    self.trigger_now(io, &t.trigger, t.ctx)?;
                     if once {
                         self.end_effect(host);
                     }
@@ -164,11 +164,12 @@ impl Game {
                 }
                 None => d.trigger.event == Event::Reflexive,
             };
-            if fires && self.all_hold(&d.trigger.conditions, &ctx) {
+            let phase = d.trigger.phases.as_ref().is_none_or(|p| p.contains(&self.phase));
+            if fires && phase && self.all_hold(&d.trigger.conditions, &ctx) {
                 noticed(&d.trigger);
                 self.delayed.retain(|x| x.number != d.number);
                 if d.trigger.immediate {
-                    self.run_trigger_now(io, &d.trigger, ctx)?;
+                    self.trigger_now(io, &d.trigger, ctx)?;
                 } else {
                     self.pending.push(PendingTrigger { trigger: d.trigger, ctx, ability: None, ask_first: false });
                 }
@@ -266,13 +267,20 @@ impl Game {
             // triggers that do the same thing share the limit
             let same = source.rules.triggers.iter().position(|t| !t.name.is_empty() && t.name == trigger.name);
             let ability = AbilityRef::trigger(&source.rules, same.unwrap_or(index));
+            let phase = trigger.phases.as_ref().is_none_or(|p| p.contains(&self.phase));
             let used_up = || trigger.per_turn.is_some_and(|n| self.trigger_uses(now.obj, ability) >= n);
-            if self.all_hold(&trigger.conditions, &ctx) && !self.resolved_too_often(trigger, &ctx) && !used_up() {
-                // what happens at once is not a triggered ability
-                let more = if trigger.immediate {
-                    Some(0)
-                } else {
-                    self.trigger_count(trigger, &ctx, (&w.event, &w.cause), &w.before, moves)
+            if phase
+                && self.all_hold(&trigger.conditions, &ctx)
+                && !self.resolved_too_often(trigger, &ctx)
+                && !used_up()
+            {
+                // what happens at once is not a triggered ability, except for mana
+                let more = match (trigger.immediate, &w.event) {
+                    (true, Happened::TappedForMana { .. }) => {
+                        Some(self.trigger_counts(trigger, &ctx, (&w.event, &w.cause), &w.before, moves).1)
+                    }
+                    (true, _) => Some(0),
+                    _ => self.trigger_count(trigger, &ctx, (&w.event, &w.cause), &w.before, moves),
                 };
                 let Some(more) = more else { continue };
                 if let Some(who) = &trigger.controller {

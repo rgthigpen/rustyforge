@@ -3852,17 +3852,16 @@ fn a_spellweaver_volute_copies_and_moves_on() {
     assert!(p.board(ME).contains(&"Spellweaver Volute"), "{}", p.log());
 }
 
-/// Forge looks for the card as it was in the graveyard, so it suspects nobody: `AlterAttributeEffect` skips what
-/// has another timestamp by now.
+/// What has entered the battlefield is the same object to Java as the card in the graveyard.
 #[test]
-fn who_is_presumed_dead_comes_back_unsuspected() {
+fn who_is_presumed_dead_comes_back_suspected() {
     let mut p = with_lands();
     let bears = p.field(ME, &["Grizzly Bears"])[0];
     p.hand(ME, &["Presumed Dead", "Murder"]);
     p.moves(ME, &["cast Presumed Dead", "Grizzly Bears", "main2", "cast Murder", "Grizzly Bears"]);
     p.run(1);
     let card = p.game.card(bears);
-    assert!(card.zone == Zone::Battlefield && !card.now.kws.has(forge_engine::rules::Kw::Menace), "{}", p.log());
+    assert!(card.zone == Zone::Battlefield && card.now.kws.has(forge_engine::rules::Kw::Menace), "{}", p.log());
 }
 
 /// `AbilityUtils.resolve` settles what a cost triggered before the effect moves anything.

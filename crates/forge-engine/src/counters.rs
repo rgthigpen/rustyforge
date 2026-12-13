@@ -43,7 +43,7 @@ fn effects_of(kind: &CounterKind) -> Vec<What> {
 /// Mana of any color that the card has by then.
 static BONDED: LazyLock<Arc<Activated>> = LazyLock::new(|| {
     let kinds = Kinds::Like(Like::ColorOf(Valid::Defined(Defined::Source)));
-    let mana = Op::Mana(Produced { kinds, amount: Amount::Fixed(1), who: Defined::You, spec: None });
+    let mana = Op::Mana(Produced { kinds, amount: Amount::Fixed(1), each: None, who: Defined::You, spec: None });
     let text = "Add one mana of any of this card's colors.".to_owned();
     Arc::new(Activated { is_mana: true, ..activated(Cost::tap(), simple(mana), text) })
 });
