@@ -10,9 +10,9 @@ use crate::filters::Fact;
 use crate::poison::poison;
 use crate::replace::{Attempt, What};
 use crate::rules::{
-    ANY_COLOR, Alternative, Amount, Base, Condition, Count, CounterKind, Defined, Effect, Event, Face, Filter, Fold,
-    Group, Kw, MathOp, Measure, Milestone, OfCards, Op, Permit, PlayerFold, PlayerTrait, Prop, Shared, Spent, Trait,
-    Trigger, Whose, Zone,
+    ANY_COLOR, Activated, Alternative, Amount, Base, Condition, Count, CounterKind, Defined, Effect, Event, Face,
+    Filter, Fold, Group, Kw, MathOp, Measure, Milestone, OfCards, Op, Permit, PlayerFold, PlayerTrait, Prop, Shared,
+    Spent, Static, Trait, Trigger, Whose, Zone,
 };
 use crate::state::{AbilityKind, CardId, Chosen, Ctx, Game, Mana, Moved, Obj, PlayerId, Root, Snap, Step, Target};
 use crate::watched::{SpellKind, Thing};
@@ -283,7 +283,7 @@ impl Game {
                 });
                 source.is_some_and(|source| self.matches(f, card, &Ctx { source, ..ctx.clone() }))
             }
-            Prop::ExiledWithSource => card.exiled_with == Some(ctx.source.obj),
+            Prop::ExiledWithSource => card.exiled_with.is_some_and(|with| with == ctx.source.obj && !self.is_lent(ctx)),
             // the permanent that a spell becomes has moved once more
             Prop::SameCast => {
                 let (a, b) = (card, &ctx.source);
@@ -1088,6 +1088,9 @@ impl Game {
                 let parts = self.parts_of_targets(&ctx.targets);
                 ctx.targets.iter().map(|t| self.follow(*t)).chain(parts).collect()
             }
+            Defined::AllTargetedPlayers => {
+                ctx.targets.iter().filter(|t| matches!(t, Target::Player(_))).copied().collect()
+            }
             Defined::ParentTargets if steps.is_empty() => ctx.parent.clone(),
             Defined::TargetedPlayers | Defined::TargetedCards => {
                 let wanted = |t: &&Target| matches!(t, Target::Player(_)) == matches!(d, Defined::TargetedPlayers);
@@ -1406,6 +1409,17 @@ impl Game {
             }
             d => self.defined(d, ctx, steps).into_iter().filter_map(snap).collect(),
         }
+    }
+
+    /// Whether this is an ability that its source only has because another card has it. Java asks what was exiled with
+    /// that one then (`CardProperty`, `getOriginalHost`), so Soul Foundry's ability does nothing on a Myr Welder.
+    fn is_lent(&self, ctx: &Ctx) -> bool {
+        let Some(Root::Activated(a)) = &ctx.root else { return false };
+        let source = self.card(ctx.source.obj.id);
+        let copies =
+            |s: &Arc<Static>| matches!(&**s, Static::Continuous { modifiers, .. } if modifiers.copies.is_some());
+        let has = |list: &[Arc<Activated>]| list.iter().any(|own| Arc::ptr_eq(own, a));
+        source.rules.statics.iter().any(copies) && !has(&source.printed.activated)
     }
 
     /// Each player once, even if several things refer to them.

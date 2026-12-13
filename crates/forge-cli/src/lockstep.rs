@@ -18,7 +18,7 @@ use std::{fs, io};
 use forge_cards::CoreType;
 use forge_cards::cost::{Cost, CostKind, CostPart};
 use forge_cards::mana::ManaSymbol;
-use forge_engine::decide::Paying;
+use forge_engine::decide::{Paying, Refusal, Then};
 use forge_engine::mana::ManaUse;
 use forge_engine::replace::Occasion;
 use forge_engine::rules::{
@@ -312,6 +312,8 @@ impl Follower {
             g.drawn.set(drawn.filter_map(|r| Some((r.get(1).to_owned(), r.get(2).parse().ok()?))));
         } else if g.battlefield.iter().any(|id| destroys_the_damaged(g, *id)) && self.assigned_too_little(start) {
             self.fail(UNDERASSIGNED.to_owned());
+        } else if differences.iter().flat_map(|d| d.lines()).all(is_refund) && self.gave_up(self.at, start) {
+            self.fail(format!("{AI_ODDITY}it paid part of a cost and then gave up"));
         } else if self.paid_twice(self.at, start) {
             self.fail(format!("{AI_ODDITY}{PAID_TWICE}"));
         } else if self.too_few_counters(self.at, start) {
@@ -324,6 +326,8 @@ impl Follower {
             self.fail(format!("{AI_ODDITY}{odd}"));
         } else if self.milled_for_other_x(start, &differences) {
             self.fail(format!("{AI_ODDITY}it chose another X for a trigger that has one"));
+        } else if self.animated_in_thought(g, start, &differences) {
+            self.fail(format!("{AI_ODDITY}it counted what it only thought about among what it had animated"));
         } else if self.left_equipment(g, start, end) {
             self.fail(format!("{AI_ODDITY}it did not choose what to attach an equipment to"));
         } else {
@@ -433,6 +437,33 @@ impl Follower {
             let toughness = last(blocker, 8).split_once('/').and_then(|(_, t)| t.parse::<i32>().ok());
             let lethal = toughness.unwrap_or(0) - last(blocker, 7).parse().unwrap_or(0);
             n.parse().is_ok_and(|n: i32| n < lethal) && !last(r.get(1), 11).contains("Deathtouch")
+        })
+    }
+
+    /// `AnimateAi.becomeAnimated` tries an effect out on a copy of each permanent that it could target, and with
+    /// `RememberAnimated$` the spell then remembers all of them. Whether that is all that is different: permanents
+    /// that Forge's AI controls got counters from its own spell as it resolved, and it could have targeted them.
+    fn animated_in_thought(&self, g: &Game, until: usize, differences: &[String]) -> bool {
+        let now = &self.records[self.at..until];
+        let remembers = |id: CardId| {
+            let spell = g.card(id).rules.spell.as_ref().map(|e| format!("{:?}", e.op));
+            spell.is_some_and(|op| op.contains("Animate {") && op.contains("remember: true"))
+        };
+        let mut resolved = now.iter().filter(|r| r.kind() == "move" && r.get(2) == "Stack").map(|r| r.id(1));
+        let spell = resolved.find_map(|java| Some((java, *self.ids.get(&java)?)).filter(|(_, id)| remembers(*id)));
+        let Some((java, spell)) = spell else { return false };
+        let cast = self.records[..self.at].iter().rev().find(|r| r.kind() == "stack" && r.id(2) == java);
+        let Some(you) = cast.and_then(|r| player(r.get(3))).filter(|p| !self.is_random(*p)) else { return false };
+        let thought_about = |name: &str| {
+            let own = g.battlefield.iter().filter(|id| g.name(**id) == name && g.card(**id).controller == you);
+            own.copied().any(|id| {
+                let got = |r: &Record| r.kind() == "counters" && self.is(r.id(1), id) && r.get(3) == "0";
+                now.iter().any(got) && g.could_target(you, spell, Target::Card(g.obj(id)))
+            })
+        };
+        differences.iter().flat_map(|d| d.lines()).all(|l| {
+            let name = l.strip_suffix(", here -").and_then(|l| l.split_once(" counters: Java "));
+            name.is_some_and(|(name, _)| thought_about(name))
         })
     }
 
@@ -887,10 +918,14 @@ impl Follower {
                         let (name, n) = o.split_once('=').unwrap_or((o, "1"));
                         (name == extra.name()).then(|| n.parse().ok())?
                     }),
-                    None => {
-                        let i = self.find("stack", |r| Some(r.id(2)) == source)?;
-                        (self.records[i].get(5) == "kicked").then_some(1)
-                    }
+                    None => match self.find("stack", |r| Some(r.id(2)) == source) {
+                        Some(i) => (self.records[i].get(5) == "kicked").then_some(1),
+                        // it went back, and nothing tells what would have been paid
+                        None => {
+                            self.find("move", |r| Some(r.id(1)) == source && r.get(3) == "Stack")?;
+                            None
+                        }
+                    },
                 };
                 let n = n.unwrap_or(0);
                 if extra.repeats() { number(n) } else { yes_no(n > 0) }
@@ -1184,10 +1219,19 @@ impl Follower {
             Question::PlayAs => {
                 // `PlayEffect` first asks which card to play. If there is only one it says that this is not
                 // optional, but takes no for an answer, and that is not a question of its own here.
-                let picks = self.next("picks", |r| {
-                    let about_it = r.get(3) == "refused" || list(r.get(4)).any(|c| Some(c) == source);
+                // if it is a copy that is played, what is picked is the card
+                let copy = d.source.filter(|id| g.card(*id).token);
+                let original =
+                    |c: JavaId| self.ids.get(&c).is_some_and(|id| copy.is_some_and(|copy| g.name(*id) == g.name(copy)));
+                let picks = self.find("picks", |r| {
+                    let about_it = |c: JavaId| Some(c) == source || original(c);
+                    let about_it = r.get(3) == "refused" || list(r.get(4)).any(about_it);
                     about_it && player(r.get(1)) == Some(d.player)
                 });
+                if let Some(i) = picks {
+                    self.done(i);
+                }
+                let picks = picks.map(|i| &self.records[i]);
                 // it is asked whether to play the card first, and can still fail to do it after that
                 let mut asked = None;
                 if picks.is_none_or(|r| r.get(3) != "refused") {
@@ -1195,7 +1239,7 @@ impl Follower {
                     asked = asks.filter(|r| r.get(3) == "yes").map(|r| r.get(2).to_owned());
                 }
                 let mut source = source;
-                if let (None, Some(copy)) = (source, d.source.filter(|id| g.card(*id).token)) {
+                if let (None, Some(copy)) = (source, copy) {
                     // the copy of a card, which Java numbers when it is cast
                     let new = |r: &Record| r.get(1) == "spell" && !self.ids.contains_key(&r.id(2));
                     if let Some(i) = self.find("stack", new) {
@@ -1222,6 +1266,8 @@ impl Follower {
                     let here = g.way_alt(*id, *way).map_or_else(|| "-".to_owned(), |a| format!("{a:?}"));
                     // Java marks a spell cast for its madness cost, which is not a choice here
                     let same = here == *alt || way.alt.is_none() && alt == "Madness" || here == "Fuse" && alt == "-";
+                    let one_of = || !g.as_face(*id, g.face_cast(*id, *way)).rules.one_of.is_empty();
+                    let same = same || here == "-" && alt == "OtherCost" && one_of();
                     *face == format!("{:?}", java_face(g.face_cast(*id, *way))) && same
                 });
                 Some(picked.into_iter().collect())
@@ -1316,7 +1362,10 @@ impl Follower {
                 answer
             }
             Question::Pay(how) => match how {
-                Paying::Tap if !self.acting_for_mana => self.paid_with(d, "Tapped").or_else(|| self.taps(d)),
+                Paying::Tap if !self.acting_for_mana => {
+                    // a trigger that comes of it can have paid nothing
+                    self.paid_with(d, "Tapped").filter(|a| d.allows(a)).or_else(|| self.taps(d))
+                }
                 Paying::Tap => self.taps(d),
                 Paying::Untap => self.paid_with(d, "Untapped"),
                 Paying::ToLibrary if self.paid_twice(self.at, self.until) => {
@@ -1391,9 +1440,10 @@ impl Follower {
                     _ => false,
                 };
                 let find = |same| d.choices.iter().position(|c| of(c, same));
-                // what an effect says about a card comes from that effect in Java, and from the card here
-                let said =
-                    || d.choices.iter().position(|c| matches!(c, Choice::Replacement { text: t, .. } if *t == text));
+                // what an effect says about a card comes from that effect in Java, and from the card here; and a token
+                // that is about to enter is not known yet
+                let says = |c: &Choice| matches!(c, Choice::Replacement { source, text: t } if same_text(g, *source, t, &text));
+                let said = || d.choices.iter().position(says);
                 Some(vec![find(true).or_else(|| find(false)).or_else(said)?])
             }
             // what it decided is written down with the next state
@@ -2504,6 +2554,12 @@ impl Follower {
         modal && !said && !modes.is_empty() && modes.iter().all(String::is_empty)
     }
 
+    /// Whether mana was made there for a cost that was not paid in the end.
+    fn gave_up(&self, start: usize, end: usize) -> bool {
+        let mut records = self.records[start..end].iter().skip_while(|r| r.kind() != "made");
+        records.any(|r| r.kind() == "paid" && r.get(3) == "no")
+    }
+
     /// Forge's AI sometimes tries something that then fails, and gets priority again.
     fn skip_failed_actions(&mut self, g: &Game, p: PlayerId) -> bool {
         self.acting = Some(p);
@@ -2553,9 +2609,7 @@ impl Follower {
             failed = true;
             self.at = self.until;
             self.compare(g, p);
-            // Java's refund untaps the lands that had made the mana, or puts it back into the pool
-            let refund = |l: &str| l.ends_with(" tapped: Java untapped, here tapped") || l.contains(" mana: Java ");
-            if refunded && self.problem.as_ref().is_some_and(|p| p.lines().all(refund)) {
+            if refunded && self.problem.as_ref().is_some_and(|p| p.lines().all(is_refund)) {
                 self.problem = None;
                 self.fail(format!("{AI_ODDITY}it paid part of a cost and then gave up"));
             }
@@ -2716,6 +2770,8 @@ impl Follower {
 
 /// Some effects that are made for a card have its id in their name in Java, and others do not.
 fn effect_name(name: &str) -> String {
+    // a card that is face down has no name
+    let name = name.strip_prefix("Face-down card (").and_then(|n| n.split_once(')')).map_or(name, |(_, rest)| rest);
     // the number is that of an ability
     if name.starts_with("Static Effect #") {
         return "Static Effect".to_owned();
@@ -2851,6 +2907,11 @@ fn java_face(face: Face) -> Face {
     }
 }
 
+/// Java's refund untaps the lands that had made the mana, or puts it back into the pool.
+fn is_refund(difference: &str) -> bool {
+    difference.ends_with(" tapped: Java untapped, here tapped") || difference.contains(" mana: Java ")
+}
+
 /// Whether the shares in the targets of an `onstack` line are less than what is divided here.
 fn divides_less(targets: &str, s: &StackItem) -> bool {
     let share = |t: &str| t.split_once('*').and_then(|(_, n)| n.parse::<i32>().ok());
@@ -2958,6 +3019,24 @@ fn guarded_by_x(g: &Game, target: Target, from: CardId) -> bool {
 struct Seat(Rc<RefCell<Follower>>);
 
 impl Agent for Seat {
+    /// Nothing looks at the blocks of Forge's AI: `InputBlock.onOk` asks `CombatUtil.validateBlocks` only for a
+    /// person. `AiBlockController.makeRequiredBlocks` puts a creature that has to block alone in front of something
+    /// that takes two, `removeIllegalBlocks` takes it away again, and another one is never sent along.
+    fn refused(&mut self, g: &Game, why: &Refusal) -> Then {
+        let Refusal::MustBlock { blocker, attacker } = *why else { return Then::Change };
+        let f = self.0.borrow();
+        let p = g.card(blocker).controller;
+        let declares = g.player(p).blocks_by.unwrap_or(p);
+        if f.problem.is_some() || f.is_random(declares) || !g.needs_several_blockers(attacker) {
+            return Then::Change;
+        }
+        let nobody = f.java(attacker).map(|id| format!("{id}<"));
+        let mut lines = f.records[f.at..f.until].iter().filter(|r| r.kind() == "block");
+        let unblocked = lines
+            .any(|r| player(r.get(1)) == Some(declares) && r.get(2).split(',').any(|a| Some(a) == nobody.as_deref()));
+        if unblocked { Then::LeaveUnblocked } else { Then::Change }
+    }
+
     fn decide(&mut self, g: &Game, d: &Decision) -> Vec<usize> {
         let mut f = self.0.borrow_mut();
         if f.problem.is_none() {
