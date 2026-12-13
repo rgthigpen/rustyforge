@@ -39,6 +39,15 @@ impl Game {
         self.active == p && matches!(self.phase, Phase::Main1 | Phase::Main2) && self.stack.is_empty()
     }
 
+    /// What `p` could do now with as much mana as anyone needs. Only to compare the rules apart from paying.
+    pub fn allowed(&self, p: PlayerId) -> Vec<Choice> {
+        let mut rich = self.clone();
+        let source = self.snap(CardId(0));
+        let mana = |kind: usize| Mana { kind, snow: true, source: Arc::clone(&source), spec: None };
+        rich.player_mut(p).pool.extend((0..6).flat_map(|kind| std::iter::repeat_n(mana(kind), 20)));
+        rich.actions(p, false)
+    }
+
     /// Everything `p` can do with priority, passing first. Mana abilities only if `offer_mana`.
     pub(crate) fn actions(&self, p: PlayerId, offer_mana: bool) -> Vec<Choice> {
         let mut out = vec![Choice::Pass];

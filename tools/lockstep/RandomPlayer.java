@@ -261,36 +261,45 @@ class RandomPlayer extends PlayerControllerAi {
         return sorted;
     }
 
-    /** Adds it if it can be played. False if nothing but its timing or its zone is in the way. */
+    /** Adds it if it can be played. False if not, and something paid in addition may change that. */
     private boolean look(SpellAbility sa, Map<SpellAbility, Boolean> out, List<SpellAbility> order) {
         if (!sa.canPlay()) {
             return false;
         }
-        if (sa.isLandAbility()) {
-            out.put(sa, true);
-            order.add(sa);
-            return true;
+        Boolean paid = sa.isLandAbility() ? Boolean.TRUE : checked(sa);
+        if (paid == null) {
+            return false;
         }
-        Card host = sa.getHostCard();
-        SpellAbility castBefore = host.getCastSA();
-        forge.game.zone.Zone fromBefore = host.getCastFrom();
-        try {
-            if (sa.isSpell()) {
-                // some rules only look at these, which are set once the card is on the stack
-                host.setCastSA(sa);
-                host.setCastFrom(host.getZone());
-            }
-            if (sa.checkRestrictions(player) && hasTargets(sa)) {
-                out.put(sa, affordable(sa));
-                order.add(sa);
-            }
-        } finally {
-            if (sa.isSpell()) {
-                host.setCastSA(castBefore);
-                host.setCastFrom(fromBefore);
-            }
-        }
+        out.put(sa, paid);
+        order.add(sa);
         return true;
+    }
+
+    /** Whether the AI finds the mana for it, or null if it has no targets or {@link PlaySpellAbility} would take it back. */
+    private Boolean checked(SpellAbility sa) {
+        final Card host = sa.getHostCard();
+        if (!sa.isSpell()) {
+            return sa.checkRestrictions(player) && hasTargets(sa) ? affordable(sa) : null;
+        }
+        // the card as it will be on the stack, as in Spell.canPlayFromHost
+        Card seen = java.util.Objects.requireNonNullElse(sa.getAlternateHost(host), host);
+        if (!seen.getController().equals(player)) {
+            seen = seen == host ? forge.game.card.CardCopyService.getLKICopy(host) : seen;
+            seen.setController(player, 0);
+        }
+        SpellAbility castBefore = seen.getCastSA();
+        forge.game.zone.Zone fromBefore = seen.getCastFrom();
+        try {
+            sa.setHostCard(seen);
+            // some rules only look at these, which are set once it is there
+            seen.setCastSA(sa);
+            seen.setCastFrom(host.getZone());
+            return sa.checkRestrictions(player) && hasTargets(sa) ? affordable(sa) : null;
+        } finally {
+            seen.setCastSA(castBefore);
+            seen.setCastFrom(fromBefore);
+            sa.setHostCard(host);
+        }
     }
 
     /** Whether there is something for every target, for some X if it depends on that, and enough modes. */
@@ -301,7 +310,7 @@ class RandomPlayer extends PlayerControllerAi {
             int min = sa.hasParam("CanRepeatModes") ? 1 : forge.game.ability.AbilityUtils.calculateAmount(sa.getHostCard(), least, sa);
             return forge.game.ability.effects.CharmEffect.makePossibleOptions(sa).size() >= min;
         }
-        return aimable(sa) || possibleX(sa).stream().anyMatch(x -> {
+        return aimable(sa) || possibleX(sa, 20).stream().anyMatch(x -> {
             Integer before = sa.getXManaCostPaid();
             sa.setXManaCostPaid(x);
             boolean some = aimable(sa);
@@ -385,13 +394,16 @@ class RandomPlayer extends PlayerControllerAi {
 
     /** Every X that can be paid and for which there are targets, if that depends on X. */
     private List<Integer> possibleX(SpellAbility sa) {
+        return possibleX(sa, Math.min(20, ComputerUtilCost.setMaxXValue(sa, player, false)));
+    }
+
+    private List<Integer> possibleX(SpellAbility sa, int most) {
         List<Integer> open = new ArrayList<>();
         Cost cost = sa.getPayCosts();
         if (cost == null || !cost.hasXInAnyCostPart() || !sa.getSVar("X").equals("Count$xPaid")) {
             return open;
         }
         Integer before = sa.getXManaCostPaid();
-        int most = Math.min(20, ComputerUtilCost.setMaxXValue(sa, player, false));
         for (int x = 0; x <= most; x++) {
             sa.setXManaCostPaid(x);
             if (ComputerUtilAbility.isFullyTargetable(sa)) {

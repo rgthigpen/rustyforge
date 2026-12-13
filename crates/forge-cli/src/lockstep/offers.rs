@@ -19,8 +19,9 @@ pub(super) struct Offers {
     java: HashMap<usize, Vec<Record>>,
     /// States in which both were compared.
     pub states: usize,
-    /// How many things both offer, and for how many of them Forge's AI found no mana.
+    /// How many things both would allow, whether there is mana for them or not.
     pub same: usize,
+    /// Those that can be paid here although Forge's AI finds no mana for them. It does not find all of it.
     pub unpaid: usize,
     pub different: BTreeMap<String, (usize, String)>,
 }
@@ -52,42 +53,62 @@ impl Offers {
     ) {
         let Some(java) = self.java.remove(&at) else { return };
         self.states += 1;
-        let mut open: Vec<&Choice> =
-            choices.iter().filter(|c| !matches!(c, Choice::Pass | Choice::MakeMana(..))).collect();
-        let mut missing = Vec::new();
-        // the most exact matches first, because the text of an ability is not always the same
-        let mut left: Vec<&Record> = java.iter().collect();
-        for how in [Like::Same, Like::Text, Like::Cost, Like::Any] {
-            left.retain(|r| {
-                let found = open.iter().position(|c| fits(g, r, ids, c, how));
-                if let Some(i) = found {
-                    open.remove(i);
-                    self.same += 1;
-                    self.unpaid += usize::from(r.get(11) == "mana");
-                }
-                found.is_none()
-            });
-        }
-        // what Forge's AI cannot pay for may be impossible to pay for
-        missing.extend(left.into_iter().filter(|r| r.get(11) == "yes"));
-        // Java asks later about these, once the spell is chosen
-        open.retain(|c| !java.iter().any(|r| with_extra(g, r, ids, c)));
         let place = format!("turn {} {:?}, p{}", g.turn, g.phase, p.0);
-        for r in missing {
-            let name = ids.get(&r.id(3)).map_or("an unknown card", |id| g.name(*id));
-            let way = if r.get(8) == "-" { String::new() } else { format!(" with {}", r.get(8)) };
-            let by = if r.get(9) == "-" { "" } else { " by permission" };
-            let text: String = if r.get(2) == "use" { format!(": {}", r.get(4)) } else { String::new() };
-            self.note(format!("only Java can {} {name}{way}{by}{text}", r.get(2)), &place);
+        // what the rules allow is compared apart from mana, because only Forge's AI can tell whether there is enough
+        let allowed = g.allowed(p);
+        let pairs = pair(g, &java, ids, &allowed);
+        self.same += pairs.both.len();
+        for r in pairs.java {
+            self.note(format!("only Java can {}", asked(g, r, ids)), &place);
         }
-        for c in open {
+        for c in pairs.here {
             self.note(format!("only here one can {}", told(g, c)), &place);
+        }
+        for (r, c) in pairs.both {
+            match (r.get(11) == "yes", choices.contains(c)) {
+                (true, false) => self.note(format!("only Java can pay for {}", asked(g, r, ids)), &place),
+                (false, true) => self.unpaid += 1,
+                _ => {}
+            }
         }
     }
 
     fn note(&mut self, what: String, place: &str) {
         self.different.entry(what).or_insert_with(|| (0, place.to_owned())).0 += 1;
     }
+}
+
+/// What goes together, and what is left on both sides.
+struct Pairs<'a> {
+    both: Vec<(&'a Record, &'a Choice)>,
+    java: Vec<&'a Record>,
+    here: Vec<&'a Choice>,
+}
+
+fn pair<'a>(g: &Game, java: &'a [Record], ids: &HashMap<JavaId, CardId>, choices: &'a [Choice]) -> Pairs<'a> {
+    let mut here: Vec<&Choice> = choices.iter().filter(|c| !matches!(c, Choice::Pass | Choice::MakeMana(..))).collect();
+    let mut both = Vec::new();
+    let mut left: Vec<&Record> = java.iter().collect();
+    // the most exact matches first, because the text of an ability is not always the same
+    for how in [Like::Same, Like::Text, Like::Cost, Like::Any] {
+        left.retain(|r| {
+            let found = here.iter().position(|c| fits(g, r, ids, c, how));
+            both.extend(found.map(|i| (*r, here.remove(i))));
+            found.is_none()
+        });
+    }
+    // Java asks later about some, once the spell is chosen
+    here.retain(|c| !java.iter().any(|r| with_extra(g, r, ids, c)));
+    Pairs { both, java: left, here }
+}
+
+fn asked(g: &Game, r: &Record, ids: &HashMap<JavaId, CardId>) -> String {
+    let name = ids.get(&r.id(3)).map_or("an unknown card", |id| g.name(*id));
+    let way = if r.get(8) == "-" { String::new() } else { format!(" with {}", r.get(8)) };
+    let face = if r.get(7) == "Original" { String::new() } else { format!(" as {}", r.get(7)) };
+    let by = if r.get(9) == "-" { "" } else { " by permission" };
+    let text: String = if r.get(2) == "use" { format!(": {}", r.get(4)) } else { String::new() };
+    format!("{} {name}{way}{face}{by}{text}", r.get(2))
 }
 
 /// How alike an ability has to be to be taken for the same.
@@ -192,7 +213,8 @@ impl Total {
             println!("{times} times in {games} games, first in {place}: {what}");
         }
         println!(
-            "in {} states there were {} offers by both, {} of them without mana for Forge's AI, and {} kinds by only one",
+            "in {} states both allow {} things, {} of them can be paid for although Forge's AI does not, \
+             and {} kinds differ",
             self.states,
             self.same,
             self.unpaid,
