@@ -639,3 +639,52 @@ Name:Open Library
 ManaCost:1
 Types:Sorcery
 A:SP$ ChangeZone | Origin$ Library | Destination$ Battlefield | ChangeType$ Homunculus | ChangeNum$ 1 | SpellDescription$ Put a Homunculus onto the battlefield.
+
+Name:Late Ooze
+ManaCost:1
+Types:Creature Ooze
+PT:1/1
+K:etbCounter:P1P1:X:no Condition:CARDNAME enters with a +1/+1 counter on it for each other creature you control.
+SVar:X:Count$LastStateBattlefield Creature.YouCtrl+Other
+
+Name:Grave Tally
+ManaCost:1
+Types:Sorcery
+A:SP$ Mill | NumCards$ 2 | Defined$ You | SubAbility$ DBGain | SpellDescription$ Mill two cards. You gain 1 life for each card in your graveyard as you cast this spell.
+SVar:DBGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Count$LastStateGraveyardWithFallback Card.YouOwn
+
+Name:Curious Inspector
+ManaCost:1
+Types:Creature Elf
+PT:1/1
+S:Mode$ OptionalCost | EffectZone$ All | ValidCard$ Card.Self | ValidSA$ Spell | Cost$ CollectEvidence<2> | Description$ As an additional cost to cast this spell, you may collect evidence 2.
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | CheckSVar$ Z | ValidCard$ Card.Self | Execute$ TrigGain | TriggerDescription$ When CARDNAME enters, if evidence was collected, you gain 2 life.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 2
+SVar:Z:CastSA>Collected$Amount
+
+Name:Counter Shadow
+ManaCost:1
+Types:Sorcery
+A:SP$ RemoveCounter | ValidTgts$ Creature | CounterType$ Any | CounterNum$ Any | RememberAmount$ True | SubAbility$ DBGain | SpellDescription$ Remove any number of counters from target creature.
+SVar:DBGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Count$RememberedNumber
+
+Name:Serene Monk
+ManaCost:1
+Types:Creature Human Monk
+PT:0/9
+T:Mode$ Blocks | ValidCard$ Card.Self | Execute$ TrigExchangePower | TriggerDescription$ Whenever CARDNAME blocks, exchange its power and the power of target creature it's blocking until end of combat.
+SVar:TrigExchangePower:DB$ ExchangePower | ValidTgts$ Creature.blockedBySource | TgtPrompt$ Select target creature it's blocking | Defined$ Self | Duration$ UntilEndOfCombat
+
+Name:Deep Silence
+ManaCost:1
+Types:Instant
+A:SP$ Counter | Defined$ ValidStack Spell.OppCtrl,Activated.OppCtrl,Triggered.OppCtrl | SpellDescription$ Counter all spells and abilities your opponents control.
+
+Name:Random Dragon
+ManaCost:1
+Types:Creature Dragon
+PT:1/1
+A:AB$ ChooseColor | Cost$ 0 | Random$ True | SubAbility$ DBAnimate | SpellDescription$ CARDNAME becomes a color chosen at random.
+SVar:DBAnimate:DB$ Animate | Defined$ Self | Colors$ ChosenColor | OverwriteColors$ True | Duration$ Permanent

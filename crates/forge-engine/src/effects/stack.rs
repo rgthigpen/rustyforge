@@ -56,7 +56,7 @@ enum What {
 /// Java: `CounterEffect`, for what the plain one does not know.
 #[derive(Debug)]
 struct Counter {
-    what: Defined,
+    what: What,
     to: Zone,
     bottom: bool,
     optional: bool,
@@ -110,14 +110,18 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             let what = match r.get("Defined") {
                 Some(d @ ("TriggeredSpellAbility" | "TriggeredSourceSA" | "Targeted")) => {
                     aim.mark();
-                    l.defined_with(d, aim.targets)?
+                    What::Spells(l.defined_with(d, aim.targets)?)
+                }
+                Some(d) if d.starts_with("ValidStack ") => {
+                    aim.mark();
+                    What::Valid(l.spell_filter(&d["ValidStack ".len()..])?)
                 }
                 Some(d) => return Err(r.bad("Defined", d)),
                 None => {
                     if !aim.targets {
                         return Err("param Counter without Defined".to_owned());
                     }
-                    aim.who("Self")?
+                    What::Spells(aim.who("Self")?)
                 }
             };
             let place = |name: &str| {
@@ -355,7 +359,7 @@ impl Act for Copy {
 
 impl Act for Counter {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
-        for item in g.spells(&What::Spells(self.what.clone()), ctx, steps) {
+        for item in g.spells(&self.what, ctx, steps) {
             let host = item.spell.unwrap_or(item.ctx.source.obj.id);
             if self.optional
                 && !g.ask_yes(io, ctx.you, Question::May("Counter it".to_owned()), Some(ctx.source.obj.id))?

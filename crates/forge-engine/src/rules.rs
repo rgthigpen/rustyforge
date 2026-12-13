@@ -893,6 +893,8 @@ pub enum Defined {
     SpellTargets,
     /// Imprinted cards as they were, if they are not there any more.
     ImprintedLki,
+    /// What the spell that the source was was paid with in this way.
+    PaidWhenCast(Paid),
     /// The creatures that convoked the source.
     Convoked,
     /// Cards the source has imprinted.

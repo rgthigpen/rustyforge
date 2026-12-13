@@ -10,8 +10,8 @@ use forge_cards::mana::Colors;
 
 use crate::chars::mana_value;
 use crate::lower::{Lower, Lowered, counter_kind, zone};
-use crate::rules::{Amount, Cmp, CounterKind, Defined, Filter, Prop, Zone};
-use crate::state::{Ctx, Game, PlayerId, Root, Snap, Step, Target};
+use crate::rules::{Amount, Cmp, Count, CounterKind, Defined, Face, Filter, Prop, Zone};
+use crate::state::{Ctx, Game, Paid, PlayerId, Root, Snap, Step, Target};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Measured {
@@ -42,6 +42,10 @@ pub enum Measured {
     Attackers,
     /// How often this ability was activated this turn.
     ActivationsOfThis,
+    /// Open doors of your Rooms, or how many names they have.
+    Doors {
+        distinct: bool,
+    },
     /// Any number from one to the other, and another one each time that somebody looks.
     Random(Box<(Amount, Amount)>),
 }
@@ -64,6 +68,10 @@ pub enum Group {
     Devoured(Filter),
     /// Permanents that were there when the source was cast, or those that are there if there were none.
     WhenCast(Filter),
+    /// The same for cards in graveyards.
+    BuriedWhenCast(Filter),
+    /// Permanents that were there before what enters now does.
+    BeforeEntering(Filter),
     /// What its controller had, or revealed for it, when the source was cast.
     PresentWhenCast(Filter),
     /// Cards that left a zone this turn.
@@ -127,6 +135,7 @@ pub enum PlayerStat {
 
 /// Java: `AbilityUtils.xCount`. Only looked for on cards whose script has it somewhere.
 pub(crate) const LAST_STATE: &str = "LastStateBattlefieldWithFallback ";
+pub(crate) const LAST_GRAVES: &str = "LastStateGraveyardWithFallback ";
 
 impl Lower<'_> {
     /// `None` if this is not one of these amounts.
@@ -163,6 +172,18 @@ impl Lower<'_> {
                 }
                 if let Some(filter) = what.strip_prefix(LAST_STATE) {
                     return cards(Group::WhenCast(self.filter(filter)?), measure);
+                }
+                if let Some(filter) = what.strip_prefix(LAST_GRAVES) {
+                    return cards(Group::BuriedWhenCast(self.filter(filter)?), measure);
+                }
+                if let Some(filter) = what.strip_prefix("LastStateBattlefield ") {
+                    return cards(Group::BeforeEntering(self.filter(filter)?), measure);
+                }
+                if let Some(filter) = what.strip_prefix("LastStateGraveyard ") {
+                    return cards(Group::In(vec![Zone::Graveyard], self.filter(filter)?), measure);
+                }
+                if body == "UnlockedDoors" || body == "DistinctUnlockedDoors" {
+                    return Ok(Some(Measured::Doors { distinct: body != "UnlockedDoors" }));
                 }
                 if let Some(filter) = what.strip_prefix("ThisTurnCast_") {
                     return cards(Group::Cast(self.filter(filter)?), measure);
@@ -231,6 +252,7 @@ impl Lower<'_> {
             "Remembered" => cards(Group::Of(Defined::Remembered), body),
             "RememberedLKI" => cards(Group::Of(Defined::RememberedLki), body),
             "ChosenCard" => cards(Group::Chosen, body),
+            "Convoked" => cards(Group::Of(Defined::Convoked), body),
             "Enchanted" | "Equipped" => cards(of("Enchanted")?, body),
             name if name.starts_with("PlayerCount") => {
                 let who = match &name[11..] {
@@ -269,6 +291,12 @@ impl Lower<'_> {
             }
             _ => Ok(None),
         }
+    }
+
+    /// A measure of these cards.
+    pub(crate) fn measure_of(self, cards: Defined, text: &str) -> Option<Lowered<Amount>> {
+        let amount = |m| Amount::Count(Box::new(Count::Measured(Measured::Cards(Group::Of(cards), m))));
+        Some(self.measure(text.trim())?.map(amount))
     }
 
     /// `None` if there is no such measure.
@@ -393,6 +421,21 @@ impl Game {
                 let cards = self.group_of(group, ctx, steps);
                 let symbols = cards.iter().filter_map(|c| c.rules.mana_cost.as_ref()).flat_map(|m| &m.symbols);
                 symbols.filter(|s| s.kinds() & color.0 != 0).count() as i32
+            }
+            Measured::Doors { distinct } => {
+                let rooms = self.battlefield.iter().map(|id| self.card(*id));
+                let own = rooms.filter(|c| c.controller == ctx.you && c.rules.types.has_subtype("Room"));
+                let mut names = Vec::new();
+                for c in own {
+                    let open = |door| c.rules.face == door || c.rules.face == Face::Original;
+                    let doors = [Face::LeftSplit, Face::RightSplit].into_iter().filter(|d| open(*d));
+                    names.extend(doors.filter_map(|d| c.whole.face(d)).map(|r| r.name.clone()));
+                }
+                if *distinct {
+                    names.sort_unstable();
+                    names.dedup();
+                }
+                names.len() as i32
             }
             Measured::ActivationsOfThis => {
                 let Some(Root::Activated(this)) = &ctx.root else { return 0 };
@@ -529,13 +572,33 @@ impl Game {
                 }
                 then.iter().filter(|s| self.matches(f, s, ctx)).cloned().collect()
             }
+            Group::BuriedWhenCast(f) => {
+                let source = ctx.source.obj;
+                if self.known(source).is_none_or(|s| s.cast.is_none()) {
+                    return Vec::new();
+                }
+                let then = &self.card(source.id).graveyards_when_cast;
+                if then.is_empty() {
+                    return self.find(Zone::Graveyard, f, ctx).into_iter().map(|id| self.snap(id)).collect();
+                }
+                then.iter().filter(|s| self.matches(f, s, ctx)).cloned().collect()
+            }
+            Group::BeforeEntering(f) => {
+                let there = match &self.open_batch {
+                    Some(batch) if !batch.field.is_empty() => batch.field.to_vec(),
+                    Some(batch) => batch.there.iter().filter_map(|o| self.known(*o)).collect(),
+                    None => self.battlefield.iter().map(|id| self.snap(*id)).collect(),
+                };
+                there.into_iter().filter(|s| self.matches(f, s, ctx)).collect()
+            }
             Group::PresentWhenCast(f) => {
                 let card = self.card(ctx.source.obj.id);
                 if self.known(ctx.source.obj).is_none_or(|s| s.cast.is_none()) {
                     return Vec::new();
                 }
                 let own = card.battlefield_when_cast.iter().filter(|s| s.controller == ctx.you);
-                own.chain(&card.revealed_when_cast).filter(|s| self.matches(f, s, ctx)).cloned().collect()
+                let shown = card.paid_when_cast.iter().filter(|(how, _)| *how == Paid::Revealed).map(|(_, c)| c);
+                own.chain(shown).filter(|s| self.matches(f, s, ctx)).cloned().collect()
             }
             Group::Left(zone, f) => {
                 let left = self.moves.iter().filter(|m| m.from == *zone).map(|m| &m.before);

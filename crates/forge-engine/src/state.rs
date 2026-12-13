@@ -228,8 +228,10 @@ pub struct Card {
     pub effect_of: Option<Arc<Snap>>,
     /// What was on the battlefield just before it was cast, for cards that ask.
     pub battlefield_when_cast: Arc<Vec<Arc<Snap>>>,
-    /// What was revealed to pay for it, for the same cards.
-    pub revealed_when_cast: Vec<Arc<Snap>>,
+    /// All graveyards then, for the same cards.
+    pub graveyards_when_cast: Arc<Vec<Arc<Snap>>>,
+    /// The cards that the spell it was was paid with.
+    pub paid_when_cast: Vec<(Paid, Arc<Snap>)>,
     /// The spell or ability that made the effect. Java: `getEffectSourceAbility`.
     pub made_by: Option<Arc<StackItem>>,
     /// What ends such an effect.
@@ -1079,7 +1081,8 @@ impl Game {
             last: None,
             effect_of: None,
             battlefield_when_cast: Arc::default(),
-            revealed_when_cast: Vec::new(),
+            graveyards_when_cast: Arc::default(),
+            paid_when_cast: Vec::new(),
             made_by: None,
             until: Vec::new(),
             made_during: None,

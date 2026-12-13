@@ -1030,3 +1030,85 @@ fn a_permanent_knows_where_it_came_from() {
     p.run(1);
     assert_eq!(p.life(ME), 24, "{}", p.log());
 }
+
+#[test]
+fn what_enters_counts_what_was_there_before() {
+    let mut p = with_lands();
+    p.field(ME, &["Grizzly Bears", "Many Faces"]);
+    p.field(YOU, &["Grizzly Bears"]);
+    let ooze = p.hand(ME, &["Late Ooze"])[0];
+    p.moves(ME, &["cast Late Ooze"]);
+    p.run(1);
+    assert_eq!(p.game.snap(ooze).counters(&CounterKind::P1P1), 2, "{}", p.log());
+}
+
+#[test]
+fn a_spell_remembers_the_graveyards_from_when_it_was_cast() {
+    let mut p = with_lands();
+    p.put(ME, Zone::Graveyard, &["Shock", "Grizzly Bears", "Shock"]);
+    p.hand(ME, &["Grave Tally"]);
+    p.moves(ME, &["cast Grave Tally"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 23, "{}", p.log());
+}
+
+#[test]
+fn a_permanent_knows_that_evidence_was_collected() {
+    for (collects, life) in [("yes", 22), ("no", 20)] {
+        let mut p = with_lands();
+        p.put(ME, Zone::Graveyard, &["Grizzly Bears"]);
+        p.hand(ME, &["Curious Inspector"]);
+        p.moves(ME, &["cast Curious Inspector", collects, "Grizzly Bears"]);
+        p.run(1);
+        assert_eq!(p.life(ME), life, "{}", p.log());
+    }
+}
+
+#[test]
+fn any_number_of_counters_can_be_removed() {
+    let mut p = with_lands();
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    let kinds = [(CounterKind::P1P1, 3), (CounterKind::Named("OIL".into()), 2)];
+    p.game.card_mut(bears).counters = kinds.to_vec();
+    p.hand(ME, &["Counter Shadow"]);
+    p.moves(ME, &["cast Counter Shadow", "P1P1", "2", "1"]);
+    p.run(1);
+    let left = |kind: &CounterKind| p.game.snap(bears).counters(kind);
+    assert_eq!((left(&kinds[0].0), left(&kinds[1].0)), (1, 1), "{}", p.log());
+    assert_eq!(p.life(ME), 23, "{}", p.log());
+}
+
+#[test]
+fn two_creatures_exchange_their_power() {
+    let mut p = with_lands();
+    let faces = p.field(ME, &["Grizzly Bears"])[0];
+    let monk = p.field(YOU, &["Serene Monk"])[0];
+    p.moves(ME, &["attack Grizzly Bears"]);
+    p.moves(YOU, &["Serene Monk blocks Grizzly Bears"]);
+    p.run(1);
+    // two from what had none, and none back
+    assert_eq!((p.zone(faces), p.game.card(monk).now.power), (Zone::Graveyard, 0), "{}", p.log());
+    assert!(p.log().contains("Serene Monk deals 2 damage"), "{}", p.log());
+}
+
+#[test]
+fn everything_of_an_opponent_on_the_stack_can_be_countered() {
+    let mut p = with_lands();
+    p.field(ME, &["Prodigal Sorcerer", "Mountain"]);
+    p.hand(ME, &["Shock"]);
+    p.hand(YOU, &["Deep Silence"]);
+    p.moves(ME, &["cast Shock", "you", "use Prodigal Sorcerer", "you"]);
+    p.moves(YOU, &["respond", "cast Deep Silence"]);
+    p.run(1);
+    assert!(p.life(YOU) >= 19, "{}", p.log());
+    assert!(p.log().contains("is countered"), "{}", p.log());
+}
+
+#[test]
+fn a_color_can_be_chosen_at_random() {
+    let mut p = with_lands();
+    let dragon = p.field(ME, &["Random Dragon"])[0];
+    p.moves(ME, &["use Random Dragon"]);
+    p.run(1);
+    assert_eq!(p.game.card(dragon).rules.colors.count(), 1, "{}", p.log());
+}

@@ -602,6 +602,8 @@ impl Game {
         if rules.remembers_battlefield {
             let now = self.battlefield.iter().map(|id| self.snap(*id)).collect();
             self.card_mut(id).battlefield_when_cast = Arc::new(now);
+            let now = self.cards_in(Zone::Graveyard).into_iter().map(|id| self.snap(id)).collect();
+            self.card_mut(id).graveyards_when_cast = Arc::new(now);
         }
         let Some(mut cost) = self.choose_costs(io, p, (&listed, &rules), way, terms, &mut ctx)? else {
             return Ok(false);
@@ -675,10 +677,7 @@ impl Game {
         ctx.spent = Arc::new(receipt.mana);
         ctx.source = self.snap(id);
         ctx.paid = receipt.cards;
-        if rules.remembers_battlefield {
-            let shown = ctx.paid.iter().filter(|(how, _)| *how == Paid::Revealed);
-            self.card_mut(id).revealed_when_cast = shown.map(|(_, c)| Arc::clone(c)).collect();
-        }
+        self.card_mut(id).paid_when_cast.clone_from(&ctx.paid);
         ctx.counters_paid = receipt.counters;
         let aimed = self.aimed(&steps);
         self.say(|g| format!("{} casts {}{aimed}", g.player(p).name, g.name(id)));
