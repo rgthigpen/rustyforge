@@ -330,7 +330,7 @@ impl Game {
         Ok(true)
     }
 
-    fn choose_targets(
+    pub(crate) fn choose_targets(
         &self,
         io: Io<'_, '_>,
         p: PlayerId,

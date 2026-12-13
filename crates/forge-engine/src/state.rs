@@ -89,6 +89,8 @@ pub struct Chosen {
     pub colors: Option<Colors>,
     pub number: Option<i32>,
     pub names: Vec<String>,
+    /// Numbers an effect has stored under a name.
+    pub vars: Vec<(String, i32)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -292,6 +294,8 @@ pub struct Game {
     /// In the order the permanents entered.
     pub battlefield: Vec<CardId>,
     pub stack: Vec<StackItem>,
+    /// What is resolving right now.
+    pub resolving: Option<Arc<StackItem>>,
     pub turn: u32,
     pub active: PlayerId,
     pub phase: Phase,
@@ -332,6 +336,7 @@ impl Game {
             cards: Vec::new(),
             battlefield: Vec::new(),
             stack: Vec::new(),
+            resolving: None,
             turn: 0,
             active: PlayerId(0),
             phase: Phase::Untap,
@@ -481,7 +486,8 @@ impl Game {
             owner: c.owner,
             controller: c.controller,
             zone: c.zone,
-            token: c.token,
+            // a copy of a spell only becomes a token on the battlefield
+            token: c.token && c.zone != Zone::Stack,
             now: c.now,
             tapped: c.tapped,
             counters: c.counters.clone(),

@@ -542,8 +542,9 @@ impl Follower {
                 picked.map(|(_, n)| find(&|c| *c == Choice::Text((*n).to_owned()))).collect()
             }
             // Java's place in the list it was given, which has the same abilities in the same order
-            Wanted::Ability => parts().map(|i| i.parse().ok().filter(|i| *i < d.choices.len())).collect(),
-            Wanted::Vote => object(text).or_else(|| find(&|c| *c == Choice::Text(text.to_owned()))).map(|i| vec![i]),
+            Wanted::Ability | Wanted::Vote => {
+                parts().map(|i| i.parse().ok().filter(|i| *i < d.choices.len())).collect()
+            }
             Wanted::Either => Some(vec![usize::from(text != "yes")]),
         }
     }
@@ -757,6 +758,15 @@ impl Agent for Seat {
             && f.chosen(&f.records[i], wanted, d).as_deref() == Some(answer)
         {
             f.records[i].used = true;
+        }
+    }
+
+    /// Copies get a new id in Java, which first shows when they go on the stack.
+    fn copied(&mut self, _: &Game, copy: CardId) {
+        let mut f = self.0.borrow_mut();
+        let new = f.find("stack", |r| r.get(1) == "spell" && !f.ids.contains_key(&r.id(2)));
+        if let Some(java) = new.map(|i| f.records[i].id(2)) {
+            f.ids.insert(java, copy);
         }
     }
 

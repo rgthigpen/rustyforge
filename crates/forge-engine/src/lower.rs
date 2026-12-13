@@ -300,7 +300,7 @@ impl<'a> Lower<'a> {
         if text == "AFLifeLost" {
             return Ok(Amount::Count(Box::new(Count::LifeLostThisWay)));
         }
-        if matches!(text, "Wins" | "Losses") {
+        if matches!(text, "Wins" | "Losses" | "VoteNum") {
             return Ok(Amount::Count(Box::new(Count::Var(text.to_owned(), None))));
         }
         // effects write their results to these, whatever the script says
@@ -326,7 +326,10 @@ impl<'a> Lower<'a> {
     /// Whether some effect of this card writes a number under this name.
     fn is_named_by_effect(self, name: &str) -> bool {
         let keys = ["ResultSVar", "ChosenSVar", "OtherSVar"];
-        let writes = |a: &Ability| keys.iter().any(|k| a.params.get(k) == Some(name));
+        let writes = |a: &Ability| {
+            keys.iter().any(|k| a.params.get(k) == Some(name))
+                || a.api == ApiType::StoreSVar && a.params.get("SVar") == Some(name)
+        };
         let by_svar = |v: &SVar| matches!(v, SVar::Ability(a) if writes(a));
         self.face.abilities.iter().any(writes) || self.face.svars.iter().any(|(_, v)| by_svar(v))
     }
@@ -725,6 +728,7 @@ impl<'a> Lower<'a> {
                     let n = i32::try_from(fixed()?).map_err(|_| missing())?;
                     out.add_counters = Some((counter_kind(&part.args[1])?, n));
                 }
+                CostKind::PayEnergy => out.energy = Some(self.amount(&part.amount().to_string())?),
                 CostKind::ExileFromGrave if of_source => out.exile_from_grave = true,
                 _ => return Err(missing()),
             }
@@ -866,6 +870,11 @@ impl<'a> Lower<'a> {
                 r.get("ClearRemembered");
                 Op::ForgetRemembered
             }
+            ApiType::DealDamage | ApiType::DamageAll | ApiType::Tap
+                if let Some(op) = crate::effects::richer(self, api, r, &aim)? =>
+            {
+                op
+            }
             ApiType::DealDamage => {
                 let divided = r.get("DividedAsYouChoose").is_some();
                 Op::Damage { to: who("Self")?, amount: self.amount(r.need("NumDmg")?)?, divided }
@@ -981,6 +990,13 @@ impl<'a> Lower<'a> {
                     rest_random: r.flag("RestRandomOrder")?,
                     rest_grave,
                 }
+            }
+            ApiType::Counter
+                if ["Defined", "Destination", "Optional", "RememberCountered", "RememberForCounter"]
+                    .iter()
+                    .any(|key| r.peek(key).is_some()) =>
+            {
+                crate::effects::richer(self, api, r, &aim)?.ok_or("effect Counter")?
             }
             ApiType::Counter => {
                 if !targets || r.get("TargetType").is_some_and(|t| t != "Spell") {

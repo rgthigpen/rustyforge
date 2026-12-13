@@ -170,6 +170,9 @@ pub trait Agent {
         None
     }
 
+    /// A copy of a spell was made and is about to go on the stack.
+    fn copied(&mut self, _game: &Game, _copy: CardId) {}
+
     /// Something this player controls went on top of the stack.
     fn stacked(&mut self, _game: &Game, _player: PlayerId) {}
 

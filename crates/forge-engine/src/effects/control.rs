@@ -315,3 +315,177 @@ impl Act for Generic {
         })
     }
 }
+
+/// Java: `StoreSVarEffect`.
+#[derive(Debug)]
+struct Store {
+    name: String,
+    value: Amount,
+}
+
+/// Java: `VoteEffect`.
+#[derive(Debug)]
+struct Vote {
+    who: Defined,
+    options: Options,
+    up_to: bool,
+    /// Every choice happens and knows how many votes it got, or happens once for each vote.
+    count: bool,
+    each: bool,
+    tied: Option<Arc<Effect>>,
+    then: Option<Arc<Effect>>,
+    remember: bool,
+}
+
+#[derive(Debug)]
+enum Options {
+    Effects(Vec<(Arc<Effect>, String)>),
+    Objects(Defined),
+}
+
+pub(super) fn lower_more(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
+    let nested = |key: &str| r.get(key).map(|name| l.nested(name)).transpose();
+    let op: Arc<dyn Act> = match api {
+        ApiType::StoreSVar => {
+            aim.mark();
+            let (kind, text) = (r.need("Type")?, r.need("Expression")?);
+            let value = match kind {
+                "Number" | "Calculate" => l.amount(text)?,
+                "Count" => l.amount(&format!("Count${text}"))?,
+                "CountSVar" => l.amount(&format!("SVar${text}"))?,
+                "Targeted" => l.amount(&format!("Targeted${text}"))?,
+                _ => return Err(r.bad("Type", kind)),
+            };
+            let name = r.need("SVar")?.to_owned();
+            if name == "EachPlayer" {
+                return Err(r.bad("SVar", &name));
+            }
+            Arc::new(Store { name, value })
+        }
+        ApiType::Vote => {
+            r.get("Secretly");
+            let who = match r.get("Defined") {
+                Some(d) => {
+                    aim.mark();
+                    l.defined_with(d, aim.targets)?
+                }
+                None => aim.who("You")?,
+            };
+            let options = if let Some(names) = r.get("Choices") {
+                let effects = names.split(',').map(|n| Ok((l.nested(n)?, l.description(n))));
+                Options::Effects(effects.collect::<Lowered<_>>()?)
+            } else if let Some(f) = r.get("VoteCard") {
+                let from = crate::lower::zone(r.get("Zone").unwrap_or("Battlefield"))?;
+                Options::Objects(Defined::Cards(from, l.filter(f)?))
+            } else {
+                match r.need("VotePlayer")? {
+                    "Other" => return Err(r.bad("VotePlayer", "Other")),
+                    d => Options::Objects(l.defined(d)?),
+                }
+            };
+            let count = r.get("StoreVoteNum").is_some();
+            if count && matches!(options, Options::Objects(_)) {
+                return Err("param Vote StoreVoteNum for objects".to_owned());
+            }
+            Arc::new(Vote {
+                who,
+                options,
+                up_to: r.get("UpTo").is_some(),
+                count,
+                each: r.get("EachVote").is_some(),
+                tied: nested("VoteTiedAbility")?,
+                then: nested("VoteSubAbility")?,
+                remember: r.get("RememberVotedObjects").is_some(),
+            })
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(Op::Act(op)))
+}
+
+impl Act for Store {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let n = g.amount(&self.value, ctx, steps);
+        ctx.set(&self.name, n);
+        let vars = &mut g.chosen_mut(ctx).vars;
+        vars.retain(|(k, _)| *k != self.name);
+        vars.push((self.name.clone(), n));
+        Ok(())
+    }
+}
+
+impl Act for Vote {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let source = ctx.source.obj.id;
+        let objects = match &self.options {
+            Options::Effects(_) => Vec::new(),
+            Options::Objects(d) => g.defined(d, ctx, steps),
+        };
+        let choices: Vec<_> = match &self.options {
+            Options::Effects(list) => list.iter().map(|(_, text)| Choice::Mode(text.clone())).collect(),
+            Options::Objects(_) => {
+                let choice = |t: &Target| match t {
+                    Target::Card(o) => Choice::Card(o.id),
+                    Target::Player(p) => Choice::Player(*p),
+                };
+                objects.iter().map(choice).collect()
+            }
+        };
+        if choices.is_empty() {
+            return Ok(());
+        }
+        // the one who asks votes first if they vote at all
+        let voters = g.defined_players(&self.who, ctx, steps);
+        let first = voters.contains(&ctx.you).then_some(ctx.you);
+        let mut votes: Vec<Vec<PlayerId>> = vec![Vec::new(); choices.len()];
+        for p in g.in_turn_order(voters, first) {
+            let min = usize::from(!self.up_to);
+            let picked = g.ask(io, p, Question::Choose(Wanted::Vote), Some(source), choices.clone(), min, 1)?;
+            if let Some(i) = picked.first() {
+                votes[*i].push(p);
+            }
+        }
+        let most = votes.iter().map(Vec::len).max().unwrap_or(0);
+        let winners: Vec<usize> = (0..votes.len()).filter(|i| most > 0 && votes[*i].len() == most).collect();
+        let mut then: Vec<(Arc<Effect>, i32)> = Vec::new();
+        if let Options::Effects(list) = &self.options {
+            if self.each {
+                for (i, (effect, _)) in list.iter().enumerate() {
+                    for p in &votes[i] {
+                        g.remember(ctx, [Target::Player(*p)]);
+                        g.run_nested(io, effect, ctx, steps)?;
+                        g.forget(ctx, Target::Player(*p));
+                    }
+                }
+                return Ok(());
+            }
+            if self.count {
+                then.extend(list.iter().zip(&votes).map(|((e, _), v)| (Arc::clone(e), v.len() as i32)));
+            }
+        }
+        if !self.count {
+            match (&self.tied, &self.then, &self.options) {
+                (Some(tied), ..) if winners.len() > 1 => then.push((Arc::clone(tied), 0)),
+                (_, Some(effect), _) => {
+                    let won: Vec<_> = winners.iter().filter_map(|i| objects.get(*i).copied()).collect();
+                    g.remember(ctx, won);
+                    then.push((Arc::clone(effect), 0));
+                }
+                (_, None, Options::Effects(list)) => then.extend(winners.iter().map(|i| (Arc::clone(&list[*i].0), 0))),
+                _ => {}
+            }
+        }
+        for (effect, n) in then {
+            ctx.set("VoteNum", n);
+            g.run_nested(io, &effect, ctx, steps)?;
+        }
+        if self.then.is_some() {
+            g.forget_all(ctx);
+        }
+        if self.remember {
+            let voted: Vec<_> = (0..votes.len()).filter(|i| !votes[*i].is_empty()).collect();
+            g.remember(ctx, voted.into_iter().filter_map(|i| objects.get(i).copied()).collect::<Vec<_>>());
+        }
+        Ok(())
+    }
+}

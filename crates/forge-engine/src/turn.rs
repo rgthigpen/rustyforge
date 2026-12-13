@@ -383,7 +383,7 @@ impl Game {
         for i in 0..self.cards.len() {
             let id = CardId(i as u32);
             let c = self.card(id);
-            if c.token && !matches!(c.zone, Zone::Battlefield | Zone::Nowhere) {
+            if c.token && !matches!(c.zone, Zone::Battlefield | Zone::Nowhere | Zone::Stack) {
                 let (owner, zone) = (c.owner, c.zone);
                 self.zone_list(owner, zone).into_iter().for_each(|l| l.retain(|c| *c != id));
                 self.card_mut(id).zone = Zone::Nowhere;

@@ -317,6 +317,20 @@ impl Game {
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(player), ..Cause::default() };
         let cause = Cause { x: Some(card.x_paid), ..cause }.with(Key::SpellAbility, spell);
         self.happen(&Happened::Cast { card: &card, player }, &cause);
+        self.copied_event();
+    }
+
+    /// Whatever is on top of the stack was just cast or copied.
+    pub(crate) fn copied_event(&mut self) {
+        let Some(item) = self.stack.last() else { return };
+        let (Some(id), player) = (item.spell, item.ctx.you) else { return };
+        let card = self.sized_snap(id);
+        let spell = Spell::of(item, Arc::clone(&card));
+        let cause = Cause { player: Some(player), x: Some(card.x_paid), ..Cause::default() }
+            .with(Key::Card, [Thing::Card(card)])
+            .with(Key::SpellAbility, [Thing::Spell(Arc::new(spell))])
+            .with(Key::Activator, [Thing::Player(player)]);
+        self.happen_watched(TriggerType::SpellCastOrCopy, &cause);
     }
 
     /// Whatever is on top of the stack was just put there.
@@ -494,10 +508,11 @@ impl Game {
     }
 
     /// Deals damage from several sources at once (CR 120.3).
-    pub(crate) fn deal_damage(&mut self, hits: &[(Arc<Snap>, Target, i32)], combat: bool) {
+    /// Says what was damaged and by which card, if that happened right away.
+    pub(crate) fn deal_damage(&mut self, hits: &[(Arc<Snap>, Target, i32)], combat: bool) -> Vec<(CardId, Target)> {
         if let Some(held) = self.held_damage.as_mut().filter(|_| !combat) {
             held.extend_from_slice(hits);
-            return;
+            return Vec::new();
         }
         let mut dealt = Vec::new();
         let mut lost: Vec<(PlayerId, i32)> = Vec::new();
@@ -569,6 +584,7 @@ impl Game {
             self.life_lost_event(p, n);
         }
         self.damaged_once_events(&dealt, combat);
+        dealt.iter().map(|d| (d.0.obj.id, d.1)).collect()
     }
 
     /// The same damage again, once for each source and once for everything that was damaged.

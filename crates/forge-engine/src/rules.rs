@@ -550,6 +550,7 @@ pub struct Cost {
     pub mana: ManaCost,
     pub tap: bool,
     pub life: Option<Amount>,
+    pub energy: Option<Amount>,
     pub sacrifice_source: bool,
     pub sacrifice: Option<(usize, Filter)>,
     pub discard: Option<(usize, Filter)>,

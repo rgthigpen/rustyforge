@@ -1,0 +1,315 @@
+//! Damage from something other than the source, or from several things at once.
+
+use std::sync::Arc;
+
+use forge_cards::ApiType;
+
+use super::{Act, Io};
+use crate::decide::{Choice, Question, Wanted};
+use crate::lower::{Aim, Lower, Lowered, Reader};
+use crate::rules::{Amount, Defined, Filter, Op, Zone};
+use crate::state::{Ctx, Game, Snap, Step, Target};
+use crate::turn::Stop;
+
+/// Java: `DamageDealEffect` and `DamageAllEffect`, for what the plain ones do not know.
+#[derive(Debug)]
+struct Deal {
+    /// What deals the damage.
+    from: Defined,
+    to: To,
+    amount: Amount,
+    optional: Option<Defined>,
+    hold: bool,
+    remember: bool,
+}
+
+#[derive(Debug)]
+enum To {
+    /// `true` if the targets share it.
+    Defined(Defined, bool),
+    Choose {
+        cards: Option<Filter>,
+        players: Option<Defined>,
+        amount: Amount,
+    },
+    All {
+        whose: Option<Defined>,
+        cards: Option<Filter>,
+        players: Option<Defined>,
+    },
+}
+
+/// Java: `DamageEachEffect`.
+#[derive(Debug)]
+struct Each {
+    from: Dealers,
+    to: Option<Defined>,
+    amount: Amount,
+}
+
+#[derive(Debug)]
+enum Dealers {
+    Defined(Defined),
+    Matching(Filter),
+}
+
+/// Java: `DamageResolveEffect`.
+#[derive(Debug)]
+struct Resolve;
+
+const MORE: &[&str] =
+    &["DamageSource", "DamageMap", "CardChoices", "PlayerChoices", "OptionalDecider", "RememberDamaged"];
+
+pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
+    let with = |key: &str| r.get(key).map(|d| l.defined_with(d, aim.targets)).transpose();
+    let op: Arc<dyn Act> = match api {
+        ApiType::DealDamage | ApiType::DamageAll if MORE.iter().any(|key| r.peek(key).is_some()) => {
+            let cards = r.get("CardChoices").map(|f| l.filter(f)).transpose()?;
+            let players = with("PlayerChoices")?;
+            let to = if api == ApiType::DamageAll {
+                To::All {
+                    whose: aim.whose()?,
+                    cards: r.get("ValidCards").map(|f| l.filter(f)).transpose()?,
+                    players: with("ValidPlayers")?,
+                }
+            } else if cards.is_some() || players.is_some() {
+                To::Choose { cards, players, amount: l.amount(r.get("ChoiceAmount").unwrap_or("1"))? }
+            } else {
+                To::Defined(aim.who("Self")?, r.get("DividedAsYouChoose").is_some())
+            };
+            let hold = r.get("DamageMap").is_some();
+            let remember = r.get("RememberDamaged").is_some();
+            if hold && remember {
+                return Err("param DealDamage RememberDamaged with DamageMap".to_owned());
+            }
+            Arc::new(Deal {
+                from: with("DamageSource")?.unwrap_or(Defined::Source),
+                to,
+                amount: l.amount(r.need("NumDmg")?)?,
+                optional: with("OptionalDecider")?,
+                hold,
+                remember,
+            })
+        }
+        ApiType::EachDamage => {
+            let from = match r.get("DefinedDamagers") {
+                Some(d) => Dealers::Defined(l.defined_with(d, aim.targets)?),
+                None => Dealers::Matching(l.filter(r.need("ValidCards")?)?),
+            };
+            let itself = r.get("EachToItself").is_some();
+            if itself {
+                aim.mark();
+            }
+            Arc::new(Each {
+                from,
+                to: if itself { None } else { Some(aim.who("Self")?) },
+                amount: each_amount(l, r.get("NumDmg").unwrap_or("X"))?,
+            })
+        }
+        ApiType::DamageResolve => Arc::new(Resolve),
+        _ => return Ok(None),
+    };
+    Ok(Some(Op::Act(op)))
+}
+
+/// The amount is worked out for each creature that deals it, so only what it asks of that one fits.
+fn each_amount(l: Lower<'_>, text: &str) -> Lowered<Amount> {
+    let amount = l.amount(text)?;
+    let own = matches!(&amount, Amount::Fixed(_))
+        || matches!(&amount, Amount::Count(c) if matches!(**c,
+            crate::rules::Count::SourcePower | crate::rules::Count::SourceToughness));
+    if own { Ok(amount) } else { Err(format!("value EachDamage NumDmg$ {text}")) }
+}
+
+impl Game {
+    fn dealers(&self, d: &Defined, ctx: &Ctx, steps: &[Step]) -> Vec<Arc<Snap>> {
+        if *d == Defined::Source {
+            return vec![self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source))];
+        }
+        self.defined(d, ctx, steps)
+            .into_iter()
+            .filter_map(|t| if let Target::Card(o) = t { self.known(o) } else { None })
+            .collect()
+    }
+}
+
+impl Act for Deal {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let dealers = g.dealers(&self.from, ctx, steps);
+        if dealers.is_empty() {
+            return Ok(());
+        }
+        let n = g.amount(&self.amount, ctx, steps).max(0);
+        let source = ctx.source.obj.id;
+        let mut shares = None;
+        let targets = match &self.to {
+            To::Defined(_, true) => {
+                let step = &steps[steps.len() - 1];
+                shares = Some(step.shares.clone());
+                step.targets.clone()
+            }
+            To::Defined(d, false) => g.defined(d, ctx, steps),
+            To::Choose { cards, players, amount } => {
+                let mut open: Vec<Target> = Vec::new();
+                if let Some(f) = cards {
+                    open.extend(g.find(Zone::Battlefield, f, ctx).into_iter().map(|id| Target::Card(g.obj(id))));
+                }
+                if let Some(d) = players {
+                    open.extend(g.defined_players(d, ctx, steps).into_iter().map(Target::Player));
+                }
+                let n = usize::try_from(g.amount(amount, ctx, steps)).unwrap_or(0);
+                g.choose_objects(io, ctx.you, source, &open, (n, n))?
+            }
+            To::All { whose, cards, players } => {
+                let mut all = Vec::new();
+                if let Some(f) = cards {
+                    let found = g.find_of_any(Zone::Battlefield, whose, f, ctx, steps);
+                    all.extend(found.into_iter().map(|id| Target::Card(g.obj(id))));
+                }
+                if let Some(d) = players {
+                    all.extend(g.defined_players(d, ctx, steps).into_iter().map(Target::Player));
+                }
+                all
+            }
+        };
+        if let Some(decider) = &self.optional
+            && let Some(&p) = g.defined_players(decider, ctx, steps).first()
+            && !g.ask_yes(io, p, Question::May(format!("Deal {n} damage")), Some(source))?
+        {
+            return Ok(());
+        }
+        if self.hold && g.held_damage.is_none() {
+            g.held_damage = Some(Vec::new());
+        }
+        let share = |i: usize| shares.as_ref().and_then(|s| s.get(i)).copied().unwrap_or(n);
+        let hits: Vec<_> = dealers
+            .iter()
+            .flat_map(|d| targets.iter().enumerate().map(|(i, t)| (Arc::clone(d), *t, share(i))))
+            .collect();
+        let dealt = g.deal_damage(&hits, false);
+        if self.remember {
+            // Java only looks at what this card itself dealt
+            let own = dealt.into_iter().filter(|(by, _)| *by == source).map(|(_, t)| t);
+            g.remember(ctx, own.collect::<Vec<_>>());
+        }
+        Ok(())
+    }
+
+    fn is_harmful(&self) -> bool {
+        true
+    }
+}
+
+impl Act for Each {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let dealers = match &self.from {
+            Dealers::Defined(d) => g.dealers(d, ctx, steps),
+            Dealers::Matching(f) => g.find(Zone::Battlefield, f, ctx).into_iter().map(|id| g.snap(id)).collect(),
+        };
+        let amount = |g: &Game, d: &Arc<Snap>| g.amount(&self.amount, &g.ctx_of(Arc::clone(d)), &[]).max(0);
+        let hits: Vec<_> = match &self.to {
+            None => dealers.iter().map(|d| (Arc::clone(d), Target::Card(d.obj), amount(g, d))).collect(),
+            Some(to) => {
+                let targets = g.defined(to, ctx, steps);
+                let each = |t: &Target| {
+                    let t = *t;
+                    dealers.iter().map(|d| (Arc::clone(d), t, amount(g, d))).collect::<Vec<_>>()
+                };
+                targets.iter().flat_map(each).collect()
+            }
+        };
+        g.deal_damage(&hits, false);
+        Ok(())
+    }
+
+    fn is_harmful(&self) -> bool {
+        true
+    }
+}
+
+impl Act for Resolve {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, _: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        if let Some(held) = g.held_damage.take() {
+            g.deal_damage(&held, false);
+        }
+        Ok(())
+    }
+}
+
+/// Java: `TapEffect` with a choice or a memory, and `TapOrUntapEffect`.
+#[derive(Debug)]
+struct Tap {
+    what: TapWhat,
+    /// The controller decides between tapping and untapping each.
+    either: bool,
+    remember: bool,
+}
+
+#[derive(Debug)]
+enum TapWhat {
+    Defined(Defined),
+    Choose { filter: Filter, amount: Amount, any_number: bool },
+}
+
+pub(super) fn lower_tap(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
+    let more = r.peek("CardChoices").is_some() || r.peek("RememberTapped").is_some();
+    if api != ApiType::TapOrUntap && !(api == ApiType::Tap && more) {
+        return Ok(None);
+    }
+    let what = match r.get("CardChoices") {
+        Some(f) => TapWhat::Choose {
+            filter: l.filter(f)?,
+            amount: l.amount(r.get("ChoiceAmount").unwrap_or("1"))?,
+            any_number: r.get("AnyNumber").is_some(),
+        },
+        None => TapWhat::Defined(aim.who("Self")?),
+    };
+    Ok(Some(Op::Act(Arc::new(Tap {
+        what,
+        either: api == ApiType::TapOrUntap,
+        remember: r.get("RememberTapped").is_some(),
+    }))))
+}
+
+impl Act for Tap {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let source = Some(ctx.source.obj.id);
+        let what = match &self.what {
+            TapWhat::Defined(d) => g.defined_cards(d, ctx, steps),
+            TapWhat::Choose { filter, amount, any_number } => {
+                let open: Vec<_> =
+                    g.find(Zone::Battlefield, filter, ctx).into_iter().map(|id| Target::Card(g.obj(id))).collect();
+                let n = usize::try_from(g.amount(amount, ctx, steps)).unwrap_or(0);
+                let min = if *any_number { 0 } else { n };
+                let chosen = g.choose_objects(io, ctx.you, ctx.source.obj.id, &open, (min, n))?;
+                chosen.into_iter().filter_map(|t| if let Target::Card(o) = t { Some(o) } else { None }).collect()
+            }
+        };
+        let mut tapped = Vec::new();
+        for o in what {
+            if !g.on_battlefield(o) {
+                continue;
+            }
+            let tap = !self.either || {
+                let choices = vec![Choice::Text("tap".to_owned()), Choice::Text("untap".to_owned())];
+                g.ask(io, ctx.you, Question::Choose(Wanted::Either), source, choices, 1, 1)? == [0]
+            };
+            if !tap {
+                g.untap(o.id);
+            } else {
+                if self.remember && !g.card(o.id).tapped {
+                    g.remember(ctx, [Target::Card(o)]);
+                }
+                if g.tap(o.id) {
+                    tapped.push(o.id);
+                }
+            }
+        }
+        g.tapped_together(&tapped);
+        Ok(())
+    }
+
+    fn is_harmful(&self) -> bool {
+        !self.either
+    }
+}

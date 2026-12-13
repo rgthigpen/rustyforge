@@ -16,7 +16,9 @@ mod chance;
 mod choose;
 mod control;
 mod counters;
+mod damage;
 mod fight;
+mod stack;
 mod tokens;
 
 pub(crate) type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
@@ -35,8 +37,19 @@ pub trait Act: std::fmt::Debug + Send + Sync + std::panic::RefUnwindSafe {
 type Family = fn(Lower<'_>, ApiType, &Reader<'_>, &Aim<'_, '_>) -> Lowered<Option<Op>>;
 
 /// One line per file. The order does not matter.
-const FAMILIES: &[Family] =
-    &[attach::lower, chance::lower, choose::lower, control::lower, counters::lower, fight::lower, tokens::lower];
+const FAMILIES: &[Family] = &[
+    attach::lower,
+    chance::lower,
+    choose::lower,
+    control::lower,
+    control::lower_more,
+    counters::lower,
+    damage::lower,
+    damage::lower_tap,
+    fight::lower,
+    stack::lower,
+    tokens::lower,
+];
 
 pub(crate) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
     for family in FAMILIES {
@@ -49,7 +62,12 @@ pub(crate) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
 
 /// The same, for effects that usually are plain ones.
 pub(crate) fn richer(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
-    counters::lower(l, api, r, aim)
+    match api {
+        ApiType::Counter => stack::lower(l, api, r, aim),
+        ApiType::DealDamage | ApiType::DamageAll => damage::lower(l, api, r, aim),
+        ApiType::Tap => damage::lower_tap(l, api, r, aim),
+        _ => counters::lower(l, api, r, aim),
+    }
 }
 
 impl Game {
@@ -73,7 +91,7 @@ impl Game {
         if chosen > 0 && item.steps.iter().all(|s| s.targets.is_empty()) {
             self.say(|_| format!("{} has no legal target left", item.text));
             if let Some(id) = item.spell {
-                self.not_batched(|g| g.move_cards(&[id], Zone::Graveyard));
+                self.not_batched(|g| g.leave_stack(id, Zone::Graveyard, false));
             }
             return Ok(());
         }
@@ -109,11 +127,14 @@ impl Game {
         }
 
         item.ctx.targets = item.steps.iter().flat_map(|s| &s.targets).copied().collect();
+        self.resolving = Some(Arc::new(item.clone()));
         self.run_steps(io, &mut item.ctx, &item.steps, 0, &item.text)?;
+        self.resolving = None;
+        self.held_damage = None;
         if let Some(id) = item.spell
             && self.card(id).zone == Zone::Stack
         {
-            self.not_batched(|g| g.move_cards(&[id], Zone::Graveyard));
+            self.not_batched(|g| g.leave_stack(id, Zone::Graveyard, false));
         }
         Ok(())
     }
@@ -416,8 +437,7 @@ impl Game {
                 for o in self.defined_cards(&Defined::Targets, ctx, steps) {
                     if !self.card(o.id).rules.cant_be_countered {
                         self.say(|g| format!("{} is countered", g.name(o.id)));
-                        self.stack.retain(|s| s.spell != Some(o.id));
-                        self.move_cards(&[o.id], Zone::Graveyard);
+                        self.leave_stack(o.id, Zone::Graveyard, false);
                     }
                 }
             }

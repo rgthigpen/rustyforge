@@ -463,7 +463,7 @@ public final class Record {
         @Override
         public Object vote(SpellAbility sa, String prompt, List<Object> options, ListMultimap<Object, Player> votes, Player forPlayer, boolean optional) {
             return chose(sa, "vote", () -> super.vote(sa, prompt, options, votes, forPlayer, optional),
-                    v -> v instanceof GameObject o ? Recorder.target(o) : v);
+                    v -> options.indexOf(v));
         }
 
         @Override

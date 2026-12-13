@@ -11,7 +11,7 @@ use crate::rules::{
     Static, Zone,
 };
 use crate::state::{CardId, Chars, Chosen, Ctx, Game, Obj, PlayerId, Snap, Step, Target};
-use crate::triggers::Thing;
+use crate::triggers::{SpellKind, Thing};
 
 impl Game {
     /// A context for rules text printed on a card, outside any spell or ability.
@@ -414,7 +414,8 @@ impl Game {
             Count::Remembered => len(&self.memory(ctx)),
             Count::LifeLostThisWay => ctx.life_lost,
             Count::ForAffected(a) => self.amount(a, ctx, steps),
-            Count::Var(name, otherwise) => match ctx.vars.iter().find(|(k, _)| k == name) {
+            Count::Var(name, otherwise) => match ctx.vars.iter().chain(&self.chosen(ctx).vars).find(|(k, _)| k == name)
+            {
                 Some((_, n)) => *n,
                 None => otherwise.as_ref().map_or(0, |a| self.amount(a, ctx, steps)),
             },
@@ -586,7 +587,7 @@ impl Game {
                 let target = |t: &Thing| match t {
                     Thing::Card(s) => Some(Target::Card(s.obj)),
                     Thing::Player(p) => Some(Target::Player(*p)),
-                    Thing::Spell(_) => None,
+                    Thing::Spell(s) => (s.kind == SpellKind::Spell).then_some(Target::Card(s.source.obj)),
                 };
                 things.filter_map(target).collect()
             }

@@ -17,6 +17,7 @@ use crate::state::{CardId, Cause, Ctx, Game, PlayerId, Snap, StackItem, Target};
 /// What an object is to an event. Java: `AbilityKey`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
+    Activator,
     Card,
     Cards,
     Player,
@@ -43,12 +44,14 @@ pub enum Key {
 impl Key {
     fn named(name: &str) -> Option<Self> {
         Some(match name {
+            "Activator" => Self::Activator,
             "Card" => Self::Card,
             "Cards" => Self::Cards,
             "Player" => Self::Player,
             "Source" => Self::Source,
             "Sources" => Self::Sources,
             "SourceSA" => Self::SourceSA,
+            "SpellAbility" => Self::SpellAbility,
             "Target" => Self::Target,
             "Targets" => Self::Targets,
             "AttackedTarget" => Self::AttackedTarget,
@@ -95,6 +98,7 @@ pub struct Spell {
     pub you: PlayerId,
     pub kind: SpellKind,
     pub targets: Vec<Target>,
+    pub item: Arc<StackItem>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -186,6 +190,7 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         T::CounterAddedAll => &[Key::Objects],
         T::CounterTypeAddedAll => &[Key::Object],
         T::CounterPlayerAddedAll => &[Key::Source, Key::Object],
+        T::SpellCastOrCopy => &[Key::Card, Key::SpellAbility, Key::Activator],
         T::DiscardedAll => &[Key::Player, Key::Cards],
         T::LifeLost | T::RolledDie | T::RolledDieOnce | T::FlippedCoin | T::Clashed => &[Key::Player],
         T::Proliferate | T::Investigated => &[Key::Player],
@@ -291,6 +296,10 @@ impl Lower<'_> {
                 if let Some(kind) = r.get("CounterType") {
                     tests.push(Test::Counter(counter_kind(kind)?));
                 }
+            }
+            T::SpellCastOrCopy => {
+                any(&mut tests, "ValidCard", Key::Card)?;
+                any(&mut tests, "ValidActivatingPlayer", Key::Activator)?;
             }
             T::CounterTypeAddedAll => any(&mut tests, "ValidObject", Key::Object)?,
             T::CounterPlayerAddedAll => {
@@ -465,6 +474,14 @@ impl Lower<'_> {
 
     /// What `Triggered...` means after one of these events, or `None` if it is another kind.
     pub(crate) fn watched_object(self, mode: TriggerType, text: &str) -> Option<Lowered<Defined>> {
+        if mode == TriggerType::SpellCast && text.starts_with("TriggeredSpellAbility") {
+            let spell = Defined::Event(Key::SpellAbility);
+            return match text {
+                "TriggeredSpellAbility" => Some(Ok(spell)),
+                "TriggeredSpellAbilityController" => Some(Ok(Defined::ControllerOf(Box::new(spell)))),
+                _ => None,
+            };
+        }
         let known = keys(mode)?;
         let name = text.strip_prefix("Triggered")?;
         let of = |name: &str| match Key::named(name) {
@@ -570,7 +587,7 @@ impl Spell {
             (None, None) => SpellKind::Activated,
         };
         let targets = item.steps.iter().flat_map(|s| &s.targets).copied().collect();
-        Self { source, you: item.ctx.you, kind, targets }
+        Self { source, you: item.ctx.you, kind, targets, item: Arc::new(item.clone()) }
     }
 }
 

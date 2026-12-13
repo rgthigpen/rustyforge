@@ -4,7 +4,7 @@ use forge_cards::CoreType;
 use forge_cards::mana::{ManaCost, ManaSymbol};
 
 use crate::decide::{Agent, Choice, ManaSource, Question};
-use crate::rules::{Cost, Kw, Op, Zone};
+use crate::rules::{Cost, CounterKind, Kw, Op, Zone};
 use crate::state::{CardId, Ctx, Game, PlayerId, Target};
 use crate::turn::Stop;
 
@@ -175,6 +175,11 @@ impl Game {
         {
             return false;
         }
+        if let Some(n) = &cost.energy
+            && self.count_on(Target::Player(p), &energy()) < self.amount(n, ctx, &[])
+        {
+            return false;
+        }
         if let Some((kind, n)) = &cost.remove_counters
             && self.snap(id).counters(kind) < *n
         {
@@ -252,6 +257,10 @@ impl Game {
             let n = self.amount(life, ctx, &[]);
             self.lose_life(p, n);
         }
+        if let Some(n) = &cost.energy {
+            let n = self.amount(n, ctx, &[]);
+            self.remove_player_counters(p, &energy(), n);
+        }
         if let Some((kind, n)) = &cost.remove_counters {
             self.remove_counters(id, kind, *n);
         }
@@ -296,6 +305,10 @@ impl Game {
             _ => None,
         }
     }
+}
+
+fn energy() -> CounterKind {
+    CounterKind::Named("ENERGY".into())
 }
 
 /// Generic mana and everything else a cost needs.
