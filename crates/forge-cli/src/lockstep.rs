@@ -1451,8 +1451,14 @@ struct Replayed {
 }
 
 fn replay(library: &Library, text: &str) -> Result<Replayed, String> {
-    let records: Vec<_> =
+    let mut records: Vec<_> =
         text.lines().map(|l| Record { fields: l.split('\t').map(str::to_owned).collect(), used: false }).collect();
+    // when a game took too long it was cut off anywhere, perhaps in the middle of writing a state
+    if let Some(end) = records.iter().position(|r| r.kind() == "end" && r.get(1).starts_with("failed"))
+        && let Some(last) = records[..end].iter().rposition(|r| r.kind() == "state")
+    {
+        records.truncate(last);
+    }
     let first = records.iter().position(|r| r.kind() == "state").ok_or("no state was recorded")?;
     // newer recordings say where each card was before the first turn
     let placed = records.iter().any(|r| r.kind() == "card" && r.get(4) == "Library");

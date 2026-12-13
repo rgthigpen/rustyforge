@@ -219,13 +219,18 @@ impl Game {
     }
 
     fn fight(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
-        self.step(io, Phase::BeginCombat)?;
+        // nobody attacks for a player who has lost. Java: `PhaseHandler.isSkippingPhase`
+        if !self.player(self.active).lost {
+            self.step(io, Phase::BeginCombat)?;
+        }
         if self.winner.is_some() {
             return Ok(());
         }
-        self.phase = Phase::DeclareAttackers;
-        self.declare_attackers(io)?;
-        self.priority(io)?;
+        if !self.player(self.active).lost {
+            self.phase = Phase::DeclareAttackers;
+            self.declare_attackers(io)?;
+            self.priority(io)?;
+        }
         // with nothing attacking, the block and damage steps are skipped
         let attacked = self.combat.as_ref().is_some_and(|c| c.attacks.iter().any(|a| self.on_battlefield(a.attacker)));
         if attacked {
