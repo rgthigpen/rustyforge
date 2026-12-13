@@ -105,7 +105,7 @@ impl Game {
         let back: Vec<_> = self.phased.iter().filter(|c| c.by == p && c.direct).map(|c| c.card).collect();
         let phasing = |id: &CardId| self.card(*id).controller == p && self.has(*id, Kw::Phasing);
         let away: Vec<_> = self.battlefield.iter().copied().filter(phasing).collect();
-        for id in back {
+        for id in back.into_iter().filter(|id| !self.cant_phase_in(*id)).collect::<Vec<_>>() {
             self.phase_in(id);
         }
         for id in &away {

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use forge_cards::CoreType;
 
 use crate::lower::{Lower, Lowered};
-use crate::rules::{Defined, Filter, KwSet, Zone};
+use crate::rules::{Cmp, Defined, Filter, KwSet, Zone};
 use crate::state::{Attack, Ctx, Game, Obj, PlayerId, Snap, Target};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -75,6 +75,13 @@ pub enum Fact {
     Keyword(String),
     /// About players: nobody has more life.
     MostLife,
+    /// About players: how much more or less they have than another one.
+    Compared {
+        what: Owned,
+        than: Defined,
+        cmp: Cmp,
+        by: i32,
+    },
     /// About players: an opponent of all of these.
     OpponentOf(Defined),
     /// Has one of these creature types.
@@ -86,7 +93,48 @@ pub enum Fact {
     },
 }
 
+/// What players can have more or less of.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Owned {
+    Life,
+    Hand,
+    /// Cards of this type in their part of a zone.
+    Cards(Zone, Filter),
+}
+
 impl Lower<'_> {
+    /// `withMoreLandsThanYou`, `hasFewerCreaturesInPlayThanYou`. Java: `PlayerProperty`.
+    pub(crate) fn compared(self, name: &str) -> Lowered<Option<Fact>> {
+        let (cmp, rest) = if let Some(rest) = name.strip_prefix("withMore").or_else(|| name.strip_prefix("hasMore")) {
+            (Cmp::Ge, rest)
+        } else if let Some(rest) = name.strip_prefix("withAtLeast") {
+            (Cmp::Ge, rest)
+        } else if let Some(rest) = name.strip_prefix("hasFewer") {
+            (Cmp::Lt, rest)
+        } else {
+            return Ok(None);
+        };
+        let (what, than) = rest.split_once("Than").unwrap_or((rest, "You"));
+        let (what, by) = match what.split_once("More") {
+            Some((n, what)) => (what, n.parse().map_err(|_| format!("filter player {name}"))?),
+            None => (what, i32::from(cmp == Cmp::Ge)),
+        };
+        let what = match what {
+            "Life" => Owned::Life,
+            "CardsInHand" => Owned::Hand,
+            _ => {
+                let (kind, zone) = match what.split_once("sIn") {
+                    Some((kind, "Yard")) => (kind, Zone::Graveyard),
+                    Some((kind, "Play")) => (kind, Zone::Battlefield),
+                    None => (what.strip_suffix('s').unwrap_or(what), Zone::Battlefield),
+                    Some(_) => return Err(format!("filter player {name}")),
+                };
+                Owned::Cards(zone, self.filter(kind)?)
+            }
+        };
+        Ok(Some(Fact::Compared { what, than: self.defined(than)?, cmp, by }))
+    }
+
     /// `None` if it is not one of these.
     pub(crate) fn fact(self, name: &str) -> Lowered<Option<Fact>> {
         const OUTLAWS: &[&str] = &["Assassin", "Mercenary", "Pirate", "Rogue", "Warlock"];
@@ -173,6 +221,18 @@ fn extreme(name: &str, of: impl Fn(&str) -> Lowered<Defined>) -> Lowered<Option<
 }
 
 impl Game {
+    /// How much a player has of something.
+    pub(crate) fn owned(&self, what: &Owned, p: PlayerId, ctx: &Ctx) -> i32 {
+        match what {
+            Owned::Life => self.player(p).life,
+            Owned::Hand => self.player(p).hand.len() as i32,
+            Owned::Cards(zone, f) => {
+                let cards = self.cards_of_player(p, *zone).into_iter();
+                cards.filter(|id| self.matches(f, &self.snap(*id), ctx)).count() as i32
+            }
+        }
+    }
+
     pub(crate) fn fact_holds(&self, f: &Fact, card: &Snap, ctx: &Ctx) -> bool {
         let these = |d: &Defined| -> Vec<Obj> {
             // the source as it was when this was asked of it, not what became of it
@@ -188,7 +248,7 @@ impl Game {
                 these(d).iter().any(on)
             }
             Fact::New => card.new,
-            Fact::LostLife | Fact::Criminal | Fact::MostLife | Fact::OpponentOf(_) => false,
+            Fact::LostLife | Fact::Criminal | Fact::MostLife | Fact::OpponentOf(_) | Fact::Compared { .. } => false,
             Fact::Tough => card.now.power < card.now.toughness,
             // Java: `Card.hasNoAbilities`
             Fact::Vanilla => {

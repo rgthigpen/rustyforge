@@ -391,7 +391,17 @@ impl Gained {
 /// Whether these are all keywords that mean something for a player.
 pub(crate) fn fits_player(a: &AbilityChange) -> bool {
     let known = KwSet::EMPTY.with(Kw::Hexproof).with(Kw::Shroud);
-    a.gain.kws.without(known) == KwSet::EMPTY && *a == AbilityChange::keywords(a.gain.kws)
+    let safe =
+        AbilityChange { gain: Gained { named: a.gain.named.clone(), ..Gained::default() }, ..Default::default() };
+    a.gain.kws.without(known) == KwSet::EMPTY
+        && (*a == AbilityChange::keywords(a.gain.kws) || *a == safe && from_everything(a))
+}
+
+/// Whether it gives protection from everything, and nothing but that with a name.
+pub(crate) fn from_everything(a: &AbilityChange) -> bool {
+    let everything =
+        |s: &Arc<Static>| matches!(&**s, Static::Guard(crate::protection::Guard::Protection { from: None, .. }));
+    !a.gain.named.is_empty() && a.gain.named.iter().all(|n| n.gain.statics.iter().any(everything))
 }
 
 /// Players can only have some of what cards can, and the other way round.

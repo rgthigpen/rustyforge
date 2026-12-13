@@ -712,7 +712,11 @@ impl Game {
                 && !self.cant_attach(id, *h, false)
         };
         let hosts: Vec<_> = self.battlefield.iter().copied().filter(fits).collect();
-        let players: Vec<_> = self.alive().into_iter().filter(|p| self.player_matches(enchant, *p, &ctx)).collect();
+        let players: Vec<_> = self
+            .alive()
+            .into_iter()
+            .filter(|p| !self.player(*p).untouchable && self.player_matches(enchant, *p, &ctx))
+            .collect();
         if !players.is_empty() {
             let choices = players.iter().copied().map(Choice::Player).collect();
             let picked = self.ask(io, you, Question::AttachTo, Some(id), choices, 1, 1)?;

@@ -492,6 +492,8 @@ pub enum Count {
     RecalledToughness,
     RecalledManaValue,
     ChosenNumber,
+    /// The same to compare something with, which nothing is equal to if there is none.
+    ChosenToCompare,
     /// Damage dealt to these players this turn.
     DamageTaken(Defined),
     /// What is left of a shield that starts with this much.

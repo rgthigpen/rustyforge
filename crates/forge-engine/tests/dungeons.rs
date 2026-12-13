@@ -384,3 +384,32 @@ fn a_controlled_player_plays_as_told_for_one_turn() {
     p.run(1);
     assert_eq!(p.game.who_decides(YOU), usize::from(YOU.0));
 }
+
+#[test]
+fn a_player_with_protection_from_everything_takes_no_damage() {
+    let mut p = with_lands();
+    p.hand(ME, &["Golden Band"]);
+    p.field(YOU, &["Craw Wurm"]);
+    p.moves(ME, &["cast Golden Band"]);
+    p.run(1);
+    p.moves(YOU, &["attack Craw Wurm"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 20, "{}", p.log());
+    p.run(1);
+    p.moves(YOU, &["attack Craw Wurm"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 14, "{}", p.log());
+}
+
+/// Java: `PlayerProperty`, `withMore...Than`.
+#[test]
+fn players_are_compared_by_what_they_control() {
+    for (field, life) in [(&["Grizzly Bears"][..], 17), (&[][..], 20)] {
+        let mut p = with_lands();
+        p.field(YOU, field);
+        p.hand(ME, &["Land Envy"]);
+        p.moves(ME, &["cast Land Envy"]);
+        p.run(1);
+        assert_eq!((p.life(ME), p.life(YOU)), (20, life), "{}", p.log());
+    }
+}

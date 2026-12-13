@@ -318,6 +318,11 @@ impl Game {
                     Prop::Initiative => self.initiative == Some(p),
                     Prop::Ventured => self.player(p).ventured > 0,
                     Prop::Noted(name) => self.has_noted(p, name, ctx.source.obj.id),
+                    Prop::Fact(Fact::Compared { what, than, cmp, by }) => {
+                        let than = self.defined_players(than, ctx, &[]).first().copied();
+                        let mine = self.owned(what, p, ctx);
+                        than.is_some_and(|q| cmp.test(mine, self.owned(what, q, ctx).saturating_add(*by)))
+                    }
                     Prop::Fact(Fact::MostLife) => {
                         self.alive().into_iter().all(|q| self.player(q).life <= self.player(p).life)
                     }
@@ -502,6 +507,7 @@ impl Game {
             Count::Crimes => self.player(ctx.you).crimes,
             Count::ChosenSize => len(&self.chosen(ctx).cards),
             Count::ImprintedSize => len(&self.imprinted(ctx)),
+            Count::ChosenToCompare => self.chosen(ctx).number.unwrap_or(i32::MIN),
             Count::ChosenNumber => self.chosen(ctx).number.unwrap_or(0),
             Count::Matching(d, f) => {
                 let mut seen: Vec<Target> = Vec::new();

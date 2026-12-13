@@ -24,6 +24,8 @@ pub enum Measured {
     /// Cleric, Rogue, Warrior and Wizard, each a different creature you control.
     Party,
     StartingLife,
+    /// How often something like this dealt damage to something like that this turn.
+    DamageTimes(Filter, Filter),
     /// Abilities like this that players activated this turn.
     Activated(Box<crate::watched::SpellFilter>),
     /// Turns you have begun.
@@ -111,6 +113,7 @@ pub enum PlayerStat {
     Sacrificed(Option<Filter>),
     Attackers,
     OpponentsAttacked,
+    OpponentsAttackedInCombat,
     Is(Prop),
 }
 
@@ -161,6 +164,14 @@ impl Lower<'_> {
                     if let Some(filter) = what.strip_prefix(word) {
                         return cards(Group::Left(from, self.filter(filter)?), measure);
                     }
+                }
+                if let Some(filter) = what.strip_prefix("ValidSelf ") {
+                    let itself = Defined::Where(Box::new(Defined::Source), self.filter(filter)?);
+                    return cards(Group::Of(itself), measure);
+                }
+                if let Some(rest) = what.strip_prefix("NumDamageThisTurn ") {
+                    let (from, to) = rest.split_once(' ').ok_or_else(missing)?;
+                    return Ok(Some(Measured::DamageTimes(self.filter(from)?, self.filter(to)?)));
                 }
                 if let Some(rest) = what.strip_prefix("Valid") {
                     let (zones, filter) = rest.split_once(' ').ok_or_else(missing)?;
@@ -349,6 +360,7 @@ impl Lower<'_> {
                 "CardsDiscardedThisTurn" => PlayerStat::Discarded,
                 "AttackersDeclared" => PlayerStat::Attackers,
                 "OpponentsAttackedThisTurn" => PlayerStat::OpponentsAttacked,
+                "OpponentsAttackedThisCombat" => PlayerStat::OpponentsAttackedInCombat,
                 _ => return None,
             })
         };
@@ -373,6 +385,11 @@ impl Game {
             }
             Measured::Activated(f) => {
                 self.activated_this_turn.iter().filter(|s| self.spell_matches(f, s, ctx)).count() as i32
+            }
+            Measured::DamageTimes(from, to) => {
+                let by = |o: &crate::state::Obj| self.known(*o).is_some_and(|s| self.matches(from, &s, ctx));
+                let hits = self.damage_this_turn.iter();
+                hits.filter(|(s, t, _)| by(s) && self.target_matches(to, *t, ctx)).count() as i32
             }
             Measured::StartingLife => self.player(ctx.you).starting_life,
             Measured::CountersAdded { kind, by, on } => {
@@ -559,6 +576,10 @@ impl Game {
                 size(me.sacrificed_this_turn.iter().filter(fits).count())
             }
             PlayerStat::Attackers => size(self.attacked_this_turn.iter().filter(|(s, _)| s.controller == p).count()),
+            PlayerStat::OpponentsAttackedInCombat => {
+                let attacked = self.combat.iter().filter(|_| self.active == p).flat_map(|c| &c.attacked);
+                size(attacked.collect::<std::collections::BTreeSet<_>>().len())
+            }
             PlayerStat::OpponentsAttacked => {
                 let own = self.attacked_this_turn.iter().filter(|(s, _)| s.controller == p);
                 let mut players: Vec<_> =

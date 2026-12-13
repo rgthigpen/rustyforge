@@ -112,6 +112,7 @@ pub enum Rule {
     },
     MustBlock(Option<Filter>),
     CantSacrifice(Option<Filter>),
+    CantPhaseIn(Option<Filter>),
     /// Loyalty abilities of these can be activated twice a turn.
     TwiceLoyal(Option<Filter>),
     /// These can't be attached to those.
@@ -335,6 +336,7 @@ impl Lower<'_> {
                     only_stays: r.get("ExceptionSBA").is_some(),
                 }],
                 M::NumLoyaltyAct if r.flag("Twice")? => vec![Rule::TwiceLoyal(filter("ValidCard")?)],
+                M::CantPhaseIn => vec![Rule::CantPhaseIn(filter("ValidCard")?)],
                 M::CantSacrifice => vec![Rule::CantSacrifice(filter("ValidCard")?)],
                 M::CantPutCounter => {
                     // players do not get counters yet
@@ -670,6 +672,11 @@ impl Game {
         }
         let card = self.snap(id);
         self.any_law(None, |rule, ctx| matches!(rule, Rule::TwiceLoyal(c) if self.fits(c, &card, ctx)))
+    }
+
+    pub(crate) fn cant_phase_in(&self, id: CardId) -> bool {
+        let card = self.snap(id);
+        self.any_law(None, |rule, ctx| matches!(rule, Rule::CantPhaseIn(c) if self.fits(c, &card, ctx)))
     }
 
     pub(crate) fn cant_sacrifice(&self, id: CardId) -> bool {

@@ -572,9 +572,11 @@ impl<'a> Lower<'a> {
                 } else if let Some(("Morbid", rest)) = e.body.split_once('.') {
                     let (yes, no) = rest.split_once('.').ok_or_else(missing)?;
                     count(Count::Morbid(self.amount(yes)?, self.amount(no)?))
-                } else if let Some((name @ ("OptionalGenericCostPaid" | "Bargain"), rest)) = e.body.split_once('.') {
+                } else if let Some((name @ ("OptionalGenericCostPaid" | "Bargain" | "Bargained"), rest)) =
+                    e.body.split_once('.')
+                {
                     let (yes, no) = rest.split_once('.').ok_or_else(missing)?;
-                    let extra = if name == "Bargain" { Extra::Bargain } else { Extra::Generic };
+                    let extra = if name.starts_with("Bargain") { Extra::Bargain } else { Extra::Generic };
                     let paid = Amount::Count(Box::new(Count::Extra(extra)));
                     count(Count::AtLeast(paid, 1, self.amount(yes)?, self.amount(no)?))
                 } else if let Some((what, rest)) = e.body.split_once('.')
@@ -1004,6 +1006,9 @@ impl<'a> Lower<'a> {
             "GE" => Cmp::Ge,
             _ => return Err(bad()),
         };
+        if &text[2..] == "Chosen" && cmp == Cmp::Eq {
+            return Ok((cmp, Amount::Count(Box::new(Count::ChosenToCompare))));
+        }
         Ok((cmp, self.amount(&text[2..])?))
     }
 
@@ -1166,6 +1171,9 @@ impl<'a> Lower<'a> {
             "AnyChosenColor" => return yes(Prop::ChosenColor(true)),
             "ChosenCtrl" => return yes(Prop::ControlledBy(Whose::Defined(Defined::ChosenPlayer))),
             "BackSide" => return yes(Prop::BackSide),
+            // only asked of what is phased out, by `Rule::CantPhaseIn`
+            "phasedOutPermanent" => return yes(Prop::PermanentCard),
+            "phasedOutIsRemembered" => return yes(Prop::Remembered),
             "FrontSide" => return no(Prop::BackSide),
             "Transformed" => return yes(Prop::Transformed),
             "DoubleFaced" => return yes(Prop::DoubleFaced),
@@ -1332,6 +1340,9 @@ impl<'a> Lower<'a> {
         if let Some((cmp, n)) = name.strip_prefix("life").and_then(|c| self.compare(c).ok()) {
             return Ok(Prop::LifeTotal(cmp, n));
         }
+        if let Some(compared) = self.compared(name)? {
+            return Ok(Prop::Fact(compared));
+        }
         Ok(match name {
             "You" => Prop::IsYou,
             "Opponent" | "Other" => Prop::IsOpponent,
@@ -1441,6 +1452,10 @@ impl<'a> Lower<'a> {
             // an effect made by `DamagePreventEffect` keeps it there
             "ShieldEffectTarget" if self.in_effect => Defined::Imprinted,
             "ImprintedLKI" => Defined::ImprintedLki,
+            "CardController" => controller(Defined::Source),
+            "CardOwner" => owner(Defined::Source),
+            "CorrectedSelf" => now(Defined::Source),
+            "ThisTargetedCard" if targets => Defined::Targets,
             "ImprintedController" => controller(Defined::ImprintedLki),
             "ImprintedOwner" => owner(Defined::Imprinted),
             "ExiledWith" => Defined::ExiledWith,
@@ -1816,6 +1831,8 @@ impl<'a> Lower<'a> {
         let amount = |key: &str, default: &str| self.amount(r.get(key).unwrap_or(default));
         let op = match api {
             ApiType::Nothing => Op::Nothing,
+            // only there for how the text looks
+            ApiType::BlankLine => Op::Nothing,
             ApiType::TargetOnly if !["RememberObjects", "ImprintCards"].iter().any(|key| r.peek(key).is_some()) => {
                 aim.mark();
                 Op::Nothing
@@ -1907,7 +1924,7 @@ impl<'a> Lower<'a> {
             }
             ApiType::Tap => Op::Tap { what: who("Self")? },
             ApiType::Untap if r.params.get("UntapUpTo").is_none() => Op::Untap { what: who("Self")? },
-            ApiType::TapAll | ApiType::UntapAll => Op::TapAll {
+            ApiType::TapAll | ApiType::UntapAll if r.peek("RememberTapped").is_none() => Op::TapAll {
                 whose: whose()?,
                 filter: self.filter_by_type(r.need("ValidCards")?)?,
                 untap: api == ApiType::UntapAll,
@@ -3050,7 +3067,7 @@ fn during(text: &str) -> Lowered<Condition> {
     Ok(Condition { value, cmp: Cmp::Eq, to: Amount::Fixed(1) })
 }
 
-fn your_turn(yes: bool) -> Condition {
+pub(crate) fn your_turn(yes: bool) -> Condition {
     let value = Amount::Count(Box::new(Count::YourTurn));
     Condition { value, cmp: Cmp::Eq, to: Amount::Fixed(i32::from(yes)) }
 }

@@ -140,7 +140,7 @@ fn make_effect(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<MakeEffec
         duration: l.duration(r)?,
         unique: r.get("Unique").is_some(),
         number: r.get("SetChosenNumber").map(|n| l.amount(n)).transpose()?,
-        imprint: r.get("ImprintCards").map(|d| l.defined(d)).transpose()?,
+        imprint: r.get("ImprintCards").map(|d| l.defined_with(d, targets)).transpose()?,
     })
 }
 

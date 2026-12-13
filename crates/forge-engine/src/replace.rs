@@ -331,7 +331,8 @@ impl Game {
                 && c.counters(&crate::counters::shield()) > 0
         };
         let about = |c: &Card| c.rules.replacements.iter().any(|r| r.on.is_about(what));
-        self.cards.iter().any(|c| about(c) || shielded(c) || counters(c))
+        let safe = matches!(what, What::Damage(_)) && self.players.iter().any(|p| p.untouchable);
+        safe || self.cards.iter().any(|c| about(c) || shielded(c) || counters(c))
     }
 
     /// Whether something says that this can't happen.
@@ -441,6 +442,13 @@ impl Game {
     /// Keywords that prevent damage to or by the permanent that has them.
     fn shields(&self, d: &Damage, event: &Attempt, out: &mut Vec<Replacer>) {
         let source = &d.sources[0];
+        // a player has no card for that, so the source stands for it
+        if let Target::Player(p) = event.affected
+            && self.player(p).untouchable
+            && !self.applying.iter().any(|(id, a)| *id == source.obj.id && Arc::ptr_eq(a, &PREVENTION[1]))
+        {
+            out.push((Arc::clone(source), Arc::clone(&PREVENTION[1])));
+        }
         let hosts = [(self.known(source.obj), true), (event.card.clone(), false)];
         for ((host, by), shield) in hosts.into_iter().zip(&*PREVENTION) {
             let Some(host) = host.filter(|h| self.prevents(h, by, source, d.combat)) else { continue };
@@ -813,7 +821,13 @@ impl Lower<'_> {
             split,
             layer,
             zones: zones("ActiveZones")?,
-            conditions: cx.conditions(&r, "")?,
+            conditions: {
+                let mut conditions = cx.conditions(&r, "")?;
+                if let Some(yours) = only("PlayerTurn") {
+                    conditions.push(crate::lower::your_turn(yours));
+                }
+                conditions
+            },
             optional,
             effect: now,
             outcome,

@@ -208,7 +208,7 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         T::CounterTypeAddedAll => &[Key::Object],
         T::CounterPlayerAddedAll => &[Key::Source, Key::Object],
         T::BecomeMonstrous | T::BecomeRenowned | T::Connives => &[Key::Card],
-        T::LosesGame => &[Key::Player],
+        T::LosesGame | T::TurnBegin => &[Key::Player],
         T::SpellCastOrCopy | T::SpellCopy | T::AbilityCast | T::SpellAbilityCast => {
             &[Key::Card, Key::SpellAbility, Key::Activator]
         }
@@ -367,7 +367,9 @@ impl Lower<'_> {
                 let room = r.need("ValidRoom")?;
                 tests.push(Test::Amount(Cmp::Eq, room.parse().map_err(|_| r.bad("ValidRoom", room))?));
             }
-            T::DungeonCompleted | T::TakesInitiative | T::LosesGame => any(&mut tests, "ValidPlayer", Key::Player)?,
+            T::DungeonCompleted | T::TakesInitiative | T::LosesGame | T::TurnBegin => {
+                any(&mut tests, "ValidPlayer", Key::Player)?
+            }
             T::CounterTypeAddedAll => any(&mut tests, "ValidObject", Key::Object)?,
             T::CounterPlayerAddedAll => {
                 any(&mut tests, "ValidSource", Key::Source)?;

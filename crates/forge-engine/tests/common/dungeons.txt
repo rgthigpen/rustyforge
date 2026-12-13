@@ -223,3 +223,19 @@ Name:Mind Reins
 ManaCost:W
 Types:Sorcery
 A:SP$ ControlPlayer | ValidTgts$ Player | SpellDescription$ You control target player during that player's next turn.
+
+Name:Golden Band
+ManaCost:1
+Types:Artifact
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigPump | TriggerDescription$ When CARDNAME enters, you gain protection from everything until your next turn.
+SVar:TrigPump:DB$ Pump | Defined$ You | Duration$ UntilYourNextTurn | KW$ Protection from everything
+
+Name:Firm Anchor
+ManaCost:1
+Types:Artifact
+S:Mode$ CantPhaseIn | ValidCard$ Card.phasedOutPermanent | Description$ Permanents can't phase in.
+
+Name:Land Envy
+ManaCost:1
+Types:Sorcery
+A:SP$ LoseLife | Defined$ Player.withMoreCreaturesThanYou | LifeAmount$ 3 | SpellDescription$ Each player who controls more creatures than you loses 3 life.

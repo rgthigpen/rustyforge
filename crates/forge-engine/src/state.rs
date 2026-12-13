@@ -460,6 +460,8 @@ pub struct Player {
     /// Crimes committed this turn.
     pub crimes: i32,
     /// Keywords that the player has.
+    /// Protection from everything.
+    pub untouchable: bool,
     pub kws: KwSet,
     /// `None` if there is no maximum.
     pub max_hand: Option<i32>,
@@ -803,8 +805,6 @@ pub struct Game {
     pub mains: u32,
     /// Combat phases that are over.
     pub combats_over: i32,
-    /// Whose turn the last one was that has begun.
-    pub last_turn_of: Option<PlayerId>,
     /// Cards that changed zones this turn.
     pub moves: Vec<MoveNote>,
     /// Cards that come back when something leaves the battlefield.
@@ -861,7 +861,6 @@ impl Game {
             hit_players: Vec::new(),
             abilities_resolved: Vec::new(),
             combats_over: 0,
-            last_turn_of: None,
             cast_this_turn: Vec::new(),
             attacked_this_turn: Vec::new(),
             damage_this_turn: Vec::new(),

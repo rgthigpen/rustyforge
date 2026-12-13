@@ -1010,7 +1010,7 @@ impl Game {
     }
 
     /// The cards in this player's part of a zone.
-    pub(super) fn cards_of_player(&self, p: PlayerId, zone: Zone) -> Vec<CardId> {
+    pub(crate) fn cards_of_player(&self, p: PlayerId, zone: Zone) -> Vec<CardId> {
         self.cards_in(zone).into_iter().filter(|id| self.is_in_zone_of(*id, p)).collect()
     }
 

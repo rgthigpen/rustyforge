@@ -148,7 +148,7 @@ impl Game {
         self.turn += 1;
         let p = self.active;
         self.first = self.first.or(Some(p));
-        let ended = self.last_turn_of.replace(p);
+        let ended = self.last_active;
         // Java: `ControlPlayerEffect`, around the cleanup steps
         self.players.iter_mut().for_each(|q| q.reigns.retain(|r| r.combat || !r.begun));
         self.player_mut(p).reigns.iter_mut().filter(|r| !r.combat).for_each(|r| r.begun = true);
@@ -199,6 +199,7 @@ impl Game {
         self.extra_phases.clear();
         let casts = std::mem::take(&mut self.casts);
         let spells = self.last_active.replace(p).map(|last| casts.iter().filter(|c| **c == last).count());
+        self.player_event(forge_cards::TriggerType::TurnBegin, p, 0, None);
         // whether anything attacked in the current combat
         let mut attacked = false;
         let mut phase = Phase::Untap;
