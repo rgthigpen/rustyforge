@@ -488,7 +488,8 @@ impl Game {
         let about = |c: &Card| c.rules.replacements.iter().any(|r| r.on.is_about(what));
         let leaves = matches!(what, What::Move { from: Zone::Stack, .. }) && !self.exits.is_empty();
         let safe = matches!(what, What::Damage(_)) && self.players.iter().any(|p| p.untouchable);
-        leaves || safe || self.cards.iter().any(|c| about(c) || shielded(c) || counters(c))
+        let moves = matches!(what, What::Move { .. }) && self.cards.iter().any(|c| self.minds_moving(c));
+        leaves || safe || moves || self.cards.iter().any(|c| about(c) || shielded(c) || counters(c))
     }
 
     /// Whether something says that this can't happen.
@@ -593,7 +594,9 @@ impl Game {
                     look(&|| Arc::clone(then), &then.rules.replacements, Zone::Battlefield);
                     continue;
                 }
-                if c.zone == Zone::Battlefield && !batch.there.contains(&self.obj(id)) {
+                // Java: `LastStateBattlefield`, which is what one effect started with
+                let there = if self.table.moves.is_empty() { &batch.there } else { &self.table.there };
+                if c.zone == Zone::Battlefield && !there.contains(&self.obj(id)) {
                     continue;
                 }
             }
@@ -609,6 +612,18 @@ impl Game {
                 look(&|| self.snap(id), &rules.replacements, Zone::Battlefield);
             } else if c.zone != Zone::Nowhere {
                 look(&|| self.snap(id), &c.rules.replacements, c.zone);
+            }
+        }
+        if let What::Move { was, .. } = &event.what {
+            // what the same effect has taken away before still counts
+            let gone = self.table.moves.iter().filter(|(from, _, old, _)| {
+                *from == Zone::Battlefield && batch.is_none_or(|b| b.field.iter().all(|s| s.obj != old.obj))
+            });
+            for (.., then, _) in gone {
+                look(&|| Arc::clone(then), &then.rules.replacements, Zone::Battlefield);
+            }
+            if Target::Card(was.obj) == event.affected {
+                look(&|| Arc::clone(was), &self.own_replacements(was), was.zone);
             }
         }
         if matches!(&event.what, What::Move { how, .. } if how.with_spell) {

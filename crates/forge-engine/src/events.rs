@@ -524,14 +524,7 @@ impl Game {
             self.end_effect(id);
             return Ok(());
         }
-        let card = self.card(id);
-        let mad = how.how == Some(Moved::Discarded) && card.rules.madness.is_some();
         let to = if self.to_junkyard(id, to) { Zone::Junkyard } else { to };
-        let exiled = to == Zone::Graveyard && (card.rules.exiled_instead || mad)
-            // a finality counter sends what would die into exile
-            || to == Zone::Graveyard && card.zone == Zone::Battlefield && card.counters(&finality()) > 0
-            || card.zone == Zone::Battlefield && card.unearthed;
-        let to = if exiled { Zone::Exile } else { to };
         let now = self.snap(id);
         let then = self.open_batch.as_ref().and_then(|b| b.field.iter().find(|s| s.obj == now.obj).cloned());
         let old = then.unwrap_or(now);
@@ -560,7 +553,11 @@ impl Game {
             let rules = if to == Zone::Battlefield {
                 self.rules_on_arrival(id, controller)
             } else {
-                Arc::clone(self.card(id).base())
+                // it is turned to its front first, and only then something can happen to it instead. Java:
+                // `GameAction.changeZone` sets the original state before it runs the replacement effects
+                let card = self.card(id);
+                let turned = to != Zone::Stack && !matches!(card.face, Face::Original | Face::PreparedSpell);
+                Arc::clone(if turned { card.original() } else { card.base() })
             };
             how.prepared = to == Zone::Battlefield && rules.enters.contains(&Enters::Prepared);
             if old.zone == Zone::Stack && to == Zone::Battlefield {
@@ -1805,8 +1802,4 @@ impl Game {
         self.lined_up.retain(|n| !before.contains(n));
         Ok(true)
     }
-}
-
-fn finality() -> CounterKind {
-    CounterKind::Named("FINALITY".into())
 }

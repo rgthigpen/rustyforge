@@ -77,8 +77,6 @@ const COMPUTED: &[&str] = &[
 ];
 
 const ROMAN: [&str; 10] = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
-/// What replaces going to a graveyard, always written the same way.
-const EXILE_INSTEAD: &str = "DB$ ChangeZone | Hidden$ True | Origin$ All | Destination$ Exile | Defined$ ReplacedCard";
 
 /// Parameters that only matter to people or to Forge's own AI.
 pub fn is_cosmetic(key: &str) -> bool {
@@ -2973,11 +2971,6 @@ impl<'a> Lower<'a> {
         };
         let known = |keys: &[&str]| rep.params.iter().all(|(k, _)| is_cosmetic(k) || keys.contains(&k));
         let usual = ["Event", "ValidCard", "Destination", "ReplaceWith"];
-        // a card that never reaches a graveyard
-        if has("Destination", "Graveyard") && a.params == Params::parse(EXILE_INSTEAD).0 && known(&usual) {
-            rules.exiled_instead = true;
-            return true;
-        }
         let only = [&usual[..], &["ReplacementResult"]].concat();
         if has("Destination", "Battlefield") && known(&only) && crate::effects::attributes::is_enters_prepared(a) {
             rules.enters.push(Enters::Prepared);

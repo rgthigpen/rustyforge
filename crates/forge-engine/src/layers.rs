@@ -532,7 +532,7 @@ impl CardRules {
         self.enters.clear();
         self.ways.clear();
         (self.daybound, self.nightbound, self.rebound, self.aftermath) = (false, false, false, false);
-        (self.foretell, self.exiled_instead, self.cascade, self.has_suspend) = (false, false, 0, false);
+        (self.foretell, self.cascade, self.has_suspend) = (false, 0, false);
         (self.plot, self.madness, self.suspend, self.turn_up) = (None, None, None, None);
         self.miracle.clear();
         self.intensity = 0;
@@ -552,7 +552,6 @@ impl CardRules {
         self.statics.extend(rest.statics);
         self.replacements.extend(rest.replacements);
         self.enters.extend(rest.enters);
-        self.exiled_instead |= rest.exiled_instead;
     }
 
     pub(crate) fn gain(&mut self, gain: &Gained) {

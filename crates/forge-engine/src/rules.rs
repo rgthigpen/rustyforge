@@ -2589,8 +2589,6 @@ pub struct CardRules {
     pub suspend: Option<(Amount, Cost)>,
     /// Whether it has suspend, wherever that comes from.
     pub has_suspend: bool,
-    /// Exiled instead of going to a graveyard.
-    pub exiled_instead: bool,
     pub daybound: bool,
     pub nightbound: bool,
 

@@ -645,3 +645,58 @@ fn an_aeon_engine_turns_the_order_around() {
     p.run(2);
     assert!(p.log().contains("Turn 2: third"), "{}", p.log());
 }
+
+// --- what cards do themselves about where they go ---
+
+/// A permanent with one of these, and somebody else's Dauthi Voidwalker. Its owner says what happens.
+#[test]
+fn finality_counters_take_turns_with_other_replacements() {
+    for (first, marked) in [("If Grizzly Bears would die, exile it instead.", 0), ("Voidwalker", 1)] {
+        let mut p = with_lands();
+        let bears = p.field(ME, &["Grizzly Bears"])[0];
+        p.game.card_mut(bears).counters = vec![(CounterKind::Named("FINALITY".into()), 1)];
+        p.field(YOU, &["Dauthi Voidwalker"]);
+        p.hand(ME, &["Shock"]);
+        let other = "If a card would be put into an opponent's graveyard from anywhere, instead exile it with a void \
+                     counter on it.";
+        let choice = if marked == 1 { other } else { first };
+        p.moves(ME, &["cast Shock", "Grizzly Bears", &format!("then {choice}")]);
+        p.run(1);
+        assert_eq!((p.zone(bears), counters(&p, bears)), (Zone::Exile, marked), "{}", p.log());
+    }
+}
+
+#[test]
+fn madness_takes_turns_with_other_replacements() {
+    for (choice, cast) in [("then Madness", true), ("", false)] {
+        let mut p = with_lands();
+        p.field(YOU, &["Dauthi Voidwalker"]);
+        p.hand(ME, &["Fiery Temper"]);
+        p.hand(YOU, &["Mind Rot"]);
+        p.run(1);
+        p.moves(YOU, &["cast Mind Rot", "me"]);
+        if cast {
+            p.moves(ME, &[choice, "then cast Fiery Temper", "then you"]);
+        } else {
+            let other = "If a card would be put into an opponent's graveyard from anywhere, instead exile it with a \
+                         void counter on it.";
+            p.moves(ME, &[&format!("then {other}")]);
+        }
+        p.run(1);
+        assert_eq!(p.life(YOU), if cast { 17 } else { 20 }, "{}", p.log());
+    }
+}
+
+#[test]
+fn what_one_effect_took_still_replaces() {
+    let mut p = with_lands();
+    let walker = p.field(YOU, &["Dauthi Voidwalker", "Craw Wurm"])[0];
+    let mine = p.field(ME, &["Grizzly Bears", "Raging Goblin"]);
+    p.hand(YOU, &["Tergrid's Shadow"]);
+    p.run(1);
+    p.moves(YOU, &["cast Tergrid's Shadow"]);
+    p.run(1);
+    assert_eq!(p.zone(walker), Zone::Graveyard, "{}", p.log());
+    let marked: Vec<_> = mine.iter().map(|id| (p.zone(*id), counters(&p, *id))).collect();
+    assert_eq!(marked, [(Zone::Exile, 1); 2], "{}", p.log());
+}
