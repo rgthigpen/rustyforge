@@ -859,7 +859,11 @@ impl Game {
 
     pub(crate) fn phase_event(&mut self, phase: Phase) {
         let player = self.active;
+        if phase == Phase::BeginCombat {
+            self.player_mut(player).reigns.iter_mut().filter(|r| r.combat).for_each(|r| r.begun = true);
+        }
         if phase == Phase::EndCombat {
+            self.player_mut(player).reigns.retain(|r| !r.combat || !r.begun);
             self.combat_ends();
         }
         if phase == Phase::Upkeep {
@@ -1438,7 +1442,7 @@ impl Game {
                 mine.into_iter().partition(|t| self.has_targets(&t.trigger.effect, &t.ctx));
             mine = able;
             for t in hopeless {
-                io[usize::from(p.0)].leaves_out(self, t.ctx.source.obj.id, &t.trigger.text);
+                io[self.who_decides(p)].leaves_out(self, t.ctx.source.obj.id, &t.trigger.text);
             }
             let mut unwanted = Vec::new();
             for (i, t) in mine.iter().enumerate().filter(|(_, t)| t.ask_first) {
@@ -1447,7 +1451,7 @@ impl Game {
                 }
             }
             unwanted.into_iter().rev().for_each(|i| drop(mine.remove(i)));
-            mine.retain(|t| !io[usize::from(p.0)].leaves_out(self, t.ctx.source.obj.id, &t.trigger.text));
+            mine.retain(|t| !io[self.who_decides(p)].leaves_out(self, t.ctx.source.obj.id, &t.trigger.text));
             if mine.len() > 1 {
                 let choices = mine.iter().map(|t| t.as_choice());
                 let order =

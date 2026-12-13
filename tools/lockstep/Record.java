@@ -66,6 +66,7 @@ import forge.game.phase.PhaseType;
 import forge.game.player.DelayedReveal;
 import forge.game.player.Player;
 import forge.game.player.PlayerActionConfirmMode;
+import forge.game.player.PlayerController;
 import forge.game.player.RegisteredPlayer;
 import forge.game.replacement.ReplacementEffect;
 import forge.game.spellability.AbilityStatic;
@@ -217,6 +218,11 @@ public final class Record {
             Player p = new Player(getName(), game, id);
             p.setFirstController(new RecordingController(game, p, this, recorder));
             return p;
+        }
+
+        @Override
+        public PlayerController createMindSlaveController(Player master, Player slave) {
+            return new RecordingController(slave.getGame(), slave, this, recorder);
         }
     }
 

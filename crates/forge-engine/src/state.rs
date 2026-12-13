@@ -424,6 +424,8 @@ pub struct Player {
     /// Objects in the command zone.
     pub command: Vec<CardId>,
     pub standing: Standing,
+    /// Who makes the decisions of this player now, the last one. See [`Reign`].
+    pub reigns: Vec<Reign>,
     pub counters: Vec<(CounterKind, i32)>,
     pub pool: Vec<Mana>,
     pub lands_played: u32,
@@ -702,6 +704,14 @@ pub struct Combat {
     pub removed: Vec<Attack>,
     /// Whom the attacker attacked that was returned for this spell or ability.
     pub stand_ins: Vec<(Obj, Target)>,
+}
+
+/// CR 723: a player who makes the decisions of another, in their next turn or their next combat phase.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reign {
+    pub by: PlayerId,
+    pub combat: bool,
+    pub begun: bool,
 }
 
 /// How a game ended. `None` is a draw.
@@ -1015,6 +1025,12 @@ impl Game {
         let n = self.players.len();
         let order = (0..n).map(|i| PlayerId(((usize::from(self.active.0) + i) % n) as u8));
         order.filter(|p| !self.player(*p).lost).collect()
+    }
+
+    /// Who decides for a player.
+    pub fn who_decides(&self, p: PlayerId) -> usize {
+        let now = self.player(p).reigns.iter().rev().find(|r| r.begun && !self.player(r.by).lost);
+        usize::from(now.map_or(p, |r| r.by).0)
     }
 
     pub fn opponents(&self, of: PlayerId) -> Vec<PlayerId> {

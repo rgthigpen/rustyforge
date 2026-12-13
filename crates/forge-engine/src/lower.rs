@@ -1732,7 +1732,11 @@ impl<'a> Lower<'a> {
         let moves = matches!(api, ApiType::ChangeZone | ApiType::ChangeZoneAll);
         let players = filter.0.iter().any(|a| matches!(a.base, Base::Player | Base::You | Base::Opponent | Base::Any));
         let zones = match (r.get("TgtZone"), r.get("Origin")) {
-            _ if matches!(api, ApiType::Counter | ApiType::CopySpellAbility | ApiType::ChangeTargets) => {
+            _ if matches!(
+                api,
+                ApiType::Counter | ApiType::CopySpellAbility | ApiType::ChangeTargets | ApiType::ControlSpell
+            ) =>
+            {
                 vec![Zone::Stack]
             }
             // where the cards are moved from is also where they are targeted

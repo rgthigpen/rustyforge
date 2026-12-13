@@ -213,3 +213,13 @@ Name:Brittle Giant
 ManaCost:1
 Types:Creature Giant
 PT:4/2
+
+Name:Thieving Fog
+ManaCost:W
+Types:Instant
+A:SP$ ControlSpell | ValidTgts$ Card | TargetType$ Spell | Mode$ Gain | SpellDescription$ Gain control of target spell.
+
+Name:Mind Reins
+ManaCost:W
+Types:Sorcery
+A:SP$ ControlPlayer | ValidTgts$ Player | SpellDescription$ You control target player during that player's next turn.

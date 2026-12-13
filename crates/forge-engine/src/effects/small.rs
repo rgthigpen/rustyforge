@@ -7,9 +7,10 @@ use forge_cards::ApiType;
 use super::{Act, Io};
 use crate::decide::{Choice, Question, Wanted};
 use crate::events::Arrival;
+use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader, zone};
 use crate::rules::{Amount, CounterKind, Defined, Effect, Filter, Op, Zone};
-use crate::state::{CardId, Cause, Ctx, Game, PlayerId, Step, Target};
+use crate::state::{CardId, Cause, Ctx, Game, PlayerId, Reign, Step, Target};
 use crate::turn::Stop;
 
 /// Java: `BalanceEffect`.
@@ -43,6 +44,24 @@ struct ChangeAttack {
     optional: bool,
 }
 
+/// Java: `ControlPlayerEffect`.
+#[derive(Debug)]
+struct Reigns {
+    who: Defined,
+    by: Defined,
+    combat: bool,
+}
+
+/// Java: `ControlSpellEffect`.
+#[derive(Debug)]
+struct TakeSpell {
+    what: Defined,
+    who: Defined,
+    /// The player gets the source for it.
+    exchange: bool,
+    remember: bool,
+}
+
 /// Java: `AirbendEffect`.
 #[derive(Debug)]
 struct Airbend {
@@ -69,6 +88,21 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         }
         ApiType::TimeTravel => Arc::new(TimeTravel(l.amount(r.get("Amount").unwrap_or("1"))?)),
         ApiType::BecomesBlocked => Arc::new(BecomesBlocked(aim.who("Self")?)),
+        ApiType::ControlPlayer => Arc::new(Reigns {
+            who: aim.targets_first("You")?,
+            by: l.defined(r.get("Controller").unwrap_or("You"))?,
+            combat: r.flag("Combat")?,
+        }),
+        ApiType::ControlSpell => Arc::new(TakeSpell {
+            what: aim.who("Self")?,
+            who: l.defined(r.get("NewController").unwrap_or("You"))?,
+            exchange: match r.need("Mode")? {
+                "Gain" => false,
+                "Exchange" => true,
+                m => return Err(r.bad("Mode", m)),
+            },
+            remember: r.flag("Remember")?,
+        }),
         ApiType::ChangeCombatants => {
             // only Forge's AI looks at that
             r.get("AILogic");
@@ -230,6 +264,51 @@ impl Act for ChangeAttack {
                     Arc::make_mut(cause).defender = defender;
                 }
             }
+        }
+        Ok(())
+    }
+}
+
+impl Act for Reigns {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let Some(&by) = g.defined_players(&self.by, ctx, steps).first() else { return Ok(()) };
+        for p in g.defined_players(&self.who, ctx, steps) {
+            g.player_mut(p).reigns.push(Reign { by, combat: self.combat, begun: false });
+        }
+        Ok(())
+    }
+
+    fn is_harmful(&self) -> bool {
+        true
+    }
+}
+
+impl Act for TakeSpell {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let who = g.defined_players(&self.who, ctx, steps).first().copied().unwrap_or(ctx.you);
+        for o in g.defined_cards(&self.what, ctx, steps) {
+            let Some(item) = g.stack.iter().position(|s| s.spell == Some(o.id)) else { continue };
+            let (mut who, source) = (who, ctx.source.obj);
+            if self.exchange {
+                let before = g.stack[item].ctx.you;
+                if !g.on_battlefield(source) || g.player(before).lost {
+                    continue;
+                }
+                if self.remember {
+                    g.remember(ctx, [Target::Card(source)]);
+                }
+                who = g.card(source.id).controller;
+                let time = g.tick();
+                g.alter_at(time, vec![source], vec![What::Control(before)], Vec::new());
+                g.refresh();
+            }
+            if self.remember {
+                g.remember(ctx, [Target::Card(o)]);
+            }
+            g.say(|g| format!("{} gets control of {}", g.player(who).name, g.name(o.id)));
+            g.stack[item].ctx.you = who;
+            let card = g.card_mut(o.id);
+            (card.controller, card.own_controller, card.side) = (who, who, who);
         }
         Ok(())
     }

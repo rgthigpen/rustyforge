@@ -104,12 +104,12 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
 
 impl Game {
     fn roll_die(&mut self, io: Io<'_, '_>, p: PlayerId, sides: i32) -> i32 {
-        let given = io[usize::from(p.0)].die(self, sides);
+        let given = io[self.who_decides(p)].die(self, sides);
         given.unwrap_or_else(|| self.rng.below(sides.max(1) as usize) as i32 + 1)
     }
 
     fn flip_coin(&mut self, io: Io<'_, '_>, p: PlayerId) -> bool {
-        let given = io[usize::from(p.0)].coin(self, p);
+        let given = io[self.who_decides(p)].coin(self, p);
         given.unwrap_or_else(|| self.rng.below(2) == 1)
     }
 }

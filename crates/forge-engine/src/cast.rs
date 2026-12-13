@@ -658,7 +658,7 @@ impl Game {
 
     /// Tells the controller of what went on the stack last.
     pub(crate) fn show_stacked(&mut self, io: Io<'_, '_>, p: PlayerId) {
-        let x = io[usize::from(p.0)].stacked(self, p);
+        let x = io[self.who_decides(p)].stacked(self, p);
         if let (Some(x), Some(top)) = (x, self.stack.last_mut()) {
             top.ctx.x = x;
         }
@@ -720,7 +720,7 @@ impl Game {
         let ctx = Ctx { you: p, ..self.ctx(id) };
         let x = self.choose_x(io, p, &ability.cost, Of::Ability(&ability), &ctx)?;
         let mut u = ManaUse { card: id, ability: index, made: Vec::new(), x };
-        io[usize::from(p.0)].mana_use(self, p, &mut u);
+        io[self.who_decides(p)].mana_use(self, p, &mut u);
         self.use_mana(io, p, &u, None)
     }
 
@@ -1104,7 +1104,7 @@ impl Game {
             };
             legal.iter().map(choice).collect::<Vec<_>>()
         };
-        if spec.at_random && total.is_none() && !io[usize::from(p.0)].chooses_random_targets() {
+        if spec.at_random && total.is_none() && !io[self.who_decides(p)].chooses_random_targets() {
             return Ok(Some((self.random_some("TargetSelection", &legal, min), Vec::new())));
         }
         let source = Some(ctx.source.obj.id);

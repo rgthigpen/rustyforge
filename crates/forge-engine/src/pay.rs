@@ -423,7 +423,7 @@ impl Game {
         if !self.assist(io, bill, &mut owed)? {
             return Ok(false);
         }
-        let (spend, life) = if let Some(mut given) = io[usize::from(p.0)].payment(self, p, bill.source()) {
+        let (spend, life) = if let Some(mut given) = io[self.who_decides(p)].payment(self, p, bill.source()) {
             self.help(io, bill.source(), &given.helpers, &mut owed)?;
             if let (None, Some(left)) = (&given.spent, given.left) {
                 self.settle_uses(&mut given.uses, &owed, left, bill);
@@ -676,7 +676,7 @@ impl Game {
                     What::Source => {}
                     What::Hand => cards = self.in_graveyard_order(io, &cards),
                     What::Random => {
-                        cards = match io[usize::from(p.0)].random_cards(self, p, &cards, count) {
+                        cards = match io[self.who_decides(p)].random_cards(self, p, &cards, count) {
                             Some(given) => given,
                             None => {
                                 self.rng.shuffle(&mut cards);

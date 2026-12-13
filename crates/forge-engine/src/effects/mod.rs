@@ -747,7 +747,7 @@ impl Game {
         let mut out = Vec::new();
         for p in self.alive() {
             let own: Vec<_> = ids.iter().copied().filter(|id| self.card(*id).owner == p).collect();
-            let order = if own.len() > 1 { io[usize::from(p.0)].graveyard_order(self, p, &own) } else { None };
+            let order = if own.len() > 1 { io[self.who_decides(p)].graveyard_order(self, p, &own) } else { None };
             out.extend(order.unwrap_or(own));
         }
         out
@@ -783,7 +783,7 @@ impl Game {
     }
 
     fn new_order(&mut self, io: Io<'_, '_>, p: PlayerId) {
-        let given = io[usize::from(p.0)].shuffled(self, p).filter(|order| {
+        let given = io[self.who_decides(p)].shuffled(self, p).filter(|order| {
             let mut same = [order.clone(), self.player(p).library.clone()];
             same.iter_mut().for_each(|l| l.sort_unstable());
             same[0] == same[1]

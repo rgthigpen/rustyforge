@@ -844,7 +844,7 @@ impl Search {
             // Forge sorts them by name
             open.sort_by(|a, b| g.name(*a).cmp(g.name(*b)).then(a.cmp(b)));
             if n >= open.len() {
-                open = io[usize::from(p.0)].move_order(g, &open).unwrap_or(open);
+                open = io[g.who_decides(p)].move_order(g, &open).unwrap_or(open);
             }
             open.truncate(n);
             open
@@ -1020,7 +1020,7 @@ impl Game {
         if n == 0 || n == from.len() && n == 1 {
             return from[..n].to_vec();
         }
-        if let Some(given) = io[usize::from(p.0)].random_cards(self, p, from, n) {
+        if let Some(given) = io[self.who_decides(p)].random_cards(self, p, from, n) {
             return given;
         }
         let mut all = from.to_vec();

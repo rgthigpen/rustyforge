@@ -354,3 +354,33 @@ fn a_condition_can_be_about_the_card_that_moved() {
         assert_eq!(p.life(ME), life, "{}", p.log());
     }
 }
+
+/// Java: `ControlSpellEffect`.
+#[test]
+fn a_permanent_spell_enters_for_whoever_controls_it() {
+    let mut p = with_lands();
+    let bear = p.hand(YOU, &["Rotting Bear"])[0];
+    p.hand(ME, &["Thieving Fog"]);
+    p.run(1);
+    p.moves(YOU, &["cast Rotting Bear"]);
+    p.moves(ME, &["respond", "cast Thieving Fog", "Rotting Bear"]);
+    p.run(1);
+    assert_eq!((p.zone(bear), p.game.card(bear).controller), (Zone::Battlefield, ME), "{}", p.log());
+}
+
+/// CR 723. Java: `ControlPlayerEffect`.
+#[test]
+fn a_controlled_player_plays_as_told_for_one_turn() {
+    let mut p = with_lands();
+    p.field(YOU, &["Mountain"]);
+    p.hand(ME, &["Mind Reins"]);
+    p.hand(YOU, &["Shock"]);
+    p.moves(ME, &["cast Mind Reins", "you"]);
+    p.run(1);
+    p.moves(ME, &["cast Shock", "you"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 18, "{}", p.log());
+    assert_eq!(p.game.who_decides(YOU), usize::from(ME.0));
+    p.run(1);
+    assert_eq!(p.game.who_decides(YOU), usize::from(YOU.0));
+}

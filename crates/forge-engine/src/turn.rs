@@ -149,6 +149,9 @@ impl Game {
         let p = self.active;
         self.first = self.first.or(Some(p));
         let ended = self.last_turn_of.replace(p);
+        // Java: `ControlPlayerEffect`, around the cleanup steps
+        self.players.iter_mut().for_each(|q| q.reigns.retain(|r| r.combat || !r.begun));
+        self.player_mut(p).reigns.iter_mut().filter(|r| !r.combat).for_each(|r| r.begun = true);
         self.player_mut(p).turns += 1;
         self.say(|g| format!("--- Turn {}: {} ---", g.turn, g.player(p).name));
         for p in &mut self.players {
@@ -439,7 +442,7 @@ impl Game {
                 player = self.next_player(player);
                 continue;
             }
-            let seat = usize::from(player.0);
+            let seat = self.who_decides(player);
             let mut choices = self.actions(player, io[seat].offer_mana());
             if io[seat].has_priority(self, player, &choices) {
                 passes = 0;
@@ -759,10 +762,10 @@ impl Game {
     ) -> Result<Vec<usize>, Stop> {
         let decision = Decision { player, question, source, choices, min, max };
         if let Some(answer) = decision.forced() {
-            io[usize::from(player.0)].settled(self, &decision, &answer);
+            io[self.who_decides(player)].settled(self, &decision, &answer);
             return Ok(answer);
         }
-        let answer = io[usize::from(player.0)].decide(self, &decision);
+        let answer = io[self.who_decides(player)].decide(self, &decision);
         if decision.allows(&answer) {
             Ok(answer)
         } else {

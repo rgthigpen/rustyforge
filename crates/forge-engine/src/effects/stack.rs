@@ -195,7 +195,7 @@ impl Game {
         let card = self.card_mut(copy);
         (card.x_paid, card.extras, card.timestamp) = (item.ctx.x, extras, time);
         let ctx = Ctx { source: self.snap(copy), you, ..item.ctx.clone() };
-        io[usize::from(you.0)].copied(self, copy);
+        io[self.who_decides(you)].copied(self, copy);
         self.stack_copy(io, item, Some(copy), ctx, new_targets)?;
         Ok(Some(copy))
     }
@@ -223,7 +223,7 @@ impl Game {
         }
         self.say(|g| format!("{} copies {}", g.player(you).name, ctx.source.rules.name));
         self.stack.push(StackItem { spell, ctx, steps, ..item.clone() });
-        io[usize::from(you.0)].stacked(self, you);
+        io[self.who_decides(you)].stacked(self, you);
         self.copied_event();
         self.targets_event();
         Ok(())
