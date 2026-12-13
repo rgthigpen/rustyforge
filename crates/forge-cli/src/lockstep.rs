@@ -653,6 +653,10 @@ impl Follower {
         self.records[i].used = true;
         self.acting_for_mana = self.records[i].get(5) == "mana";
         self.paid_with.clear();
+        if self.tapped_when_gone(i) {
+            self.fail(format!("{AI_ODDITY}it tapped something for mana that it had already sacrificed"));
+            return None;
+        }
         if self.sacrificed_twice(i) {
             self.fail(format!("{AI_ODDITY}it paid with something it had already given up for mana"));
         }
@@ -803,6 +807,16 @@ impl Follower {
             if r.kind() == "tap" && !r.used {
                 r.used = true;
                 tapped.insert(0, r.get(1).to_owned());
+            }
+        }
+        // so are its own counters, if nobody has to be asked about them
+        let (host, cost) = (self.records[i].id(2), self.records[i].get(4).to_owned());
+        let own = |sign: &str| cost.split(' ').any(|p| p.starts_with(sign) && !p.to_uppercase().contains("/ANY"));
+        let (down, up) = (own("SubCounter<"), own("AddCounter<"));
+        for r in self.records[self.at..i].iter_mut().rev().take_while(|r| r.kind() != "made") {
+            let n = |i| r.get(i).parse::<i32>().unwrap_or(0);
+            if r.kind() == "counters" && r.id(1) == host && (down && n(4) < n(3) || up && n(4) > n(3)) {
+                r.used = true;
             }
         }
         let r = &self.records[i];
@@ -996,6 +1010,17 @@ impl Follower {
                 .any(|(i, a)| same_text(g, card, &a.text, act.get(4)) && !g.usable_now(p, card, i, a))
     }
 
+    /// Whether something is tapped for mana after it was sacrificed for other mana.
+    fn tapped_when_gone(&self, act: usize) -> bool {
+        let end = (act..self.until).find(|i| self.records[*i].kind() == "stack").unwrap_or(self.until);
+        let left = |r: &Record| r.kind() == "move" && r.get(2) == "Battlefield" && r.get(3) == "Graveyard";
+        (act..end).filter(|i| left(&self.records[*i])).any(|i| {
+            let id = self.records[i].id(1);
+            let mut after = self.records[i..end].iter().skip_while(|r| !(r.kind() == "tap" && r.id(1) == id));
+            after.any(|r| r.kind() == "made" && r.get(3) == "ability" && r.id(2) == id)
+        })
+    }
+
     /// Whether what this action sacrifices or exiles had been used that way for mana before.
     fn sacrificed_twice(&self, act: usize) -> bool {
         let source = self.records[act].id(3);
@@ -1005,6 +1030,14 @@ impl Follower {
         let paying = (act..costs).find(|i| of(i, "paying") && self.records[*i].get(3) != "{0}");
         let Some(paid) = paying.and_then(|start| (start..costs).find(|i| of(i, "paid"))) else { return false };
         let lists = self.records[costs].get(2).split(';');
+        // what it tapped for mana cannot be tapped again
+        let between = || self.records[act..paid].iter();
+        let mut tapped = lists.clone().filter_map(|l| l.strip_prefix("Tapped=")).flat_map(list);
+        let for_mana = |id: JavaId| between().any(|r| r.kind() == "made" && r.get(3) == "ability" && r.id(2) == id);
+        let times = |id: JavaId| self.records[act..costs].iter().filter(|r| r.kind() == "tap" && r.id(1) == id).count();
+        if tapped.any(|id| for_mana(id) && times(id) == 1) {
+            return true;
+        }
         let lists: Vec<_> = lists
             .flat_map(|l| l.strip_prefix("Sacrificed=").or_else(|| l.strip_prefix("Exiled=")))
             .flat_map(list)
