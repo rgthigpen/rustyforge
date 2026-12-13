@@ -222,11 +222,13 @@ impl Game {
     /// True if nothing happened because no target is legal any more.
     fn resolve_item(&mut self, io: Io<'_, '_>, item: &mut StackItem) -> Result<bool, Stop> {
         // CR 608.2b: without a single legal target left, nothing happens
-        let chosen: usize = item.steps.iter().map(|s| s.targets.len()).sum();
+        let mut aimed = false;
         for i in 0..item.steps.len() {
             let (before, rest) = item.steps.split_at_mut(i);
             let step = &mut rest[0];
             if let Some(spec) = step.effect.target.clone() {
+                // Java: `isZeroTargets`. A copy can be without targets that it has to have
+                aimed |= !step.targets.is_empty() || self.amount(&spec.min, &item.ctx, before) > 0;
                 let still = |t: &Target| {
                     self.is_legal(*t, &spec, &item.ctx, before, &step.targets) && self.kept_controller(*t, &spec, step)
                 };
@@ -237,7 +239,7 @@ impl Game {
                 step.shares.retain(|_| *keep.next().unwrap_or(&false));
             }
         }
-        let lost = chosen > 0 && item.steps.iter().all(|s| s.targets.is_empty());
+        let lost = aimed && item.steps.iter().all(|s| s.targets.is_empty());
         let mutates = |id: CardId| self.card(id).cast.is_some_and(|c| c.alt == Some(Alt::Mutate));
         let mutating = item.spell.is_some_and(mutates);
         let alone = item.spell.filter(|id| self.card(*id).face == Face::Bestowed || mutates(*id));

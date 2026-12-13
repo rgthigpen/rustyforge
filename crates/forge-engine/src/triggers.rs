@@ -128,6 +128,16 @@ impl Game {
         self.run_waiting(io).map(drop)
     }
 
+    /// The same without what happens as something goes on the stack. Java: `runTrigger` with `holdTrigger`.
+    pub(crate) fn run_waiting_now(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
+        let held = |w: &Waiting| matches!(w.event, Happened::Watched(TriggerType::SpellAbilityCast));
+        let (held, now): (Vec<_>, Vec<_>) = std::mem::take(&mut self.waiting).into_iter().partition(held);
+        self.waiting = now;
+        self.run_waiting(io)?;
+        self.waiting.splice(0..0, held);
+        Ok(())
+    }
+
     /// Puts what triggered in line for the stack. True if anything might have to be checked again.
     pub(crate) fn run_waiting(&mut self, io: Io<'_, '_>) -> Result<bool, Stop> {
         let mut changed = false;

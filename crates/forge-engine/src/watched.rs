@@ -11,8 +11,8 @@ use forge_cards::TriggerType;
 
 use crate::events::Happened;
 use crate::lower::{Lower, Lowered, Reader, counter_kind, zone};
-use crate::rules::{Amount, Cmp, CounterKind, Defined, Event, Filter, Tag, Zone};
-use crate::state::{Cause, Ctx, Game, PendingTrigger, PlayerId, Root, Snap, StackItem, Target};
+use crate::rules::{Amount, Cmp, CounterKind, Defined, Effect, Event, Filter, Tag, Zone};
+use crate::state::{Cause, Ctx, Game, PendingTrigger, PlayerId, Root, Snap, StackItem, Step, Target};
 
 /// What an object is to an event. Java: `AbilityKey`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -746,11 +746,19 @@ impl Spell {
 
     /// A triggered ability that is in line for the stack. Nobody has chosen targets for it yet.
     pub(crate) fn waiting(t: &PendingTrigger, source: Arc<Snap>) -> Self {
+        // nobody has chosen any targets or modes
+        let open = |e: &Arc<Effect>| Step {
+            effect: Arc::clone(e),
+            targets: Vec::new(),
+            controllers: Vec::new(),
+            shares: Vec::new(),
+        };
+        let parts = std::iter::successors(Some(&t.trigger.effect), |e| e.next.as_ref());
         let item = StackItem {
             spell: None,
             lost_card: false,
             ctx: t.ctx.clone(),
-            steps: Vec::new(),
+            steps: parts.map(open).collect(),
             trigger: Some(Arc::clone(&t.trigger)),
             loyalty: false,
             tag: Tag::Plain,

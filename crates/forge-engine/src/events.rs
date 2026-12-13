@@ -1634,11 +1634,17 @@ impl Game {
             return Ok(false);
         }
         let before = self.lined_up.clone();
-        for p in self.alive() {
-            // what triggered because of an earlier player's abilities can join in here already
-            self.run_waiting(io)?;
+        let ability_triggered = Event::Watched(TriggerType::AbilityTriggered);
+        let players = self.alive();
+        // Java: `MagicStack.addAllTriggeredAbilitiesToStack`, those about abilities that triggered come last
+        let passes = [false, true].into_iter().flat_map(|late| players.iter().map(move |p| (late, *p)));
+        for (late, p) in passes {
+            // What triggered because of an earlier player's abilities can join in here already, but whatever
+            // is about an ability as it goes on the stack waits: `runTrigger` with `holdTrigger`.
+            self.run_waiting_now(io)?;
             let pending = std::mem::take(&mut self.pending);
-            let (mut mine, rest): (Vec<_>, Vec<_>) = pending.into_iter().partition(|t| t.ctx.you == p);
+            let mine = |t: &PendingTrigger| t.ctx.you == p && (t.trigger.event == ability_triggered) == late;
+            let (mut mine, rest): (Vec<_>, Vec<_>) = pending.into_iter().partition(mine);
             self.pending = rest;
             // those without a legal target never get there, so they are the first to be left out
             let (able, hopeless): (Vec<_>, Vec<_>) =

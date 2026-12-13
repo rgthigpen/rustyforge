@@ -143,7 +143,12 @@ impl MakeCard {
 
 impl Act for MakeCard {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
-        for p in g.defined_players(&self.who, ctx, steps) {
+        let mut players = g.defined_players(&self.who, ctx, steps);
+        if self.who == Defined::Players {
+            // not the active player first: Java does not sort them here
+            players.sort_unstable();
+        }
+        for p in players {
             let question = || Question::May("make a card".to_owned());
             if self.optional && !g.ask_yes(io, p, question(), Some(ctx.source.obj.id))? {
                 return Ok(());

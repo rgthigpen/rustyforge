@@ -688,3 +688,43 @@ Types:Creature Dragon
 PT:1/1
 A:AB$ ChooseColor | Cost$ 0 | Random$ True | SubAbility$ DBAnimate | SpellDescription$ CARDNAME becomes a color chosen at random.
 SVar:DBAnimate:DB$ Animate | Defined$ Self | Colors$ ChosenColor | OverwriteColors$ True | Duration$ Permanent
+
+Name:Strict Judge
+ManaCost:1
+Types:Creature Spirit
+PT:1/3
+T:Mode$ AbilityTriggered | ValidDestination$ Battlefield | ValidMode$ ChangesZone,ChangesZoneAll | TriggerZones$ Battlefield | Execute$ TrigCounter | TriggerDescription$ Whenever a permanent entering causes a triggered ability to trigger, counter that ability.
+SVar:TrigCounter:DB$ Counter | Defined$ TriggeredSpellAbility
+
+Name:Copying Spawn
+ManaCost:1
+Types:Creature Fish
+PT:2/3
+T:Mode$ AbilityTriggered | TriggerZones$ Battlefield | ValidDestination$ Battlefield | ValidMode$ ChangesZone,ChangesZoneAll | Execute$ DBCopy | ValidSource$ Creature.OppCtrl | TriggeredOwnAbility$ True | TriggerDescription$ Whenever a creature entering under an opponent's control causes a triggered ability of that creature to trigger, you may copy that ability. You may choose new targets for the copy.
+SVar:DBCopy:DB$ CopySpellAbility | Defined$ TriggeredSpellAbility | MayChooseTarget$ True
+
+Name:Spell Catcher
+ManaCost:1
+Types:Creature Weird
+PT:1/4
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigChange | OptionalDecider$ You | TriggerDescription$ When CARDNAME enters, you may change a target of target instant or sorcery spell with a single target to CARDNAME.
+SVar:TrigChange:DB$ ChangeTargets | TargetType$ Instant.singleTarget,Sorcery.singleTarget | ValidTgts$ Card | DefinedMagnet$ Self | ChangeSingleTarget$ True
+
+Name:Sand Harbinger
+ManaCost:1
+Types:Creature Elemental
+PT:2/4
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigConjure | TriggerDescription$ When CARDNAME enters, conjure two cards named Plains into the top five cards of each player's library at random.
+SVar:TrigConjure:DB$ MakeCard | Amount$ 2 | Conjure$ True | Name$ Plains | Defined$ Player | Zone$ Library | LibraryPosition$ Count$Random.0.5
+
+Name:Sleeper Agent
+ManaCost:1
+Types:Creature Rogue
+PT:1/1
+A:AB$ Mana | Cost$ T | Produced$ R | Amount$ 3 | RestrictValid$ Static.isTurnFaceUp | SpellDescription$ Add {R}{R}{R}. Spend this mana only to turn permanents face up.
+
+Name:Door Agent
+ManaCost:1
+Types:Creature Rogue
+PT:1/1
+A:AB$ Mana | Cost$ T | Produced$ R | Amount$ 3 | RestrictValid$ Static.Unlock | SpellDescription$ Add {R}{R}{R}. Spend this mana only to unlock doors.

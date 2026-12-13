@@ -257,12 +257,13 @@ impl Game {
     ) -> Result<(), Stop> {
         let you = ctx.you;
         let mut steps = item.steps.clone();
-        if new_targets && steps.iter().any(|s| !s.targets.is_empty()) {
+        if new_targets && steps.iter().any(|s| s.effect.target.is_some()) {
             for i in 0..steps.len() {
                 let Some(spec) = steps[i].effect.target.clone() else { continue };
                 let effect = Arc::clone(&steps[i].effect);
                 let old = steps[i].targets.clone();
-                if old.iter().any(|t| !self.is_legal(*t, &spec, &ctx, &steps[..i], &[])) {
+                let lacks = old.is_empty() && self.amount(&spec.min, &ctx, &steps[..i]) > 0;
+                if lacks || old.iter().any(|t| !self.is_legal(*t, &spec, &ctx, &steps[..i], &[])) {
                     let part = steps[..i].iter().filter(|s| s.effect.target.is_some()).count();
                     if self.ask_yes(io, you, Question::KeepTargets { old, part }, Some(ctx.source.obj.id))? {
                         continue;

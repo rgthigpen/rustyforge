@@ -942,6 +942,10 @@ impl Follower {
                     return None;
                 }
                 let i = self.find("stack", |r| Some(r.id(2)) == source)?;
+                if self.forgot_mode(i) {
+                    self.fail(format!("{AI_ODDITY}it lost the mode of a triggered ability that it copied"));
+                    return None;
+                }
                 let targets = self.records[i].get(6).split(';').nth(*part)?.to_owned();
                 let before = self.records[..self.at].iter();
                 let again = before.filter(|r| r.kind() == "stack" && Some(r.id(2)) == source);
@@ -2390,6 +2394,22 @@ impl Follower {
         let Some(card) = card else { return false };
         let next = self.find("stack", |r| Some(r.id(2)) == self.java(card) && r.get(1) == "spell");
         next.is_some_and(|i| self.modeless(g, card, &self.records[i].fields))
+    }
+
+    /// Whether a triggered ability went on the stack without a mode although the same one had a mode before.
+    /// `CharmAi.checkApiLogic` takes the mode away as it looks for new targets for a copy, and only puts one
+    /// back for spells. Only asked when there is a mode here that needs targets, so this is a copy: of any
+    /// other ability the modes would have been chosen first, and none of them.
+    fn forgot_mode(&self, i: usize) -> bool {
+        let modes = |r: &Record| r.fields.get(11..).is_some_and(|m| m.iter().any(|m| !m.is_empty()));
+        let this = &self.records[i];
+        let same = |r: &&Record| {
+            r.kind() == "stack" && r.get(1) == "trigger" && r.id(2) == this.id(2) && r.get(7) == this.get(7)
+        };
+        this.get(1) == "trigger"
+            && this.fields.get(11..).is_some_and(|m| !m.is_empty())
+            && !modes(this)
+            && self.records[..i].iter().rev().find(same).is_some_and(modes)
     }
 
     /// `CharmEffect.makeChoices` goes on if `PlayerControllerAi.chooseModeForAbility` returns nothing.

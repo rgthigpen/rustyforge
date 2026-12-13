@@ -970,7 +970,7 @@ impl Game {
         };
         let payable = |id: CardId, kind| {
             let ctx = Ctx { you: p, ..self.ctx(id) };
-            let bill = Bill { ctx: &ctx, payer: p, of: Of::Special, steps: None };
+            let bill = Bill { ctx: &ctx, payer: p, of: Of::Special(kind), steps: None };
             let cost = self.special_cost(id, kind);
             let cost = cost.as_ref().and_then(|c| self.full_cost(id, c));
             cost.is_some_and(|cost| self.can_pay(&cost, &bill))
@@ -992,8 +992,8 @@ impl Game {
         let cost = self.special_cost(id, kind);
         let Some(cost) = cost.and_then(|c| self.full_cost(id, &c).map(|c| c.into_owned())) else { return Ok(false) };
         let mut ctx = Ctx { you: p, ..self.ctx(id) };
-        ctx.x = self.choose_x(io, p, &cost, Of::Special, &ctx)?;
-        let bill = Bill { ctx: &ctx, payer: p, of: Of::Special, steps: Some(&[]) };
+        ctx.x = self.choose_x(io, p, &cost, Of::Special(kind), &ctx)?;
+        let bill = Bill { ctx: &ctx, payer: p, of: Of::Special(kind), steps: Some(&[]) };
         if self.pay(io, &cost, &bill, None)?.is_none() {
             return Ok(false);
         }

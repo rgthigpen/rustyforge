@@ -618,14 +618,18 @@ impl Act for Remove {
                         let kinds: Vec<_> = has.iter().map(|(k, _)| k.clone()).collect();
                         let Some(kind) = g.choose_counter(io, ctx.you, ctx, &kinds)? else { break };
                         let most = has.iter().find(|(k, _)| *k == kind).map_or(0, |(_, n)| left.min(*n));
-                        has.retain(|(k, _)| *k != kind);
+                        // Java: `tgtCounters.remove(chosenType)` takes one away and not all of a kind, so the
+                        // kind can be chosen again, and whatever is chosen then counts as removed
+                        has.iter_mut().filter(|(k, _)| *k == kind).for_each(|(_, n)| *n -= 1);
+                        has.retain(|(_, n)| *n > 0);
                         let others: i32 = has.iter().map(|(_, n)| n).sum();
                         let least = if self.up_to { 0 } else { (most - others).max(1) };
                         let n = g.choose_number(io, ctx.you, source, (least..=most).collect())?;
                         if n == 0 && self.up_to {
                             break;
                         }
-                        taken += take(g, &kind, n);
+                        take(g, &kind, n);
+                        taken += n;
                         left -= n;
                     }
                 }

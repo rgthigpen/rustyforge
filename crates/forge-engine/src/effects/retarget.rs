@@ -7,7 +7,7 @@ use forge_cards::ApiType;
 use super::{Act, Io};
 use crate::decide::{Choice, Question};
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{Defined, Filter, Op};
+use crate::rules::{Defined, Filter, Op, TargetSpec};
 use crate::state::{Ctx, Game, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
 
@@ -124,7 +124,7 @@ impl Act for ChangeTargets {
                     let mut picks = Vec::new();
                     for &part in &parts {
                         let Some(spec) = &item.steps[part].effect.target else { continue };
-                        let mut open = g.legal_targets(spec, &item.ctx, &item.steps[..part]);
+                        let mut open = open_targets(g, spec, &item, part);
                         open.retain(|t| only.as_ref().is_none_or(|f| g.target_matches(f, *t, ctx)));
                         picks.push(g.random_one("ChangeTargetsEffect", &open).map(|t| (part, t)));
                     }
@@ -156,9 +156,24 @@ fn can_target(g: &Game, item: &StackItem, part: usize, t: Target, others: &[Targ
     spec.is_some_and(|spec| g.is_legal(t, spec, &item.ctx, &item.steps[..part], others))
 }
 
+/// What a part could target, in Java's order: the stack from the top, and with the ability that is
+/// resolving, which is still there in Java.
+fn open_targets(g: &mut Game, spec: &TargetSpec, item: &StackItem, part: usize) -> Vec<Target> {
+    let resolving = g.resolving_item.as_deref().filter(|i| i.spell.is_none()).cloned();
+    let there = resolving.is_some();
+    g.stack.extend(resolving);
+    let open = g.legal_targets(spec, &item.ctx, &item.steps[..part]);
+    if there {
+        g.stack.pop();
+    }
+    let (mut open, abilities): (Vec<_>, Vec<_>) = open.into_iter().partition(|t| !matches!(t, Target::Ability(_)));
+    open.extend(abilities.into_iter().rev());
+    open
+}
+
 /// All targets of a part are chosen again, or none.
 fn choose_new(
-    g: &Game,
+    g: &mut Game,
     io: Io<'_, '_>,
     chooser: PlayerId,
     at: usize,
@@ -175,7 +190,7 @@ fn choose_new(
     let spell = item.spell.unwrap_or(ctx.source.obj.id);
     let mut new: Vec<Target> = Vec::new();
     while new.len() < targets.len() {
-        let mut open = g.legal_targets(spec, &item.ctx, &item.steps[..part]);
+        let mut open = open_targets(g, spec, &item, part);
         open.retain(|t| {
             let allowed = only.is_none_or(|f| g.target_matches(f, *t, &seen));
             allowed && !new.contains(t) && can_target(g, &item, part, *t, &new)

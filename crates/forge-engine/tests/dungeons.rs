@@ -1071,7 +1071,7 @@ fn any_number_of_counters_can_be_removed() {
     let kinds = [(CounterKind::P1P1, 3), (CounterKind::Named("OIL".into()), 2)];
     p.game.card_mut(bears).counters = kinds.to_vec();
     p.hand(ME, &["Counter Shadow"]);
-    p.moves(ME, &["cast Counter Shadow", "P1P1", "2", "1"]);
+    p.moves(ME, &["cast Counter Shadow", "P1P1", "2", "OIL", "1", "P1P1", "0"]);
     p.run(1);
     let left = |kind: &CounterKind| p.game.snap(bears).counters(kind);
     assert_eq!((left(&kinds[0].0), left(&kinds[1].0)), (1, 1), "{}", p.log());
@@ -1111,4 +1111,83 @@ fn a_color_can_be_chosen_at_random() {
     p.moves(ME, &["use Random Dragon"]);
     p.run(1);
     assert_eq!(p.game.card(dragon).rules.colors.count(), 1, "{}", p.log());
+}
+
+/// Java: `MagicStack.addAllTriggeredAbilitiesToStack` takes the triggers about abilities that triggered
+/// last, whoever has them.
+#[test]
+fn triggers_about_triggers_go_on_the_stack_after_them() {
+    let mut p = with_lands();
+    p.field(ME, &["Strict Judge"]);
+    p.field(YOU, &["Strict Judge"]);
+    p.hand(ME, &["Welcome Bolt"]);
+    p.moves(ME, &["cast Welcome Bolt", "you"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 20, "{}", p.log());
+    let log = p.log();
+    let first = |what: &str| log.find(what).unwrap_or_else(|| panic!("{what}: {log}"));
+    assert!(first("Welcome Bolt triggers") < first("Strict Judge triggers"), "{log}");
+}
+
+/// Java: `MagicStack.hasFizzled`, for a copy of an ability that never got on the stack for lack of a target.
+#[test]
+fn a_copy_without_the_target_it_needs_does_nothing() {
+    let mut p = with_lands();
+    p.field(YOU, &["Copying Spawn"]);
+    p.hand(ME, &["Spell Catcher"]);
+    p.moves(ME, &["cast Spell Catcher"]);
+    p.run(1);
+    assert!(p.log().contains("you copies Spell Catcher"), "{}", p.log());
+    assert!(p.log().contains("has no legal target left"), "{}", p.log());
+}
+
+/// Java: `CountersRemoveEffect.removeAnyType`, where `Multiset.remove` takes one away and not all of a kind.
+#[test]
+fn a_kind_of_counter_can_be_chosen_again() {
+    let mut p = with_lands();
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    p.game.card_mut(bears).counters = vec![(CounterKind::P1P1, 3)];
+    p.hand(ME, &["Counter Shadow"]);
+    // three, then two and one that are not there any more
+    p.moves(ME, &["cast Counter Shadow", "3", "2", "1"]);
+    p.run(1);
+    assert_eq!(p.game.snap(bears).counters(&CounterKind::P1P1), 0, "{}", p.log());
+    assert_eq!(p.life(ME), 26, "{}", p.log());
+}
+
+/// Java: `MakeCardEffect` does not sort the players that `getDefinedPlayers` gives it.
+#[test]
+fn cards_are_made_for_the_first_player_first() {
+    let mut p = with_lands();
+    p.hand(YOU, &["Sand Harbinger"]);
+    p.field(YOU, &["Plains"]);
+    p.moves(YOU, &["cast Sand Harbinger"]);
+    p.run(2);
+    let log = p.log();
+    let first = |what: &str| log.find(what).unwrap_or_else(|| panic!("{what}: {log}"));
+    assert!(first("me makes Plains") < first("you makes Plains"), "{log}");
+}
+
+/// Turns a card face up with mana from this creature only.
+fn face_up_with(agent: &str) -> Position {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain", "Mountain", "Mountain", agent]);
+    let goat = p.hand(ME, &["Battering Craghorn"])[0];
+    p.moves(ME, &["cast Battering Craghorn with FaceDown", "main2", "special TurnUp Battering Craghorn"]);
+    p.run(1);
+    assert_eq!(p.game.card(goat).now.power, 3, "{}", p.log());
+    p
+}
+
+/// Java: `AbilityManaPart.meetsManaRestrictions` with `Static.` and what the special action is for.
+#[test]
+fn mana_can_be_kept_for_special_actions() {
+    let p = face_up_with("Sleeper Agent");
+    assert!(p.log().contains("face up"), "{}", p.log());
+}
+
+#[test]
+#[should_panic(expected = "never happened")]
+fn mana_for_doors_turns_nothing_face_up() {
+    face_up_with("Door Agent");
 }
