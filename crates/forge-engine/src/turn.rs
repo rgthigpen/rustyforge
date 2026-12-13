@@ -344,6 +344,7 @@ impl Game {
             }
         }
         self.bless();
+        changed |= self.start_engines();
         for id in &destroyed {
             self.say(|g| format!("{} dies", g.name(*id)));
         }

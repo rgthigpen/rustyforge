@@ -166,6 +166,87 @@ impl Act for Doomed {
     }
 }
 
+/// Java: `ChangeSpeedEffect`.
+#[derive(Debug)]
+struct ChangeSpeed {
+    who: Defined,
+    by: i32,
+}
+
+/// What having speed does.
+pub(crate) fn faster() -> Arc<dyn Act> {
+    Arc::new(ChangeSpeed { who: Defined::You, by: 1 })
+}
+
+impl Act for ChangeSpeed {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        for p in g.defined_players(&self.who, ctx, steps) {
+            g.change_speed(p, self.by);
+        }
+        Ok(())
+    }
+}
+
+/// Java: `ClassLevelUpEffect`. It does nothing if the Class already is at that level or beyond.
+#[derive(Debug)]
+struct LevelUp(i32);
+
+pub(crate) fn level_up(to: i32) -> Arc<dyn Act> {
+    Arc::new(LevelUp(to))
+}
+
+impl Act for LevelUp {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let o = ctx.source.obj;
+        if g.on_battlefield(o) && g.card(o.id).marks.levels_gained == self.0 - 2 {
+            g.card_mut(o.id).marks.levels_gained += 1;
+            g.refresh();
+            let card = g.snap(o.id);
+            g.deed_event(Deed::GainLevel(self.0), card.controller, &[Arc::clone(&card)], 0);
+        }
+        Ok(())
+    }
+}
+
+/// Java: `BondEffect`.
+#[derive(Debug)]
+struct Bond {
+    /// Whether the source itself entered, and not another creature to pair it with.
+    entered: bool,
+}
+
+pub(crate) fn bond(entered: bool) -> Arc<dyn Act> {
+    Arc::new(Bond { entered })
+}
+
+impl Act for Bond {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let Some(new) = ctx.cause.as_ref().and_then(|c| c.moved) else { return Ok(()) };
+        let you = ctx.you;
+        let free = |g: &Game, id: CardId| {
+            let c = g.card(id);
+            c.rules.is(CoreType::Creature) && c.controller == you && g.pair_of(id).is_none()
+        };
+        if !g.on_battlefield(new) || !free(g, new.id) {
+            return Ok(());
+        }
+        let source = ctx.source.obj;
+        let partners: Vec<_> = if self.entered {
+            g.battlefield.iter().copied().filter(|id| *id != source.id && free(g, *id)).collect()
+        } else {
+            [source.id].into_iter().filter(|id| g.on_battlefield(source) && free(g, *id)).collect()
+        };
+        let choices = partners.into_iter().map(Choice::Card).collect();
+        let question = Question::Find(format!("a creature to pair with {}", g.name(new.id)));
+        if let Some(partner) = g.ask_cards(io, you, question, Some(source.id), choices, 0, 1)?.first() {
+            let other = g.obj(*partner);
+            g.card_mut(new.id).marks.paired = Some(other);
+            g.card_mut(*partner).marks.paired = Some(new);
+        }
+        Ok(())
+    }
+}
+
 /// Java: `BecomeMonarchEffect`, `RingTemptsYouEffect`, `LearnEffect`.
 #[derive(Debug)]
 enum Become {
@@ -174,7 +255,15 @@ enum Become {
     Learned(Defined),
 }
 
-pub(super) fn lower(_: Lower<'_>, api: ApiType, _: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
+pub(super) fn lower(_: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
+    if api == ApiType::ChangeSpeed {
+        let by = match r.get("Mode") {
+            None | Some("Increase") => 1,
+            Some("Decrease") => -1,
+            Some(m) => return Err(r.bad("Mode", m)),
+        };
+        return Ok(Some(Op::Act(Arc::new(ChangeSpeed { who: aim.targets_first("You")?, by }))));
+    }
     Ok(Some(Op::Act(Arc::new(match api {
         ApiType::BecomeMonarch => Become::Monarch(aim.targets_first("You")?),
         ApiType::RingTemptsYou => Become::Tempted,

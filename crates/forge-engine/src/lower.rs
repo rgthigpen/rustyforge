@@ -205,6 +205,7 @@ impl<'a> Lower<'a> {
             triggers: Vec::new(),
             statics: Vec::new(),
             enters: Vec::new(),
+            levels: Vec::new(),
             opening: Vec::new(),
             enchant: None,
             cant_be_countered: false,
@@ -519,6 +520,10 @@ impl<'a> Lower<'a> {
             "Hellbent" => either(Milestone::Hellbent, rest),
             "Monarch" => either(Milestone::Monarch, rest),
             "Blessing" => either(Milestone::Blessing, rest),
+            "MaxSpeed" => either(Milestone::MaxSpeed, rest),
+            "YourSpeed" if rest.is_empty() => {
+                count(Count::OfPlayers(PlayerFold::Sum, Defined::You, PlayerTrait::Speed))
+            }
             "Landfall" => either(Milestone::Landfall, rest),
             "Revolt" => either(Milestone::Revolt, rest),
             "TotalOppPoisonCounters" if rest.is_empty() => {
@@ -739,6 +744,8 @@ impl<'a> Lower<'a> {
             "notattacking" => return no(Prop::Attacking),
             "blocking" => return yes(Prop::Blocking),
             "kicked" => return yes(Prop::Kicked),
+            "Paired" => return yes(Prop::Paired),
+            "PairedWith" => return yes(Prop::PairedWithSource),
             "IsRingbearer" => return yes(Prop::RingBearer),
             "notTributed" => return no(Prop::Tributed),
             "Historic" => return yes(Prop::Historic),
@@ -1309,7 +1316,8 @@ impl<'a> Lower<'a> {
         mut out: Vec<Condition>,
     ) -> Lowered<Vec<Condition>> {
         if prefix.is_empty() {
-            for name in ["Threshold", "Metalcraft", "Delirium", "Hellbent", "Revolt", "Monarch", "Blessing"] {
+            for name in ["Threshold", "Metalcraft", "Delirium", "Hellbent", "Revolt", "Monarch", "Blessing", "MaxSpeed"]
+            {
                 if let Some(value) = r.get(name) {
                     let cmp = if value.eq_ignore_ascii_case("True") { Cmp::Ge } else { Cmp::Lt };
                     out.extend(milestone(name).map(|m| Condition { cmp, ..reached(m) }));
@@ -1451,6 +1459,15 @@ impl<'a> Lower<'a> {
             T::Sacrificed => Event::Sacrificed { card: filter("ValidCard")?, player: filter("ValidPlayer")? },
             T::BecomeMonarch => {
                 Event::Did { deed: Deed::BecomeMonarch, player: filter("ValidPlayer")?, card: None, first: false }
+            }
+            T::ClassLevelGained => Event::Did {
+                deed: Deed::GainLevel(r.need("ClassLevel")?.parse().map_err(|_| r.bad("ClassLevel", ""))?),
+                player: None,
+                card: filter("ValidCard")?,
+                first: false,
+            },
+            T::LifeLostAll => {
+                Event::Did { deed: Deed::LoseLife, player: filter("ValidPlayer")?, card: None, first: false }
             }
             T::RingTemptsYou => Event::Did {
                 deed: Deed::Tempt,
@@ -1709,6 +1726,7 @@ impl<'a> Lower<'a> {
             "CARDNAME enters the battlefield tapped." | "CARDNAME enters tapped." => {
                 rules.enters.push(Enters::Tapped(Vec::new()));
             }
+            "Class" => return self.class_level(raw.strip_prefix("Class:").unwrap_or_default(), rules),
             "MayEffectFromOpeningHand" => {
                 let effect = self.sub(fields.next().unwrap_or_default())?;
                 if effect.chain().any(|e| e.target.is_some()) {
@@ -1862,6 +1880,7 @@ fn milestone(name: &str) -> Option<Milestone> {
         "Hellbent" => Milestone::Hellbent,
         "Monarch" => Milestone::Monarch,
         "Blessing" => Milestone::Blessing,
+        "MaxSpeed" => Milestone::MaxSpeed,
         "Revolt" => Milestone::Revolt,
         _ => return None,
     })

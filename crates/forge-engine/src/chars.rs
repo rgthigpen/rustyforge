@@ -46,6 +46,7 @@ impl Game {
             }
         }
         self.mark_ring_bearers();
+        self.apply_levels();
         let mut statics: Vec<(u64, CardId, Arc<Static>)> = Vec::new();
         for &id in &ids {
             let c = self.card(id);
@@ -240,6 +241,8 @@ impl Game {
             | Prop::HasPoison(_) => false,
             Prop::Monarch | Prop::Blessed => false,
             Prop::Tributed => card.marks.tributed,
+            Prop::Paired => self.pair_of(card.obj.id).is_some(),
+            Prop::PairedWithSource => self.pair_of(card.obj.id) == Some(ctx.source.obj.id),
             Prop::RingBearer => card.marks.ring_bearer,
             Prop::Remembered => self.remembers(ctx, Target::Card(card.obj)),
             Prop::Core(t) => types.is(*t),
@@ -455,6 +458,7 @@ impl Game {
             Count::LifeLostThisWay => ctx.life_lost,
             Count::ForAffected(a) => self.amount(a, ctx, steps),
             Count::YourTurn => i32::from(self.active == ctx.you),
+            Count::LevelsGained => ctx.source.marks.levels_gained,
             Count::Kicked(yes, no) => self.amount(if ctx.kicked { yes } else { no }, ctx, steps),
             Count::Morbid(yes, no) => self.amount(if self.creature_died { yes } else { no }, ctx, steps),
             Count::Of(group, measure) => self.measure(group, measure, ctx, steps),
@@ -503,6 +507,7 @@ impl Game {
             PlayerTrait::Drawn => player.drawn,
             PlayerTrait::Discarded => player.discarded,
             PlayerTrait::LandsPlayed => i32::try_from(player.lands_played).unwrap_or(i32::MAX),
+            PlayerTrait::Speed => self.player(p).standing.speed,
             PlayerTrait::Tempted => self.player(p).standing.tempted,
             PlayerTrait::Counters(kind) => self.count_on(Target::Player(p), kind),
             PlayerTrait::Descended => {
@@ -538,6 +543,7 @@ impl Game {
                 card_types(&cards, false) >= 4
             }
             Milestone::Monarch => self.monarch == Some(p),
+            Milestone::MaxSpeed => self.player(p).standing.speed == crate::designations::MAX,
             Milestone::Blessing => self.player(p).standing.blessed,
             Milestone::Hellbent => self.player(p).hand.is_empty(),
             Milestone::Landfall => {

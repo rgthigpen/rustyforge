@@ -281,3 +281,53 @@ fn learning_swaps_a_card() {
     assert_eq!((p.zone(shock), p.zone(other)), (Zone::Graveyard, Zone::Graveyard));
     assert_eq!(p.game.player(ME).hand.len(), 1);
 }
+
+#[test]
+fn a_class_gains_abilities_with_its_levels() {
+    let mut p = Position::new();
+    p.field(ME, &["Island"; 12]);
+    p.field(ME, &["Mountain"]);
+    let talent = p.field(ME, &["Stormchaser's Talent"])[0];
+    p.put(ME, Zone::Graveyard, &["Shock"]);
+    // a spell makes no Otter before level 3
+    p.moves(ME, &["use Stormchaser's Talent", "use Stormchaser's Talent", "main2", "cast Shock", "you"]);
+    p.run(1);
+    assert_eq!(p.game.card(talent).marks.levels_gained, 2);
+    assert_eq!(p.board(ME).iter().filter(|n| n.starts_with("Otter")).count(), 1, "{}", p.log());
+}
+
+#[test]
+fn paired_creatures_stay_paired_while_both_are_there() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest"; 5]);
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    let wolf = p.hand(ME, &["Wolfir Silverheart"])[0];
+    p.moves(ME, &["cast Wolfir Silverheart", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!([wolf, bears].map(|id| p.game.card(id).now.power), [8, 6]);
+    p.game.card_mut(bears).damage = 0;
+    p.game.card_mut(wolf).marks.paired = None;
+    p.run(1);
+    assert_eq!([wolf, bears].map(|id| p.game.card(id).now.power), [4, 2]);
+}
+
+#[test]
+fn speed_grows_once_each_of_your_turns() {
+    let mut p = Position::new();
+    p.field(ME, &["The Speed Demon", "Grizzly Bears"]);
+    p.moves(ME, &["attack Grizzly Bears", "attack The Speed Demon"]);
+    p.run(1);
+    // started at one, then both creatures count once; the demon draws two and costs two
+    assert_eq!((p.game.player(ME).standing.speed, p.life(ME)), (2, 18));
+
+    let mut p = Position::new();
+    p.field(ME, &["Point the Way", "Grizzly Bears"]);
+    for speed in 2..=4 {
+        p.moves(ME, &["attack Grizzly Bears"]);
+        p.run(1);
+        assert_eq!(p.game.player(ME).standing.speed, speed);
+        p.run(1);
+    }
+    let names: Vec<_> = p.game.player(ME).command.iter().map(|id| p.game.name(*id)).collect();
+    assert_eq!(names, ["Max Speed!"]);
+}

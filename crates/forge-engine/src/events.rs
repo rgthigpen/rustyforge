@@ -202,7 +202,7 @@ impl Game {
     /// Counts a use of an ability that has a limit per turn. False if it was used up, which is
     /// also remembered for what has left.
     fn use_trigger(&mut self, source: Obj, ability: AbilityRef, limit: u32) -> bool {
-        let uses = if self.on_battlefield(source) {
+        let uses = if self.on_battlefield(source) || self.card(source.id).zone == Zone::Command {
             &mut self.card_mut(source.id).uses
         } else if let Some(gone) = self.departed.iter_mut().find(|s| s.obj == source) {
             &mut Arc::make_mut(gone).uses
@@ -431,6 +431,7 @@ impl Game {
         if n > 0 {
             self.player_mut(p).life -= n;
             self.say(|g| format!("{} loses {n} life ({})", g.player(p).name, g.player(p).life));
+            self.deed_event(Deed::LoseLife, p, &[], n);
         }
     }
 
@@ -502,6 +503,16 @@ impl Game {
                 let total = dealt.iter().filter(|d| same(d)).map(|d| d.3).sum();
                 self.gain_life(source.controller, total);
             }
+        }
+        let lost = |p: PlayerId| {
+            let on = |d: &&(&Arc<Snap>, Target, Option<Arc<Snap>>, i32)| {
+                d.1 == Target::Player(p) && !d.0.now.kws.has(Kw::Infect)
+            };
+            dealt.iter().filter(on).map(|d| d.3).sum::<i32>()
+        };
+        let losers: Vec<_> = self.player_ids().map(|p| (p, lost(p))).filter(|(_, n)| *n > 0).collect();
+        for (p, n) in losers {
+            self.deed_event(Deed::LoseLife, p, &[], n);
         }
         for (p, n) in poison {
             self.add_player_counters(p, &crate::poison::poison(), n);

@@ -5,14 +5,16 @@ use std::sync::Arc;
 
 use forge_cards::ability::SVar;
 use forge_cards::compile::{Face, compile};
+use forge_cards::cost::Cost as ScriptCost;
 use forge_cards::keyword::KeywordLine;
+use forge_cards::params::Params;
 use forge_cards::script::RawCard;
-use forge_cards::{Keyword, TriggerType};
+use forge_cards::{CoreType, Keyword, TriggerType};
 
 use crate::effects::named;
-use crate::lower::{Lower, Lowered, simple};
-use crate::rules::{Amount, CardRules, Count, CounterKind, Enters, Op, Trigger};
-use crate::state::Obj;
+use crate::lower::{Lower, Lowered, Reader, activated, simple};
+use crate::rules::{Activated, Amount, CardRules, Cmp, Condition, Count, CounterKind, Enters, Op, Trigger};
+use crate::state::{CardId, Game, Obj};
 
 /// What named mechanics note on a card. Gone once it changes zones.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -21,6 +23,10 @@ pub struct Marks {
     pub haste: bool,
     pub tributed: bool,
     pub ring_bearer: bool,
+    /// Levels a Class has reached beyond the first.
+    pub levels_gained: i32,
+    /// The creature it is paired with, as long as both stay creatures of one player.
+    pub paired: Option<Obj>,
     /// Attackers it has to block if able, and whether only in this combat.
     pub must_block: Vec<(Obj, bool)>,
 }
@@ -56,6 +62,18 @@ impl Lower<'_> {
                 trigger
             }
             Keyword::Exploit => self.overridden(ENTERS, simple(Op::Act(named::exploit(self)?)))?,
+            Keyword::Soulbond => {
+                // Java checks these again when the ability resolves, as it does with any condition
+                let paired = |line: &str, entered| self.overridden(line, simple(Op::Act(named::bond(entered))));
+                rules
+                    .triggers
+                    .push(Arc::new(paired(&format!("{ENTERS} | IsPresent$ Creature.Other+YouCtrl+!Paired"), true)?));
+                paired(
+                    "Mode$ ChangesZone | Destination$ Battlefield | ValidCard$ Creature.Other+YouCtrl \
+                     | TriggerZones$ Battlefield | IsPresent$ Creature.Self+!Paired",
+                    false,
+                )?
+            }
             Keyword::Extort => self.overridden(
                 "Mode$ SpellCast | ValidActivatingPlayer$ You | TriggerZones$ Battlefield",
                 simple(Op::Act(named::extort())),
@@ -91,5 +109,62 @@ impl Lower<'_> {
         let read = Lower { face, trigger: None::<TriggerType>, ..self };
         let trigger = read.trigger(face.triggers.first().ok_or("trigger line")?)?;
         Ok(Trigger { effect, ..trigger })
+    }
+
+    /// `Class:2:1 G:AddTrigger$ A | AddStaticAbility$ B & C`. The abilities of a level are those of the
+    /// card from then on, so each level has complete rules of its own.
+    pub(crate) fn class_level(self, details: &str, rules: &mut CardRules) -> Lowered<()> {
+        let mut fields = details.splitn(3, ':');
+        let mut field = || fields.next().unwrap_or_default();
+        let level: i32 = field().parse().map_err(|_| "keyword line Class level".to_owned())?;
+        let cost = ScriptCost::parse(field()).map_err(|_| "keyword line Class cost".to_owned())?;
+        let (params, _) = Params::parse(field());
+        let r = Reader::new("Class", &params);
+        let names = |key: &str| r.get(key).into_iter().flat_map(|l| l.split(" & ")).map(str::trim).collect::<Vec<_>>();
+        let (mut triggers, mut statics) = (Vec::new(), Vec::new());
+        for name in names("AddTrigger") {
+            let Some(SVar::Trigger(t)) = self.face.svars.get(name) else { return Err(format!("trigger {name}")) };
+            triggers.push(Arc::new(self.trigger(t)?));
+        }
+        for name in names("AddStaticAbility") {
+            let Some(SVar::Static(s)) = self.face.svars.get(name) else { return Err(format!("static {name}")) };
+            statics.push(Arc::new(self.static_ability(s)?));
+        }
+        r.finish()?;
+        rules.levels.push((triggers, statics));
+        let up = activated(self.cost(&cost)?, simple(Op::Act(named::level_up(level))), format!("Level {level}"));
+        let reached = Amount::Count(Box::new(Count::LevelsGained));
+        let before = Condition { value: reached, cmp: Cmp::Eq, to: Amount::Fixed(level - 2) };
+        rules.activated.push(Arc::new(Activated { sorcery_speed: true, conditions: vec![before], ..up }));
+        Ok(())
+    }
+}
+
+impl Game {
+    /// The creature this one is paired with. Java: the check in `GameAction.checkStaticAbilities`.
+    pub(crate) fn pair_of(&self, id: CardId) -> Option<CardId> {
+        let (card, other) = (self.card(id), self.card(id).marks.paired?);
+        let partner = self.card(other.id);
+        let together = self.on_battlefield(other)
+            && partner.marks.paired == Some(self.obj(id))
+            && card.controller == partner.controller
+            && card.rules.is(CoreType::Creature)
+            && partner.rules.is(CoreType::Creature);
+        together.then_some(other.id)
+    }
+
+    /// Gives Classes the abilities of the levels they have reached. Part of [`Game::refresh`].
+    pub(crate) fn apply_levels(&mut self) {
+        for id in self.battlefield.clone() {
+            let card = self.card_mut(id);
+            let n = usize::try_from(card.marks.levels_gained).unwrap_or(0);
+            if n > 0 {
+                let rules = Arc::make_mut(&mut card.rules);
+                for (triggers, statics) in rules.levels.clone().into_iter().take(n) {
+                    rules.triggers.extend(triggers);
+                    rules.statics.extend(statics);
+                }
+            }
+        }
     }
 }

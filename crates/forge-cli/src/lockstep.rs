@@ -305,6 +305,7 @@ impl Follower {
                     | Kw::Ascend
                     | Kw::Phasing
                     | Kw::SplitSecond
+                    | Kw::StartYourEngines
             )
         };
         let here: BTreeSet<_> = c.now.kws.iter().filter(own).map(|k| k.name().to_lowercase()).collect();

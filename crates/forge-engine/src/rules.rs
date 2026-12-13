@@ -51,6 +51,7 @@ evergreen! {
     Ascend = "Ascend",
     Phasing = "Phasing",
     SplitSecond = "Split second",
+    StartYourEngines = "Start your engines",
     Infect = "Infect",
     Wither = "Wither",
     Toxic = "Toxic",
@@ -222,6 +223,9 @@ pub enum Prop {
     Descended,
     Tributed,
     RingBearer,
+    /// Paired with something, or with the source.
+    Paired,
+    PairedWithSource,
     Monarch,
     Blessed,
     /// A player with at least so many poison counters.
@@ -303,6 +307,8 @@ pub enum Count {
     /// 1 during the controller's turn, otherwise 0.
     YourTurn,
     Kicked(Amount, Amount),
+    /// Levels a Class has beyond the first.
+    LevelsGained,
     /// Whether a creature died this turn chooses between the two.
     Morbid(Amount, Amount),
     /// Something about several cards or players.
@@ -350,6 +356,7 @@ pub enum PlayerTrait {
     Counters(CounterKind),
     /// How often the Ring tempted them.
     Tempted,
+    Speed,
 }
 
 /// Something a player has or has not, that cards ask about by name.
@@ -361,6 +368,7 @@ pub enum Milestone {
     Hellbent,
     Monarch,
     Blessing,
+    MaxSpeed,
     /// A land entered under your control this turn.
     Landfall,
     /// A permanent you controlled left the battlefield this turn.
@@ -780,6 +788,10 @@ pub enum Deed {
     DiscardAll,
     MillAll,
     BecomeMonarch,
+    /// One or more players lost life.
+    LoseLife,
+    /// A Class reached this level.
+    GainLevel(i32),
     /// The Ring tempts a player, who may have chosen a bearer.
     Tempt,
 }
@@ -847,6 +859,9 @@ pub enum Enters {
     Devour(Filter, i32),
 }
 
+/// Triggers and statics.
+pub type Level = (Vec<Arc<Trigger>>, Vec<Arc<Static>>);
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct CardRules {
     pub name: String,
@@ -868,6 +883,8 @@ pub struct CardRules {
     pub triggers: Vec<Arc<Trigger>>,
     pub statics: Vec<Arc<Static>>,
     pub enters: Vec<Enters>,
+    /// What each further level of a Class adds.
+    pub levels: Vec<Level>,
     /// What it may do from an opening hand, and whether only for a player who does not go first.
     pub opening: Vec<(Arc<Effect>, bool)>,
     pub enchant: Option<Filter>,

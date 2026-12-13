@@ -40,6 +40,14 @@ const BLOCKED: &str = "Mode$ Blocks | ValidCard$ Creature | ValidBlocked$ Card.Y
 | TriggerZones$ Command | TriggerDescription$ Whenever your Ring-bearer becomes blocked a creature, that creature's \
 controller sacrifices it at the end of combat.";
 
+/// Its trigger is gone at the highest speed.
+const SPEED: &str = "Name:Start Your Engines!";
+const MAX_SPEED: &str = "Name:Max Speed!";
+const FASTER: &str = "Mode$ LifeLostAll | ValidPlayer$ Opponent | TriggerZones$ Command | ActivationLimit$ 1 \
+| PlayerTurn$ True | CheckSVar$ Count$YourSpeed | SVarCompare$ LT4 | TriggerDescription$ Whenever one or more \
+opponents lose life during your turn, if your speed is less than 4, your speed increases by 1. This ability triggers \
+only once each turn.";
+
 const BLESSING: &str = "Name:City's Blessing";
 
 /// What lasts for a player as long as they are in the game.
@@ -48,9 +56,21 @@ pub struct Standing {
     /// How often the Ring has tempted them.
     pub tempted: i32,
     pub blessed: bool,
+    pub speed: i32,
     /// Objects that stand for something in the command zone, also while they are not there.
-    pub tokens: Vec<CardId>,
+    tokens: Vec<(Kind, CardId)>,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Monarch,
+    Ring,
+    Blessing,
+    Speed,
+}
+
+/// CR 702.179e
+pub(crate) const MAX: i32 = 4;
 
 /// Rules for an object in the command zone, maybe with a trigger whose effect is not in the script.
 fn rules(script: &str, extra: Option<(&str, Arc<dyn Act>)>) -> Arc<CardRules> {
@@ -84,12 +104,12 @@ fn monarch() -> Arc<CardRules> {
 
 impl Game {
     /// Puts an object with these rules into a player's command zone, always the same one for the
-    /// same name.
-    fn designate(&mut self, p: PlayerId, rules: Arc<CardRules>) {
-        let known = self.player(p).standing.tokens.iter().copied().find(|id| self.name(*id) == rules.name);
+    /// same kind.
+    fn designate(&mut self, p: PlayerId, kind: Kind, rules: Arc<CardRules>) {
+        let known = self.player(p).standing.tokens.iter().find(|(k, _)| *k == kind).map(|(_, id)| *id);
         let id = known.unwrap_or_else(|| {
             let id = self.create(Arc::clone(&rules), p, Zone::Nowhere, false);
-            self.player_mut(p).standing.tokens.push(id);
+            self.player_mut(p).standing.tokens.push((kind, id));
             id
         });
         let card = self.card_mut(id);
@@ -100,9 +120,8 @@ impl Game {
         }
     }
 
-    fn lose_designation(&mut self, p: PlayerId, name: &str) {
-        let tokens = self.player(p).standing.tokens.clone();
-        for id in tokens.into_iter().filter(|id| self.name(*id) == name).collect::<Vec<_>>() {
+    fn lose_designation(&mut self, p: PlayerId, kind: Kind) {
+        if let Some((_, id)) = self.player(p).standing.tokens.iter().copied().find(|(k, _)| *k == kind) {
             self.card_mut(id).zone = Zone::Nowhere;
             self.player_mut(p).command.retain(|c| *c != id);
         }
@@ -114,9 +133,9 @@ impl Game {
             return;
         }
         if let Some(previous) = self.monarch {
-            self.lose_designation(previous, "The Monarch");
+            self.lose_designation(previous, Kind::Monarch);
         }
-        self.designate(p, monarch());
+        self.designate(p, Kind::Monarch, monarch());
         self.monarch = Some(p);
         self.say(|g| format!("{} becomes the monarch", g.player(p).name));
         self.deed_event(Deed::BecomeMonarch, p, &[], 0);
@@ -135,7 +154,7 @@ impl Game {
         let standing = &mut self.player_mut(p).standing;
         standing.tempted += 1;
         let level = usize::try_from(standing.tempted).unwrap_or(1);
-        self.designate(p, ring(level));
+        self.designate(p, Kind::Ring, ring(level));
     }
 
     /// Ring-bearers are legendary. Part of [`Game::refresh`].
@@ -163,11 +182,39 @@ impl Game {
     pub(crate) fn try_bless(&mut self, p: PlayerId) {
         let permanents = self.battlefield.iter().filter(|id| self.card(**id).controller == p).count();
         if permanents >= 10 && !self.player(p).standing.blessed {
-            self.designate(p, rules(BLESSING, None));
+            self.designate(p, Kind::Blessing, rules(BLESSING, None));
             self.player_mut(p).standing.blessed = true;
             self.say(|g| format!("{} gets the city's blessing", g.player(p).name));
             self.refresh();
         }
+    }
+
+    /// Java: `Player.increaseSpeed` and `decreaseSpeed`.
+    pub(crate) fn change_speed(&mut self, p: PlayerId, by: i32) {
+        let old = self.player(p).standing.speed;
+        let new = (old + by).min(MAX);
+        // it cannot fall below one
+        if new == old || by < 0 && new < 1 {
+            return;
+        }
+        self.player_mut(p).standing.speed = new;
+        self.say(|g| format!("{} has speed {new}", g.player(p).name));
+        let name = if new == MAX { MAX_SPEED } else { SPEED };
+        let trigger = (new < MAX).then(|| (FASTER, named::faster()));
+        self.designate(p, Kind::Speed, rules(name, trigger));
+    }
+
+    /// CR 704.5z. True if somebody's engines started.
+    pub(crate) fn start_engines(&mut self) -> bool {
+        let starts = |g: &Self, p: PlayerId| {
+            let own = |id: &&CardId| g.card(**id).controller == p && g.has(**id, Kw::StartYourEngines);
+            g.player(p).standing.speed == 0 && g.battlefield.iter().any(|id| own(&id))
+        };
+        let players: Vec<_> = self.alive().into_iter().filter(|p| starts(self, *p)).collect();
+        for p in &players {
+            self.change_speed(*p, 1);
+        }
+        !players.is_empty()
     }
 
     /// Abilities that trigger at the end of this combat.
@@ -186,5 +233,6 @@ mod tests {
         assert_eq!(monarch().triggers.len(), 2);
         assert_eq!([1, 2, 3, 4, 9].map(|n| ring(n).triggers.len()), [0, 1, 2, 3, 3]);
         assert!(rules(BLESSING, None).triggers.is_empty());
+        assert_eq!(rules(SPEED, Some((FASTER, named::faster()))).triggers.len(), 1);
     }
 }
