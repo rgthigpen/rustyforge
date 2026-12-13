@@ -228,6 +228,13 @@ impl Game {
         (card.warped, card.unearthed, card.manifested) = (false, false, false);
         card.must_attack = None;
         card.entered_turn = turn;
+        if from_stack && to == Zone::Battlefield {
+            // CR 400.7a: what changed the spell changes the permanent that it becomes
+            let now = self.obj(id);
+            let affected = self.lasting.iter_mut().flat_map(|l| &mut l.affected);
+            affected.filter(|o| **o == old.obj).for_each(|o| *o = now);
+        }
+        let card = self.card_mut(id);
         if to == Zone::Battlefield {
             card.controller = how.controller.unwrap_or(if from_stack { old.controller } else { owner });
             (card.own_controller, card.side) = (card.controller, card.controller);

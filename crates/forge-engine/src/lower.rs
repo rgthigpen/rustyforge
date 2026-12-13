@@ -787,7 +787,8 @@ impl<'a> Lower<'a> {
         let no = |p| Ok((true, p));
         match name {
             "Self" => return yes(Prop::SelfCard),
-            "Other" | "StrictlyOther" => return yes(Prop::Other),
+            "Other" => return yes(Prop::Other),
+            "StrictlyOther" => return yes(Prop::StrictlyOther),
             "YouCtrl" => return yes(Prop::YouControl),
             "YouDontCtrl" | "OppCtrl" => return yes(Prop::YouDontControl),
             "YouOwn" => return yes(Prop::YouOwn),

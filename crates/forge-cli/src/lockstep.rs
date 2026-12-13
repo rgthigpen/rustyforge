@@ -185,7 +185,8 @@ impl Follower {
             let new = g.battlefield.iter().copied().find(|id| {
                 g.card(*id).token
                     && !taken.contains(id)
-                    && g.name(*id) == r.get(2)
+                    // a copy of a face-down card has no name
+                    && g.card(*id).rules.name == r.get(2)
                     && Some(g.card(*id).controller) == player(r.get(3))
             });
             if let Some(id) = new {
@@ -1029,7 +1030,6 @@ impl Agent for Seat {
         let mut f = self.0.borrow_mut();
         f.match_new_tokens(g);
         let Some(top) = g.stack.last() else { return };
-        f.match_new_tokens(g);
         let Some(r) = f.next("stack", |_| true).map(|r| r.fields.clone()) else {
             f.fail(format!("stack: {} (p{}) went on it here but not in Java", top.ctx.source.rules.name, p.0));
             return;

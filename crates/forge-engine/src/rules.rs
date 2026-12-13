@@ -179,8 +179,11 @@ pub enum Base {
 /// A property of a card, or of a player for `YouCtrl`-like ones after a player base.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Prop {
+    /// The same card as the source, even if it has moved since.
     SelfCard,
     Other,
+    /// Not the very object that the source is.
+    StrictlyOther,
     YouControl,
     YouDontControl,
     YouOwn,

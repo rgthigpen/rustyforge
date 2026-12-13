@@ -1196,6 +1196,7 @@ fn reads(layer: Layer, f: &Filter) -> bool {
         base || a.props.iter().any(|(_, p)| match p {
             Prop::SelfCard
             | Prop::Other
+            | Prop::StrictlyOther
             | Prop::YouOwn
             | Prop::YouDontOwn
             | Prop::YouControl

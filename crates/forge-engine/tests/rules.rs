@@ -1114,3 +1114,41 @@ fn two_sacrifices_take_two_permanents() {
         assert_eq!(gone, 2, "{}", p.log());
     }
 }
+
+#[test]
+fn a_copy_conjures_the_card_itself() {
+    let mut p = with_lands();
+    p.field(ME, &["Island", "Forest", "Forest", "Gixian Recycler"]);
+    p.hand(ME, &["Croaking Counterpart", "Shock"]);
+    p.moves(ME, &["main2", "cast Croaking Counterpart", "cast Shock", "Gixian Recycler"]);
+    p.run(1);
+    let dead = &p.game.player(ME).graveyard;
+    let cards: Vec<_> = dead.iter().filter(|c| p.game.name(**c) == "Gixian Recycler").collect();
+    assert!(!cards.is_empty(), "{}", p.log());
+    // not as small as the copy was
+    assert!(cards.iter().all(|c| p.game.card(**c).whole.power == 3 && !p.game.card(**c).token));
+}
+
+#[test]
+fn a_card_is_itself_wherever_it_went() {
+    let mut p = with_lands();
+    p.field(ME, &["Swamp", "Swamp", "Solemn Doomguide"]);
+    p.put(ME, Zone::Graveyard, &["Archfiend's Vessel"]);
+    p.moves(ME, &["use Archfiend's Vessel"]);
+    p.run(1);
+    assert_eq!(p.game.battlefield.iter().filter(|id| p.game.card(**id).token).count(), 1, "{}", p.log());
+}
+
+#[test]
+fn what_changes_a_spell_changes_the_permanent() {
+    let mut p = with_lands();
+    p.field(ME, &["Wickerwing Effigy"]);
+    let bear = p.put(ME, Zone::Library, &["Grizzly Bears"])[0];
+    let library = &mut p.game.player_mut(ME).library;
+    library.retain(|c| *c != bear);
+    library.insert(0, bear);
+    p.moves(ME, &["cast Grizzly Bears"]);
+    p.run(1);
+    let now = &p.game.card(bear).now;
+    assert_eq!((p.zone(bear), now.power, now.toughness), (Zone::Battlefield, 1, 1), "{}", p.log());
+}

@@ -96,8 +96,10 @@ impl Game {
         let types = card.types();
         let compare = |cmp: &crate::rules::Cmp, value: i32, to: &Amount| cmp.test(value, self.amount(to, ctx, &[]));
         match p {
-            Prop::SelfCard => card.obj == ctx.source.obj,
-            Prop::Other => card.obj != ctx.source.obj,
+            // Java: `Card.equals` and `Card.equalsWithGameTimestamp`
+            Prop::SelfCard => card.obj.id == ctx.source.obj.id,
+            Prop::Other => card.obj.id != ctx.source.obj.id,
+            Prop::StrictlyOther => card.obj != ctx.source.obj,
             Prop::YouControl => card.controller == ctx.you,
             Prop::YouDontControl => card.controller != ctx.you,
             Prop::YouOwn => card.owner == ctx.you,
