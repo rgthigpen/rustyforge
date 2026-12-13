@@ -264,7 +264,7 @@ impl Act for BecomesBlocked {
             let Some(a) = combat.attacks.iter_mut().find(|a| a.attacker == o) else { continue };
             let defender = a.defender;
             if !std::mem::replace(&mut a.blocked, true) {
-                g.blocked_event(o.id, defender, &[]);
+                g.became_blocked_event(o.id, defender, &[]);
             }
         }
         Ok(())
@@ -366,7 +366,8 @@ impl Act for Airbend {
 impl Airbend {
     fn airbend(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         for o in g.defined_cards(&self.what, ctx, steps) {
-            let how = Arrival { exiled_with: g.exiling(ctx, Zone::Exile), ..Arrival::default() };
+            let how =
+                Arrival { exiled_with: g.exiling(ctx, Zone::Exile), exiled_by: Some(ctx.you), ..Arrival::default() };
             g.stack.retain(|s| s.spell != Some(o.id));
             let cards: Vec<_> = std::iter::once(o).chain(g.other_parts(o)).map(|o| o.id).collect();
             g.move_cards_with(io, &[o.id], Zone::Exile, &how)?;

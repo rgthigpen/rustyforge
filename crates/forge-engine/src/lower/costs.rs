@@ -272,6 +272,15 @@ impl Lower<'_> {
                 "OriginalHost" | "All" | "LastDrawn" | "SameColor" => {
                     return Err(format!("cost {} {text}", part.kind.token()));
                 }
+                _ if matches!(part.kind, CostKind::Discard | CostKind::Sacrifice) && text.contains("+With") => {
+                    if let Some(of) = text.strip_suffix("+WithDifferentNames") {
+                        What::Named(self.filter(&list(of))?, false)
+                    } else if let Some(of) = text.strip_suffix("+WithSameName") {
+                        What::Named(self.filter(&list(of))?, true)
+                    } else {
+                        What::Cards(self.filter(&list(text))?)
+                    }
+                }
                 _ => What::Cards(self.filter(&list(text))?),
             })
         };
@@ -430,7 +439,8 @@ impl Lower<'_> {
             None if forecast => Zone::Hand,
             None => Zone::Battlefield,
         };
-        if from.is_some_and(|z| z != zone) || !matches!(zone, Zone::Battlefield | Zone::Hand | Zone::Graveyard) {
+        let known = [Zone::Battlefield, Zone::Hand, Zone::Graveyard, Zone::Exile, Zone::Command];
+        if from.is_some_and(|z| z != zone) || !known.contains(&zone) {
             return Err("param ActivationZone".to_owned());
         }
         // CR 605.1a: any part of it that makes mana is enough, if it has no targets, paying for it does
@@ -481,6 +491,15 @@ impl Lower<'_> {
                     all.push(Condition { value, cmp: Cmp::Ge, to: Amount::Fixed(1) });
                 }
                 all.extend(r.get("Activation").map(|name| self.named_condition(name)).transpose()?);
+                if let Some(list) = r.get("ActivationGameTypes") {
+                    // there is no other kind of game with commanders here
+                    if !list.split(',').any(|t| t == "Commander") {
+                        return Err(r.bad("ActivationGameTypes", list));
+                    }
+                    let value = Measured::Rare(crate::rarities::Rare::Commanders);
+                    let value = Amount::Count(Box::new(Count::Measured(value)));
+                    all.push(Condition { value, cmp: Cmp::Eq, to: Amount::Fixed(1) });
+                }
                 all
             },
             ..activated(cost, effect, text)
@@ -634,12 +653,18 @@ impl Lower<'_> {
             "Spell" => SaBase::Spell,
             "Activated" => SaBase::Activated,
             "SpellAbility" => SaBase::Any,
+            "Static" => SaBase::Special,
             other => return Err(format!("filter ability {other}")),
         };
         let props = props.split('+').filter(|p| !p.is_empty()).map(|p| {
             let (negated, name) = p.strip_prefix('!').map_or((false, p), |n| (true, n));
             let prop = match name {
                 "ManaAbility" => SaProp::ManaAbility,
+                "Foretelling" => SaProp::Special(SpecialFor::Foretell),
+                "Plotting" => SaProp::Special(SpecialFor::Plot),
+                "Unlock" => SaProp::Special(SpecialFor::Unlock),
+                "isTurnFaceUp" => SaProp::Special(SpecialFor::TurnUp),
+                "MorphUp" => SaProp::Special(SpecialFor::MorphUp),
                 "Loyalty" => SaProp::Loyalty,
                 "hasTapCost" => SaProp::Taps,
                 "Equip" => SaProp::Tag(Tag::Equip),
@@ -720,6 +745,7 @@ impl Lower<'_> {
                     let itself = |d: &Defined| *d == Defined::OriginalHost;
                     match tally {
                         Some(Tally::ChosenColors(d)) if itself(d) => Times::ChosenColors,
+                        _ if crate::rarities::is_about_target(&n) => Times::AboutTarget(n),
                         _ => Times::Relative(n),
                     }
                 }

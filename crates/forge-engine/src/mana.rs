@@ -338,9 +338,12 @@ impl Game {
         let p = bill.payer;
         let mut out = Vec::new();
         let player = self.player(p);
-        for (zone, cards) in
-            [(Zone::Battlefield, &self.battlefield), (Zone::Hand, &player.hand), (Zone::Graveyard, &player.graveyard)]
-        {
+        for (zone, cards) in [
+            (Zone::Battlefield, &self.battlefield),
+            (Zone::Hand, &player.hand),
+            (Zone::Graveyard, &player.graveyard),
+            (Zone::Command, &player.command),
+        ] {
             for &id in cards {
                 let c = self.card(id);
                 if c.controller == p && c.rules.activated.iter().any(|a| a.is_mana && a.zone == zone) {

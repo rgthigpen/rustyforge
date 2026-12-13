@@ -83,6 +83,8 @@ pub enum Question {
     OrderCopies,
     /// Whether to use a "may" ability.
     May(String),
+    /// What to pay for an ability: its own cost, or what something else allows instead.
+    AbilityCost,
     /// Whether to reveal a card that was just drawn, for its miracle cost.
     Miracle,
     PayUnless {
@@ -269,8 +271,12 @@ pub enum Then {
     Change,
     /// Ask again, as Java asks a person (`InputAttack.onOk`, `InputBlock.onOk`).
     AskAgain,
-    /// Nobody has to block this attacker after all. The rules never allow it; it exists to follow recordings of
-    /// Forge's AI, whose blocks `PhaseHandler.declareBlockersFor` takes without looking at them.
+    /// These blocks stay although the rules do not allow them, except that those of creatures without the company they
+    /// need are still taken back. It only exists to follow recordings of Forge's AI, whose blocks
+    /// `PhaseHandler.declareBlockersFor` takes without looking at them.
+    Keep,
+    /// Nobody has to block this attacker after all, for older recordings that do not say whether Java would have
+    /// refused the blocks.
     LeaveUnblocked,
 }
 

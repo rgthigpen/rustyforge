@@ -43,6 +43,8 @@ struct Landing {
     /// Whether the cards come from a zone that nobody can simply point at.
     hidden: bool,
     attach_to: Option<Host>,
+    /// The attacker they enter blocking.
+    blocking: Option<Defined>,
     /// They attack one of these, or anyone who can be attacked.
     attacking: Option<Option<Defined>>,
     /// What an attachment is attached to once it is there.
@@ -133,12 +135,16 @@ pub(super) struct Memory {
     pub imprint_last: bool,
     pub forget_others: bool,
     pub unimprint: bool,
+    /// Only cards like this are remembered.
+    pub only: Option<Filter>,
 }
 
 impl Memory {
-    pub fn read(r: &Reader<'_>) -> Lowered<Self> {
+    pub fn read(l: Lower<'_>, r: &Reader<'_>) -> Lowered<Self> {
+        let only = r.peek("RememberChanged").filter(|f| f.starts_with("Card."));
         Ok(Self {
-            remember: r.flag("RememberChanged")?,
+            remember: r.get("RememberChanged").is_some() && only.is_some() || r.flag("RememberChanged")?,
+            only: only.map(|f| l.filter(f)).transpose()?,
             remember_before: r.flag("RememberLKI")?,
             forget: r.flag("ForgetChanged")?,
             imprint: r.flag("Imprint")?,
@@ -165,7 +171,8 @@ impl Memory {
             g.remember(ctx, [Target::Card(before)]);
         }
         let others = g.other_parts(after);
-        if self.remember {
+        let like = |f: &Filter| g.known(before).is_some_and(|s| g.matches(f, &s, ctx));
+        if self.remember && self.only.as_ref().is_none_or(like) {
             g.remember(ctx, [Target::Card(after)]);
             g.remember(ctx, others.iter().copied().map(Target::Card));
         }
@@ -262,6 +269,7 @@ impl Landing {
                      SVar:KwInstead:DB$ ChangeZone | Defined$ ReplacedCard | Origin$ Battlefield | Destination$ {to}"
                 ))?),
             },
+            blocking: r.get("Blocking").map(|d| l.defined(d)).transpose()?,
             foretold: r.flag("Foretold")?.then(|| r.get("ForetoldCost").is_some()),
             transformed: match r.flag("Transformed")? {
                 // any other zone only shows the front
@@ -298,7 +306,7 @@ impl Landing {
             with_effect_source: r.flag("ExiledWithEffectSource")?,
             attach_to_player: r.get("AttachedToPlayer").map(|d| l.defined(d)).transpose()?,
             other,
-            memory: Memory::read(r)?,
+            memory: Memory::read(l, r)?,
             face_down: match r.flag("FaceDown")? {
                 true if r.get("Destination") != Some("Battlefield") => {
                     return Err("value ChangeZone FaceDown".to_owned());
@@ -389,6 +397,7 @@ impl Landing {
             } else {
                 g.exiling(ctx, to)
             },
+            exiled_by: Some(ctx.you),
             spell_goes_on: !self.ends_spell,
             face: match (self.transformed, self.face_down) {
                 (true, _) => Some(Face::Backside),
@@ -478,6 +487,11 @@ impl Landing {
         let after = g.arrive(io, &entering, to, how)?;
         g.exits.clear();
         for o in &after {
+            if let Some(d) = self.blocking.as_ref().filter(|_| g.on_battlefield(*o))
+                && let Some(attacker) = g.defined_cards(d, ctx, steps).first().copied()
+            {
+                g.enter_blocking(o.id, attacker);
+            }
             self.hides.hide(g, *o, ctx.you);
             g.arrange_parts(io, o.id, position)?;
             let parts = g.other_parts(*o);
@@ -663,12 +677,15 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             aim.mark();
             let from = r.get("Origin");
             // Java: `SpellAbility.isHidden`
-            let hidden =
-                r.flag("Hidden")? || from.is_some_and(|z| z == "All" || z.contains("Library") || z.contains("Hand"));
+            let hidden = r.flag("Hidden")?
+                || from.is_some_and(|z| z == "All" || ["Library", "Hand", "Sideboard"].iter().any(|h| z.contains(h)));
             // only matters to what people are asked or shown
-            for key in ["SelectPrompt", "AlreadyRevealed", "NoLooking", "SkipCancelPrompt", "LockInText"] {
+            // Java only looks at `ETB$` in effects about how something enters
+            for key in ["ETB", "SelectPrompt", "AlreadyRevealed", "NoLooking", "SkipCancelPrompt", "LockInText"] {
                 r.get(key);
             }
+            // Java only reads it at triggers and a few other effects, not at this one
+            r.get("OptionalDecider");
             if hidden { search(l, r, aim.targets)? } else { known(l, r, aim.targets)? }
         }
         ApiType::ChangeZoneAll => move_all(l, r, aim)?,
@@ -840,9 +857,12 @@ fn made_to_enchant(rules: &CardRules) -> Option<&Filter> {
 /// nothing is.
 ///
 /// Java: `equalsWithGameTimestamp` in both ways to resolve a `ChangeZoneEffect`. A triggered ability
-/// refers to the card as it was when that triggered, which is after it moved.
+/// refers to the card as it was when that triggered, which is after it moved. What enters the battlefield
+/// stays the same card for Java (`GameAction.changeZone`), so an ability that put its card there still has it.
 fn lost_itself(g: &Game, ctx: &Ctx, what: &Defined) -> bool {
-    *what == Defined::Source && !g.is_current(ctx.source.obj)
+    let o = ctx.source.obj;
+    let entered = g.card(o.id).zone == Zone::Battlefield && g.is_current(Obj { stay: o.stay + 1, ..o });
+    *what == Defined::Source && !g.is_current(o) && !entered
 }
 
 impl Act for Known {
@@ -882,6 +902,10 @@ impl Act for Known {
         }
         let mut ids = Vec::new();
         for o in cards {
+            // a token that is gone is nothing that anybody is asked about
+            if matches!(g.card(o.id).zone, Zone::Nowhere | Zone::PhasedOut) {
+                continue;
+            }
             // Java: `ChangeZoneEffect.removeFromStack` asks nobody, not even for a spell that "may" be exiled
             let asks = self.optional && g.card(o.id).zone != Zone::Stack;
             if asks && !g.ask_yes(io, chooser, Question::May(format!("move {}", g.name(o.id))), Some(o.id))? {
@@ -1025,7 +1049,7 @@ impl Search {
             if from.is_empty() {
                 from = left;
             }
-            let public = |z: &Zone| !matches!(z, Zone::Library | Zone::Hand);
+            let public = |z: &Zone| !matches!(z, Zone::Library | Zone::Hand | Zone::Sideboard);
             mandatory |= from.iter().any(|z| public(z) && there.iter().any(|id| g.card(*id).zone == *z));
         }
         if self.optional {
@@ -1033,6 +1057,10 @@ impl Search {
             if !g.ask_yes(io, decider, Question::May(text), source)? {
                 return Ok(None);
             }
+        }
+        // nobody brings cards of somebody they control into the game
+        if g.is_controlled(p) {
+            from.retain(|z| *z != Zone::Sideboard);
         }
 
         let mut open: Vec<CardId> = match &self.what {
@@ -1239,8 +1267,15 @@ impl Act for MoveAll {
                 let p = g.defined_players(&self.orderer, ctx, steps).first().copied().unwrap_or(ctx.you);
                 g.in_order_of(io, p, ids, source)?
             };
-        } else if matches!(to, Zone::Graveyard | Zone::Exile) {
-            ids = g.in_zone_order(io, &ids, to);
+        } else if to != Zone::Library && !self.random_order && !self.shuffle {
+            ids = match &self.landing.control {
+                // whoever gets them all decides
+                Some(d) if ids.len() > 1 => {
+                    let p = g.defined_players(d, ctx, steps).first().copied().unwrap_or(ctx.you);
+                    io[g.who_decides(p)].zone_order(g, p, &ids, to).unwrap_or(ids)
+                }
+                _ => g.in_zone_order(io, &ids, to),
+            };
         }
         let moved = self.landing.land(g, io, ctx, steps, (to, position), &ids)?;
         for (old, zone, new) in &moved {

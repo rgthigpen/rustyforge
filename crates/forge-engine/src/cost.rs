@@ -166,7 +166,7 @@ impl Game {
     /// The cost with everything that has to be paid in addition (Java: `adjust(Cost, ...)`).
     pub(crate) fn raised<'c>(&self, cost: &'c Cost, bill: &Bill<'_>) -> Cow<'c, Cost> {
         let mut out = Cow::Borrowed(cost);
-        if matches!(bill.of, Of::Effect | Of::Upkeep | Of::Special(_)) {
+        if matches!(bill.of, Of::Effect | Of::Upkeep) {
             return out;
         }
         if bill.is_spell() && self.cast_from(bill) == Zone::Command {
@@ -242,7 +242,7 @@ impl Game {
                 owed.symbols.extend(more.symbols);
             }
         }
-        if matches!(bill.of, Of::Effect | Of::Upkeep | Of::Special(_)) {
+        if matches!(bill.of, Of::Effect | Of::Upkeep) {
             return owed;
         }
         // Java: the part about power-up in `CostAdjustment.adjust`
@@ -343,7 +343,14 @@ impl Game {
         let steps = bill.steps.unwrap_or_default();
         match times {
             Times::Fixed(a) => self.amount(a, &self.ctx(id), &[]),
-            Times::Relative(a) => {
+            Times::AboutTarget(a) if bill.steps.is_none() => {
+                let each = self.stack.iter().map(|item| {
+                    let ctx = Ctx { you: bill.payer, targets: vec![item.as_target(self)], ..self.ctx(id) };
+                    self.amount(a, &ctx, &[])
+                });
+                each.max().unwrap_or(0)
+            }
+            Times::Relative(a) | Times::AboutTarget(a) => {
                 let targets = steps.iter().flat_map(|s| &s.targets).copied().collect();
                 let ctx = Ctx { x: bill.ctx.x, extras: bill.ctx.extras, targets, you: bill.payer, ..self.ctx(id) };
                 self.amount(a, &ctx, steps)
@@ -483,6 +490,7 @@ impl Game {
                 match what {
                     SpecialFor::Unlock => matches!(kind, Special::UnlockLeft | Special::UnlockRight),
                     SpecialFor::Foretell => kind == Special::Foretell,
+                    SpecialFor::Plot => kind == Special::Plot,
                     SpecialFor::TurnUp => matches!(kind, Special::TurnUp | Special::Unmanifest),
                     SpecialFor::MorphUp => {
                         let disguise = card.whole.ways.iter().any(|w| w.face == Some(Face::Cloaked));

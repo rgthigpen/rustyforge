@@ -24,6 +24,13 @@ if [ -e "$classes/compiled" ] && [ -n "${FORGE_JAR:-}" ]; then
     "${JAVA_HOME:+$JAVA_HOME/bin/}javac" -nowarn -proc:none -d target/recorder-check -cp "$classes:$FORGE_JAR" \
         tools/lockstep/*.java
     echo "the recorder compiles"
+    here=$PWD res=${FORGE_RES:-../forge/forge-gui/res}
+    mkdir -p target/recorder-check/home
+    (cd "$res/../../forge-gui-desktop" && "${JAVA_HOME:+$JAVA_HOME/bin/}java" -Xmx2g -Djava.awt.headless=true \
+        -Duser.home="$here/target/recorder-check/home" -cp "$here/target/recorder-check:$(cd "$here" && cd "$classes" && pwd):$FORGE_JAR" \
+        RecordTest) > target/recorder-check/test.txt 2>&1 || true
+    tail -n 1 target/recorder-check/test.txt
+    grep -q '^the recorder forgets what it takes back$' target/recorder-check/test.txt
 else
     echo "the recorder was not compiled: set FORGE_CLASSES and FORGE_JAR as tools/lockstep.sh has them"
 fi

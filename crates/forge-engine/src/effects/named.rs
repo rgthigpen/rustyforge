@@ -17,7 +17,7 @@ use crate::replace::Doing;
 use crate::rules::{
     AbilityChange, CardRules, CounterKind, Deed, Defined, Enters, Event, Filter, Gained, Op, Phase, Trigger, Use, Zone,
 };
-use crate::state::{CardId, Ctx, Game, Moved, PendingTrigger, PlayerId, Step, Target};
+use crate::state::{CardId, Ctx, Game, Moved, PendingTrigger, PlayerId, Snap, Step, Target};
 use crate::turn::Stop;
 
 /// Java: `SacrificeEffect` for the keyword exploit.
@@ -351,14 +351,20 @@ impl Act for Become {
                 }
             }
             Self::Time(night) => g.set_night(night.unwrap_or(g.night != Some(true))),
-            // nobody has a Lesson outside the game, so only discarding a card to draw one is left
             Self::Learned(who) => {
                 for p in g.defined_players(who, ctx, steps) {
                     if g.does(io, Target::Player(p), Doing::Learn, 1)?.is_none() {
                         continue;
                     }
-                    let hand = g.player(p).hand.iter().copied().map(Choice::Card).collect();
-                    let card = g.ask_cards(io, p, Question::Discard, Some(ctx.source.obj.id), hand, 0, 1)?;
+                    let hand = g.player(p).hand.iter();
+                    let lesson = |id: &&CardId| !g.is_controlled(p) && g.card(**id).rules.types.has_subtype("Lesson");
+                    let all = g.player(p).sideboard.iter().filter(lesson).chain(hand);
+                    let all = all.copied().map(Choice::Card).collect();
+                    let card = g.ask_cards(io, p, Question::Discard, Some(ctx.source.obj.id), all, 0, 1)?;
+                    if card.iter().any(|id| g.card(*id).zone == Zone::Sideboard) {
+                        g.move_cards(io, &card, Zone::Hand)?;
+                        continue;
+                    }
                     if !g.discard_by(io, &card, Some(ctx.you))?.is_empty() {
                         g.draw(io, p, 1)?;
                     }
@@ -482,6 +488,11 @@ impl Game {
                     marks.protector = self.choose_protector(io, you, id, *opponent)?;
                 }
                 Enters::Tribute(n) => {
+                    // Java asks nobody if it could not have them where it is going
+                    let there = Snap { zone: Zone::Battlefield, ..Snap::clone(&self.snap(id)) };
+                    if self.cant_put_counter(&there, &CounterKind::P1P1) {
+                        continue;
+                    }
                     let choices = self.opponents(you).into_iter().map(Choice::Player).collect::<Vec<_>>();
                     let picked = self.ask(io, you, Question::Who, Some(id), choices.clone(), 1, 1)?;
                     let Some(Choice::Player(p)) = picked.first().map(|i| &choices[*i]) else { continue };

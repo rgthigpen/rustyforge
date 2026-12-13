@@ -353,11 +353,25 @@ impl Game {
 
     /// Changes the blocks of this player's creatures until the rules allow them, and says what was wrong.
     ///
+    /// Nothing is changed if it is enough to take back the blocks of creatures without the company they need. Java does
+    /// only that to what its AI declares, and not before costs are paid: the end of `declareBlockersTurnBasedAction`.
+    ///
     /// There can be nothing that Java allows, and a person cannot go on there. It happens to what has to block and
     /// cannot do so without two others, or has to block what attacks another player. Then anything goes that breaks no
     /// restriction.
     pub(crate) fn allow_blocks(&self, p: PlayerId, combat: &mut Combat) -> Option<Refusal> {
         let why = self.refuse_blocks(p, combat)?;
+        let mut kept = combat.clone();
+        self.keep_blockers_with_company(p, &mut kept);
+        if self.refuse_blocks(p, &kept).is_none() {
+            return Some(why);
+        }
+        let is_restricted = |combat: &Combat| {
+            let blocks = self.blocks(p, combat);
+            blocks.refuse_company(&blocks.blockers()).is_some()
+        };
+        let restricted = is_restricted(combat);
+        *combat = kept;
         if let Some(found) = self.nearest_blocks(p, combat) {
             *combat = found;
             return Some(why);
@@ -370,12 +384,11 @@ impl Game {
                 return Some(why);
             }
         }
-        let is_restricted = |combat: &Combat| {
-            let blocks = self.blocks(p, combat);
-            blocks.refuse_company(&blocks.blockers()).is_some()
-        };
-        if !is_restricted(combat) {
+        if !restricted {
             return None;
+        }
+        if !is_restricted(combat) {
+            return Some(why);
         }
         if is_restricted(&repaired) {
             let own = |b: &Obj| self.card(b.id).controller == p;
@@ -484,8 +497,13 @@ impl Blocks<'_> {
     }
 
     /// Java: `attackerLureSatisfied`, for the keywords that cards here can have.
-    fn is_satisfied(&self, attacker: CardId, blockers: usize) -> bool {
-        !(self.g.has(attacker, Kw::Lure) || self.g.has(attacker, Kw::MustBeBlocked) && blockers == 0)
+    fn is_satisfied(&self, attacker: CardId, blocker: CardId, blockers: usize) -> bool {
+        let has = |k| self.g.has(attacker, k);
+        !(has(Kw::Lure)
+            || has(Kw::MustBeBlocked) && blockers == 0
+            || has(Kw::MustBeBlockedByOne) && blockers != 1
+            || has(Kw::MustBeBlockedByTwo) && blockers < 2
+            || self.g.is_lured(&self.g.snap(blocker), attacker))
     }
 
     fn army(&self) -> Vec<CardId> {
@@ -510,7 +528,7 @@ impl Blocks<'_> {
         let mut required: Vec<CardId> = Vec::new();
         for a in self.attacks() {
             let attacker = a.attacker.id;
-            if self.is_satisfied(attacker, a.blockers.len()) || g.block_cost(id, attacker).is_some() {
+            if self.is_satisfied(attacker, id, a.blockers.len()) || g.block_cost(id, attacker).is_some() {
                 continue;
             }
             if self.can_be_blocked(a)
@@ -544,8 +562,8 @@ impl Blocks<'_> {
             // it blocks as much as it can, but perhaps that is what another requirement is about
             let needed = |a: &Attack| {
                 let mine = a.blockers.iter().any(|b| b.id == id);
-                mine && self.is_satisfied(a.attacker.id, a.blockers.len())
-                    && !self.is_satisfied(a.attacker.id, a.blockers.len() - 1)
+                mine && self.is_satisfied(a.attacker.id, id, a.blockers.len())
+                    && !self.is_satisfied(a.attacker.id, id, a.blockers.len() - 1)
             };
             if self.combat.attacks.iter().any(needed) {
                 return None;
@@ -580,7 +598,7 @@ impl Blocks<'_> {
                 if g.block_cost(id, attacker).is_some() {
                     continue;
                 }
-                let more = g.blocker_limits(attacker).0.saturating_sub(1);
+                let more = g.blocker_limits_for(attacker, Some(self.p)).0.saturating_sub(1);
                 let mut helpers = 0;
                 for _ in 0..more {
                     let able = |o: &CardId| *o != id && g.can_block(*o, attacker);
@@ -609,7 +627,7 @@ impl Blocks<'_> {
                 }
                 let mut all = free.clone();
                 all.extend(a.blockers.iter().map(|b| b.id));
-                if g.blocker_limits(attacker).0 <= 1 || self.can_be_blocked_by(attacker, &all) {
+                if g.blocker_limits_for(attacker, Some(self.p)).0 <= 1 || self.can_be_blocked_by(attacker, &all) {
                     return Some(Refusal::MustBlock { blocker: id, attacker });
                 }
             }
@@ -623,7 +641,7 @@ impl Blocks<'_> {
         self.blocks_another(id)
             && self.can_be_blocked(a)
             && !a.blockers.iter().any(|b| b.id == id)
-            && (!self.is_satisfied(attacker, a.blockers.len())
+            && (!self.is_satisfied(attacker, id, a.blockers.len())
                 || self.ordered(id).contains(&attacker)
                 || self.owes(id, None).is_none())
             && self.g.can_block(id, attacker)

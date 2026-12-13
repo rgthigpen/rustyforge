@@ -105,7 +105,11 @@ impl Act for SetState {
                 }
             }
             let changed = match self.mode {
-                Mode::Transform => g.transform(o.id, false),
+                Mode::Transform => {
+                    let changed = g.transform(o.id, false);
+                    g.as_they_transform(io)?;
+                    changed
+                }
                 Mode::Flip => g.show_face(o.id, Face::Flipped),
                 // an instant or sorcery can only be shown, and stays as it is
                 Mode::Up => (!here || g.card(o.id).whole.is_permanent()) && g.turn_up(io, o.id, ctx.you, false)?,

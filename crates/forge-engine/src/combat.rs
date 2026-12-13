@@ -271,10 +271,24 @@ impl Game {
         self.refuse_blocks(p, &self.with_blocks(p, blocks)?)
     }
 
+    /// Whether something has to be paid for this block.
+    pub fn costs_to_block(&self, blocker: CardId, attacker: CardId) -> bool {
+        self.block_cost(blocker, attacker).is_some()
+    }
+
     /// What the engine makes of these blocks, which is the same if they are allowed.
     pub fn nearest_allowed_blocks(&self, p: PlayerId, blocks: &[(CardId, CardId)]) -> Vec<(CardId, CardId)> {
+        self.blocks_after(p, blocks, true)
+    }
+
+    /// What is left of them once those without the company they need are gone, and before that changed to what the
+    /// rules allow if that is wanted.
+    pub fn blocks_after(&self, p: PlayerId, blocks: &[(CardId, CardId)], change: bool) -> Vec<(CardId, CardId)> {
         let Some(mut combat) = self.with_blocks(p, blocks) else { return Vec::new() };
-        self.allow_blocks(p, &mut combat);
+        if change {
+            self.allow_blocks(p, &mut combat);
+        }
+        self.keep_blockers_with_company(p, &mut combat);
         let of = |a: &Attack| a.blockers.iter().map(|b| (b.id, a.attacker.id)).collect::<Vec<_>>();
         combat.attacks.iter().flat_map(of).filter(|(b, _)| self.card(*b).controller == p).collect()
     }
@@ -283,6 +297,7 @@ impl Game {
     pub fn changes_blocks(&self, p: PlayerId, blocks: &[(CardId, CardId)]) -> Option<(Refusal, bool)> {
         let mut combat = self.with_blocks(p, blocks)?;
         let why = self.allow_blocks(p, &mut combat)?;
+        self.keep_blockers_with_company(p, &mut combat);
         Some((why, self.refuse_blocks(p, &combat).is_none()))
     }
 
@@ -454,6 +469,10 @@ impl Game {
                 let mut then = Then::Change;
                 while let Some(why) = self.allow_blocks(p, &mut combat).filter(|_| refused < MOST_REFUSALS) {
                     then = io[self.who_decides(declares)].refused(self, &why);
+                    if then == Then::Keep {
+                        combat.clone_from(&declared);
+                        break;
+                    }
                     let (Then::LeaveUnblocked, Refusal::MustBlock { attacker, .. }) = (then, why) else { break };
                     // everything else still has to be right
                     let mut excused = std::mem::take(&mut combat.excused);
@@ -492,6 +511,18 @@ impl Game {
         for a in combat.attacks.iter().filter(|a| !a.blocked && self.on_battlefield(a.attacker)).collect::<Vec<_>>() {
             self.unblocked_event(a.attacker.id, a.defender);
         }
+        // Java looks at each band
+        let mut bands: Vec<usize> = Vec::new();
+        let mut whom = Vec::new();
+        for a in combat.attacks.iter().filter(|a| !a.blocked && self.on_battlefield(a.attacker)) {
+            if !bands.contains(&a.band) {
+                bands.push(a.band);
+                whom.push(a.defender);
+            }
+        }
+        if !whom.is_empty() {
+            self.none_blocked_event(self.active, &whom);
+        }
         let mut blocked: Vec<(Obj, Vec<CardId>)> = Vec::new();
         for a in combat.attacks.iter().filter(|a| a.blocked) {
             for b in &a.blockers {
@@ -504,13 +535,22 @@ impl Game {
                 }
             }
         }
+        if !blocked.is_empty() {
+            let blockers: Vec<_> = blocked.iter().map(|(b, _)| b.id).collect();
+            let attackers: Vec<_> =
+                combat.attacks.iter().filter(|a| !a.blockers.is_empty()).map(|a| a.attacker.id).collect();
+            self.blockers_event(&blockers, &attackers);
+        }
         // a creature that blocks several blocks only once
         for (b, attackers) in blocked {
             self.block_event(b.id, &attackers);
         }
         for a in combat.attacks.iter().filter(|a| a.blocked) {
             let blockers: Vec<_> = a.blockers.iter().map(|b| b.id).collect();
-            self.blocked_event(a.attacker.id, a.defender, &blockers);
+            self.became_blocked_event(a.attacker.id, a.defender, &blockers);
+            for b in blockers {
+                self.blocked_by_event(a.attacker.id, b);
+            }
         }
         Ok(())
     }

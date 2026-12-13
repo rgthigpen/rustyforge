@@ -18,6 +18,7 @@ use crate::rules::{
     TargetSpec, Trigger, Viewer, What, Zone,
 };
 use crate::state::{AbilityRef, CardId, Ctx, Game, Moved, PlayerId, Snap};
+use crate::statics::{Law, Rule};
 use crate::turn::Stop;
 
 /// What filters ask for with `withFlashback` and the like.
@@ -444,12 +445,26 @@ pub(crate) fn cleave(cost: Cost, effect: Arc<Effect>) -> AltCast {
 
 /// Whether a static ability offers another cost only for the card it is on.
 pub(crate) fn is_own_cost(s: &StaticAbility) -> bool {
-    s.params.get("ValidSA") == Some("Spell.Self") || s.params.get("ValidCard") == Some("Card.Self")
+    let ability = s.params.get("ValidSA").is_some_and(|sa| sa.starts_with("Activated"));
+    !ability && (s.params.get("ValidSA") == Some("Spell.Self") || s.params.get("ValidCard") == Some("Card.Self"))
 }
 
-/// Another cost for spells of other cards.
+/// Another cost for spells of other cards, or for abilities.
 pub(crate) fn cost_for_others(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>) -> Lowered<Static> {
     let spells = r.need("ValidSA")?;
+    if spells.starts_with("Activated") {
+        let text = r.need("Cost")?;
+        let cost = l.cost(&ScriptCost::parse(text).map_err(|_| format!("value AlternativeCost Cost$ {text}"))?)?;
+        r.get("CostDesc");
+        let filter = |key: &str| r.get(key).map(|f| l.filter(f)).transpose();
+        let rule = Rule::AbilityCost {
+            ability: l.sa_filter(spells)?,
+            card: filter("ValidCard")?,
+            player: filter("ValidPlayer")?,
+            cost: Box::new(cost),
+        };
+        return Ok(Static::Law(Law { rule, conditions, zones: None, ignore: None }));
+    }
     let who = match r.get("ValidPlayer") {
         Some("You") => Permitted::You,
         None => Permitted::Anyone,
@@ -549,9 +564,7 @@ pub(crate) fn flash_for_a_sacrifice(l: Lower<'_>) -> Lowered<Static> {
 /// Permission to play cards of some kind.
 pub(crate) fn may_play(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>) -> Lowered<Static> {
     let zones = |text: &str| -> Lowered<Vec<Zone>> {
-        // cards are never played from the other place some scripts list
-        let names = text.split(',').filter(|z| *z != "Sideboard");
-        if text == "All" { crate::lower::zones(text) } else { names.map(crate::lower::zone).collect() }
+        if text == "All" { crate::lower::zones(text) } else { text.split(',').map(crate::lower::zone).collect() }
     };
     let affected_in = zones(r.need("AffectedZone")?)?;
     let active = match r.get("EffectZone") {
@@ -565,9 +578,12 @@ pub(crate) fn may_play(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>)
         Some("Player") => Permitted::Anyone,
         Some("CardOwner") => Permitted::Owner,
         Some("ActivePlayer" | "Player.Active") => Permitted::Active,
+        Some("Exiler") => Permitted::Exiler,
         Some(p) => return Err(r.bad("MayPlayPlayer", p)),
     };
-    let look = looker(r)?;
+    // whoever may play it may look at it
+    let mine = r.peek("MayLookAt") == Some("True") && who == Permitted::Exiler;
+    let look = looker(r)?.map(|to| if mine { Viewer::Exiler } else { to });
     r.get("MayPlayText");
     let cost = |key: &str| -> Lowered<Option<Cost>> {
         let Some(text) = r.get(key) else { return Ok(None) };
@@ -793,14 +809,16 @@ impl Game {
                 let ctx = self.ctx(source);
                 let sees = match to {
                     Viewer::You => controller == p,
-                    Viewer::Everyone => true,
+                    Viewer::Everyone | Viewer::Exiler => true,
                     Viewer::ControllerOfSource => {
                         let from = self.card(source).effect_of.as_ref().map_or(source, |s| s.obj.id);
                         self.card(from).controller == p
                     }
                 };
                 if sees && self.all_hold(conditions, &ctx) {
-                    out.extend(zones.iter().flat_map(|zone| self.find(*zone, affected, &ctx)));
+                    let found = zones.iter().flat_map(|zone| self.find(*zone, affected, &ctx));
+                    let mine = |id: &CardId| to != Viewer::Exiler || self.card(*id).exiled_by == Some(p);
+                    out.extend(found.filter(mine));
                 }
             }
         }
@@ -852,6 +870,7 @@ impl Game {
                     Permitted::Anyone => true,
                     Permitted::Owner => card.owner == p,
                     Permitted::Active => self.active == p,
+                    Permitted::Exiler => self.card(card.obj.id).exiled_by == Some(p),
                 };
                 if !whom {
                     continue;
@@ -990,7 +1009,7 @@ impl Game {
                 now && !self.split_second() && !self.cant_cast(p, &self.snap(id), self.sorcery_time(p))
             }
             Special::TurnUp | Special::Unmanifest => self.can_turn_up(id),
-            Special::Foretell => self.active == p,
+            Special::Foretell => self.active == p || self.can_foretell_any_turn(p, id),
             Special::Ignore => true,
             Special::Plot | Special::UnlockLeft | Special::UnlockRight => self.sorcery_time(p),
         };

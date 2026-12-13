@@ -41,6 +41,7 @@ pub struct Arrival {
     /// The card that let the land be played or the spell be cast.
     pub thanks_to: Option<CardId>,
     pub exiled_with: Option<Obj>,
+    pub exiled_by: Option<PlayerId>,
     /// Whether it makes a copy of its spell as it enters.
     pub prepared: bool,
     /// Set for a spell on its way from the stack to the graveyard: whether it had no legal target.
@@ -688,7 +689,8 @@ impl Game {
         card.changes.clear();
         card.altered = false;
         // CR 123.5
-        if matches!(to, Zone::Library | Zone::Hand | Zone::AttractionDeck | Zone::ContraptionDeck | Zone::Nowhere) {
+        let hidden = [Zone::Library, Zone::Hand, Zone::AttractionDeck, Zone::ContraptionDeck, Zone::Sideboard];
+        if hidden.contains(&to) || to == Zone::Nowhere {
             card.stickers.clear();
         }
         card.rules = Arc::clone(&card.printed);
@@ -711,6 +713,7 @@ impl Game {
         card.got_counters.clear();
         // Java: `SpellAbilityEffect.handleExiledWith`
         card.exiled_with = how.exiled_with.filter(|_| !card.token);
+        card.exiled_by = how.exiled_by.filter(|_| to == Zone::Exile && !card.token);
         card.came_from = Some(old.zone);
         card.how = how.how;
         card.marks = how.marks.iter().find(|(c, _)| *c == id).map(|(_, m)| m.clone()).unwrap_or_default();
@@ -828,6 +831,11 @@ impl Game {
         if self.holding_moves == 0 && !self.table.moves.is_empty() {
             let there = &self.table.there;
             self.departed.retain(|gone| there.contains(&gone.obj));
+            // what only goes to the command zone is in no such table, and then nothing is listed anew. Java:
+            // `GameAction.moveTo` leaves out the parameters with the table for that zone
+            if self.table.moves.iter().any(|(_, to, ..)| *to != Zone::Command) {
+                self.seen_leaving.extend(there);
+            }
         }
     }
 
@@ -1087,10 +1095,11 @@ impl Game {
             card = Arc::new(Snap { zone, ..Snap::clone(&card) });
         }
         let ability = Arc::new(Spell::of(item, Arc::clone(&card)));
-        let cause = Cause { player: Some(item.ctx.you), x: Some(item.ctx.x), ..Cause::default() }
-            .with(Key::SpellAbility, [Thing::Spell(Arc::clone(&ability))])
-            .with(Key::Activator, [Thing::Player(item.ctx.you)])
-            .with(Key::Card, [Thing::Card(card)]);
+        let cause =
+            Cause { player: Some(item.ctx.you), x: Some(item.ctx.x), amount: item.ctx.life_paid, ..Cause::default() }
+                .with(Key::SpellAbility, [Thing::Spell(Arc::clone(&ability))])
+                .with(Key::Activator, [Thing::Player(item.ctx.you)])
+                .with(Key::Card, [Thing::Card(card)]);
         self.activated_this_turn.push(ability);
         self.happen_watched(TriggerType::SpellAbilityCast, cause.clone());
         self.happen_watched(TriggerType::AbilityCast, cause);
@@ -1117,6 +1126,7 @@ impl Game {
 
     /// Java: the end of `CounterEffect.removeFromStack`.
     pub(crate) fn countered_event(&mut self, item: &StackItem, card: Arc<Snap>) {
+        self.countered.push(Arc::new(item.clone()));
         let by = self.cause_now().map(Thing::Spell);
         let spell = Spell::of(item, Arc::clone(&card));
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(item.ctx.you), ..Cause::default() }
@@ -1330,7 +1340,7 @@ impl Game {
         }
         let time = self.tick();
         let card = self.card_mut(id);
-        (card.attached_to, card.timestamp) = (Some(host), time);
+        (card.attached_to, card.marks.enchants, card.timestamp) = (Some(host), None, time);
         if self.could_be_replaced(&What::Do { what: Doing::Attach, n: 1, to: None, cards: Vec::new() }) {
             self.just_attached.push((self.obj(id), self.obj(host)));
         }
@@ -1464,19 +1474,36 @@ impl Game {
         attacks.into_iter().find(|a| a.attacker.id == attacker).and_then(|a| self.defending_player(a.defender))
     }
 
-    pub(crate) fn blocked_event(&mut self, attacker: CardId, defender: Target, blockers: &[CardId]) {
+    pub(crate) fn became_blocked_event(&mut self, attacker: CardId, defender: Target, blockers: &[CardId]) {
         let attacker = self.snap(attacker);
         let blockers: Vec<_> = blockers.iter().map(|b| self.snap(*b)).collect();
         let cause =
             Cause { card: Some(Arc::clone(&attacker)), defender: self.defending_player(defender), ..Cause::default() }
                 .with(Key::Blockers, blockers.iter().cloned().map(Thing::Card));
         self.happen(Happened::Blocked { attacker: Arc::clone(&attacker) }, cause);
-        for b in blockers {
-            let cause = Cause::default()
-                .with(Key::Attacker, [Thing::Card(Arc::clone(&attacker))])
-                .with(Key::Blocker, [Thing::Card(b)]);
-            self.happen_watched(TriggerType::AttackerBlockedByCreature, cause);
-        }
+    }
+
+    /// For each creature that blocks an attacker.
+    pub(crate) fn blocked_by_event(&mut self, attacker: CardId, blocker: CardId) {
+        let cause = Cause::default()
+            .with(Key::Attacker, [Thing::Card(self.snap(attacker))])
+            .with(Key::Blocker, [Thing::Card(self.snap(blocker))]);
+        self.happen_watched(TriggerType::AttackerBlockedByCreature, cause);
+    }
+
+    /// Creatures were declared as blockers of these attackers.
+    pub(crate) fn blockers_event(&mut self, blockers: &[CardId], attackers: &[CardId]) {
+        let all = |g: &Self, ids: &[CardId]| ids.iter().map(|id| Thing::Card(g.snap(*id))).collect::<Vec<_>>();
+        let cause =
+            Cause::default().with(Key::Blockers, all(self, blockers)).with(Key::Attackers, all(self, attackers));
+        self.happen_watched(TriggerType::BlockersDeclared, cause);
+    }
+
+    /// Nobody blocked attackers of these players and planeswalkers.
+    pub(crate) fn none_blocked_event(&mut self, attacking: PlayerId, defenders: &[Target]) {
+        let whom: Vec<_> = defenders.iter().filter_map(|t| self.as_thing(*t)).collect();
+        let cause = Cause::default().with(Key::AttackingPlayer, [Thing::Player(attacking)]).with(Key::Defenders, whom);
+        self.happen_watched(TriggerType::AttackerUnblockedOnce, cause);
     }
 
     pub(crate) fn unblocked_event(&mut self, attacker: CardId, defender: Target) {
@@ -1795,6 +1822,10 @@ impl Game {
 
     /// CR 603.3: the active player's triggers go on the stack first. False if there were none.
     pub(crate) fn stack_triggers(&mut self, io: Io<'_, '_>) -> Result<bool, Stop> {
+        // an effect of a player who has lost goes on, but Java: `MagicStack.chooseOrderOfSimultaneousStackEntry`
+        // has nobody put its triggers on the stack
+        let alive = self.alive();
+        self.pending.retain(|t| alive.contains(&t.ctx.you));
         if self.pending.is_empty() {
             return Ok(false);
         }

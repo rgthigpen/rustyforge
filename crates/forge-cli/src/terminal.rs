@@ -205,6 +205,7 @@ fn question(game: &Game, d: &Decision) -> String {
         }
         .to_owned(),
         Question::CounterKind => "Remove which counter?".to_owned(),
+        Question::AbilityCost => "What do you pay for it?".to_owned(),
         Question::Miracle => "Reveal it to cast it for its miracle cost?".to_owned(),
         Question::PlayAs => "Play it how?".to_owned(),
 
