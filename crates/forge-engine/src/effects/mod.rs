@@ -318,6 +318,8 @@ impl Game {
         ctx.paid = receipt.cards;
         ctx.spent = Arc::new(receipt.mana);
         ctx.counters_paid = receipt.counters;
+        // paying is an event of its own, so what it triggers is settled before the effect moves anything
+        self.collect_triggers(false);
         self.refresh();
         Ok(true)
     }
