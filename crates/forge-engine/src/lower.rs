@@ -1175,6 +1175,9 @@ impl<'a> Lower<'a> {
                     text: "Prowess".to_owned(),
                 }));
             }
+            (Keyword::Ward, KeywordArgs::Cost(KeywordCost::Paid(c))) => {
+                crate::ward::add(self.cost(c)?, format!("Ward {}", k.details), rules);
+            }
             (Keyword::Protection, _) => self.protection(&k.raw, rules)?,
             (Keyword::Hexproof, _) => self.hexproof_from(&k.details, rules)?,
             (Keyword::Landwalk, _) => self.landwalk(&k.details, rules)?,
@@ -1256,7 +1259,7 @@ impl CardRules {
 }
 
 impl Effect {
-    fn new(op: Op) -> Self {
+    pub(crate) fn new(op: Op) -> Self {
         Self { op, target: None, conditions: Vec::new(), unless: None, remember_targets: false, next: None }
     }
 }

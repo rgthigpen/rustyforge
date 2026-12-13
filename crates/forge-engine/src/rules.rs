@@ -546,18 +546,55 @@ pub struct Activated {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    ZoneChange { from: Option<Vec<Zone>>, to: Option<Vec<Zone>>, card: Filter },
-    Attacks { card: Filter, alone: bool },
-    Blocks { card: Filter, attacker: Option<Filter> },
-    Blocked { card: Filter },
-    Phase { phase: Phase, player: Filter },
-    SpellCast { card: Option<Filter>, player: Option<Filter> },
-    Damage { source: Option<Filter>, target: Option<Filter>, combat: Option<bool> },
-    LifeGained { player: Option<Filter> },
-    Drawn { card: Option<Filter>, player: Option<Filter> },
-    Sacrificed { card: Option<Filter>, player: Option<Filter> },
-    Tapped { card: Filter },
-    Discarded { card: Option<Filter>, player: Option<Filter> },
+    ZoneChange {
+        from: Option<Vec<Zone>>,
+        to: Option<Vec<Zone>>,
+        card: Filter,
+    },
+    Attacks {
+        card: Filter,
+        alone: bool,
+    },
+    Blocks {
+        card: Filter,
+        attacker: Option<Filter>,
+    },
+    Blocked {
+        card: Filter,
+    },
+    Phase {
+        phase: Phase,
+        player: Filter,
+    },
+    SpellCast {
+        card: Option<Filter>,
+        player: Option<Filter>,
+    },
+    Damage {
+        source: Option<Filter>,
+        target: Option<Filter>,
+        combat: Option<bool>,
+    },
+    LifeGained {
+        player: Option<Filter>,
+    },
+    Drawn {
+        card: Option<Filter>,
+        player: Option<Filter>,
+    },
+    Sacrificed {
+        card: Option<Filter>,
+        player: Option<Filter>,
+    },
+    Tapped {
+        card: Filter,
+    },
+    Discarded {
+        card: Option<Filter>,
+        player: Option<Filter>,
+    },
+    /// The source becomes the target of something an opponent controls.
+    TargetedByOpponent,
 }
 
 #[derive(Clone, Debug, PartialEq)]

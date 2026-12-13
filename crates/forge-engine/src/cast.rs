@@ -158,6 +158,7 @@ impl Game {
         self.stack.push(StackItem { spell: Some(id), ctx, steps, trigger: None, text: rules.name.clone() });
         io[usize::from(p.0)].stacked(self, p);
         self.cast_event(id, p);
+        self.targets_event();
         Ok(true)
     }
 
@@ -180,6 +181,7 @@ impl Game {
         self.say(|g| format!("{} activates {}{aimed}", g.player(p).name, g.name(id)));
         self.stack.push(StackItem { spell: None, ctx, steps, trigger: None, text: ability.text.clone() });
         io[usize::from(p.0)].stacked(self, p);
+        self.targets_event();
         Ok(true)
     }
 

@@ -19,6 +19,7 @@ pub mod rng;
 pub mod rules;
 pub mod state;
 mod turn;
+mod ward;
 
 pub use decide::{Agent, Choice, Decision, ManaSource, Question};
 pub use library::Library;

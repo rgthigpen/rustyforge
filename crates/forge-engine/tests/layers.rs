@@ -292,3 +292,17 @@ fn everything_that_can_has_to_block_a_lure() {
     assert_eq!(p.life(YOU), 14, "{}", p.log());
     assert!(p.log().contains("Grizzly Bears blocks Taunting Elf"), "{}", p.log());
 }
+
+#[test]
+fn ward_counters_what_is_not_paid_for() {
+    for (lands, zone) in [(5, Zone::Graveyard), (4, Zone::Battlefield)] {
+        let mut p = Position::new();
+        p.field(YOU, &["Swamp"; 5][..lands]);
+        let creature = p.field(ME, &["Tomakul Honor Guard"])[0];
+        p.hand(YOU, &["Murder"]);
+        p.moves(YOU, &["cast Murder", "Tomakul Honor Guard"]);
+        p.run(1);
+        assert_eq!(p.zone(creature), zone, "{lands} lands\n{}", p.log());
+        assert!(p.log().contains("triggers: Ward"), "{}", p.log());
+    }
+}

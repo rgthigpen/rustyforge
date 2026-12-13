@@ -18,7 +18,7 @@ pub(crate) struct Arrival {
     pub bottom: bool,
 }
 
-enum Happened<'a> {
+pub(crate) enum Happened<'a> {
     Moved { from: Zone, to: Zone, card: &'a Snap },
     Attacks { card: &'a Snap, alone: bool },
     Blocks { blocker: &'a Snap, attackers: &'a [Arc<Snap>] },
@@ -31,6 +31,7 @@ enum Happened<'a> {
     Sacrificed { card: &'a Snap, player: PlayerId },
     Tapped { card: &'a Snap },
     Discarded { card: &'a Snap, player: PlayerId },
+    Targeted { card: &'a Snap, by: PlayerId },
 }
 
 impl Game {
@@ -181,7 +182,7 @@ impl Game {
     }
 
     /// Puts every ability that triggers on this event in line for the stack.
-    fn happen(&mut self, happened: &Happened<'_>, cause: &Cause) {
+    pub(crate) fn happen(&mut self, happened: &Happened<'_>, cause: &Cause) {
         self.happen_after(happened, cause, &[]);
     }
 
@@ -251,6 +252,9 @@ impl Game {
             | (Event::Sacrificed { card: f, player: by }, Happened::Sacrificed { card: c, player: p })
             | (Event::Discarded { card: f, player: by }, Happened::Discarded { card: c, player: p }) => {
                 card(f, c) && player(by, *p)
+            }
+            (Event::TargetedByOpponent, Happened::Targeted { card, by }) => {
+                card.obj == ctx.source.obj && *by != ctx.you
             }
             (Event::Tapped { card: f }, Happened::Tapped { card }) => self.matches(f, card, ctx),
             _ => false,
@@ -452,6 +456,7 @@ impl Game {
                     let text = t.trigger.text.clone();
                     self.stack.push(StackItem { spell: None, ctx: t.ctx, steps, trigger: Some(t.trigger), text });
                     io[usize::from(p.0)].stacked(self, p);
+                    self.targets_event();
                 }
             }
         }

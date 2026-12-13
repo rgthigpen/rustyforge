@@ -24,6 +24,7 @@ impl Game {
             life_lost: 0,
             targets: Vec::new(),
             root: None,
+            item: 0,
         }
     }
 

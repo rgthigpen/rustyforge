@@ -181,6 +181,8 @@ pub struct Cause {
     pub player: Option<PlayerId>,
     pub defender: Option<PlayerId>,
     pub amount: i32,
+    /// The spell or ability on the stack that did it. See [`Ctx::item`].
+    pub item: Option<u64>,
 }
 
 /// Who and what an effect, filter or amount is evaluated for.
@@ -197,6 +199,8 @@ pub struct Ctx {
     pub targets: Vec<Target>,
     /// The ability itself, which a copy of something else can keep.
     pub root: Option<Root>,
+    /// Tells things on the stack apart. 0 until something has to.
+    pub item: u64,
 }
 
 #[derive(Clone, Debug)]
