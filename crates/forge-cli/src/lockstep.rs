@@ -1041,7 +1041,11 @@ fn needs_power_x(g: &Game, card: CardId) -> bool {
 
 /// A bestowed card or a prototype is only changed in Java, not in another state.
 fn java_face(face: Face) -> Face {
-    if matches!(face, Face::Bestowed | Face::Prototype) { Face::Original } else { face }
+    match face {
+        Face::Bestowed | Face::Prototype => Face::Original,
+        Face::Cloaked => Face::FaceDown,
+        face => face,
+    }
 }
 
 /// Whether an `act` line plays the card this way. Older recordings only have cards that can be played

@@ -671,6 +671,10 @@ impl Game {
                 self.gain_life(source.controller, total);
             }
         }
+        if combat {
+            let players = dealt.iter().filter(|d| matches!(d.1, Target::Player(_)));
+            self.hit_players.extend(players.map(|d| Arc::clone(d.0)));
+        }
         let lost = |p: PlayerId| {
             let on = |d: &&(&Arc<Snap>, Target, Option<Arc<Snap>>, i32)| {
                 d.1 == Target::Player(p) && !d.0.now.kws.has(Kw::Infect)

@@ -741,3 +741,42 @@ Types:Creature Djinn Wizard
 PT:3/1
 K:Flying
 K:Ward:2
+
+Name:Rush of Ice
+ManaCost:U
+Types:Sorcery
+A:SP$ Tap | ValidTgts$ Creature | SubAbility$ DBPump | SpellDescription$ Tap target creature. It doesn't untap during its controller's next untap step.
+SVar:DBPump:DB$ Pump | Defined$ ParentTarget | KW$ HIDDEN This card doesn't untap during your next untap step. | Duration$ Permanent
+K:Awaken:3:4 U
+
+Name:Latchkey Faerie
+ManaCost:3 U
+Types:Creature Faerie Rogue
+PT:3/1
+K:Flying
+K:Prowl:2 U
+T:Mode$ ChangesZone | Origin$ Stack | Destination$ Battlefield | ValidCard$ Card.Self+prowled | Execute$ TrigDraw | TriggerDescription$ When CARDNAME enters, if its prowl cost was paid, draw a card.
+SVar:TrigDraw:DB$ Draw
+
+Name:Shady Informant
+ManaCost:3 B R
+Types:Creature Ogre Rogue
+PT:4/2
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Card.Self | Execute$ TrigDamage | TriggerDescription$ When CARDNAME dies, it deals 2 damage to any target.
+SVar:TrigDamage:DB$ DealDamage | ValidTgts$ Any | NumDmg$ 2
+K:Disguise:2 BR BR
+
+Name:Armor of Thorns
+ManaCost:1 G
+Types:Enchantment Aura
+K:MayFlashSac
+K:Enchant:Creature.nonBlack:nonblack creature
+SVar:AttachAILogic:Pump
+S:Mode$ Continuous | AffectedDefined$ Enchanted | Affected$ Creature | AddPower$ 2 | AddToughness$ 2 | Description$ Enchanted creature gets +2/+2.
+
+Name:Keldon Halberdier
+ManaCost:4 R
+Types:Creature Human Warrior
+PT:4/1
+K:First Strike
+K:Suspend:4:R

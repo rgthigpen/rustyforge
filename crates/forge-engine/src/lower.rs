@@ -863,6 +863,10 @@ impl<'a> Lower<'a> {
             "dashed" => return yes(Prop::CastFor(Alt::Dash)),
             "blitzed" => return yes(Prop::CastFor(Alt::Blitz)),
             "evoked" => return yes(Prop::CastFor(Alt::Evoke)),
+            "impended" => return yes(Prop::CastFor(Alt::Impending)),
+            "prowled" => return yes(Prop::CastFor(Alt::Prowl)),
+            "spectacle" => return yes(Prop::CastFor(Alt::Spectacle)),
+            "sneaked" => return yes(Prop::CastFor(Alt::Sneak)),
             "foretold" => return yes(Prop::Foretold),
             "madness" => return yes(Prop::CastFor(Alt::Madness)),
             "IsImprinted" => return yes(Prop::In(Defined::Imprinted)),
@@ -2022,6 +2026,7 @@ impl Cost {
             sacrifice_source: other.sacrifice_source,
             exile_from_grave: other.exile_from_grave,
             exile_source: other.exile_source,
+            own_mana: other.own_mana,
             ..Self::default()
         };
         let rest = Self {
@@ -2030,6 +2035,7 @@ impl Cost {
             sacrifice_source: false,
             exile_from_grave: false,
             exile_source: false,
+            own_mana: false,
             also: None,
             ..other.clone()
         };
@@ -2050,6 +2056,7 @@ impl Cost {
             returns: self.returns.clone().or_else(|| other.returns.clone()),
             exile_source: self.exile_source || other.exile_source,
             exile_either: self.exile_either.clone().or_else(|| other.exile_either.clone()),
+            own_mana: self.own_mana || other.own_mana,
             also: also.into_iter().flatten().reduce(|a, b| Box::new(a.and(&b))),
         }
     }

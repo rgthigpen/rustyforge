@@ -426,6 +426,8 @@ pub struct Game {
     /// What left the battlefield during the current effect. Some of its abilities still trigger.
     pub departed: Vec<Arc<Snap>>,
     pub creature_died: bool,
+    /// What dealt combat damage to a player this turn, as it was then.
+    pub hit_players: Vec<Arc<Snap>>,
     /// What happens at the beginning of the next end step.
     pub later: Vec<crate::effects::play::Later>,
     pub moves: Vec<MoveNote>,
@@ -466,6 +468,7 @@ impl Game {
             waiting: Vec::new(),
             departed: Vec::new(),
             creature_died: false,
+            hit_players: Vec::new(),
             later: Vec::new(),
             moves: Vec::new(),
             until_left: Vec::new(),

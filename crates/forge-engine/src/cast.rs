@@ -179,7 +179,7 @@ impl Game {
             return false;
         }
         let terms = self.permit_terms(way.permit);
-        let priced = way.alt.is_some_and(|i| listed.rules.ways[i].pays != Pays::Adds)
+        let priced = way.alt.is_some_and(|i| !listed.rules.ways[i].pays.is_more())
             || terms.as_ref().is_some_and(|t| t.price != Price::Usual);
         if let Some(f) = permit.and_then(|m| m.spell) {
             let spell = Snap { zone: Zone::Stack, controller: p, ..Snap::clone(&source) };
@@ -259,7 +259,18 @@ impl Game {
             return false;
         }
         let ctx = self.ctx(id);
-        self.all_hold(&a.conditions, &ctx) && self.can_start(p, &a.cost, Some(&a.effect), &ctx)
+        let Some(cost) = self.full_cost(id, &a.cost) else { return false };
+        self.all_hold(&a.conditions, &ctx) && self.can_start(p, &cost, Some(&a.effect), &ctx)
+    }
+
+    /// A cost with the card's own mana cost, if it asks for that. `None` if the card has none.
+    pub(crate) fn full_cost<'a>(&self, id: CardId, cost: &'a Cost) -> Option<std::borrow::Cow<'a, Cost>> {
+        use std::borrow::Cow;
+        if !cost.own_mana {
+            return Some(Cow::Borrowed(cost));
+        }
+        let mana = self.card(id).rules.mana_cost.clone()?;
+        Some(Cow::Owned(Cost { own_mana: false, ..cost.clone() }.and(&Cost { mana, ..Cost::default() })))
     }
 
     pub(crate) fn uses(&self, id: CardId, ability: AbilityRef) -> u32 {
@@ -344,6 +355,8 @@ impl Game {
         card.cast = Some(Cast { way, alt, from, by: p });
         card.exile_after = terms.is_some_and(|t| t.exile);
         card.marks.gift = gift;
+        // what other cards give to spells like this one
+        self.refresh();
         ctx.source = self.snap(id);
 
         let spell = spell_of(&listed, &rules, way);
@@ -376,8 +389,12 @@ impl Game {
             text: self.name(id).to_owned(),
         });
         io[usize::from(p.0)].stacked(self, p);
+        let brief = self.may_play(way.permit).is_some_and(|m| m.untimely);
         self.use_permit(way.permit);
         self.cast_event(id, p);
+        if brief {
+            self.sacrifice_after_flash(id, p);
+        }
         self.targets_event();
         Ok(true)
     }
@@ -388,9 +405,10 @@ impl Game {
         let mut ctx = self.ctx(id);
         ctx.root = Some(Root::Activated(Arc::clone(&ability)));
         ctx.you = p;
-        ctx.x = self.choose_x(io, p, &ability.cost, &ctx)?;
+        let Some(cost) = self.full_cost(id, &ability.cost).map(|c| c.into_owned()) else { return Ok(false) };
+        ctx.x = self.choose_x(io, p, &cost, &ctx)?;
         let Some(steps) = self.choose_steps(io, p, &ability.effect, &ctx)? else { return Ok(false) };
-        if !self.pay(io, &ability.cost, ctx.x, p, &ctx)? {
+        if !self.pay(io, &cost, ctx.x, p, &ctx)? {
             return Ok(false);
         }
         if ability.discard_source {
@@ -712,7 +730,7 @@ fn spell_of(listed: &CardRules, rules: &CardRules, way: Way) -> Option<Arc<Effec
 }
 
 fn spell_cost(rules: &CardRules, way: Way, kicked: bool, terms: Option<&Terms>) -> Cost {
-    if let Some(added) = way.alt.map(|i| &rules.ways[i]).filter(|w| w.pays == Pays::Adds) {
+    if let Some(added) = way.alt.map(|i| &rules.ways[i]).filter(|w| w.pays.is_more()) {
         return spell_cost(rules, Way { alt: None, ..way }, kicked, terms).and(&added.cost);
     }
     let kicker = rules.kicker.as_ref().filter(|_| kicked);

@@ -13,8 +13,8 @@ use forge_cards::{CoreType, Supertype};
 
 use crate::lower::{activated, simple};
 use crate::rules::{
-    Activated, Affected, Alt, Amount, Base, CardRules, Cost, Count, CounterKind, Defined, Duration, Face, Filter, Kw,
-    KwSet, Op, Produced, Prop, Static, Trigger, Zone,
+    Activated, Affected, Alt, AltCast, Amount, Base, CardRules, Cost, Count, CounterKind, Defined, Duration, Face,
+    Filter, Kw, KwSet, Op, Produced, Prop, Static, Trigger, Zone,
 };
 use crate::state::{Card, CardId, Chars, Ctx, Game, Obj, PlayerId, Target};
 
@@ -52,6 +52,83 @@ pub struct Gained {
     pub activated: Vec<Arc<Activated>>,
     pub triggers: Vec<Arc<Trigger>>,
     pub statics: Vec<Arc<Static>>,
+    pub casting: Casting,
+}
+
+/// Abilities that matter where a card can be cast, while it is, or as it enters.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Casting {
+    pub ways: Vec<Arc<AltCast>>,
+    pub cascade: u32,
+    pub rebound: bool,
+    pub foretell: bool,
+    pub has_suspend: bool,
+    pub plot: Option<Cost>,
+    pub madness: Option<Cost>,
+    pub miracle: Option<Cost>,
+    pub enchant: Option<Filter>,
+}
+
+impl Casting {
+    /// Takes all of it out of these rules.
+    pub(crate) fn take(rules: &mut CardRules) -> Self {
+        use std::mem::take;
+        Self {
+            ways: take(&mut rules.ways),
+            cascade: take(&mut rules.cascade),
+            rebound: take(&mut rules.rebound),
+            foretell: take(&mut rules.foretell),
+            has_suspend: take(&mut rules.has_suspend),
+            plot: rules.plot.take(),
+            madness: rules.madness.take(),
+            miracle: rules.miracle.take(),
+            enchant: rules.enchant.take(),
+        }
+    }
+
+    /// These and those.
+    pub(crate) fn add(&mut self, more: Self) {
+        let mut rules = CardRules::default();
+        self.add_to(&mut rules);
+        more.add_to(&mut rules);
+        *self = Self::take(&mut rules);
+    }
+
+    pub(crate) fn add_to(&self, rules: &mut CardRules) {
+        let Self { ways, cascade, rebound, foretell, has_suspend, plot, madness, miracle, enchant } = self;
+        rules.ways.extend(ways.iter().cloned());
+        rules.cascade += cascade;
+        rules.rebound |= rebound;
+        rules.foretell |= foretell;
+        rules.has_suspend |= has_suspend;
+        let first = |have: &mut Option<Cost>, new: &Option<Cost>| *have = have.take().or_else(|| new.clone());
+        first(&mut rules.plot, plot);
+        first(&mut rules.madness, madness);
+        first(&mut rules.miracle, miracle);
+        if enchant.is_some() {
+            rules.enchant.clone_from(enchant);
+        }
+    }
+
+    fn take_from(&self, rules: &mut CardRules) {
+        let Self { ways, cascade, rebound, foretell, has_suspend, plot, madness, miracle, enchant } = self;
+        rules.ways.retain(|w| !ways.iter().any(|lost| Arc::ptr_eq(w, lost)));
+        rules.cascade = rules.cascade.saturating_sub(*cascade);
+        rules.rebound &= !rebound;
+        rules.foretell &= !foretell;
+        rules.has_suspend &= !has_suspend;
+        let lose = |have: &mut Option<Cost>, lost: &Option<Cost>| {
+            if lost.is_some() && have == lost {
+                *have = None;
+            }
+        };
+        lose(&mut rules.plot, plot);
+        lose(&mut rules.madness, madness);
+        lose(&mut rules.miracle, miracle);
+        if enchant.is_some() && rules.enchant == *enchant {
+            rules.enchant = None;
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -72,9 +149,10 @@ impl AbilityChange {
 
     /// Whether it touches more than yes-or-no keywords.
     fn changes_rules(&self) -> bool {
-        let Gained { kws: _, named, activated, triggers, statics } = &self.gain;
+        let Gained { kws: _, named, activated, triggers, statics, casting } = &self.gain;
         self.lose != Losing::Nothing
             || !self.lose_named.is_empty()
+            || *casting != Casting::default()
             || !(named.is_empty() && activated.is_empty() && triggers.is_empty() && statics.is_empty())
     }
 }
@@ -330,6 +408,7 @@ impl CardRules {
             self.activated.retain(|a| !gain.activated.iter().any(|g| Arc::ptr_eq(a, g)));
             self.triggers.retain(|a| !gain.triggers.iter().any(|g| Arc::ptr_eq(a, g)));
             self.statics.retain(|a| !gain.statics.iter().any(|g| Arc::ptr_eq(a, g)));
+            gain.casting.take_from(self);
         }
     }
 
@@ -347,14 +426,15 @@ impl CardRules {
         self.enters.clear();
         self.ways.clear();
         (self.daybound, self.nightbound, self.rebound, self.aftermath) = (false, false, false, false);
-        (self.foretell, self.exiled_instead, self.cascade) = (false, false, 0);
+        (self.foretell, self.exiled_instead, self.cascade, self.has_suspend) = (false, false, 0, false);
         (self.plot, self.madness, self.miracle, self.suspend) = (None, None, None, None);
         self.cant_be_countered = false;
         self.enchant = None;
     }
 
     pub(crate) fn gain(&mut self, gain: &Gained) {
-        let Gained { kws, named, activated, triggers, statics } = gain;
+        let Gained { kws, named, activated, triggers, statics, casting } = gain;
+        casting.add_to(self);
         self.kws = self.kws.union(*kws);
         self.activated.extend(activated.iter().cloned());
         self.triggers.extend(triggers.iter().cloned());

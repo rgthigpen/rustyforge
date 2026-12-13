@@ -179,7 +179,7 @@ impl Game {
             Prop::Foretold => card.foretold,
             Prop::CastByYou => card.cast.is_some_and(|c| c.by == ctx.you),
             Prop::Keyword(k) => card.rules.named.iter().any(|have| have.name.starts_with(k)),
-            Prop::FaceDown => card.rules.face == Face::FaceDown,
+            Prop::FaceDown => card.rules.face.is_down(),
             Prop::CastFor(alt) => card.cast.is_some_and(|c| c.alt == Some(*alt)),
             Prop::ControlledBy(w) => self.is_one_of(w, card.controller, ctx),
             Prop::OwnedBy(w) => self.is_one_of(w, card.owner, ctx),

@@ -378,7 +378,7 @@ impl Game {
 
     pub(crate) fn is_suspended(&self, id: CardId) -> bool {
         let card = self.card(id);
-        card.zone == Zone::Exile && card.rules.suspend.is_some() && self.snap(id).counters(&time()) > 0
+        card.zone == Zone::Exile && card.rules.has_suspend && self.snap(id).counters(&time()) > 0
     }
 
     pub(crate) fn suspend(&mut self, id: CardId, counters: i32) {
@@ -453,7 +453,32 @@ pub struct Later {
     act: Arc<dyn Act>,
     ctx: Ctx,
     text: String,
-    upkeep: bool,
+    /// The next end step or cleanup step, or the next upkeep of its controller.
+    when: Phase,
+}
+
+/// Whoever controls the permanent that the spell became sacrifices it.
+#[derive(Debug)]
+struct SacrificeAfterFlash(Obj);
+
+impl Act for SacrificeAfterFlash {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, _: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let permanent = Obj { stay: self.0.stay + 1, ..self.0 };
+        if g.on_battlefield(permanent) {
+            g.sacrifice(&[permanent.id]);
+        }
+        Ok(())
+    }
+}
+
+impl Game {
+    /// A spell with `MayFlashSac` that was cast when no sorcery could be.
+    pub(crate) fn sacrifice_after_flash(&mut self, id: CardId, you: PlayerId) {
+        let text = format!("At the beginning of the next cleanup step, sacrifice {}.", self.name(id));
+        let ctx = Ctx { you, ..self.ctx(id) };
+        let act = Arc::new(SacrificeAfterFlash(self.obj(id)));
+        self.later.push(Later { act, ctx, text, when: Phase::Cleanup });
+    }
 }
 
 /// Cast it for free once more. Java: the `Rebound` replacement in `CardFactoryUtil`.
@@ -550,7 +575,7 @@ impl Game {
             act: Arc::new(Depart(cards.iter().map(|id| self.obj(*id)).collect(), how)),
             ctx,
             text,
-            upkeep: false,
+            when: Phase::End,
         });
     }
 
@@ -574,22 +599,21 @@ impl Game {
         self.move_cards(&[id], Zone::Exile);
         let text = format!("At the beginning of your next upkeep, you may cast {name} without paying its mana cost.");
         let ctx = Ctx { you, ..self.ctx(id) };
-        self.later.push(Later { act: Arc::new(Rebound(self.obj(id))), ctx, text, upkeep: true });
+        self.later.push(Later { act: Arc::new(Rebound(self.obj(id))), ctx, text, when: Phase::Upkeep });
     }
 
     /// Puts what waited for this step in line.
     pub(crate) fn no_longer_later(&mut self, phase: Phase) {
         let active = self.active;
-        let due =
-            |l: &Later| if l.upkeep { phase == Phase::Upkeep && l.ctx.you == active } else { phase == Phase::End };
+        let due = |l: &Later| l.when == phase && (phase != Phase::Upkeep || l.ctx.you == active);
         let (now, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.later).into_iter().partition(due);
         self.later = rest;
-        for Later { act, ctx, text, upkeep } in now {
+        for Later { act, ctx, text, when } in now {
             let id = ctx.source.obj.id;
             self.line_up(id, act, &text, Vec::new());
             if let Some(t) = self.pending.last_mut() {
                 t.ctx = ctx;
-                Arc::make_mut(&mut t.trigger).optional = upkeep;
+                Arc::make_mut(&mut t.trigger).optional = when == Phase::Upkeep;
             }
         }
     }

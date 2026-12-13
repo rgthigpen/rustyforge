@@ -9,9 +9,13 @@ use forge_cards::types::{Cleared, TypeChange};
 
 use crate::lower::{Lower, Lowered, Missing, Reader, evergreen, measures_size, special_flags, zone};
 use crate::rules::{
-    AbilityChange, Affected, Alternative, Amount, Base, Blocks, CardRules, ColorChange, Condition, CopiedAbilities,
-    Count, Duration, Gained, Kw, KwSet, LandPlays, Losing, MaxHand, Modifiers, Named, Static, Zone,
+    AbilityChange, Affected, Alternative, Amount, Base, Blocks, CardRules, Casting, ColorChange, Condition,
+    CopiedAbilities, Count, Duration, Gained, Kw, KwSet, LandPlays, Losing, MaxHand, Modifiers, Named, Pays, Static,
+    Zone,
 };
+
+/// How scripts say "its mana cost" in a keyword for other cards.
+const OWN_MANA: &str = "CardManaCost";
 
 /// Keywords that an effect gives, as it has them.
 #[derive(Debug, Default)]
@@ -206,8 +210,14 @@ impl<'a> Lower<'a> {
                 }
                 continue;
             }
-            let line = KeywordLine::parse(name).map_err(|e| format!("granted keyword {e}"))?;
-            let more = self.gained(|l, rules| l.named_keyword(&line, rules)).map_err(|m| format!("granted {m}"))?;
+            // "its mana cost" is a different one for every card that gets it
+            let own_mana = name.contains(OWN_MANA);
+            let plain = name.replace(&format!("{OWN_MANA} "), "").replace(OWN_MANA, "0");
+            let line = KeywordLine::parse(&plain).map_err(|e| format!("granted keyword {e}"))?;
+            let mut more = self.gained(|l, rules| l.named_keyword(&line, rules)).map_err(|m| format!("granted {m}"))?;
+            if own_mana && !more.costs_own_mana() {
+                return Err(format!("granted keyword {name}"));
+            }
             out.gain.add(more);
         }
         Ok(out)
@@ -250,6 +260,11 @@ impl<'a> Lower<'a> {
         let (kws, named) = (std::mem::take(&mut rules.kws), std::mem::take(&mut rules.named));
         let (activated, triggers) = (std::mem::take(&mut rules.activated), std::mem::take(&mut rules.triggers));
         let statics = std::mem::take(&mut rules.statics);
+        let casting = Casting::take(&mut rules);
+        // what an Aura does as a spell does not matter for one that already is a permanent
+        if casting.enchant.is_some() {
+            rules.spell = None;
+        }
         // whatever else it would add has no place in `Gained`
         if rules != self.blank() {
             return Err("ability that only matters before it is on the battlefield".to_owned());
@@ -257,20 +272,26 @@ impl<'a> Lower<'a> {
         Ok(match named.into_iter().next() {
             // what belongs to a keyword is listed with it
             Some(named) => Gained { kws, named: vec![named], ..Gained::default() },
-            None => Gained { kws, named: Vec::new(), activated, triggers, statics },
+            None => Gained { kws, named: Vec::new(), activated, triggers, statics, casting },
         })
     }
 
     /// A keyword, remembering which abilities belong to it.
     pub(crate) fn named_keyword(self, k: &KeywordLine, rules: &mut CardRules) -> Lowered<()> {
         let before = (rules.activated.len(), rules.triggers.len(), rules.statics.len(), rules.kws);
-        self.keyword(k, rules)?;
+        let had = Casting::take(rules);
+        let read = self.keyword(k, rules);
+        let added = Casting::take(rules);
+        had.add_to(rules);
+        added.add_to(rules);
+        read?;
         let gain = Gained {
             kws: KwSet::EMPTY,
             named: Vec::new(),
             activated: rules.activated[before.0..].to_vec(),
             triggers: rules.triggers[before.1..].to_vec(),
             statics: rules.statics[before.2..].to_vec(),
+            casting: added,
         };
         if gain != Gained::default() || rules.kws == before.3 && evergreen(&k.raw).is_none() {
             let redundant = k.keyword.is_some_and(|k| k.is_redundant());
@@ -308,12 +329,29 @@ impl<'a> Lower<'a> {
 }
 
 impl Gained {
+    /// Adds the mana cost of the card to the costs of the one keyword this is. False if it has none.
+    fn costs_own_mana(&mut self) -> bool {
+        let [Named { gain, .. }] = &mut self.named[..] else { return false };
+        for w in &mut gain.casting.ways {
+            Arc::make_mut(w).pays = Pays::Same;
+        }
+        for a in &mut gain.activated {
+            Arc::make_mut(a).cost.own_mana = true;
+        }
+        if let Some(plot) = &mut gain.casting.plot {
+            plot.own_mana = true;
+        }
+        let others = gain.casting.madness.is_some() || gain.casting.miracle.is_some();
+        !others && (!gain.casting.ways.is_empty() || !gain.activated.is_empty())
+    }
+
     pub(crate) fn add(&mut self, more: Self) {
         self.kws = self.kws.union(more.kws);
         self.named.extend(more.named);
         self.activated.extend(more.activated);
         self.triggers.extend(more.triggers);
         self.statics.extend(more.statics);
+        self.casting.add(more.casting);
     }
 }
 

@@ -12,7 +12,7 @@ use forge_cards::{CoreType, Supertype};
 
 use crate::effects::Act;
 pub use crate::layers::{
-    AbilityChange, Blocks, ColorChange, CopiedAbilities, Gained, LandPlays, Losing, MaxHand, Modifiers, Named,
+    AbilityChange, Blocks, Casting, ColorChange, CopiedAbilities, Gained, LandPlays, Losing, MaxHand, Modifiers, Named,
 };
 use crate::protection::Guard;
 use crate::state::CardId;
@@ -795,6 +795,8 @@ pub struct Cost {
     pub exile_hand: Option<(usize, Filter)>,
     /// Return so many matching permanents you control to their owners' hands.
     pub returns: Option<(usize, Filter)>,
+    /// The mana cost of the card too, which can be a different one for every card that gets this.
+    pub own_mana: bool,
     /// Whatever has to be paid besides that in a way that the rest already uses.
     pub also: Option<Box<Cost>>,
 }
@@ -1027,12 +1029,20 @@ pub enum Face {
     PreparedSpell,
     /// A 2/2 creature without anything else.
     FaceDown,
+    /// The same with ward {2}.
+    Cloaked,
     /// A Room with both doors locked.
     EmptyRoom,
     /// The front as an Aura. Java has no such state, but changes the types of the card.
     Bestowed,
     /// The front with other numbers and colours.
     Prototype,
+}
+
+impl Face {
+    pub fn is_down(self) -> bool {
+        matches!(self, Self::FaceDown | Self::Cloaked)
+    }
 }
 
 /// Other ways to cast a card than for its mana cost. Java: `AlternativeCost`.
@@ -1044,6 +1054,7 @@ pub enum Alt {
     FaceDown,
     /// A static ability of the card itself offers another cost.
     AltCost,
+    Awaken,
     Bestow,
     Blitz,
     Buyback,
@@ -1054,6 +1065,8 @@ pub enum Alt {
     Evoke,
     Flashback,
     Foretold,
+    Freerunning,
+    Impending,
     JumpStart,
     Madness,
     Mayhem,
@@ -1063,6 +1076,7 @@ pub enum Alt {
     Overload,
     Plotted,
     Prototype,
+    Prowl,
     Retrace,
     Sneak,
     Spectacle,
@@ -1096,6 +1110,15 @@ pub enum Pays {
     WithExtras,
     /// On top of everything else. Java: an `OptionalCost`.
     Adds,
+    /// On top of everything else too, but as an alternative cost, which excludes others.
+    Same,
+}
+
+impl Pays {
+    /// Whether the mana cost and everything else has to be paid too.
+    pub(crate) fn is_more(self) -> bool {
+        matches!(self, Self::Adds | Self::Same)
+    }
 }
 
 /// A way to cast a card that its rules list.
@@ -1143,8 +1166,10 @@ pub struct MayPlay {
     pub affected: Filter,
     /// Where those cards have to be.
     pub zones: Vec<Zone>,
-    /// Where the card with this ability has to be.
-    pub active: Zone,
+    /// Where the card with this ability has to be. `None` if that does not matter.
+    pub active: Option<Zone>,
+    /// Only when a sorcery could not be cast.
+    pub untimely: bool,
     /// Whether it allows more than playing for another cost from where it is possible anyway.
     pub elsewhere: bool,
     pub conditions: Vec<Condition>,
@@ -1224,8 +1249,10 @@ pub struct CardRules {
     pub mummy: Option<(Cost, Mummy)>,
     /// The mana cost, power and toughness of its smaller version.
     pub prototype: Option<(ManaCost, i32, i32)>,
-    /// Time counters and cost.
+    /// Time counters and cost, if it can be suspended from hand.
     pub suspend: Option<(Amount, Cost)>,
+    /// Whether it has suspend, wherever that comes from.
+    pub has_suspend: bool,
     /// Exiled instead of going to a graveyard.
     pub exiled_instead: bool,
     pub daybound: bool,
@@ -1259,8 +1286,8 @@ pub struct CardRules {
 impl CardRules {
     /// The rules of a face. A card without that face only has its front.
     pub fn face(self: &Arc<Self>, face: Face) -> Option<&Arc<Self>> {
-        if face == Face::FaceDown {
-            return Some(&crate::faces::FACE_DOWN);
+        if face.is_down() {
+            return Some(if face == Face::Cloaked { &crate::faces::CLOAKED } else { &crate::faces::FACE_DOWN });
         }
         if face == Face::EmptyRoom {
             return Some(&crate::faces::EMPTY_ROOM);

@@ -7,12 +7,13 @@
 use std::sync::Arc;
 
 use forge_cards::Keyword;
+use forge_cards::ability::{AbilityKind, SVar};
 use forge_cards::compile::compile;
 use forge_cards::keyword::KeywordLine;
 use forge_cards::script::RawCard;
 
 use crate::lower::{Lower, Lowered};
-use crate::rules::CardRules;
+use crate::rules::{CardRules, Effect};
 
 const ENTERS: &str = "Mode$ ChangesZone | Destination$ Battlefield | ValidCard$ Card.Self";
 const DIES: &str = "Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard";
@@ -105,6 +106,13 @@ fn lines(keyword: Keyword, details: &str) -> Option<String> {
             "Mode$ AttackerBlockedByCreature | ValidCard$ Card.Self | ValidBlocker$ Creature.withoutFlanking \
              | TriggerZones$ Battlefield",
             "DB$ Pump | Defined$ TriggeredBlockerLKICopy | NumAtt$ -1 | NumDef$ -1",
+        ),
+        K::Impending => format!(
+            "K:etbCounter:TIME:{n}:PresentDefined$ Self | IsPresent$ Card.impended\n\
+             T:Mode$ Phase | Phase$ End of Turn | ValidPlayer$ You | TriggerZones$ Battlefield \
+             | IsPresent$ Card.Self+impended+counters_GE1_TIME | Execute$ KwEffect\n\
+             S:Mode$ Continuous | Affected$ Card.Self+impended+counters_GE1_TIME | RemoveType$ Creature\n\
+             SVar:KwEffect:DB$ RemoveCounter | Defined$ Self | CounterType$ TIME | CounterNum$ 1"
         ),
         K::Ingest => trigger(
             HITS_PLAYER,
@@ -218,7 +226,33 @@ impl Lower<'_> {
             }
             rules.triggers.push(Arc::new(trigger));
         }
+        for s in &face.statics {
+            rules.statics.push(Arc::new(l.static_ability(s).map_err(blamed)?));
+        }
         Ok(true)
+    }
+
+    /// The effect in `KwEffect` of some script lines.
+    pub(crate) fn scripted_effect(self, lines: &str) -> Lowered<Arc<Effect>> {
+        let (raw, _) = RawCard::parse(&format!("Name:Effect\n{lines}"));
+        let (card, _) = compile(&raw, self.types, |_| None);
+        let Some(mut face) = card.face(0).cloned() else { return Err("keyword without an effect".to_owned()) };
+        for (name, value) in self.face.svars.iter() {
+            if face.svars.get(name).is_none() {
+                face.svars.insert(name, value.clone());
+            }
+        }
+        face.name.clone_from(&self.face.name);
+        match face.svars.get("KwEffect") {
+            Some(SVar::Ability(a)) => self.with_face(&face).effect(a),
+            _ => Err("keyword without an effect".to_owned()),
+        }
+    }
+
+    /// What the card does as a spell, for keywords that come before it in the script.
+    pub(crate) fn own_spell(self) -> Option<Arc<Effect>> {
+        let spell = self.face.abilities.iter().find(|a| a.kind == AbilityKind::Spell)?;
+        self.effect(spell).ok()
     }
 }
 

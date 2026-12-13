@@ -4,7 +4,7 @@
 mod common;
 
 use common::{ME, Position, YOU, rules};
-use forge_engine::rules::{CounterKind, Face, Zone};
+use forge_engine::rules::{CounterKind, Face, Kw, Zone};
 use forge_engine::state::CardId;
 use forge_engine::{Outcome, PlayerId};
 
@@ -1175,4 +1175,80 @@ fn a_spell_countered_by_ward_is_still_exiled() {
     p.moves(ME, &["cast Firebolt with Flashback", "Waterfall Aerialist"]);
     p.run(1);
     assert_eq!((p.zone(djinn), p.zone(bolt)), (Zone::Battlefield, Zone::Exile), "{}", p.log());
+}
+
+// --- more ways to cast ---
+
+#[test]
+fn awaken_also_wakes_a_land() {
+    let mut p = with_lands();
+    p.field(ME, &["Island", "Island"]);
+    let bear = p.field(YOU, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Rush of Ice"]);
+    p.moves(ME, &["cast Rush of Ice with Awaken", "Forest"]);
+    p.run(1);
+    assert!(p.game.card(bear).tapped, "{}", p.log());
+    let awake: Vec<_> = p.game.battlefield.iter().filter(|id| p.game.card(**id).now.power == 3).collect();
+    assert_eq!(awake.len(), 1, "{}", p.log());
+}
+
+#[test]
+fn prowl_needs_damage_from_a_creature_of_the_same_type() {
+    let mut p = with_lands();
+    p.field(ME, &["Latchkey Faerie"]);
+    p.hand(ME, &["Latchkey Faerie"]);
+    let before = p.game.player(ME).library.len();
+    p.moves(ME, &["attack Latchkey Faerie", "cast Latchkey Faerie with Prowl"]);
+    p.run(1);
+    assert_eq!(before - p.game.player(ME).library.len(), 1, "{}", p.log());
+}
+
+#[test]
+fn a_disguised_creature_has_ward() {
+    let mut p = with_lands();
+    let ogre = p.hand(ME, &["Shady Informant"])[0];
+    // one Mountain is enough for Shock, but not for ward as well
+    p.hand(YOU, &["Shock"]);
+    p.moves(ME, &["cast Shady Informant with FaceDown"]);
+    p.moves(YOU, &["main2", "cast Shock", "a face-down card"]);
+    for id in p.game.battlefield.clone() {
+        let land = p.game.card(id).controller == YOU && p.game.name(id) != "Mountain";
+        p.game.card_mut(id).tapped |= land;
+    }
+    p.run(1);
+    assert_eq!((p.zone(ogre), p.game.card(ogre).now.power), (Zone::Battlefield, 2), "{}", p.log());
+}
+
+#[test]
+fn flash_for_a_sacrifice_only_lasts_the_turn() {
+    for (moves, stays) in [(["main1", "cast Armor of Thorns"], true), (["respond", "cast Armor of Thorns"], false)] {
+        let mut p = with_lands();
+        p.field(ME, &["Grizzly Bears"]);
+        let armor = p.hand(ME, &["Armor of Thorns"])[0];
+        p.hand(YOU, &["Shock"]);
+        if !stays {
+            p.moves(YOU, &["cast Shock", "you"]);
+        }
+        p.moves(ME, &moves);
+        p.run(1);
+        let end = if stays { Zone::Battlefield } else { Zone::Graveyard };
+        assert_eq!(p.zone(armor), end, "{}", p.log());
+    }
+}
+
+#[test]
+fn haste_from_suspend_ends_with_control() {
+    let mut p = with_lands();
+    let warrior = p.put(ME, Zone::Exile, &["Keldon Halberdier"])[0];
+    p.game.card_mut(warrior).counters.push((CounterKind::Named("TIME".into()), 1));
+    p.moves(ME, &["cast Keldon Halberdier"]);
+    p.run(1);
+    let hasty = |p: &Position| p.game.card(warrior).now.kws.has(Kw::Haste);
+    assert!(p.zone(warrior) == Zone::Battlefield && hasty(&p), "{}", p.log());
+    p.field(YOU, &["Island", "Island", "Island"]);
+    p.hand(YOU, &["Control Magic"]);
+    p.moves(YOU, &["cast Control Magic"]);
+    p.run(1);
+    assert_eq!(p.game.card(warrior).controller, YOU, "{}", p.log());
+    assert!(!hasty(&p));
 }

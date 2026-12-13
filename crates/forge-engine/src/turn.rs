@@ -119,6 +119,7 @@ impl Game {
             (p.drawn, p.drawn_in_step, p.discarded, p.surveilled) = (0, 0, 0, 0);
         }
         self.creature_died = false;
+        self.hit_players.clear();
         self.moves.clear();
         self.resolved = 0;
         for card in &mut self.cards {
@@ -227,6 +228,7 @@ impl Game {
                 card.marks.must_block.clear();
             }
             self.end_of_turn();
+            self.no_longer_later(Phase::Cleanup);
             let quiet = !self.settle(io)?;
             self.empty_pools();
             if quiet {

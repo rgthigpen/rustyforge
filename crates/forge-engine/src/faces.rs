@@ -10,7 +10,7 @@ use forge_cards::{CoreType, Keyword};
 
 use crate::decide::{Agent, Question};
 use crate::lower::{Lower, Lowered, Missing, Tokens};
-use crate::rules::{Alt, CardRules, Cost, CounterKind, Event, Face, Way, Zone};
+use crate::rules::{Alt, CardRules, Cost, CounterKind, Event, Face, Gained, Named, Way, Zone};
 use crate::state::{CardId, Chars, Game};
 use crate::turn::Stop;
 
@@ -110,6 +110,16 @@ pub(crate) static FACE_DOWN: LazyLock<Arc<CardRules>> = LazyLock::new(|| {
     Arc::new(CardRules { types: Arc::new(types), power: 2, toughness: 2, face: Face::FaceDown, ..CardRules::default() })
 });
 
+/// The same with ward {2}. Java: `Card.cloak`, and `FaceDownKeyword$ Ward:2` for disguise.
+pub(crate) static CLOAKED: LazyLock<Arc<CardRules>> = LazyLock::new(|| {
+    let mut rules = CardRules { face: Face::Cloaked, ..CardRules::clone(&FACE_DOWN) };
+    let two = Cost { mana: ManaCost { generic: 2, symbols: Vec::new() }, ..Cost::default() };
+    crate::ward::add(two, "Ward 2".to_owned(), &mut rules);
+    let gain = Gained { triggers: rules.triggers.clone(), ..Gained::default() };
+    rules.named.push(Named { name: "Ward:2".into(), redundant: false, gain });
+    Arc::new(rules)
+});
+
 /// A Room that was not cast. Java: `CardUtil.getEmptyRoomCharacteristic`.
 pub(crate) static EMPTY_ROOM: LazyLock<Arc<CardRules>> = LazyLock::new(|| {
     let types =
@@ -174,7 +184,7 @@ impl Game {
 
     /// Turns a permanent face up. False if it was not face down.
     pub(crate) fn turn_up(&mut self, id: CardId, counter: bool) -> bool {
-        if self.card(id).face != Face::FaceDown {
+        if !self.card(id).face.is_down() {
             return false;
         }
         self.show_face(id, Face::Original);
@@ -204,7 +214,7 @@ impl Game {
     /// Java: `Card.canTransform`. `by_day` says whether it happens because of day and night.
     pub(crate) fn can_transform(&self, id: CardId, by_day: bool) -> bool {
         let card = self.card(id);
-        if !matches!(card.whole.layout, Layout::Transform | Layout::Modal) || card.face == Face::FaceDown {
+        if !matches!(card.whole.layout, Layout::Transform | Layout::Modal) || card.face.is_down() {
             return false;
         }
         let other = if card.face == Face::Backside { Face::Original } else { Face::Backside };
