@@ -174,6 +174,12 @@ public final class Record {
                     return t;
                 });
             }
+            if (recorder.draws != null) {
+                recorder.draws.watcher = null;
+            }
+            // in megabytes, with this game still in it; it should not grow from game to game
+            System.gc();
+            recorder.line("heap", (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) >> 20);
             recorder.line("end", end);
             try (PrintWriter w = new PrintWriter(Files.newBufferedWriter(file))) {
                 synchronized (recorder.lines) {
@@ -219,15 +225,32 @@ public final class Record {
         return all.isEmpty() ? null : all.get(n % all.size());
     }
 
-    private static void play(Recorder recorder, List<Deck> decks, GameType type, long seed, String decides) {
-        MyRandom.setRandom(new Random(seed) {
-            @Override
-            public int nextInt() {
-                int drawn = super.nextInt();
-                recorder.drew(drawn);
-                return drawn;
+    /**
+     * Random numbers that the recorder gets to see. Every thread that starts during a game keeps them
+     * ({@code MyRandom} hands them on), so they have to let go of the game once it is over.
+     */
+    private static final class Draws extends Random {
+        private volatile Recorder watcher;
+
+        Draws(long seed, Recorder watcher) {
+            super(seed);
+            this.watcher = watcher;
+        }
+
+        @Override
+        public int nextInt() {
+            int drawn = super.nextInt();
+            Recorder w = watcher;
+            if (w != null) {
+                w.drew(drawn);
             }
-        });
+            return drawn;
+        }
+    }
+
+    private static void play(Recorder recorder, List<Deck> decks, GameType type, long seed, String decides) {
+        recorder.draws = new Draws(seed, recorder);
+        MyRandom.setRandom(recorder.draws);
         GameRules rules = new GameRules(type);
         rules.setAppliedVariants(EnumSet.of(type));
         List<RegisteredPlayer> players = new ArrayList<>();
@@ -278,6 +301,7 @@ public final class Record {
     public static final class Recorder {
         final List<String> lines = java.util.Collections.synchronizedList(new ArrayList<>());
         volatile Game game;
+        volatile Draws draws;
         private boolean started;
         /** Where the last state starts that somebody had priority in. */
         private int asked;
@@ -299,7 +323,8 @@ public final class Record {
                 String first = names.next();
                 if (first.equals("forge.game.ability.AbilityUtils")) {
                     String caller = first;
-                    while (caller.equals(first) && names.hasNext()) {
+                    // the size of a token is asked for by `TokenInfo`, on behalf of an effect or of the AI
+                    while ((caller.equals(first) || caller.equals("forge.game.card.token.TokenInfo")) && names.hasNext()) {
                         caller = names.next();
                     }
                     return caller.startsWith("forge.game.ability.effects.") ? "Count" : null;
@@ -683,7 +708,8 @@ public final class Record {
         public void moved(GameEventCardChangeZone e) {
             // the name is for cards that were in no deck, and for effects
             boolean effect = e.to() != null && e.to().zoneType() == ZoneType.Command;
-            String name = effect ? e.card().getName().replaceAll(" \\(\\d+\\)", "") : e.card().getName();
+            // some printings have another name, which only the view shows
+            String name = effect ? e.card().getName().replaceAll(" \\(\\d+\\)", "") : e.card().getCurrentState().getOracleName();
             line("move", e.card().getId(), e.from() == null ? "-" : e.from().zoneType(), e.to() == null ? "-" : e.to().zoneType(), name);
         }
 
@@ -735,7 +761,7 @@ public final class Record {
             }
             if (inside == 0) {
                 String answer = made == null ? "" : String.valueOf(text.apply(made));
-                out.line("choose", Recorder.who(player), sa == null ? 0 : sa.getHostCard().getId(), kind, answer.replace('\t', ' ').replace('\n', ' '));
+                out.line("choose", Recorder.who(player), sa == null || sa.getHostCard() == null ? 0 : sa.getHostCard().getId(), kind, answer.replace('\t', ' ').replace('\n', ' '));
             }
             return made;
         }
@@ -786,6 +812,13 @@ public final class Record {
             out.line("choose", Recorder.who(player), target.getId(), "sticker", s == null ? "-" : s.toString().replace('\t', ' '),
                     s == null ? "-" : s.getSheet().getId());
             return s;
+        }
+
+        @Override
+        public Card chooseCardToKeepStickers(CardCollectionView options) {
+            Card keeper = super.chooseCardToKeepStickers(options);
+            out.line("choose", Recorder.who(player), 0, "entity", Recorder.target(keeper));
+            return keeper;
         }
 
         @Override

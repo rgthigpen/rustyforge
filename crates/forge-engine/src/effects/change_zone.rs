@@ -903,8 +903,9 @@ impl Search {
             Some(d) if lost_itself(g, ctx, d) => Vec::new(),
             Some(d) => {
                 let there = g.defined_cards(d, ctx, steps).into_iter().map(|o| o.id);
-                // a token that left the battlefield is gone
-                there.filter(|id| g.card(*id).zone != Zone::Nowhere).collect()
+                // a token that left the battlefield is gone, but a card can be replaced while it is made
+                let made = |id: CardId| ctx.attempt.as_ref().is_some_and(|e| e.affected == Target::Card(g.obj(id)));
+                there.filter(|id| g.card(*id).zone != Zone::Nowhere || made(*id)).collect()
             }
             None if !from.contains(&Zone::Library) && !from.contains(&Zone::Hand) && self.who.is_none() => {
                 from.iter().flat_map(|z| g.cards_in(*z)).collect()
@@ -1076,8 +1077,8 @@ impl Act for MoveAll {
                 let p = g.defined_players(&self.orderer, ctx, steps).first().copied().unwrap_or(ctx.you);
                 g.in_order_of(io, p, ids, source)?
             };
-        } else if to == Zone::Graveyard {
-            ids = g.in_graveyard_order(io, &ids);
+        } else if matches!(to, Zone::Graveyard | Zone::Exile) {
+            ids = g.in_zone_order(io, &ids, to);
         }
         let moved = self.landing.land(g, io, ctx, steps, (to, position), &ids)?;
         for (old, zone, new) in &moved {
