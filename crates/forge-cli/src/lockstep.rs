@@ -1172,18 +1172,21 @@ impl Follower {
     /// The line does not say, but the mana follows.
     fn by_mana_paid(&self, g: &Game, d: &Decision, act: usize, extra: Option<&str>, card: CardId) -> Option<usize> {
         let r = &self.records[act];
-        let fits = d.choices.iter().enumerate().filter_map(|(i, c)| match c {
-            Choice::CastAs(id, way) if *id == card && r.get(2) == "cast" => {
-                if !way_fits(g, r, &self.ids, extra, card, *way) {
-                    return None;
-                }
-                let rules = &g.as_face(card, way.face).rules;
-                let instead = g.may_play(way.permit).filter(|m| m.instead_of_mana).and_then(|m| m.cost);
-                let usual = || rules.mana_cost.as_ref().map(|m| m.mana_value());
-                let cost = instead.map(|c| c.mana.mana_value());
-                Some((i, cost.or_else(|| way.alt.map(|a| rules.ways[a].cost.mana.mana_value())).or_else(usual)?))
+        let fits = d.choices.iter().enumerate().filter_map(|(i, c)| {
+            // the usual way to cast it is one of them
+            let (id, way) = match c {
+                Choice::CastAs(id, way) => (*id, *way),
+                Choice::Cast(id) => (*id, Way::default()),
+                _ => return None,
+            };
+            if id != card || r.get(2) != "cast" || !way_fits(g, r, &self.ids, extra, card, way) {
+                return None;
             }
-            _ => None,
+            let rules = &g.as_face(card, way.face).rules;
+            let instead = g.may_play(way.permit).filter(|m| m.instead_of_mana).and_then(|m| m.cost);
+            let usual = || rules.mana_cost.as_ref().map(|m| m.mana_value());
+            let cost = instead.map(|c| c.mana.mana_value());
+            Some((i, cost.or_else(|| way.alt.map(|a| rules.ways[a].cost.mana.mana_value())).or_else(usual)?))
         });
         let fits: Vec<_> = fits.collect();
         if fits.len() < 2 {
