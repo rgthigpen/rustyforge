@@ -222,6 +222,7 @@ impl Lower<'_> {
             }
             CostKind::Sacrifice if part.arg(1) == Some("OriginalHost") => Pay::SacrificeThis(crate::rules::GIVER.id),
             CostKind::Unattach if part.arg(0) == Some("OriginalHost") => Pay::UnattachThis(crate::rules::GIVER.id),
+            CostKind::Unattach if part.arg(0) == Some("CARDNAME") => Pay::UnattachItself,
             CostKind::TapType if part.arg(1) == Some("OriginalHost") => Pay::TapThis(crate::rules::GIVER.id),
             CostKind::TapType => {
                 let text = part.arg(1).unwrap_or_default();

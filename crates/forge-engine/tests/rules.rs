@@ -2450,3 +2450,15 @@ fn a_door_can_be_unlocked_and_locked_again() {
     let after = face("Derelict Attic", false);
     assert_eq!((before.0, after.0, before.1 - after.1), (Face::RightSplit, Face::Original, 3));
 }
+
+#[test]
+fn equipment_can_be_taken_off_as_a_cost() {
+    let mut p = with_lands();
+    let [bear, hammer] = p.field(ME, &["Grizzly Bears", "Sunforger"])[..] else { panic!() };
+    p.game.card_mut(hammer).attached_to = Some(bear);
+    p.put(ME, Zone::Library, &["Shock"]);
+    // it can be used only once, because it is attached to nothing after that
+    p.moves(ME, &["use Sunforger", "Shock", "cast Shock", "you"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.game.card(hammer).attached_to), (18, None), "{}", p.log());
+}

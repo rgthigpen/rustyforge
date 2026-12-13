@@ -1380,6 +1380,7 @@ pub enum Pay {
     TapThis(CardId),
     /// Take this one off what it is attached to.
     UnattachThis(CardId),
+    UnattachItself,
     Discard(What),
     Exile {
         from: Vec<Zone>,
@@ -1423,6 +1424,7 @@ impl Pay {
             Self::TapOthers { .. }
             | Self::TapThis(_)
             | Self::UnattachThis(_)
+            | Self::UnattachItself
             | Self::GainLife(..)
             | Self::Reveal(..)
             | Self::Forage

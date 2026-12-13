@@ -217,8 +217,9 @@ impl Game {
                 fit(&mut all.filter(|id| self.card(*id).tapped && (*source_too || *id != source)), what)
             }
             Pay::SacrificeThis(id) => field().filter(|c| c == id).collect(),
-            Pay::UnattachThis(id) => {
-                let there = |c: &CardId| c == id && self.card(*c).attached_to.is_some();
+            Pay::UnattachThis(_) | Pay::UnattachItself => {
+                let id = if let Pay::UnattachThis(id) = part.pay { id } else { source };
+                let there = |c: &CardId| *c == id && self.card(*c).attached_to.is_some();
                 self.battlefield.iter().copied().filter(there).collect()
             }
             Pay::TapThis(id) => field().filter(|c| c == id && !self.card(*c).tapped).collect(),
@@ -671,7 +672,7 @@ impl Game {
                     self.tap(*id);
                 }
             }
-            Pay::UnattachThis(_) => {
+            Pay::UnattachThis(_) | Pay::UnattachItself => {
                 for id in self.payable_with(part, bill) {
                     self.unattach(id);
                 }
