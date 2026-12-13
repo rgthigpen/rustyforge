@@ -7,6 +7,7 @@ use std::sync::Arc;
 use forge_cards::mana::Colors;
 use forge_cards::types::TypeLine;
 
+use crate::damage::Hit;
 use crate::events::Batch;
 use crate::lasting::Until;
 use crate::replace::{Attempt, Replacement};
@@ -225,6 +226,8 @@ pub struct Ctx {
     pub life_lost: i32,
     /// Everything the spell or ability targets, once that is settled.
     pub targets: Vec<Target>,
+    /// Damage that will be dealt at the same time by a later effect.
+    pub gathered: Option<Vec<Hit>>,
     /// What a delayed trigger was told to remember.
     pub recalled: Vec<Target>,
     pub recalled_amount: i32,

@@ -16,8 +16,15 @@ struct Fight {
     b: Defined,
 }
 
+/// Java: `DamageResolveEffect`.
+#[derive(Debug)]
+struct Resolve;
+
 /// Java: `FightEffect`.
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
+    if api == ApiType::DamageResolve {
+        return Ok(Some(Op::Act(Arc::new(Resolve))));
+    }
     if api != ApiType::Fight {
         return Ok(None);
     }
@@ -37,16 +44,23 @@ impl Act for Fight {
             (g.on_battlefield(o) && g.card(o.id).rules.is(CoreType::Creature)).then(|| g.snap(o.id))
         };
         if let (Some(a), Some(b)) = (fighter(&self.a), fighter(&self.b)) {
-            let hits = [
+            let hits = vec![
                 (Arc::clone(&a), Target::Card(b.obj), a.now.power),
                 (Arc::clone(&b), Target::Card(a.obj), b.now.power),
             ];
-            g.deal_damage(io, &hits, false)?;
+            g.deal(io, ctx, hits)?;
         }
         Ok(())
     }
 
     fn is_harmful(&self) -> bool {
         true
+    }
+}
+
+impl Act for Resolve {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let hits = ctx.gathered.take().unwrap_or_default();
+        g.deal_damage(io, &hits, false)
     }
 }

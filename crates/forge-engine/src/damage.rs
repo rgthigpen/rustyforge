@@ -8,11 +8,11 @@ use crate::effects::Io;
 use crate::events::Happened;
 use crate::replace::{Applied, Attempt, Layer, Outcome, Replacement, Split, What};
 use crate::rules::{Kw, Zone};
-use crate::state::{CardId, Cause, Game, PlayerId, Snap, Target};
+use crate::state::{CardId, Cause, Ctx, Game, PlayerId, Snap, Target};
 use crate::turn::Stop;
 
 /// Damage from one source to one target.
-pub(crate) type Hit = (Arc<Snap>, Target, i32);
+pub type Hit = (Arc<Snap>, Target, i32);
 
 /// One amount for each source and target.
 struct Table(Vec<Hit>);
@@ -80,6 +80,15 @@ pub struct Damage {
 }
 
 impl Game {
+    /// Deals damage now, or together with what else is being gathered.
+    pub(crate) fn deal(&mut self, io: Io<'_, '_>, ctx: &mut Ctx, hits: Vec<Hit>) -> Result<(), Stop> {
+        match &mut ctx.gathered {
+            Some(list) => list.extend(hits),
+            None => self.deal_damage(io, &hits, false)?,
+        }
+        Ok(())
+    }
+
     /// Deals damage from several sources at once.
     pub(crate) fn deal_damage(&mut self, io: Io<'_, '_>, hits: &[Hit], combat: bool) -> Result<(), Stop> {
         let mut table = Table(Vec::new());

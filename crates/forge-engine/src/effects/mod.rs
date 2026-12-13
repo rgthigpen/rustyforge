@@ -204,16 +204,29 @@ impl Game {
         match op {
             Op::Nothing | Op::Charm { .. } => {}
             Op::ForgetRemembered => self.forget_all(ctx),
-            Op::Damage { to, amount: n, divided } => {
-                let dealer = self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
-                let hits: Vec<_> = if *divided {
-                    let step = &steps[steps.len() - 1];
-                    step.targets.iter().zip(&step.shares).map(|(t, n)| (Arc::clone(&dealer), *t, *n)).collect()
-                } else {
-                    let n = amount(self, n);
-                    self.defined(to, ctx, steps).into_iter().map(|t| (Arc::clone(&dealer), t, n)).collect()
+            Op::Damage { to, amount: n, divided, by, gather } => {
+                let dealers: Vec<_> = match by {
+                    None => vec![self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source))],
+                    Some(by) => {
+                        let cards = self.defined(by, ctx, steps).into_iter();
+                        cards.filter_map(|t| if let Target::Card(o) = t { self.known(o) } else { None }).collect()
+                    }
                 };
-                self.deal_damage(io, &hits, false)?;
+                let n = amount(self, n);
+                // without anyone to deal it, nothing is gathered either
+                if *gather && !dealers.is_empty() && ctx.gathered.is_none() {
+                    ctx.gathered = Some(Vec::new());
+                }
+                let mut hits = Vec::new();
+                for dealer in dealers {
+                    if *divided {
+                        let step = &steps[steps.len() - 1];
+                        hits.extend(step.targets.iter().zip(&step.shares).map(|(t, n)| (Arc::clone(&dealer), *t, *n)));
+                    } else {
+                        hits.extend(self.defined(to, ctx, steps).into_iter().map(|t| (Arc::clone(&dealer), t, n)));
+                    }
+                }
+                self.deal(io, ctx, hits)?;
             }
             Op::DamageAll { whose, cards, players, amount: n } => {
                 let n = amount(self, n);
@@ -227,7 +240,7 @@ impl Game {
                     targets.extend(self.defined_players(players, ctx, steps).into_iter().map(Target::Player));
                 }
                 let hits: Vec<_> = targets.into_iter().map(|t| (Arc::clone(&dealer), t, n)).collect();
-                self.deal_damage(io, &hits, false)?;
+                self.deal(io, ctx, hits)?;
             }
             Op::Draw { who, amount: n } => {
                 let n = amount(self, n);

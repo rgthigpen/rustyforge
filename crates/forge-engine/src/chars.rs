@@ -28,6 +28,7 @@ impl Game {
             cause: None,
             life_lost: 0,
             targets: Vec::new(),
+            gathered: None,
             recalled: Vec::new(),
             recalled_amount: 0,
             attempt: None,
@@ -603,6 +604,13 @@ impl Game {
                 _ => Vec::new(),
             },
             Defined::DefendingPlayer => cause.and_then(|c| c.defender).map(Target::Player).into_iter().collect(),
+            Defined::OrController(d) => {
+                let whose = |t: Target| match t {
+                    Target::Player(_) => Some(t),
+                    t => snap(&t).map(|c| Target::Player(c.controller)),
+                };
+                self.defined(d, ctx, steps).into_iter().filter_map(whose).collect()
+            }
             Defined::ControllerOf(d) | Defined::OwnerOf(d) => {
                 let cards: Vec<_> = match &**d {
                     // these are judged as they were when it happened

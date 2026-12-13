@@ -605,6 +605,7 @@ impl<'a> Lower<'a> {
             "Targeted" | "TargetedPlayer" | "TargetedCard" => Defined::AllTargets,
             "TargetedController" => controller(Defined::AllTargets),
             "TargetedOwner" => owner(Defined::AllTargets),
+            "TargetedOrController" => Defined::OrController(Box::new(Defined::AllTargets)),
             "ThisTargetedPlayer" | "ThisTargetedCard" if targets => Defined::Targets,
             "ThisTargetedController" if targets => controller(Defined::Targets),
             "ThisTargetedOwner" if targets => owner(Defined::Targets),
@@ -824,7 +825,13 @@ impl<'a> Lower<'a> {
             }
             ApiType::DealDamage => {
                 let divided = r.get("DividedAsYouChoose").is_some();
-                Op::Damage { to: who("Self")?, amount: self.amount(r.need("NumDmg")?)?, divided }
+                Op::Damage {
+                    to: who("Self")?,
+                    amount: self.amount(r.need("NumDmg")?)?,
+                    divided,
+                    by: r.get("DamageSource").map(|d| self.defined_with(d, targets)).transpose()?,
+                    gather: r.get("DamageMap").is_some(),
+                }
             }
             ApiType::DamageAll => Op::DamageAll {
                 whose: whose()?,

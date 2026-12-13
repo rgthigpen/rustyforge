@@ -365,6 +365,8 @@ pub enum Defined {
     /// Controllers of these cards.
     ControllerOf(Box<Defined>),
     OwnerOf(Box<Defined>),
+    /// These players, and the controllers of these cards.
+    OrController(Box<Defined>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -436,6 +438,10 @@ pub enum Op {
         to: Defined,
         amount: Amount,
         divided: bool,
+        /// Who deals it, if not the source.
+        by: Option<Defined>,
+        /// Dealt later, at the same time as what effects after this one add to it.
+        gather: bool,
     },
     DamageAll {
         whose: Option<Defined>,
