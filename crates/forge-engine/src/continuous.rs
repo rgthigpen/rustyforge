@@ -10,8 +10,8 @@ use forge_cards::types::{Cleared, TypeChange};
 use crate::lower::{Lower, Lowered, Missing, Reader, evergreen, measures_size, special_flags, zone};
 use crate::rules::{
     AbilityChange, Affected, Alternative, Amount, Base, Blocks, CardRules, Casting, ColorChange, Condition,
-    CopiedAbilities, Count, Duration, Gained, Kw, KwSet, LandPlays, Losing, MaxHand, Modifiers, Named, Pays, Static,
-    Zone,
+    CopiedAbilities, Count, Duration, GIVER, Gained, Kw, KwSet, LandPlays, Losing, MaxHand, Modifiers, Named, Pays,
+    Static, Zone,
 };
 
 /// How scripts say "its mana cost" in a keyword for other cards.
@@ -24,6 +24,12 @@ pub(crate) struct Granted {
     pub hidden: KwSet,
     /// How often power and toughness trade places.
     pub switches: usize,
+}
+
+/// Whether an ability says something about the card that gives it.
+fn asks_for_giver<T: std::fmt::Debug>(ability: &T) -> bool {
+    let text = format!("{ability:?}");
+    text.contains("OriginalHost") || text.contains(&format!("{:?}", GIVER.id))
 }
 
 impl<'a> Lower<'a> {
@@ -229,7 +235,11 @@ impl<'a> Lower<'a> {
     pub(crate) fn gain_ability(self, name: &str, gain: &mut Gained) -> Lowered<()> {
         match self.svar(name) {
             Some(SVar::Ability(a)) if a.kind == AbilityKind::Activated => {
-                gain.add(self.gained(|l, rules| l.ability(a, rules))?);
+                let mut gained = self.gained(|l, rules| l.ability(a, rules))?;
+                for a in gained.activated.iter_mut().filter(asks_for_giver) {
+                    Arc::make_mut(a).giver = Some(GIVER);
+                }
+                gain.add(gained);
                 Ok(())
             }
             _ => Err(format!("sub-ability {name}")),
@@ -239,7 +249,9 @@ impl<'a> Lower<'a> {
     pub(crate) fn gain_trigger(self, name: &str, gain: &mut Gained) -> Lowered<()> {
         match self.svar(name) {
             Some(SVar::Trigger(t)) => {
-                gain.triggers.push(Arc::new(self.giving()?.trigger(t)?));
+                let mut trigger = self.giving()?.trigger(t)?;
+                trigger.giver = asks_for_giver(&trigger).then_some(GIVER);
+                gain.triggers.push(Arc::new(trigger));
                 Ok(())
             }
             _ => Err(format!("sub-ability {name}")),

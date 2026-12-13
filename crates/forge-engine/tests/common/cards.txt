@@ -1366,3 +1366,44 @@ SVar:AttachAILogic:Pump
 T:Mode$ ChangesZone | ValidCard$ Card.AttachedBy | Origin$ Battlefield | Destination$ Graveyard | Execute$ TrigPrivateResearchDraw | TriggerDescription$ When enchanted creature dies, draw a card for each page counter on CARDNAME.
 SVar:TrigPrivateResearchDraw:DB$ Draw | NumCards$ PrivateResearchX
 SVar:PrivateResearchX:Count$CardCounters.PAGE
+
+Name:Grapeshot
+ManaCost:1 R
+Types:Sorcery
+A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 1 | SpellDescription$ CARDNAME deals 1 damage to any target.
+K:Storm
+
+Name:Bitter Ordeal
+ManaCost:2 B
+Types:Sorcery
+A:SP$ ChangeZone | Origin$ Library | Destination$ Exile | ValidTgts$ Player | ChangeType$ Card | ChangeNum$ 1 | IsCurse$ True | SpellDescription$ Search target player's library for a card and exile it. Then that player shuffles.
+K:Gravestorm
+
+Name:Healing Technique
+ManaCost:3 G
+Types:Sorcery
+K:Demonstrate
+A:SP$ ChangeZone | Origin$ Graveyard | Destination$ Hand | TgtPrompt$ Select target card in your graveyard | ValidTgts$ Card.YouOwn | SubAbility$ DBGainLife | SpellDescription$ Return target card from your graveyard to your hand. You gain life equal to that card's mana value. Exile CARDNAME.
+SVar:DBGainLife:DB$ GainLife | Defined$ You | LifeAmount$ X | SubAbility$ DBChange
+SVar:DBChange:DB$ ChangeZone | Origin$ Stack | Destination$ Exile | StackDescription$ None
+SVar:X:Targeted$CardManaCost
+
+Name:Deconstruction Hammer
+ManaCost:W
+Types:Artifact Equipment
+S:Mode$ Continuous | AffectedDefined$ Equipped | Affected$ Creature | AddPower$ 1 | AddToughness$ 1 | AddAbility$ ABDestroy | Description$ Equipped creature gets +1/+1 and has "{3}, {T}, Sacrifice CARDNAME: Destroy target artifact or enchantment."
+SVar:ABDestroy:AB$ Destroy | Cost$ 3 T Sac<1/OriginalHost/Deconstruction Hammer> | ValidTgts$ Artifact,Enchantment | TgtPrompt$ Select target artifact or enchantment | SpellDescription$ Destroy target artifact or enchantment.
+K:Equip:1
+
+Name:Shadow Slice
+ManaCost:4 B
+Types:Sorcery
+K:Cipher
+A:SP$ LoseLife | ValidTgts$ Opponent | LifeAmount$ 3 | SpellDescription$ Target opponent loses 3 life.
+
+Name:Neverending Torment
+ManaCost:4 B B
+Types:Sorcery
+K:Epic
+A:SP$ ChangeZone | Origin$ Library | Destination$ Exile | ValidTgts$ Player | ChangeType$ Card | ChangeNum$ X | IsCurse$ True | SpellDescription$ Search target player's library for X cards, where X is the number of cards in your hand, and exile it. Then that player shuffles their library.
+SVar:X:Count$ValidHand Card.YouOwn

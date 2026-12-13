@@ -29,6 +29,8 @@ struct Copy {
 enum What {
     /// The spell this effect is part of.
     Itself,
+    /// The spell with epic that made the effect in the command zone, without its last part.
+    Epic,
     /// Wherever it is by now.
     Spells(Defined),
 }
@@ -55,6 +57,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             }
             let what = match r.get("Defined") {
                 Some("Parent") => What::Itself,
+                Some("EffectSource") if r.flag("Epic")? => What::Epic,
                 Some(d @ ("TriggeredSpellAbility" | "Targeted")) => {
                     aim.mark();
                     What::Spells(l.defined_with(d, aim.targets)?)
@@ -69,7 +72,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 amount: l.amount(r.get("Amount").unwrap_or("1"))?,
                 new_targets: r.get("MayChooseTarget").is_some(),
                 optional: r.get("Optional").is_some(),
-                remember: r.get("RememberNewCard").is_some(),
+                remember: r.get("RememberNewCard").is_some() || r.get("RememberCopies").is_some(),
             })
         }
         ApiType::Counter => {
@@ -117,6 +120,15 @@ impl Game {
     fn spells(&self, what: &What, ctx: &Ctx, steps: &[Step]) -> Vec<StackItem> {
         let d = match what {
             What::Itself => return self.resolving_item.iter().map(|i| StackItem::clone(i)).collect(),
+            What::Epic => {
+                let made_by = self.card(ctx.source.obj.id).made_by.iter();
+                let without = |i: &Arc<StackItem>| {
+                    let mut item = StackItem::clone(i);
+                    item.steps.pop();
+                    item
+                };
+                return made_by.map(without).collect();
+            }
             What::Spells(d) => d,
         };
         let event = match d {

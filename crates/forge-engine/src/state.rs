@@ -138,6 +138,8 @@ pub struct Card {
     pub unearthed: bool,
     /// Whom it has to attack this turn if it can.
     pub must_attack: Option<PlayerId>,
+    /// The creature that it is encoded on, from exile.
+    pub encoded_on: Option<Obj>,
     /// The creature that it haunts from exile.
     pub haunting: Option<Obj>,
     /// Who may look at it while it is face down in exile.
@@ -191,6 +193,8 @@ pub struct Card {
     pub marks: Marks,
     /// Set for an effect in the command zone: the card it came from.
     pub effect_of: Option<Arc<Snap>>,
+    /// The spell or ability that made the effect. Java: `getEffectSourceAbility`.
+    pub made_by: Option<Arc<StackItem>>,
     /// What ends such an effect.
     pub until: Vec<Until>,
     /// What was resolving when such an effect was made.
@@ -683,6 +687,9 @@ pub struct Game {
     pub active: PlayerId,
     pub phase: Phase,
     pub combat: Option<Combat>,
+    /// Abilities as a certain card gives them, next to what it says it gives. They have to stay the same for
+    /// limits on how often they are used.
+    pub given: Vec<(Arc<crate::rules::AbilityChange>, Obj, Arc<crate::rules::AbilityChange>)>,
     pub lasting: Vec<Lasting>,
     pub pending: Vec<PendingTrigger>,
     pub at_end_of_combat: Vec<PendingTrigger>,
@@ -779,6 +786,7 @@ impl Game {
             active: PlayerId(0),
             phase: Phase::Untap,
             combat: None,
+            given: Vec::new(),
             lasting: Vec::new(),
             pending: Vec::new(),
             at_end_of_combat: Vec::new(),
@@ -883,6 +891,7 @@ impl Game {
             unearthed: false,
             changed_sides: false,
             must_attack: None,
+            encoded_on: None,
             haunting: None,
             seen_by: Vec::new(),
             manifested: false,
@@ -912,6 +921,7 @@ impl Game {
             uses_ever: Vec::new(),
             last: None,
             effect_of: None,
+            made_by: None,
             until: Vec::new(),
             made_during: None,
             shield: None,

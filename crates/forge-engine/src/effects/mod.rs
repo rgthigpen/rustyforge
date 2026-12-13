@@ -23,6 +23,7 @@ mod cascade;
 mod chance;
 mod change_zone;
 mod choose;
+pub(crate) mod cipher;
 mod control;
 mod copy;
 mod counters;

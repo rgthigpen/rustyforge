@@ -618,7 +618,7 @@ impl Game {
         (card.foretold, card.plotted, card.exile_after) = (false, false, false);
         (card.warped, card.unearthed, card.manifested) = (false, false, false);
         card.seen_by.clear();
-        card.haunting = None;
+        (card.haunting, card.encoded_on) = (None, None);
         (card.must_attack, card.changed_sides) = (None, false);
         (card.entered_turn, card.new_since_upkeep) = (turn, true);
         if from_stack && to == Zone::Battlefield {
@@ -879,7 +879,9 @@ impl Game {
         self.cast_this_turn.push(Arc::clone(&card));
         let spell = self.stack.last().map(|item| Thing::Spell(Arc::new(Spell::of(item, Arc::clone(&card)))));
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(player), ..Cause::default() };
-        let cause = Cause { x: Some(card.x_paid), ..cause }.with(Key::SpellAbility, spell);
+        // how many spells that makes this turn, for storm
+        let amount = i32::try_from(self.cast_this_turn.len()).unwrap_or(i32::MAX);
+        let cause = Cause { x: Some(card.x_paid), amount, ..cause }.with(Key::SpellAbility, spell);
         self.cascade(id);
         for trigger in self.card(id).rules.when_cast.clone() {
             let ctx = self.ctx(id);

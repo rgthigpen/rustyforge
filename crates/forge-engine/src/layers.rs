@@ -948,10 +948,7 @@ impl Game {
                         Arc::new(change)
                     }
                     None => match &m.abilities {
-                        Some(change) => match change.gain.given_by(l.host) {
-                            Some(gain) => Arc::new(AbilityChange { gain, ..AbilityChange::clone(change) }),
-                            None => Arc::clone(change),
-                        },
+                        Some(change) => self.given_by(change, self.obj(l.host)),
                         None => return,
                     },
                 };
@@ -1187,6 +1184,17 @@ impl Game {
             }
         }
         self.lasting.extend(rest);
+    }
+
+    /// What `giver` gives, with itself in it where that matters. The same each time.
+    fn given_by(&mut self, change: &Arc<AbilityChange>, giver: Obj) -> Arc<AbilityChange> {
+        if let Some((.., own)) = self.given.iter().find(|(c, o, _)| Arc::ptr_eq(c, change) && *o == giver) {
+            return Arc::clone(own);
+        }
+        let Some(gain) = change.gain.given_by(giver) else { return Arc::clone(change) };
+        let own = Arc::new(AbilityChange { gain, ..AbilityChange::clone(change) });
+        self.given.push((Arc::clone(change), giver, Arc::clone(&own)));
+        own
     }
 
     /// What a card that is about to be cast would be on the stack, if something gives spells abilities.

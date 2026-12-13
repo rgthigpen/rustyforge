@@ -2182,3 +2182,91 @@ fn a_spell_that_takes_no_mana_can_be_convoked_and_delved() {
     assert_eq!(p.zone(hogaak), Zone::Battlefield, "{}", p.log());
     assert_eq!(p.game.cards_in(Zone::Exile).len(), 5, "{}", p.log());
 }
+
+// --- copies that a spell makes of itself ---
+
+#[test]
+fn storm_copies_for_every_spell_before_it() {
+    let mut p = with_lands();
+    p.field(ME, &["Mountain", "Mountain"]);
+    p.hand(ME, &["Shock", "Shock", "Grapeshot"]);
+    p.moves(ME, &["cast Shock", "you", "cast Shock", "you", "cast Grapeshot", "you"]);
+    p.run(1);
+    // a copy keeps its target if nothing else is chosen
+    assert_eq!(p.life(YOU) + p.life(ME), 40 - 4 - 3, "{}", p.log());
+    assert_eq!(p.log().matches("copies Grapeshot").count(), 2, "{}", p.log());
+}
+
+#[test]
+fn gravestorm_copies_for_every_permanent_that_died() {
+    let mut p = with_lands();
+    p.field(ME, &["Grizzly Bears"]);
+    p.hand(ME, &["Shock", "Bitter Ordeal"]);
+    p.moves(ME, &["cast Shock", "Grizzly Bears", "cast Bitter Ordeal", "you"]);
+    p.run(1);
+    assert_eq!(p.log().matches("copies Bitter Ordeal").count(), 1, "{}", p.log());
+}
+
+#[test]
+fn demonstrate_gives_an_opponent_a_copy_too() {
+    let mut p = with_lands();
+    let [shock, bear] = p.put(ME, Zone::Graveyard, &["Shock", "Grizzly Bears"])[..] else { panic!() };
+    let wurm = p.put(YOU, Zone::Graveyard, &["Craw Wurm"])[0];
+    p.hand(ME, &["Healing Technique"]);
+    p.moves(ME, &["cast Healing Technique", "Shock", "yes", "Grizzly Bears"]);
+    p.moves(YOU, &["Craw Wurm"]);
+    p.run(1);
+    assert_eq!([shock, bear, wurm].map(|c| p.zone(c)), [Zone::Hand; 3], "{}", p.log());
+    assert_eq!((p.life(ME), p.life(YOU)), (23, 26), "{}", p.log());
+}
+
+#[test]
+fn a_ciphered_card_is_copied_whenever_its_creature_deals_damage() {
+    let mut p = with_lands();
+    p.field(ME, &["Grizzly Bears"]);
+    let slice = p.hand(ME, &["Shadow Slice"])[0];
+    p.moves(
+        ME,
+        &[
+            "cast Shadow Slice",
+            "you",
+            "yes",
+            "Grizzly Bears",
+            "attack Grizzly Bears",
+            "yes",
+            "cast Shadow Slice",
+            "you",
+        ],
+    );
+    p.run(1);
+    assert_eq!((p.zone(slice), p.life(YOU)), (Zone::Exile, 20 - 3 - 2 - 3), "{}", p.log());
+    p.moves(ME, &["attack Grizzly Bears", "yes", "cast Shadow Slice", "you"]);
+    p.run(2);
+    assert_eq!((p.zone(slice), p.life(YOU)), (Zone::Exile, 12 - 2 - 3), "{}", p.log());
+}
+
+#[test]
+fn an_ability_can_sacrifice_the_equipment_that_gives_it() {
+    let mut p = with_lands();
+    let hammer = p.field(ME, &["Grizzly Bears", "Deconstruction Hammer"])[1];
+    let other = p.field(ME, &["Deconstruction Hammer"])[0];
+    let star = p.field(YOU, &["Vulshok Morningstar"])[0];
+    p.moves(ME, &["use Deconstruction Hammer", "Grizzly Bears", "use Grizzly Bears", "Vulshok Morningstar"]);
+    p.run(1);
+    let zones = [hammer, other, star].map(|c| p.zone(c));
+    assert_eq!(zones, [Zone::Graveyard, Zone::Battlefield, Zone::Graveyard], "{}", p.log());
+}
+
+#[test]
+fn a_spell_with_epic_is_copied_every_upkeep() {
+    let mut p = with_lands();
+    let hand = p.hand(ME, &["Neverending Torment", "Shock"]);
+    let library = p.game.player(YOU).library.len();
+    p.moves(ME, &["cast Neverending Torment", "you", "Forest"]);
+    p.run(2);
+    // one card in hand, so one card each time, and one was drawn
+    assert_eq!(p.game.player(YOU).library.len(), library - 2, "{}", p.log());
+    p.run(1);
+    assert_eq!(p.log().matches("copies Neverending Torment").count(), 1, "{}", p.log());
+    assert_eq!(p.zone(hand[1]), Zone::Hand, "no spell can be cast any more: {}", p.log());
+}

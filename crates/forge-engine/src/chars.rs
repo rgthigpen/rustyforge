@@ -13,7 +13,7 @@ use crate::rules::{
     ANY_COLOR, Alternative, Amount, Base, Condition, Count, CounterKind, Defined, Effect, Face, Filter, Fold, Group,
     Kw, MathOp, Measure, Milestone, OfCards, Permit, PlayerFold, PlayerTrait, Prop, Shared, Spent, Trait, Whose, Zone,
 };
-use crate::state::{AbilityKind, CardId, Chosen, Ctx, Game, Mana, Moved, Obj, PlayerId, Snap, Step, Target};
+use crate::state::{AbilityKind, CardId, Chosen, Ctx, Game, Mana, Moved, Obj, PlayerId, Root, Snap, Step, Target};
 use crate::watched::{SpellKind, Thing};
 
 impl Game {
@@ -100,6 +100,7 @@ impl Game {
             // Java only compares ids here, so a card that went somewhere and came back is the same
             Prop::SelfCard => card.obj.id == ctx.source.obj.id,
             Prop::Other => card.obj.id != ctx.source.obj.id,
+            Prop::Encoded => self.card(ctx.source.obj.id).encoded_on == Some(card.obj),
             Prop::Haunted => self.card(ctx.source.obj.id).haunting == Some(card.obj),
             Prop::Suspended => {
                 let time = CounterKind::Named("TIME".into());
@@ -1005,6 +1006,14 @@ impl Game {
                 self.defined(d, ctx, steps).into_iter().map(now).collect()
             }
             Defined::TriggerPlayer => cause.and_then(|c| c.player).map(Target::Player).into_iter().collect(),
+            Defined::OriginalHost => {
+                let giver = match &ctx.root {
+                    Some(Root::Activated(a)) => a.giver,
+                    Some(Root::Trigger(t)) => t.giver,
+                    None => None,
+                };
+                vec![Target::Card(giver.unwrap_or(ctx.source.obj))]
+            }
             Defined::EffectSource => {
                 let mut root = self.card(ctx.source.obj.id).effect_of.clone();
                 // an effect can come from another effect

@@ -385,6 +385,13 @@ impl<'a> Lower<'a> {
                 note(self.replacement(r).map(|r| rules.replacements.push(Arc::new(r))));
             }
         }
+        if f.keywords.iter().any(|k| k.keyword == Some(Keyword::Cipher)) {
+            let encode = simple(Op::Act(Arc::new(crate::effects::cipher::Encode)));
+            rules.spell = rules.spell.take().map(|spell| spell.then(&encode));
+        }
+        if f.keywords.iter().any(|k| k.keyword == Some(Keyword::Epic)) {
+            note(self.epic().map(|last| rules.spell = rules.spell.take().map(|spell| spell.then(&last))));
+        }
         if f.keywords.iter().any(|k| k.keyword == Some(Keyword::Paradigm)) {
             note(self.paradigm().map(|last| rules.spell = rules.spell.take().map(|spell| spell.then(&last))));
         }
@@ -624,6 +631,9 @@ impl<'a> Lower<'a> {
             }
             "TriggeredCard" | "TriggeredAttacker" if e.body == "CardPower" && !self.in_watched() => {
                 count(Count::TriggerCardPower)
+            }
+            "TriggerCount" if self.trigger == Some(TriggerType::SpellCast) && e.body == "CurrentStormCount" => {
+                count(Count::TriggerAmount)
             }
             "TriggerCount" if let Some(known) = self.trigger.and_then(|t| self.watched_amount(t, &e.body)) => {
                 if known {
@@ -1128,6 +1138,7 @@ impl<'a> Lower<'a> {
             "sharesOwnerWith" => return yes(Prop::SharesOwner),
             "suspended" => return yes(Prop::Suspended),
             "HauntedBy" => return yes(Prop::Haunted),
+            "EncodedWithSource" => return yes(Prop::Encoded),
             "CastSa Spell.MayPlaySource" => return yes(Prop::CastThanksToSource),
             "CastSa Spell.Mayhem" => return yes(Prop::CastFor(Alt::Mayhem)),
             "CastSa Spell.Warp" => return yes(Prop::CastFor(Alt::Warp)),
@@ -1394,6 +1405,8 @@ impl<'a> Lower<'a> {
             "ChosenPlayer" | "Player.Chosen" => Defined::ChosenPlayer,
             "ActivePlayer" | "Player.Active" => Defined::ActivePlayer,
             "EffectSource" if self.in_effect => Defined::EffectSource,
+            "OriginalHost" => Defined::OriginalHost,
+            "OriginalHostController" => controller(Defined::OriginalHost),
             "DelayTriggerRememberedLKI" if self.recalls => Defined::Recalled,
             "DelayTriggerRemembered" if self.recalls => now(Defined::Recalled),
             "DelayTriggerRememberedController" if self.recalls => controller(Defined::Recalled),
@@ -2373,6 +2386,7 @@ impl<'a> Lower<'a> {
             once: r.get("OneOff").is_some(),
             immediate,
             mixed_up: None,
+            giver: None,
             finds_aura: mode == T::ChangesZone
                 && r.get("Origin") == Some("Battlefield")
                 && r.get("ValidCard").is_some_and(|c| c.starts_with("Card.EnchantedBy")),
@@ -2781,6 +2795,7 @@ pub(crate) fn simple(op: Op) -> Arc<Effect> {
 pub(crate) fn activated(cost: Cost, effect: Arc<Effect>, text: String) -> Activated {
     Activated {
         cost,
+        giver: None,
         effect,
         zone: Zone::Battlefield,
         tag: Tag::Plain,

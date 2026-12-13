@@ -215,7 +215,7 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
             return Ok(true);
         }
         // added to the spell once that has been read
-        Keyword::Paradigm => return Ok(true),
+        Keyword::Epic | Keyword::Paradigm => return Ok(true),
         // it only does something for a card that starts outside of the game, and nothing can here
         Keyword::Companion => return Ok(true),
         Keyword::Emerge => {
