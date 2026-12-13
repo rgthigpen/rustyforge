@@ -1,6 +1,7 @@
 //! Magic rules engine that runs Forge card scripts.
 
 pub mod agents;
+mod attack_costs;
 mod cast;
 mod chars;
 mod combat;

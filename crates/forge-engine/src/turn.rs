@@ -332,9 +332,14 @@ impl Game {
                 }
             }
             if let Some(enchant) = &c.rules.enchant {
-                let legal = c.attached_to.is_some_and(|to| {
-                    self.card(to).zone == Zone::Battlefield && self.matches(enchant, &self.snap(to), &self.ctx(id))
-                });
+                let player = c
+                    .marks
+                    .enchants
+                    .is_some_and(|p| !self.player(p).lost && self.player_matches(enchant, p, &self.ctx(id)));
+                let legal = player
+                    || c.attached_to.is_some_and(|to| {
+                        self.card(to).zone == Zone::Battlefield && self.matches(enchant, &self.snap(to), &self.ctx(id))
+                    });
                 if !legal {
                     fallen.push(id);
                 }

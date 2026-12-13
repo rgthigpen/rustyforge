@@ -51,6 +51,7 @@ evergreen! {
     Ascend = "Ascend",
     Phasing = "Phasing",
     SplitSecond = "Split second",
+    Enlist = "Enlist",
     StartYourEngines = "Start your engines",
     Infect = "Infect",
     Wither = "Wither",
@@ -223,6 +224,10 @@ pub enum Prop {
     Descended,
     Tributed,
     RingBearer,
+    /// Its gift was promised.
+    Gifted,
+    /// A spell with exactly one target.
+    SingleTarget,
     /// Paired with something, or with the source.
     Paired,
     PairedWithSource,
@@ -307,6 +312,8 @@ pub enum Count {
     /// 1 during the controller's turn, otherwise 0.
     YourTurn,
     Kicked(Amount, Amount),
+    /// Whether a gift was promised.
+    Gifted(Amount, Amount),
     /// Levels a Class has beyond the first.
     LevelsGained,
     /// Whether a creature died this turn chooses between the two.
@@ -490,6 +497,10 @@ pub enum Defined {
     AttachmentsOf(Box<Defined>),
     /// What the source is attached to.
     AttachedTo,
+    /// The player it enchants.
+    EnchantedPlayer,
+    /// Who gets its gift.
+    Promised,
     TriggerCard,
     /// The other object of the event: what was damaged, the blocker, ...
     TriggerTarget,
@@ -839,6 +850,13 @@ pub enum Static {
         modifiers: Modifiers,
         conditions: Vec<Condition>,
     },
+    /// What it costs to attack this player, or anyone.
+    AttackCost {
+        attacker: Filter,
+        defender: Option<Filter>,
+        cost: Cost,
+        conditions: Vec<Condition>,
+    },
     CantBlockBy {
         attacker: Filter,
         blocker: Filter,
@@ -879,6 +897,8 @@ pub struct CardRules {
     /// Paid in addition to the mana cost.
     pub extra_cost: Cost,
     pub kicker: Option<Cost>,
+    /// What an opponent gets if the player promises it while casting this.
+    pub gift: Option<Arc<Effect>>,
     pub activated: Vec<Arc<Activated>>,
     pub triggers: Vec<Arc<Trigger>>,
     pub statics: Vec<Arc<Static>>,
@@ -888,6 +908,8 @@ pub struct CardRules {
     /// What it may do from an opening hand, and whether only for a player who does not go first.
     pub opening: Vec<(Arc<Effect>, bool)>,
     pub enchant: Option<Filter>,
+    /// What it can be spliced onto, and for how much.
+    pub splice: Option<(Filter, Cost)>,
     pub cant_be_countered: bool,
     pub oracle: String,
 }

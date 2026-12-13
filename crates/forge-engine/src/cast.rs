@@ -70,9 +70,13 @@ impl Game {
         }
         let ctx = self.ctx(id);
         // paying the kicker can change how many targets are needed, and X which
+        let mut promised = ctx.clone();
+        Arc::make_mut(&mut promised.source).marks.gift = rules.gift.as_ref().and(self.opponents(p).first().copied());
+        let ways = if rules.gift.is_some() { vec![ctx, promised] } else { vec![ctx] };
         [false, true].into_iter().filter(|kicked| !kicked || rules.kicker.is_some()).any(|kicked| {
             let cost = self.spell_cost(id, kicked);
-            self.can_start(p, &cost, rules.spell.as_deref(), &Ctx { kicked, ..ctx.clone() })
+            let can = |ctx: &Ctx| self.can_start(p, &cost, rules.spell.as_deref(), &Ctx { kicked, ..ctx.clone() });
+            ways.iter().any(can)
         })
     }
 
@@ -135,26 +139,60 @@ impl Game {
     }
 
     /// CR 601.2. False if it could not be completed; the caller then undoes everything.
+    /// Cards in hand whose text this spell gains, with what that costs. Java: `AbilityUtils.addSpliceEffects`.
+    fn choose_splices(&self, io: Io<'_, '_>, p: PlayerId, id: CardId) -> Result<Vec<(Arc<Effect>, Cost)>, Stop> {
+        let spell = self.snap(id);
+        let fits = |c: &CardId| {
+            let splice = self.card(*c).rules.splice.as_ref();
+            *c != id && splice.is_some_and(|(onto, _)| self.matches(onto, &spell, &self.ctx(*c)))
+        };
+        let choices: Vec<_> = self.player(p).hand.iter().copied().filter(fits).map(Choice::Card).collect();
+        let n = choices.len();
+        let chosen = self.ask_cards(io, p, Question::Splice, Some(id), choices, 0, n)?;
+        let of = |c: CardId| {
+            let rules = &self.card(c).rules;
+            Some((rules.spell.clone()?, rules.splice.as_ref()?.1.clone()))
+        };
+        Ok(chosen.into_iter().filter_map(of).collect())
+    }
+
     pub(crate) fn cast(&mut self, io: Io<'_, '_>, p: PlayerId, id: CardId) -> Result<bool, Stop> {
         let rules = Arc::clone(&self.card(id).rules);
         let mut ctx = self.ctx(id);
         if rules.kicker.is_some() && self.can_pay(&self.spell_cost(id, true), 0, p, &ctx) {
             ctx.kicked = self.ask_yes(io, p, Question::Kick, Some(id))?;
         }
-        let cost = self.spell_cost(id, ctx.kicked);
+        let mut gift = None;
+        if rules.gift.is_some() {
+            let others = self.opponents(p);
+            let choices = others.iter().copied().map(Choice::Player).collect();
+            gift = self.ask(io, p, Question::Gift, Some(id), choices, 0, 1)?.first().map(|i| others[*i]);
+        }
+        let spliced = self.choose_splices(io, p, id)?;
+        let mut cost = self.spell_cost(id, ctx.kicked);
+        for (_, more) in &spliced {
+            cost.mana.generic += more.mana.generic;
+            cost.mana.symbols.extend(&more.mana.symbols);
+        }
         ctx.x = self.choose_x(io, p, &cost, &ctx)?;
         self.move_cards(&[id], Zone::Stack);
         let card = self.card_mut(id);
         (card.kicked, card.x_paid, card.controller) = (ctx.kicked, ctx.x, p);
+        card.marks.gift = gift;
         ctx.source = self.snap(id);
 
-        let steps = match &rules.spell {
+        let mut steps = match &rules.spell {
             Some(effect) => match self.choose_steps(io, p, effect, &ctx)? {
                 Some(steps) => steps,
                 None => return Ok(false),
             },
             None => Vec::new(),
         };
+        for (effect, _) in &spliced {
+            if !self.add_steps(io, p, effect, &ctx, &mut steps)? {
+                return Ok(false);
+            }
+        }
         if !self.pay(io, &cost, ctx.x, p, &ctx)? {
             return Ok(false);
         }

@@ -14,7 +14,7 @@ use forge_cards::{CoreType, Keyword, TriggerType};
 use crate::effects::named;
 use crate::lower::{Lower, Lowered, Reader, activated, simple};
 use crate::rules::{Activated, Amount, CardRules, Cmp, Condition, Count, CounterKind, Enters, Op, Trigger};
-use crate::state::{CardId, Game, Obj};
+use crate::state::{CardId, Game, Obj, PlayerId};
 
 /// What named mechanics note on a card. Gone once it changes zones.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -27,6 +27,10 @@ pub struct Marks {
     pub levels_gained: i32,
     /// The creature it is paired with, as long as both stay creatures of one player.
     pub paired: Option<Obj>,
+    /// The opponent who was promised a gift.
+    pub gift: Option<PlayerId>,
+    /// The player it enchants.
+    pub enchants: Option<PlayerId>,
     /// Attackers it has to block if able, and whether only in this combat.
     pub must_block: Vec<(Obj, bool)>,
 }
@@ -73,6 +77,15 @@ impl Lower<'_> {
                      | TriggerZones$ Battlefield | IsPresent$ Creature.Self+!Paired",
                     false,
                 )?
+            }
+            Keyword::Gift => {
+                let effect = self.sub("GiftAbility")?;
+                rules.gift = Some(Arc::clone(&effect));
+                // an instant or sorcery gives it before anything else
+                if !rules.is_permanent() {
+                    return Ok(true);
+                }
+                self.overridden(&ENTERS.replace("Self", "Self+PromisedGift"), effect)?
             }
             Keyword::Extort => self.overridden(
                 "Mode$ SpellCast | ValidActivatingPlayer$ You | TriggerZones$ Battlefield",

@@ -10,8 +10,9 @@ use forge_cards::types::TypeLists;
 
 use crate::effects::{Act, named};
 use crate::lower::{Lower, simple};
+use crate::poison::rad;
 use crate::rules::{CardRules, Deed, Kw, Op, Zone};
-use crate::state::{CardId, Game, PendingTrigger, PlayerId};
+use crate::state::{CardId, Game, PendingTrigger, PlayerId, Target};
 
 const MONARCH: &str = "Name:The Monarch
 T:Mode$ Phase | Phase$ End of Turn | TriggerZones$ Command | ValidPlayer$ You | Execute$ Draw \
@@ -48,6 +49,11 @@ const FASTER: &str = "Mode$ LifeLostAll | ValidPlayer$ Opponent | TriggerZones$ 
 opponents lose life during your turn, if your speed is less than 4, your speed increases by 1. This ability triggers \
 only once each turn.";
 
+const RADIATION: &str = "Name:Radiation";
+const IRRADIATED: &str = "Mode$ Phase | Phase$ Main1 | ValidPlayer$ You | TriggerZones$ Command \
+| TriggerDescription$ At the beginning of your precombat main phase, if you have any rad counters, mill that many \
+cards. For each nonland card milled this way, you lose 1 life and a rad counter.";
+
 const BLESSING: &str = "Name:City's Blessing";
 
 /// What lasts for a player as long as they are in the game.
@@ -67,6 +73,7 @@ enum Kind {
     Ring,
     Blessing,
     Speed,
+    Radiation,
 }
 
 /// CR 702.179e
@@ -186,6 +193,18 @@ impl Game {
             self.player_mut(p).standing.blessed = true;
             self.say(|g| format!("{} gets the city's blessing", g.player(p).name));
             self.refresh();
+        }
+    }
+
+    /// Rad counters come with an ability that takes them away again. Java: `Player.createRadiationEffect`.
+    pub(crate) fn update_radiation(&mut self, p: PlayerId) {
+        let has = self.count_on(Target::Player(p), &rad()) > 0;
+        let there = self.player(p).standing.tokens.iter().any(|(k, _)| *k == Kind::Radiation);
+        if has && !there {
+            self.designate(p, Kind::Radiation, rules(RADIATION, Some((IRRADIATED, named::irradiate()))));
+        } else if there && !has {
+            self.lose_designation(p, Kind::Radiation);
+            self.player_mut(p).standing.tokens.retain(|(k, _)| *k != Kind::Radiation);
         }
     }
 

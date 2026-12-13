@@ -25,6 +25,8 @@ pub(crate) struct Arrival {
     /// What was chosen for each of several cards.
     pub own_counters: Vec<(CardId, CounterKind, i32)>,
     pub marks: Vec<(CardId, crate::mechanics::Marks)>,
+    /// The players that Auras enchant.
+    pub enchants: Vec<(CardId, PlayerId)>,
 }
 
 enum Happened<'a> {

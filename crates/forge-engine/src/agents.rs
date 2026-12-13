@@ -221,6 +221,9 @@ impl Agent for Simple {
             Question::Attack => attackers(g, d),
             Question::Block(id) => block(g, d, *id),
             Question::Kick
+            | Question::Gift
+            | Question::PayAttack(_)
+            | Question::Enlist(_)
             | Question::May(_)
             | Question::PayUnless(_)
             | Question::PayTrigger(_)

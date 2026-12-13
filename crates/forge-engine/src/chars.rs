@@ -243,6 +243,11 @@ impl Game {
             Prop::Tributed => card.marks.tributed,
             Prop::Paired => self.pair_of(card.obj.id).is_some(),
             Prop::PairedWithSource => self.pair_of(card.obj.id) == Some(ctx.source.obj.id),
+            Prop::SingleTarget => {
+                let targets = |s: &crate::state::StackItem| s.steps.iter().map(|s| s.targets.len()).sum::<usize>();
+                self.stack.iter().any(|s| s.spell == Some(card.obj.id) && targets(s) == 1)
+            }
+            Prop::Gifted => card.marks.gift.is_some(),
             Prop::RingBearer => card.marks.ring_bearer,
             Prop::Remembered => self.remembers(ctx, Target::Card(card.obj)),
             Prop::Core(t) => types.is(*t),
@@ -274,6 +279,9 @@ impl Game {
             Prop::HasCounters => !card.counters.is_empty(),
             Prop::ControlledBy(w) => self.is_one_of(w, card.controller, ctx),
             Prop::OwnedBy(w) => self.is_one_of(w, card.owner, ctx),
+            Prop::AttachedTo(w) if card.marks.enchants.is_some() => {
+                card.marks.enchants.is_some_and(|p| self.is_one_of(w, p, ctx))
+            }
             Prop::AttachedTo(w) => card.attached_to.is_some_and(|to| match &**w {
                 Whose::Matching(f) => self.matches(f, &self.snap(to), ctx),
                 Whose::Defined(d) => {
@@ -458,6 +466,7 @@ impl Game {
             Count::LifeLostThisWay => ctx.life_lost,
             Count::ForAffected(a) => self.amount(a, ctx, steps),
             Count::YourTurn => i32::from(self.active == ctx.you),
+            Count::Gifted(yes, no) => self.amount(if ctx.source.marks.gift.is_some() { yes } else { no }, ctx, steps),
             Count::LevelsGained => ctx.source.marks.levels_gained,
             Count::Kicked(yes, no) => self.amount(if ctx.kicked { yes } else { no }, ctx, steps),
             Count::Morbid(yes, no) => self.amount(if self.creature_died { yes } else { no }, ctx, steps),
@@ -812,6 +821,11 @@ impl Game {
                 self.battlefield.iter().filter(on).map(|id| Target::Card(self.obj(*id))).collect()
             }
             Defined::AttachedTo => host().map(|id| Target::Card(self.obj(id))).into_iter().collect(),
+            Defined::EnchantedPlayer => {
+                let here = self.is_current(ctx.source.obj).then(|| &self.card(ctx.source.obj.id).marks);
+                here.unwrap_or(&ctx.source.marks).enchants.map(Target::Player).into_iter().collect()
+            }
+            Defined::Promised => ctx.source.marks.gift.map(Target::Player).into_iter().collect(),
             Defined::TriggerCard => {
                 let card = cause.and_then(|c| c.moved.or_else(|| c.card.as_ref().map(|s| s.obj)));
                 card.map(Target::Card).into_iter().collect()

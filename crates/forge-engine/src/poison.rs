@@ -7,6 +7,10 @@ pub(crate) fn poison() -> CounterKind {
     CounterKind::Named("POISON".into())
 }
 
+pub(crate) fn rad() -> CounterKind {
+    CounterKind::Named("RAD".into())
+}
+
 /// Poison counters that make a player lose.
 pub(crate) const DEADLY: i32 = 10;
 
@@ -28,6 +32,7 @@ impl Game {
             Some((_, have)) => *have += n,
             None => counters.push((kind.clone(), n)),
         }
+        self.update_radiation(p);
         self.say(|g| format!("{} gets {n} {kind:?} counters", g.player(p).name));
     }
 
@@ -37,6 +42,7 @@ impl Game {
         let counters = &mut self.player_mut(p).counters;
         counters.iter_mut().filter(|(k, _)| k == kind).for_each(|(_, have)| *have -= n);
         counters.retain(|(_, n)| *n > 0);
+        self.update_radiation(p);
         n
     }
 }

@@ -8,10 +8,12 @@ use super::{Act, Io};
 use crate::decide::{Choice, Question};
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader, simple};
+use crate::mechanics::Marks;
+use crate::poison::rad;
 use crate::rules::{
     CardRules, CounterKind, Deed, Defined, Duration, Enters, Event, Filter, KwSet, Op, Phase, Trigger, Zone,
 };
-use crate::state::{CardId, Ctx, Game, PendingTrigger, PlayerId, Step, Target};
+use crate::state::{CardId, Ctx, Game, Moved, PendingTrigger, PlayerId, Step, Target};
 use crate::turn::Stop;
 
 /// Java: `SacrificeEffect` for the keyword exploit.
@@ -64,6 +66,23 @@ impl Act for Extort {
             g.lose_life(*p, 1);
         }
         g.gain_life(you, opponents.len() as i32);
+        Ok(())
+    }
+}
+
+/// Java: the `Pump` of enlist.
+#[derive(Debug)]
+struct Enlisted;
+
+pub(crate) fn enlisted() -> Arc<dyn Act> {
+    Arc::new(Enlisted)
+}
+
+impl Act for Enlisted {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let helper = ctx.cause.as_ref().and_then(|c| c.card.clone());
+        let power = helper.map_or(0, |c| g.known(c.obj).unwrap_or(c).now.power);
+        g.change(vec![ctx.source.obj], power, 0, KwSet::EMPTY, Duration::EndOfTurn);
         Ok(())
     }
 }
@@ -184,6 +203,41 @@ impl Act for ChangeSpeed {
             g.change_speed(p, self.by);
         }
         Ok(())
+    }
+}
+
+/// Java: `InternalRadiationEffect`.
+#[derive(Debug)]
+struct Irradiate;
+
+pub(crate) fn irradiate() -> Arc<dyn Act> {
+    Arc::new(Irradiate)
+}
+
+impl Act for Irradiate {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let p = ctx.you;
+        let n = usize::try_from(g.count_on(Target::Player(p), &rad())).unwrap_or(0);
+        let milled = g.mill(io, p, n);
+        let spells = milled.iter().filter(|c| !c.rules.is(CoreType::Land)).count() as i32;
+        g.lose_life(p, spells);
+        g.remove_player_counters(p, &rad(), spells);
+        Ok(())
+    }
+}
+
+impl Game {
+    /// Puts cards from the top of a library into the graveyard. Returns them as they are there.
+    fn mill(&mut self, io: Io<'_, '_>, p: PlayerId, n: usize) -> Vec<Arc<crate::state::Snap>> {
+        let top: Vec<_> = self.player(p).library.iter().take(n).copied().collect();
+        let top = self.in_graveyard_order(io, &top);
+        self.say(|g| format!("{} mills {} cards", g.player(p).name, top.len()));
+        let how = Arrival { how: Some(Moved::Milled), ..Arrival::default() };
+        let milled: Vec<_> = self.move_cards_with(&top, Zone::Graveyard, how).iter().map(|o| self.snap(o.id)).collect();
+        if !milled.is_empty() {
+            self.deed_event(Deed::MillAll, p, &milled, milled.len() as i32);
+        }
+        milled
     }
 }
 
@@ -347,7 +401,10 @@ impl Game {
     pub(crate) fn choose_entry(&mut self, io: Io<'_, '_>, ids: &[CardId], how: &mut Arrival) -> Result<(), Stop> {
         for &id in ids {
             let rules = Arc::clone(&self.card(id).printed);
-            let mut marks = crate::mechanics::Marks::default();
+            // what was chosen while it was cast stays with it
+            let gift = self.card(id).marks.gift.filter(|_| self.card(id).zone == Zone::Stack);
+            let mut marks = Marks { gift, ..Marks::default() };
+            marks.enchants = how.enchants.iter().find(|(c, _)| *c == id).map(|(_, p)| *p);
             let old = self.snap(id);
             let you = how.controller.unwrap_or(if old.zone == Zone::Stack { old.controller } else { old.owner });
             let ctx = Ctx { you, ..self.ctx_of(old) };
@@ -388,7 +445,7 @@ impl Game {
                     }
                 }
             }
-            if marks != crate::mechanics::Marks::default() {
+            if marks != Marks::default() {
                 how.marks.push((id, marks));
             }
         }

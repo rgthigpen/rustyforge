@@ -15,6 +15,16 @@ pub enum Question {
     Mode,
     X,
     Kick,
+    /// Cards to splice onto a spell.
+    Splice,
+    /// Whether to pay for this creature's attack.
+    PayAttack(CardId),
+    /// What to tap to enlist it for this attacker.
+    Enlist(CardId),
+    /// What to target instead of this, if anything.
+    NewTarget(String),
+    /// Which opponent to promise a gift, if any.
+    Gift,
     /// Choose targets. `harmful` says whether the effect is bad for what it targets.
     Target {
         what: String,

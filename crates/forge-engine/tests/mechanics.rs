@@ -331,3 +331,88 @@ fn speed_grows_once_each_of_your_turns() {
     let names: Vec<_> = p.game.player(ME).command.iter().map(|id| p.game.name(*id)).collect();
     assert_eq!(names, ["Max Speed!"]);
 }
+
+#[test]
+fn a_curse_stays_with_the_player() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp"; 5]);
+    let curse = p.hand(ME, &["Curse of Thirst"])[0];
+    p.moves(ME, &["cast Curse of Thirst", "you"]);
+    p.run(2);
+    assert_eq!((p.zone(curse), p.life(YOU), p.life(ME)), (Zone::Battlefield, 19, 20));
+}
+
+#[test]
+fn rad_counters_mill_and_hurt() {
+    let mut p = Position::new();
+    p.field(ME, &["Island", "Swamp"]);
+    p.field(ME, &["Swamp"; 4]);
+    p.put(ME, Zone::Library, &["Shock"]);
+    p.hand(ME, &["Contaminated Drink"]);
+    p.moves(ME, &["main2", "cast Contaminated Drink", "4"]);
+    p.run(1);
+    assert_eq!(poison(&p, ME), 2);
+    // the Forests on top of the library cost nothing and take no counter away
+    p.run(2);
+    assert_eq!((p.game.player(ME).graveyard.len(), p.life(ME), poison(&p, ME)), (3, 20, 2));
+    let names: Vec<_> = p.game.player(ME).command.iter().map(|id| p.game.name(*id)).collect();
+    assert_eq!(names, ["Radiation"]);
+}
+
+#[test]
+fn a_promised_gift_is_given_first() {
+    for (answer, life, food) in [("you", 20, 1), ("nothing", 18, 0)] {
+        let mut p = Position::new();
+        p.field(ME, &["Swamp"; 3]);
+        let bears = p.field(YOU, &["Grizzly Bears"])[0];
+        p.hand(ME, &["Nocturnal Hunger"]);
+        p.moves(ME, &["cast Nocturnal Hunger", answer, "Grizzly Bears"]);
+        p.run(1);
+        assert_eq!((p.zone(bears), p.life(ME), p.board(YOU).len()), (Zone::Graveyard, life, food));
+    }
+}
+
+#[test]
+fn a_spliced_card_stays_in_hand() {
+    let mut p = Position::new();
+    p.field(ME, &["Island", "Mountain", "Mountain"]);
+    let ray = p.hand(ME, &["Glacial Ray", "Reach Through Mists"])[0];
+    p.moves(ME, &["cast Reach Through Mists", "Glacial Ray", "you"]);
+    p.run(1);
+    assert_eq!((p.zone(ray), p.life(YOU), p.game.player(ME).hand.len()), (Zone::Hand, 18, 2));
+}
+
+#[test]
+fn attacking_can_cost_mana() {
+    for (lands, life) in [(2, 18), (1, 20)] {
+        let mut p = Position::new();
+        p.field(ME, &vec!["Forest"; lands]);
+        p.field(ME, &["Grizzly Bears"]);
+        p.field(YOU, &["Propaganda"]);
+        p.moves(ME, &["attack Grizzly Bears", "yes"]);
+        p.run(1);
+        assert_eq!(p.life(YOU), life);
+    }
+}
+
+#[test]
+fn enlisting_adds_the_power_of_another_creature() {
+    let mut p = Position::new();
+    let bears = p.field(ME, &["Benalish Faithbonder", "Grizzly Bears"])[1];
+    p.moves(ME, &["attack Benalish Faithbonder", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.game.card(bears).tapped), (17, true));
+}
+
+#[test]
+fn a_spell_can_be_turned_around() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain"]);
+    p.field(YOU, &["Island"; 4]);
+    p.hand(ME, &["Shock"]);
+    p.hand(YOU, &["Deflection"]);
+    p.moves(ME, &["cast Shock", "you"]);
+    p.moves(YOU, &["respond", "cast Deflection", "me"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (18, 20), "{}", p.log());
+}

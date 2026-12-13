@@ -13,8 +13,7 @@ use forge_engine::rules::{CardRules, Zone};
 use forge_engine::state::CardId;
 use forge_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
 
-const TYPES: &str =
-    "[T]\nForest\nMountain\nIsland\nPlains\nSwamp\nAura\nEquipment\nGoblin\nElf\nBear\nBeast\nWall\nBird\nCat\n";
+const TYPES: &str = "[T]\nForest\nMountain\nIsland\nPlains\nSwamp\nAura\nEquipment\nGoblin\nElf\nBear\nBeast\nWall\nBird\nCat\nFood\nArcane\nCurse\n";
 
 /// Every card the tests use, as Forge scripts them.
 const CARDS: &str = concat!(include_str!("cards.txt"), "\n\n", include_str!("mechanics.txt"));
@@ -38,6 +37,7 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             "r_1_1_elemental" => "Elemental Token",
             "g_3_3_beast" => "Beast Token",
             "r_2_2_rebel" => "Rebel Token",
+            "c_a_food_sac" => "Food Token",
             "ur_1_1_otter_prowess" => "Otter Token",
             other => panic!("no test token {other}"),
         }))

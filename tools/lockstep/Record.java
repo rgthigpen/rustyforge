@@ -321,7 +321,8 @@ public final class Record {
             SpellAbility sa = si.getSpellAbility();
             Integer x = sa.getXManaCostPaid();
             line("stack", kind(si), si.getSourceCard().getId(), who(si.getActivatingPlayer()), x == null ? 0 : x,
-                    sa.isKicked() ? "kicked" : "-", targets(sa), text(sa), causes(sa));
+                    sa.isKicked() ? "kicked" : "-", targets(sa), text(sa), causes(sa),
+                    sa.isSpell() && sa.isGiftPromised() ? who(sa.getHostCard().getPromisedGift()) : "-");
         }
 
         /** Every card and player in the event that triggered this. */
@@ -522,6 +523,20 @@ public final class Record {
                 out.line("cost", Recorder.who(player), sa.getHostCard().getId(), forge.ai.ComputerUtilCost.canPayCost(sa, player, true) ? "yes" : "no");
             }
             super.playSpellAbilityNoStack(sa, canSetupTargets);
+        }
+
+        @Override
+        public List<Card> chooseCardsForSplice(SpellAbility sa, List<Card> cards) {
+            List<Card> picked = super.chooseCardsForSplice(sa, cards);
+            out.line("splice", Recorder.who(player), sa.getHostCard().getId(), Recorder.ids(picked));
+            return picked;
+        }
+
+        @Override
+        public boolean payCombatCost(Card c, Cost cost, SpellAbility sa, String prompt) {
+            boolean paid = super.payCombatCost(c, cost, sa, prompt);
+            out.line("attackcost", Recorder.who(player), c.getId(), paid ? "yes" : "no", Recorder.ids(sa.getPaidList("EnlistedCards")));
+            return paid;
         }
 
         @Override

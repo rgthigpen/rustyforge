@@ -68,6 +68,7 @@ impl Game {
                 attacks.push((id, first));
             }
         }
+        self.pay_for_attacks(io, p, &mut attacks)?;
         let alone = attacks.len() == 1;
         let made = attacks.iter().map(|(id, defender)| Attack {
             attacker: self.obj(*id),

@@ -201,6 +201,7 @@ impl<'a> Lower<'a> {
             spell: None,
             extra_cost: Cost::default(),
             kicker: None,
+            gift: None,
             activated: Vec::new(),
             triggers: Vec::new(),
             statics: Vec::new(),
@@ -208,6 +209,7 @@ impl<'a> Lower<'a> {
             levels: Vec::new(),
             opening: Vec::new(),
             enchant: None,
+            splice: None,
             cant_be_countered: false,
             oracle: f.oracle.replace("\\n", "\n"),
         };
@@ -514,6 +516,10 @@ impl<'a> Lower<'a> {
         };
         let (name, rest) = body.split_once('.').unwrap_or((body, ""));
         Some(match name {
+            "PromisedGift" => {
+                let (yes, no) = rest.split_once('.')?;
+                self.amount(yes).and_then(|yes| count(Count::Gifted(yes, self.amount(no)?)))
+            }
             "Threshold" => either(Milestone::Threshold, rest),
             "Metalcraft" => either(Milestone::Metalcraft, rest),
             "Delirium" => either(Milestone::Delirium, rest),
@@ -713,6 +719,7 @@ impl<'a> Lower<'a> {
             "hasBlessing" => Ok(Prop::Blessed),
             "IsPoisoned" => Ok(Prop::HasPoison(1)),
             "IsCorrupted" => Ok(Prop::HasPoison(3)),
+            "EnchantedBy" => Ok(Prop::Is(Box::new(Defined::EnchantedPlayer))),
             "EnchantedController" => Ok(Prop::Is(Box::new(Defined::ControllerOf(Box::new(Defined::AttachedTo))))),
             _ => match name.strip_prefix("HasCardsIn") {
                 Some(z) => Ok(Prop::HasCardsIn(zone(z)?)),
@@ -746,6 +753,11 @@ impl<'a> Lower<'a> {
             "kicked" => return yes(Prop::Kicked),
             "Paired" => return yes(Prop::Paired),
             "PairedWith" => return yes(Prop::PairedWithSource),
+            "singleTarget" => return yes(Prop::SingleTarget),
+            "PromisedGift" => return yes(Prop::Gifted),
+            "EnchantedPlayerCtrl" => {
+                return yes(Prop::ControlledBy(Whose::Defined(Defined::EnchantedPlayer)));
+            }
             "IsRingbearer" => return yes(Prop::RingBearer),
             "notTributed" => return no(Prop::Tributed),
             "Historic" => return yes(Prop::Historic),
@@ -929,6 +941,8 @@ impl<'a> Lower<'a> {
             "RememberedController" => controller(Defined::Remembered),
             "RememberedOwner" => owner(Defined::Remembered),
             "Enchanted" | "Equipped" => Defined::AttachedTo,
+            "EnchantedPlayer" => Defined::EnchantedPlayer,
+            "Promised" => Defined::Promised,
             "EnchantedController" | "EquippedController" => controller(Defined::AttachedTo),
             "EnchantedOwner" | "EquippedOwner" => owner(Defined::AttachedTo),
             _ if text.starts_with("Top_") && text.ends_with("OfLibrary") => {
@@ -1086,7 +1100,7 @@ impl<'a> Lower<'a> {
         let moves = matches!(api, ApiType::ChangeZone | ApiType::ChangeZoneAll);
         let players = filter.0.iter().any(|a| matches!(a.base, Base::Player | Base::You | Base::Opponent | Base::Any));
         let zones = match (r.get("TgtZone"), r.get("Origin")) {
-            _ if api == ApiType::Counter => vec![Zone::Stack],
+            _ if matches!(api, ApiType::Counter | ApiType::ChangeTargets) => vec![Zone::Stack],
             // where the cards are moved from is also where they are targeted
             (_, Some(origin)) if moves && !players => zones(origin)?,
             (Some(z), _) => zones(z)?,
@@ -1116,7 +1130,9 @@ impl<'a> Lower<'a> {
         if let Some(n) = r.get("MaxTotalTargetPower") {
             limits.push(TargetLimit::TotalPower(self.amount(n)?));
         }
-        if moves && let Some(kind) = r.get("TargetType") {
+        if (moves || api == ApiType::ChangeTargets)
+            && let Some(kind) = r.get("TargetType")
+        {
             limits.push(TargetLimit::Kind(self.filter(kind)?));
         }
         Ok(Some(TargetSpec {
@@ -1214,6 +1230,8 @@ impl<'a> Lower<'a> {
                 if targets {
                     return Err("param Token ValidTgts".to_owned());
                 }
+                // only matters if something changes the text of the card
+                r.get("LockTokenScript");
                 Op::Token {
                     token: (self.tokens)(r.need("TokenScript")?)?,
                     amount: amount("TokenAmount", "1")?,
@@ -1591,6 +1609,27 @@ impl<'a> Lower<'a> {
             StaticMode::CantBlock => rule(Kw::CantBlock, self.filter(r.need("ValidCard")?)?, conditions),
             StaticMode::CantAttack => rule(Kw::CantAttack, self.filter(r.need("ValidCard")?)?, conditions),
             StaticMode::MustAttack => rule(Kw::MustAttack, self.filter(r.need("ValidCreature")?)?, conditions),
+            StaticMode::CantAttackUnless => {
+                r.get("Trigger");
+                let cost =
+                    ScriptCost::parse(r.need("Cost")?).map_err(|_| "cost to attack of some amount".to_owned())?;
+                let cost = self.cost(&cost)?;
+                let simple = Cost { mana: cost.mana.clone(), sacrifice: cost.sacrifice.clone(), ..Cost::default() };
+                // one that can be paid for several attackers only once would be lost
+                if cost != simple || cost.mana.symbols.contains(&ManaSymbol::X) {
+                    return Err("cost to attack".to_owned());
+                }
+                Static::AttackCost {
+                    attacker: self.filter(r.need("ValidCard")?)?,
+                    defender: match r.get("Target") {
+                        None => None,
+                        // nothing but a player can be attacked yet
+                        Some(t) => Some(self.filter(t.strip_suffix(",Planeswalker.YouCtrl").unwrap_or(t))?),
+                    },
+                    cost,
+                    conditions,
+                }
+            }
             StaticMode::CantBlockBy => {
                 let attacker = self.filter(r.need("ValidAttacker")?)?;
                 match r.get("ValidBlocker") {
@@ -1652,9 +1691,7 @@ impl<'a> Lower<'a> {
             return Ok(());
         }
         match (keyword, &k.args) {
-            (Keyword::Enchant, _) => {
-                rules.set_enchant(self.filter(k.details.split(':').next().unwrap_or_default())?)?
-            }
+            (Keyword::Enchant, _) => rules.set_enchant(self.filter(k.details.split(':').next().unwrap_or_default())?),
             (Keyword::Equip, KeywordArgs::Cost(KeywordCost::Paid(c))) if !k.details.contains(':') => {
                 let target = TargetSpec {
                     filter: self.filter("Creature.YouCtrl")?,
@@ -1669,6 +1706,14 @@ impl<'a> Lower<'a> {
                 rules.activated.push(Arc::new(Activated { sorcery_speed: true, ..equip }));
             }
             (Keyword::Kicker, KeywordArgs::Cost(KeywordCost::Paid(c))) => rules.kicker = Some(self.cost(c)?),
+            (Keyword::Splice, _) => {
+                let (onto, cost) = k.details.split_once(':').ok_or("keyword Splice")?;
+                let cost = self.cost(&ScriptCost::parse(cost).map_err(|_| "keyword Splice cost".to_owned())?)?;
+                if cost != (Cost { mana: cost.mana.clone(), ..Cost::default() }) {
+                    return Err("keyword Splice cost".to_owned());
+                }
+                rules.splice = Some((self.filter(onto)?, cost));
+            }
             (Keyword::Toxic, _) => {
                 rules.kws = rules.kws.with(Kw::Toxic);
                 rules.toxic += k.details.parse::<i32>().map_err(|_| "keyword Toxic".to_owned())?;
@@ -1747,21 +1792,18 @@ impl<'a> Lower<'a> {
 }
 
 impl CardRules {
-    fn set_enchant(&mut self, filter: Filter) -> Lowered<()> {
-        if !matches!(filter.0.first().map(|a| &a.base), Some(Base::Player | Base::You | Base::Opponent)) {
-            let target = TargetSpec {
-                filter: filter.clone(),
-                zones: vec![Zone::Battlefield],
-                min: Amount::Fixed(1),
-                max: Amount::Fixed(1),
-                unique: false,
-                limits: Vec::new(),
-            };
-            self.spell = Some(Arc::new(Effect { target: Some(target), ..Effect::new(Op::AttachSource) }));
-            self.enchant = Some(filter);
-            return Ok(());
-        }
-        Err("keyword Enchant player".to_owned())
+    /// Also sets the spell, which for an Aura that enchants players targets one of them.
+    fn set_enchant(&mut self, filter: Filter) {
+        let target = TargetSpec {
+            filter: filter.clone(),
+            zones: vec![Zone::Battlefield],
+            min: Amount::Fixed(1),
+            max: Amount::Fixed(1),
+            unique: false,
+            limits: Vec::new(),
+        };
+        self.spell = Some(Arc::new(Effect { target: Some(target), ..Effect::new(Op::AttachSource) }));
+        self.enchant = Some(filter);
     }
 }
 

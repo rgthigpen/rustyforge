@@ -306,6 +306,7 @@ impl Follower {
                     | Kw::Phasing
                     | Kw::SplitSecond
                     | Kw::StartYourEngines
+                    | Kw::Enlist
             )
         };
         let here: BTreeSet<_> = c.now.kws.iter().filter(own).map(|k| k.name().to_lowercase()).collect();
@@ -367,6 +368,37 @@ impl Follower {
         let number = |n: i32| d.choices.iter().position(|c| *c == Choice::Number(n)).map(|i| vec![i]);
         match &d.question {
             Question::Priority => self.act(g, d),
+            // Forge's AI leaves every target as it is: `PlayerControllerAi.chooseNewTargetsFor`
+            Question::NewTarget(_) => Some(Vec::new()),
+            Question::Splice => {
+                let Some(r) = self.next("splice", |r| player(r.get(1)) == Some(d.player) && Some(r.id(2)) == source)
+                else {
+                    return Some(Vec::new());
+                };
+                let ids = r.get(3).to_owned();
+                let at = |id| d.choices.iter().position(|c| matches!(c, Choice::Card(x) if self.is(id, *x)));
+                list(&ids).map(at).collect()
+            }
+            Question::PayAttack(_) => {
+                let i = self.find("attackcost", |r| Some(r.id(2)) == source)?;
+                yes_no(self.records[i].get(3) == "yes")
+            }
+            Question::Enlist(_) => {
+                let i = self.find("attackcost", |r| Some(r.id(2)) == source)?;
+                let at = |id| d.choices.iter().position(|c| matches!(c, Choice::Card(x) if self.is(id, *x)));
+                list(self.records[i].get(4)).map(at).collect()
+            }
+            Question::Gift => {
+                let i = self.find("stack", |r| Some(r.id(2)) == source)?;
+                let promised = player(self.records[i].get(9));
+                Some(
+                    d.choices
+                        .iter()
+                        .position(|c| matches!(c, Choice::Player(p) if Some(*p) == promised))
+                        .into_iter()
+                        .collect(),
+                )
+            }
             Question::Kick => {
                 let i = self.find("stack", |r| Some(r.id(2)) == source)?;
                 yes_no(self.records[i].get(5) == "kicked")
