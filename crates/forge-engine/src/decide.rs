@@ -63,8 +63,11 @@ pub enum Question {
         chosen: usize,
         harmful: bool,
     },
-    /// How much of a divided effect this target gets.
-    Share(String),
+    /// How much of a divided effect this target gets. Several targets can have the same name.
+    Share {
+        name: String,
+        of: Target,
+    },
     Attack,
     /// Which of these attackers this one forms a band with.
     Band(CardId),
@@ -74,6 +77,8 @@ pub enum Question {
     /// once for each creature an attacker has to choose between.
     CombatDamage(CardId, CardId),
     OrderTriggers,
+    /// In which order copies that each have one of these targets go on the stack.
+    OrderCopies,
     /// Whether to use a "may" ability.
     May(String),
     /// Whether to reveal a card that was just drawn, for its miracle cost.

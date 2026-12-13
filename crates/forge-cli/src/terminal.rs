@@ -169,13 +169,14 @@ fn question(game: &Game, d: &Decision) -> String {
         Question::KeepTargets { .. } => "Keep its targets, which are not legal any more?".to_owned(),
         Question::Gift => "Promise a gift?".to_owned(),
         Question::Target { what, .. } => format!("Target {what}:"),
-        Question::Share(name) => format!("How much to {name}?"),
+        Question::Share { name, .. } => format!("How much to {name}?"),
         Question::Attack => "Attack with:".to_owned(),
         Question::Band(id) => format!("Which attacker does {} form a band with?", game.name(*id)),
         Question::Block(id) => format!("{} blocks:", permanent(game, *id)),
         Question::CombatDamage(a, b) => {
             format!("How much damage does {} deal to {}?", game.name(*a), game.name(*b))
         }
+        Question::OrderCopies => "Order of the copies with these targets (the last one resolves first):".to_owned(),
         Question::OrderTriggers => "Order of your triggers (the last one resolves first):".to_owned(),
         Question::May(text) => format!("Use this? {text}"),
         Question::PayUnless { text, paid: false } => format!("Pay to prevent this? {text}"),

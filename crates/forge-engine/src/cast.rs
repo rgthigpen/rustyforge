@@ -1303,7 +1303,7 @@ impl Game {
                     left
                 } else {
                     let choices = (1..=left - others).map(Choice::Number).collect();
-                    let question = Question::Share(self.target_name(*t));
+                    let question = Question::Share { name: self.target_name(*t), of: *t };
                     1 + self.ask(io, p, question, source, choices, 1, 1)?.first().map_or(0, |i| *i as i32)
                 };
                 shares.push(share);

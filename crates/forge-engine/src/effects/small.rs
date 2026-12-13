@@ -316,6 +316,20 @@ impl Act for TakeSpell {
 
 impl Act for Airbend {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        // all of them leave together, although each gets its own effect in between
+        g.holding_moves += 1;
+        let done = self.airbend(g, io, ctx, steps);
+        g.holding_moves -= 1;
+        done
+    }
+
+    fn is_harmful(&self) -> bool {
+        true
+    }
+}
+
+impl Airbend {
+    fn airbend(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         for o in g.defined_cards(&self.what, ctx, steps) {
             let how = Arrival { exiled_with: g.exiling(ctx, Zone::Exile), ..Arrival::default() };
             g.stack.retain(|s| s.spell != Some(o.id));
@@ -333,10 +347,6 @@ impl Act for Airbend {
             g.change_memory(ctx, |remembered, _| remembered.clone_from(&before));
         }
         Ok(())
-    }
-
-    fn is_harmful(&self) -> bool {
-        true
     }
 }
 

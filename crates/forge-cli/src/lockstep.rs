@@ -976,12 +976,26 @@ impl Follower {
                 }
                 wanted
             }
-            Question::Share(name) => {
+            Question::Share { of, .. } => {
                 let i = self.find("stack", |r| Some(r.id(2)) == source)?;
                 let shares = self.records[i].get(6).split([',', ';']).filter_map(|t| t.split_once('*'));
-                let of = |t: &str| self.target(t).is_some_and(|t| g.target_name(t) == *name);
-                let share = shares.filter(|(t, _)| of(t)).find_map(|(_, n)| n.parse().ok())?;
+                let this = |t: &str| self.target(t) == Some(plain(g, *of));
+                let share = shares.filter(|(t, _)| this(t)).find_map(|(_, n)| n.parse().ok())?;
                 number(share)
+            }
+            // they go on the stack next
+            Question::OrderCopies => {
+                let window = self.records[self.at..self.until].iter().filter(|r| !r.used && r.kind() == "stack");
+                let mut order: Vec<usize> = Vec::new();
+                for r in window {
+                    let targets: Vec<_> =
+                        r.get(6).split([',', ';']).filter_map(|t| self.target(t.split('*').next()?)).collect();
+                    let this = |i: &usize| !order.contains(i) && targets.iter().any(|t| is_choice(&d.choices[*i], *t));
+                    order.extend((0..d.choices.len()).find(this));
+                }
+                let rest: Vec<_> = (0..d.choices.len()).filter(|i| !order.contains(i)).collect();
+                order.extend(rest);
+                Some(order)
             }
             Question::OrderTriggers => {
                 let window: Vec<_> = (self.at..self.until)
@@ -2788,8 +2802,12 @@ fn plain(g: &Game, t: Target) -> Target {
 }
 
 /// Forge writes `CARDNAME` where the engine has the name, except in what other cards give. It also
-/// explains keywords, as in `Evolve (Whenever ...`.
+/// explains keywords, as in `Evolve (Whenever ...`, and writes `Echo {G}{G} (...` for `Echo:G G`.
 fn same_text(g: &Game, card: CardId, here: &str, java: &str) -> bool {
+    let keyword = here.split_once(':').and_then(|(name, _)| java.strip_prefix(name));
+    if keyword.is_some_and(|rest| rest.starts_with([' ', '—']) && rest.contains('(')) {
+        return true;
+    }
     let explained = !here.is_empty() && java.strip_prefix(here).is_some_and(|rest| rest.starts_with(" ("));
     here == java || explained || here.replace("CARDNAME", g.name(card)) == java.replace("CARDNAME", g.name(card))
 }
