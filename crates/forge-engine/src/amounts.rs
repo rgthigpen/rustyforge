@@ -19,6 +19,8 @@ pub enum Measured {
     Players(Defined, Over, PlayerStat),
     /// Mana symbols of these colours in costs.
     Chroma(Group, Colors),
+    /// How many of these creatures have the type that most of them have.
+    MostOfAType(Filter),
     /// Cleric, Rogue, Warrior and Wizard, each a different creature you control.
     Party,
     StartingLife,
@@ -149,6 +151,9 @@ impl Lower<'_> {
                     return Ok(Some(Measured::CountersAdded { kind, by: self.filter(by)?, on: self.filter(on)? }));
                 }
                 let you = |stat| Ok(Some(Measured::Players(Defined::You, Over::Sum, stat)));
+                if let Some(filter) = what.strip_prefix("MostProminentCreatureType ") {
+                    return Ok(Some(Measured::MostOfAType(self.filter(filter)?)));
+                }
                 if let Some((word, color)) = what.split_once('.').filter(|(w, _)| w.starts_with("Chroma")) {
                     let color = Colors::from_name(color).ok_or_else(missing)?;
                     let cards = match word {
@@ -330,6 +335,12 @@ impl Game {
     pub(crate) fn measured_value(&self, m: &Measured, ctx: &Ctx, steps: &[Step]) -> i32 {
         match m {
             Measured::Party => self.party(ctx.you),
+            Measured::MostOfAType(f) => {
+                let cards: Vec<_> = self.find(Zone::Battlefield, f, ctx).into_iter().map(|id| self.snap(id)).collect();
+                let types: Vec<_> = cards.iter().map(|c| crate::chars::creature_types(c)).collect();
+                let most = types.iter().flatten().map(|t| types.iter().filter(|l| l.contains(t)).count()).max();
+                most.unwrap_or(0) as i32
+            }
             Measured::Chroma(group, color) => {
                 let cards = self.group_of(group, ctx, steps);
                 let symbols = cards.iter().filter_map(|c| c.rules.mana_cost.as_ref()).flat_map(|m| &m.symbols);

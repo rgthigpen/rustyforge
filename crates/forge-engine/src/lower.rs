@@ -1376,7 +1376,7 @@ impl<'a> Lower<'a> {
         let whose = || aim.whose();
         let amount = |key: &str, default: &str| self.amount(r.get(key).unwrap_or(default));
         let op = match api {
-            ApiType::TargetOnly => {
+            ApiType::TargetOnly if !["RememberObjects", "ImprintCards"].iter().any(|key| r.peek(key).is_some()) => {
                 aim.mark();
                 Op::Nothing
             }
@@ -1446,16 +1446,22 @@ impl<'a> Lower<'a> {
                 r.get("NoRegen");
                 Op::DestroyAll { whose: whose()?, filter: self.filter_by_type(r.need("ValidCards")?)? }
             }
-            ApiType::Sacrifice => match r.get("SacValid") {
-                None | Some("Self") if !targets => {
-                    if r.get("Defined").is_some_and(|d| d != "Self" && d != "You") {
-                        return Err("param Sacrifice Defined".to_owned());
+            // Java does not look at `ChangeNum$` here; it is `Amount$` that says how many
+            ApiType::Sacrifice => {
+                r.get("ChangeNum");
+                match r.get("SacValid") {
+                    None | Some("Self") if !targets => {
+                        if r.get("Defined").is_some_and(|d| d != "Self" && d != "You") {
+                            return Err("param Sacrifice Defined".to_owned());
+                        }
+                        Op::SacrificeSource
                     }
-                    Op::SacrificeSource
+                    Some(f) => {
+                        Op::Sacrifice { who: who("You")?, filter: self.filter(f)?, amount: amount("Amount", "1")? }
+                    }
+                    None => return Err("param Sacrifice without SacValid".to_owned()),
                 }
-                Some(f) => Op::Sacrifice { who: who("You")?, filter: self.filter(f)?, amount: amount("Amount", "1")? },
-                None => return Err("param Sacrifice without SacValid".to_owned()),
-            },
+            }
             ApiType::Tap => Op::Tap { what: who("Self")? },
             ApiType::Untap => Op::Untap { what: who("Self")? },
             ApiType::TapAll | ApiType::UntapAll => Op::TapAll {

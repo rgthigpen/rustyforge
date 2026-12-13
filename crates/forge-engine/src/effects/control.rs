@@ -351,6 +351,16 @@ struct Vote {
     remember: bool,
 }
 
+/// Java: `BookkeepingEffect`, which `TargetOnlyEffect` does too.
+#[derive(Debug)]
+struct Note {
+    remember: Option<Defined>,
+    forget: Option<Defined>,
+    imprint: Option<Defined>,
+    forget_imprinted: Option<Defined>,
+    all: Option<(Vec<Zone>, Filter)>,
+}
+
 /// Java: `TwoPilesEffect`.
 #[derive(Debug)]
 struct Piles {
@@ -396,6 +406,22 @@ pub(super) fn lower_more(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'
                 return Err(r.bad("SVar", &name));
             }
             Arc::new(Store { name, value })
+        }
+        ApiType::Bookkeeping | ApiType::TargetOnly => {
+            aim.mark();
+            let with = |key: &str| {
+                let parts = r.get(key).map(|d| d.split(" & ").map(|d| l.defined_with(d, aim.targets)));
+                parts.map(|p| p.collect::<Lowered<_>>().map(Defined::All)).transpose()
+            };
+            let zones = crate::lower::zones(r.get("RememberZone").unwrap_or("Battlefield"))?;
+            let all = r.get("RememberAll").map(|f| l.filter_by_type(f)).transpose()?.map(|f| (zones, f));
+            Arc::new(Note {
+                remember: with("RememberObjects")?,
+                forget: with("ForgetObjects")?,
+                imprint: with("ImprintCards")?,
+                forget_imprinted: with("ForgetImprinted")?,
+                all,
+            })
         }
         ApiType::TwoPiles => {
             r.get("FaceDown");
@@ -547,6 +573,31 @@ impl Act for Vote {
         if self.remember {
             let voted: Vec<_> = (0..votes.len()).filter(|i| !votes[*i].is_empty()).collect();
             g.remember(ctx, voted.into_iter().filter_map(|i| objects.get(i).copied()).collect::<Vec<_>>());
+        }
+        Ok(())
+    }
+}
+
+impl Act for Note {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        if let Some(d) = &self.remember {
+            g.remember(ctx, g.defined(d, ctx, steps));
+        }
+        if let Some((zones, f)) = &self.all {
+            let found: Vec<_> =
+                zones.iter().flat_map(|z| g.find(*z, f, ctx)).map(|id| Target::Card(g.obj(id))).collect();
+            g.remember(ctx, found);
+        }
+        if let Some(d) = &self.forget {
+            g.defined(d, ctx, steps).into_iter().for_each(|t| g.forget(ctx, t));
+        }
+        if let Some(d) = &self.imprint {
+            g.imprint(ctx, g.defined_cards(d, ctx, steps));
+        }
+        if let Some(d) = &self.forget_imprinted {
+            let gone: Vec<_> = g.defined_cards(d, ctx, steps).into_iter().map(|o| o.id).collect();
+            let this = |t: &Target| matches!(t, Target::Card(o) if gone.contains(&o.id));
+            g.change_memory(ctx, |_, imprinted| imprinted.retain(|t| !this(t)));
         }
         Ok(())
     }

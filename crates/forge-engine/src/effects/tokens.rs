@@ -29,6 +29,7 @@ struct Make {
     attached_to: Option<Defined>,
     remember: bool,
     remember_source: bool,
+    imprint: bool,
 }
 
 #[derive(Debug)]
@@ -101,6 +102,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 attached_to,
                 remember: r.flag("RememberTokens")? || r.flag("RememberOriginalTokens")?,
                 remember_source: r.flag("RememberSource")?,
+                imprint: r.flag("ImprintTokens")?,
             })
         }
         ApiType::Investigate => Arc::new(Investigate {
@@ -216,6 +218,10 @@ impl Act for Make {
                 if self.remember_source {
                     let source = Target::Card(ctx.source.obj);
                     made.iter().for_each(|id| g.card_mut(*id).remembered.push(source));
+                }
+                if self.imprint {
+                    let made: Vec<_> = made.iter().map(|id| g.obj(*id)).collect();
+                    g.imprint(ctx, made);
                 }
                 if self.remember {
                     let made: Vec<_> = made.iter().map(|id| Target::Card(g.obj(*id))).collect();

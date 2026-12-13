@@ -51,6 +51,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     let op: Arc<dyn Act> = match api {
         ApiType::Sacrifice if any(&["RememberSacrificed", "Optional", "StrictAmount", "Destroy"]) => {
             r.get("SacMessage");
+            r.get("ChangeNum");
             let filter = match r.get("SacValid") {
                 None | Some("Self") => None,
                 Some(f) => Some(l.filter_by_type(f)?),

@@ -126,7 +126,11 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 amount: l.amount(r.get("Amount").unwrap_or("1"))?,
                 min: r.get("MinAmount").map(|n| l.amount(n)).transpose()?,
                 each,
-                mandatory: r.get("Mandatory").is_some() || basics,
+                mandatory: {
+                    // Java only looks for `Mandatory$` here
+                    r.get("Optional");
+                    r.get("Mandatory").is_some() || basics
+                },
                 forget_others: r.get("ForgetOtherRemembered").is_some(),
                 remember: r.get("RememberChosen").is_some(),
                 imprint: r.get("ImprintChosen").is_some(),
