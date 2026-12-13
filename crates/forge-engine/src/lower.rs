@@ -1622,6 +1622,11 @@ impl<'a> Lower<'a> {
                 let n = text.split('_').nth(1).unwrap_or_default();
                 Defined::TopOfLibrary(Box::new(self.amount(n)?))
             }
+            _ if text.starts_with("ValidAll ") => {
+                let filter = self.filter(&text["ValidAll ".len()..])?;
+                let places = zones("All")?.into_iter().chain([Zone::Command]);
+                Defined::All(places.map(|z| Defined::Valid(z, filter.clone())).collect())
+            }
             _ if text.starts_with("Valid") && text.contains(' ') => {
                 let (place, filter) = text.split_once(' ').unwrap_or_default();
                 let place = match &place["Valid".len()..] {

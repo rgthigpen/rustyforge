@@ -373,3 +373,17 @@ fn a_trigger_knows_the_defending_player() {
     assert_eq!((p.life(YOU), p.zone(blocker)), (17, Zone::Graveyard), "{}", p.log());
     assert!(p.log().contains("Electryte triggers"), "{}", p.log());
 }
+
+#[test]
+fn another_creature_can_take_command() {
+    let mut p = Position::new();
+    p.field(ME, &["Plains", "Plains"]);
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    let wurm = p.field(ME, &["Craw Wurm"])[0];
+    p.game.make_commander(wurm);
+    p.hand(ME, &["You're in Command"]);
+    p.moves(ME, &["cast You're in Command", "Grizzly Bears"]);
+    p.run(1);
+    assert!(p.game.card(bears).commander && !p.game.card(wurm).commander, "{}", p.log());
+    assert_eq!(p.game.player(ME).commanders, [bears], "{}", p.log());
+}

@@ -62,6 +62,22 @@ impl Game {
         self.allow_commanders(owner);
     }
 
+    /// Makes a card its owner's commander during the game, or ends that. Java: `AlterAttributeEffect`.
+    pub(crate) fn set_commander(&mut self, id: CardId, on: bool) {
+        if self.card(id).commander == on {
+            return;
+        }
+        let owner = self.card(id).owner;
+        self.card_mut(id).commander = on;
+        if on {
+            self.player_mut(owner).commanders.push(id);
+            self.allow_commanders(owner);
+            self.say(|g| format!("{} is a commander now", g.name(id)));
+        } else {
+            self.player_mut(owner).commanders.retain(|c| *c != id);
+        }
+    }
+
     /// The colours that a player's commanders allow. `None` without a commander.
     pub fn commander_identity(&self, p: PlayerId) -> Option<Colors> {
         let commanders = &self.player(p).commanders;
