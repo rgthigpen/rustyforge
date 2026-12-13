@@ -167,6 +167,10 @@ What is not yet as in Java, and what it would take to see it.
 | What happens here | What Java does |
 |---|---|
 | Replacement effects of permanents judge a move by the battlefield before the part of the effect that moves it, as collected in `Game::table` (`Game::replacers`) | So does Java if that part has a `CardZoneTable`. A move without one falls back on `Game.getLastStateBattlefield` (`GameAction.getLastState`), which is the battlefield before the whole spell or ability resolved (`MagicStack.resolveStack`). An earlier part that took away a permanent with a replacement effect would show it |
+| `setARN`, `setATQ` and `setHML` (City in a Bottle, Golgothian Sylex, Apocalypse Chime) ask for the editions of the printed card | `CardProperty` looks for the editions of the name that the card has at the moment. Something has to give it the name of a card of another edition |
+| Every token has a black border (Ass Whuppin', Border Guardian, Spatula of the Ages) | `TokenInfo.getProtoType` finds an edition for it, beginning with that of the card that made it, and takes its border |
+| A card has the border of its newest edition, whatever the deck list says | `Card.borderColor` takes the printing that is in the deck |
+| Karn Liberated's new game gives back Attractions and Contraptions as they were, in a new order | `Player.initVariantsZones` makes new ones |
 
 ## Suspected bugs in Java
 
@@ -186,6 +190,7 @@ enough: one entry that came from reading alone turned out to be wrong.
 | A card that is discovered and must not be cast, for example because of Drannith Magistrate, is offered anyway. Whoever says yes leaves it in exile instead of getting it into the hand | `DiscoverEffect` | In recordings |
 | Paradox Haze never triggers | `PhaseHandler` counts an upkeep before its triggers run, and `isFirstUpkeep` asks whether none has been counted yet | Read in Java |
 | Triggers of a player who has lost, from an effect that goes on without them, wait for ever | `MagicStack.chooseOrderOfSimultaneousStackEntry` | Read in Java |
+| AWOL only exiles the creature and does not remove it from the game | `RemoveFromGameEffect` is given the target as it was on the battlefield. `GameAction.changeZone` has made another `Card` for exile, and that one stays there | Seed 8140000, game 328 |
 
 ## Refused for a reason
 
@@ -203,6 +208,20 @@ Read this before you try these again.
   pay, so Java never gets any further with a player who does not want to, and `payCostDuringRoll` of Forge's
   AI always refuses. A die that was changed is also gone from the list that `SubsForEach`,
   `UseDifferenceBetweenRolls` and `StoreResults` use, which can leave it empty. There is nothing sound to compare with.
+- Enter the Dungeon, Shahrazad and The Countdown Is at One play a game within the game (`SubgameEffect`). It needs a
+  second `Game` with libraries of the first one, all its players asked in it, and the cards back afterwards, and the
+  recorder and the replayer know one game at a time. For three cards that is too much.
+- Everythingamajig, Garbage Elemental and Sly Spy have several versions with other abilities under one name
+  (`CardRules.getSupportedFunctionalVariants`). Which one is meant is only in the printing that a deck list names, and
+  decks have no printings here.
+- Booster Tutor opens a booster of any edition (`MakeCardEffect` with `Booster`), and Ersta, Friend to All can make a
+  Booster Tutor. `BoosterGenerator` needs the rarities, print sheets and slots of every edition, and draws by its own
+  rules.
+- False Dawn changes what mana every ability makes, also while somebody looks whether something can be paid for
+  (`ReplaceMana` with `ValidSA`). The planner in `mana.rs` would have to know that for each source.
+- North Star asks whether mana may be spent as if it were of any type each time Java looks whether something can be
+  paid, not once (`StaticAbilityManaConvert`, which calls `confirmStaticApplication`). How often that is depends on how
+  Java looks for payments, and the planner here looks in another way.
 
 ## Done
 

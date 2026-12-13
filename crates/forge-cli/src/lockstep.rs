@@ -1777,7 +1777,9 @@ impl Follower {
                     Choice::Text(self.next("keyword", |r| player(r.get(1)) == Some(d.player))?.get(2).to_owned());
                 Some(vec![d.choices.iter().position(|c| *c == chosen)?])
             }
-            Question::Mulligan | Question::Bottom => None,
+            // only asked if the game has begun again: a hand that is not kept is shuffled away
+            Question::Mulligan => yes_no(self.find("shuffle", |r| player(r.get(1)) == Some(d.player)).is_some()),
+            Question::Bottom => self.moved(g, d),
         }
     }
 

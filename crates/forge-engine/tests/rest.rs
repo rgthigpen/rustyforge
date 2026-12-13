@@ -752,3 +752,27 @@ fn editions_matter() {
     assert!(guardian.now.kws.has(Kw::DoubleStrike) || p.log().contains("triggers"), "{}", p.log());
     assert_eq!(guardian.now.power, 2, "{}", p.log());
 }
+
+#[test]
+fn the_game_begins_again() {
+    let mut p = with("Forest", 4, &["Karn Liberated", "Grizzly Bears"]);
+    let angel = p.field(YOU, &["Serra Angel", "Glorious Anthem"])[0];
+    p.hand(ME, &["Shock"]);
+    let karn = find(&p, "Karn Liberated");
+    p.game.card_mut(karn).counters = vec![(CounterKind::Loyalty, 17)];
+    p.game.player_mut(ME).life = 3;
+    p.moves(ME, &["use Karn Liberated #1", "Serra Angel"]);
+    p.run(2);
+    assert_eq!(p.zone(angel), Zone::Exile, "{}", p.log());
+    p.moves(ME, &["use Karn Liberated #2"]);
+    p.run(1);
+    assert!(p.log().contains("The game begins again"), "{}", p.log());
+    assert_eq!((p.life(ME), p.board(ME), p.board(YOU).len()), (20, vec!["Serra Angel"], 0), "{}", p.log());
+    assert_eq!((p.game.turn, p.game.active), (0, ME));
+    p.moves(ME, &["attack Serra Angel"]);
+    p.run(1);
+    // it came before the game began, but nobody has had it since a turn began
+    assert_eq!(p.life(YOU), 16, "{}", p.log());
+    let cards = |q: &forge_engine::state::Player| q.library.len() + q.hand.len();
+    assert_eq!(p.game.players.iter().map(cards).collect::<Vec<_>>(), [17, 11], "{}", p.log());
+}

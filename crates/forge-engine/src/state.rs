@@ -1012,6 +1012,8 @@ pub struct Game {
     pub drawn: Given,
     pub timestamp: u64,
     pub winner: Option<Winner>,
+    /// An effect has begun the game again, and it goes on with opening hands.
+    pub restarted: bool,
     /// What happened, for people. Off in automatic games.
     pub log: Option<Vec<String>>,
 }
@@ -1100,6 +1102,7 @@ impl Game {
             drawn: Given::default(),
             timestamp: 0,
             winner: None,
+            restarted: false,
             log: keep_log.then(Vec::new),
         };
         for (i, (name, deck)) in decks.into_iter().enumerate() {

@@ -1027,7 +1027,7 @@ fn unsupported_cards_are_refused_with_a_reason() {
     // a parameter nobody reads must never be ignored
     let odd = missing("A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ X | Backwards$ True");
     assert_eq!(odd, Some(vec!["param DealDamage Backwards".to_owned()]));
-    assert_eq!(missing("A:SP$ RestartGame"), Some(vec!["effect RestartGame".to_owned()]));
+    assert_eq!(missing("A:SP$ Subgame"), Some(vec!["effect Subgame".to_owned()]));
 }
 
 // --- several faces ---

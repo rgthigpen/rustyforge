@@ -64,6 +64,7 @@ mod pump;
 mod put_kinds;
 mod reorder;
 mod replacing;
+mod restart;
 mod retarget;
 mod reveal;
 mod rooms;
@@ -180,6 +181,7 @@ const FAMILIES: &[Family] = &[
     pump::lower,
     exchange_text::lower,
     fight::lower,
+    restart::lower,
     effect::lower,
     shield::lower,
     turns::lower,
@@ -242,6 +244,9 @@ impl Game {
         let this = self.tick();
         let before = self.resolving.replace(this);
         let fizzled = self.resolve_item(io, &mut item)?;
+        if self.restarted {
+            return Err(Stop::Restarted);
+        }
         self.resolving = before;
         self.refresh();
         self.reset_triggers();

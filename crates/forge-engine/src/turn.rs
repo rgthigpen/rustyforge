@@ -23,6 +23,8 @@ pub enum Stop {
     Broken(String),
     /// See [`Outcome::EndlessTurn`].
     Endless,
+    /// The game has begun again, which ends this turn. Nobody outside of the engine gets to see that.
+    Restarted,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,9 +77,16 @@ impl Game {
         if self.turn == 0 {
             self.use_opening_hands(io)?;
         }
-        while self.turn < max_turns {
+        let mut before = 0;
+        while before + self.turn < max_turns {
+            let turn = self.turn + 1;
             match self.take_turn(io) {
                 Err(Stop::Endless) => return Ok(Outcome::EndlessTurn),
+                Err(Stop::Restarted) => {
+                    before += turn;
+                    self.restart(io)?;
+                    continue;
+                }
                 other => other?,
             }
             if let Some(winner) = self.winner {
@@ -97,13 +106,33 @@ impl Game {
     fn begin(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
         self.active = PlayerId(self.rng.below(self.players.len()) as u8);
         self.say(|g| format!("{} goes first", g.player(g.active).name));
+        self.opening_hands(io, true)
+    }
+
+    /// Goes on after an effect has begun the game again. Java: the loop in `GameAction.startGame`.
+    fn restart(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
+        (self.restarted, self.resolving, self.resolving_item) = (false, None, None);
+        // what triggered since waits for the first upkeep
+        let waiting = std::mem::take(&mut self.waiting);
+        self.refresh();
+        self.opening_hands(io, false)?;
+        self.waiting = waiting;
+        self.use_opening_hands(io)?;
+        self.frozen = false;
+        Ok(())
+    }
+
+    /// Hands out opening hands. The libraries may have been shuffled already.
+    fn opening_hands(&mut self, io: Io<'_, '_>, shuffle: bool) -> Result<(), Stop> {
         for p in self.alive() {
             let mut mulligans = 0;
             let hand_size = usize::try_from(self.player(p).hand_size).unwrap_or(0);
             loop {
-                let hand = self.player(p).hand.clone();
-                self.move_cards(io, &hand, Zone::Library)?;
-                self.shuffle(io, p);
+                if shuffle || mulligans > 0 {
+                    let hand = self.player(p).hand.clone();
+                    self.move_cards(io, &hand, Zone::Library)?;
+                    self.shuffle(io, p);
+                }
                 let top: Vec<_> = self.player(p).library.iter().take(hand_size).copied().collect();
                 self.move_cards(io, &top, Zone::Hand)?;
                 if mulligans == hand_size || !self.ask_yes(io, p, Question::Mulligan, None)? {

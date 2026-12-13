@@ -88,6 +88,13 @@ enum Kind {
     Commander,
 }
 
+impl Standing {
+    /// What is left of it in a new game. Java: `RestartGameEffect` leaves out the speed.
+    pub(crate) fn begin_again(&self) -> Self {
+        Self { speed: self.speed, ..Self::default() }
+    }
+}
+
 /// CR 702.179e
 pub(crate) const MAX: i32 = 4;
 
