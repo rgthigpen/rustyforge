@@ -307,6 +307,8 @@ pub enum Extra {
     Buyback,
     Entwine,
     Bargain,
+    /// A cost that the card's text offers.
+    Generic,
 }
 
 impl Extra {
@@ -319,6 +321,7 @@ impl Extra {
             Self::Buyback => "Buyback",
             Self::Entwine => "Entwine",
             Self::Bargain => "Bargain",
+            Self::Generic => "Generic",
         }
     }
 
@@ -330,7 +333,7 @@ impl Extra {
 
 /// How often each [`Extra`] was paid.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Extras([u8; 6]);
+pub struct Extras([u8; 7]);
 
 impl Extras {
     pub fn get(self, e: Extra) -> i32 {
@@ -427,6 +430,8 @@ pub struct Unless {
     pub cost: Cost,
     pub payer: Defined,
     pub switched: bool,
+    /// What follows only happens if it was paid, or only if it was not.
+    pub then: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -705,6 +710,8 @@ pub struct Cost {
     pub x: Option<Amount>,
     /// The smallest X that may be chosen.
     pub x_min: i32,
+    /// How much of the generic mana can be paid by tapping artifacts and creatures instead.
+    pub waterbend: Option<Amount>,
     /// What the spell or ability itself takes off: generic mana, or this mana that many times.
     pub less: Vec<(Amount, Option<ManaCost>)>,
     /// What the spell or ability itself adds.
@@ -769,6 +776,8 @@ pub enum Pay {
         source_too: bool,
     },
     Sacrifice(What),
+    /// Everything that matches.
+    SacrificeAll(Filter),
     Discard(What),
     Exile {
         from: Vec<Zone>,
@@ -792,6 +801,10 @@ pub enum Pay {
     ExiledToGraveyard(Filter),
     /// Exile cards from the graveyard with this much mana value together.
     Evidence,
+    /// Exile three cards from the graveyard or sacrifice a Food.
+    Forage,
+    /// It does not untap in its controller's next untap step.
+    Exert(What),
 }
 
 impl Pay {
@@ -800,13 +813,17 @@ impl Pay {
         match self {
             Self::Tap => -1,
             Self::Reveal(from, _) if from[0] != Zone::Hand => -1,
-            Self::TapOthers { .. } | Self::GainLife(..) | Self::Reveal(..) => 5,
+            Self::TapOthers { .. } | Self::GainLife(..) | Self::Reveal(..) | Self::Forage | Self::Exert(_) => 5,
             Self::PutCounters(..) => 6,
             Self::Life | Self::Energy => 7,
             Self::Damage | Self::Counters(..) | Self::AnyCounters(..) => 8,
             Self::Discard(_) | Self::Return(_) | Self::ToLibrary { .. } => 10,
             Self::Exile { from, .. } if from.contains(&Zone::Library) => 20,
-            Self::Sacrifice(_) | Self::Exile { .. } | Self::ExiledToGraveyard(_) | Self::Evidence => 15,
+            Self::Sacrifice(_)
+            | Self::SacrificeAll(_)
+            | Self::Exile { .. }
+            | Self::ExiledToGraveyard(_)
+            | Self::Evidence => 15,
             Self::UntapOthers { .. } => 18,
             Self::Untap | Self::Mill | Self::Draw(_) => 20,
         }
@@ -861,6 +878,9 @@ impl Cost {
         self.mana.generic += other.mana.generic;
         self.mana.symbols.splice(0..0, other.mana.symbols.iter().copied());
         self.x_min = self.x_min.max(other.x_min);
+        if other.waterbend.is_some() {
+            self.waterbend.clone_from(&other.waterbend);
+        }
         self.less.extend(other.less.iter().cloned());
         self.more.extend(other.more.iter().cloned());
         if self.x.is_none() {
@@ -974,6 +994,15 @@ pub enum Event {
         card: Option<Filter>,
         player: Option<Filter>,
     },
+    /// The player has spent this much mana on spells this turn.
+    Expended {
+        player: Option<Filter>,
+        amount: i32,
+    },
+    Exerted {
+        card: Option<Filter>,
+        player: Option<Filter>,
+    },
     /// `made` are the kinds of mana that count.
     TappedForMana {
         card: Option<Filter>,
@@ -1032,7 +1061,28 @@ pub enum Static {
         blocker: Filter,
         conditions: Vec<Condition>,
     },
-    Price(PriceChange),
+    Price(Box<PriceChange>),
+    /// These abilities cannot be activated.
+    NoActivation {
+        card: Option<Filter>,
+        sa: Vec<SaFilter>,
+        activator: Option<Filter>,
+        zone: Option<Zone>,
+        conditions: Vec<Condition>,
+    },
+    /// These creatures can tap for abilities as if they had haste.
+    ActivateAsIfHaste(Filter, Vec<Condition>),
+    /// These players keep mana of these kinds.
+    KeepMana {
+        player: Option<Filter>,
+        kinds: u8,
+        conditions: Vec<Condition>,
+    },
+    /// It can be exerted as it attacks, and then this happens.
+    ExertToAttack {
+        then: Option<Arc<Trigger>>,
+        conditions: Vec<Condition>,
+    },
 }
 
 /// Changes what spells or abilities cost (Java: `CostAdjustment`).
@@ -1093,12 +1143,16 @@ pub struct PaysWith {
     pub convoke: bool,
     pub improvise: bool,
     pub delve: bool,
+    /// Another player can pay for generic mana.
+    pub assist: bool,
 }
 
 /// Something that happens to a permanent as it enters.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Enters {
     Tapped(Vec<Condition>),
+    /// Unless its controller pays.
+    TappedUnless(Box<Cost>),
     Counters(CounterKind, Amount, Vec<Condition>),
 }
 

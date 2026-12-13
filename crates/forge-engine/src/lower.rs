@@ -220,6 +220,10 @@ impl<'a> Lower<'a> {
             note(self.trigger(t).map(|t| rules.triggers.push(Arc::new(t))));
         }
         for s in &f.statics {
+            if s.modes[..] == [StaticMode::OptionalCost] {
+                note(self.optional_cost(s, &mut rules));
+                continue;
+            }
             note(self.static_ability(s).map(|s| rules.statics.push(Arc::new(s))));
         }
         for r in &f.replacements {
@@ -316,6 +320,10 @@ impl<'a> Lower<'a> {
                 } else if let Some(("Morbid", rest)) = e.body.split_once('.') {
                     let (yes, no) = rest.split_once('.').ok_or_else(missing)?;
                     count(Count::Morbid(self.amount(yes)?, self.amount(no)?))
+                } else if let Some(("OptionalGenericCostPaid", rest)) = e.body.split_once('.') {
+                    let (yes, no) = rest.split_once('.').ok_or_else(missing)?;
+                    let paid = Amount::Count(Box::new(Count::Extra(Extra::Generic)));
+                    count(Count::AtLeast(paid, 1, self.amount(yes)?, self.amount(no)?))
                 } else if e.body == "CardCounters.ALL" {
                     count(Count::AllSourceCounters)
                 } else if let Some(("CardCounters", kind)) = e.body.split_once('.') {
@@ -612,7 +620,11 @@ impl<'a> Lower<'a> {
         let op = self.op(a.api, r, target.is_some())?;
         let mut conditions = self.conditions(r, "Condition")?;
         if let Some(name) = r.get("Condition") {
-            conditions.push(self.named_condition(name)?);
+            let mut condition = self.named_condition(name)?;
+            if name == "OptionalCost" && !r.flag("ConditionOptionalPaid")? {
+                condition.cmp = Cmp::Lt;
+            }
+            conditions.push(condition);
         }
         let unless = match r.get("UnlessCost") {
             None => None,
@@ -620,7 +632,13 @@ impl<'a> Lower<'a> {
                 let cost = self.unless_cost(text, r)?;
                 let payer =
                     self.defined_with(r.get("UnlessPayer").unwrap_or("TargetedController"), target.is_some())?;
-                Some(Unless { cost, payer, switched: r.flag("UnlessSwitched")? })
+                let then = match r.get("UnlessResolveSubs") {
+                    None => None,
+                    Some("WhenPaid") => Some(true),
+                    Some("WhenNotPaid") => Some(false),
+                    Some(w) => return Err(r.bad("UnlessResolveSubs", w)),
+                };
+                Some(Unless { cost, payer, switched: r.flag("UnlessSwitched")?, then })
             }
         };
         let next = r.get("SubAbility").map(|name| self.sub(name)).transpose()?;
@@ -976,6 +994,12 @@ impl<'a> Lower<'a> {
             T::Drawn => Event::Drawn { card: filter("ValidCard")?, player: filter("ValidPlayer")? },
             T::Sacrificed => Event::Sacrificed { card: filter("ValidCard")?, player: filter("ValidPlayer")? },
             T::Taps => Event::Tapped { card: need("ValidCard")? },
+            T::ManaExpend => {
+                let n = r.need("Amount")?;
+                let amount = n.parse().map_err(|_| r.bad("Amount", n))?;
+                Event::Expended { player: filter("Player")?, amount }
+            }
+            T::Exerted => Event::Exerted { card: filter("ValidCard")?, player: filter("ValidPlayer")? },
             T::TapsForMana => Event::TappedForMana {
                 card: filter("ValidCard")?,
                 player: filter("Activator")?,
@@ -1087,7 +1111,46 @@ impl<'a> Lower<'a> {
                 }
             }
             StaticMode::ReduceCost | StaticMode::RaiseCost | StaticMode::SetCost => {
-                Static::Price(self.price_change(mode, &r, std::mem::take(&mut conditions))?)
+                Static::Price(Box::new(self.price_change(mode, &r, std::mem::take(&mut conditions))?))
+            }
+            StaticMode::CantBeActivated => Static::NoActivation {
+                card: r.get("ValidCard").map(|f| self.filter(f)).transpose()?,
+                sa: r.get("ValidSA").map_or(Ok(Vec::new()), |v| v.split(',').map(|f| self.sa_filter(f)).collect())?,
+                activator: r.get("Activator").map(|f| self.filter(f)).transpose()?,
+                zone: r.get("AffectedZone").map(zone).transpose()?,
+                conditions: std::mem::take(&mut conditions),
+            },
+            StaticMode::ActivateAbilityAsIfHaste => {
+                Static::ActivateAsIfHaste(self.filter(r.need("ValidCard")?)?, std::mem::take(&mut conditions))
+            }
+            StaticMode::UnspentMana => Static::KeepMana {
+                player: r.get("ValidPlayer").map(|f| self.filter(f)).transpose()?,
+                kinds: match r.get("ManaType") {
+                    None => 63,
+                    Some(color) => Colors::from_name(color).ok_or_else(|| r.bad("ManaType", color))?.0,
+                },
+                conditions: std::mem::take(&mut conditions),
+            },
+            StaticMode::OptionalAttackCost => {
+                let cost = r.need("Cost")?;
+                if r.get("ValidCard") != Some("Card.Self") || !cost.starts_with("Exert<1/CARDNAME") {
+                    return Err(format!("static {mode} {cost}"));
+                }
+                let then = r.get("Trigger").map(|name| {
+                    Ok::<_, Missing>(Arc::new(Trigger {
+                        event: Event::Exerted { card: None, player: None },
+                        effect: self.sub(name)?,
+                        at_once: false,
+                        optional: false,
+                        conditions: Vec::new(),
+                        per_turn: None,
+                        text: match self.face.svars.get(name) {
+                            Some(SVar::Ability(a)) => a.params.get("SpellDescription").unwrap_or_default().to_owned(),
+                            _ => String::new(),
+                        },
+                    }))
+                });
+                Static::ExertToAttack { then: then.transpose()?, conditions: std::mem::take(&mut conditions) }
             }
             m => return Err(format!("static {m}")),
         };
@@ -1120,6 +1183,12 @@ impl<'a> Lower<'a> {
                 return Err("replacement of another card".to_owned());
             }
             rules.enters.push(match a.api {
+                ApiType::Tap if r.get("UnlessCost").is_some() => {
+                    if !conditions.is_empty() || r.get("UnlessPayer") != Some("You") {
+                        return Err("param Tap UnlessCost with conditions".to_owned());
+                    }
+                    Enters::TappedUnless(Box::new(self.unless_cost(r.get("UnlessCost").unwrap_or_default(), &r)?))
+                }
                 ApiType::Tap => Enters::Tapped(conditions),
                 ApiType::PutCounter => Enters::Counters(
                     counter_kind(r.need("CounterType")?)?,

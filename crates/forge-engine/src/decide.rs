@@ -22,6 +22,12 @@ pub enum Question {
     Extra(Extra),
     /// How often to pay this as well.
     Times(Extra),
+    /// Whether to exert this creature as it attacks.
+    Exert,
+    /// Whose help to ask for to pay generic mana, if anyone's.
+    Assist,
+    /// How much of that mana to pay for someone else.
+    Help,
     /// Which one of several costs to pay in addition.
     OneCost,
     /// Choose targets. `harmful` says whether the effect is bad for what it targets.
@@ -79,6 +85,9 @@ pub enum Paying {
     ToGraveyard,
     /// Whose cards these will be.
     Whose,
+    /// What to do to forage.
+    Forage,
+    Exert,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -8,7 +8,7 @@ use crate::cost::{Bill, Of};
 use crate::decide::{Agent, Choice, Question};
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{Amount, Defined, DiscardMode, Duration, Extra, Filter, KwSet, Op, Zone};
+use crate::rules::{Amount, Defined, DiscardMode, Duration, Effect, Extra, Filter, KwSet, Op, Zone};
 use crate::state::{CardId, Ctx, Game, Lasting, Obj, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
 
@@ -82,6 +82,7 @@ impl Game {
         if let Some(id) = item.spell
             && self.card(id).rules.is_permanent()
         {
+            self.before_entering(io, item.ctx.you, id)?;
             let attach_to = item.steps.first().and_then(|s| s.targets.first()).and_then(|t| self.target_card(*t));
             self.say(|g| format!("{} enters the battlefield", g.name(id)));
             self.move_cards_with(&[id], Zone::Battlefield, Arrival { attach_to, ..Arrival::default() });
@@ -100,10 +101,14 @@ impl Game {
     }
 
     pub(crate) fn run_steps(&mut self, io: Io<'_, '_>, item: &mut StackItem) -> Result<(), Stop> {
+        let mut skipped: Vec<Arc<Effect>> = Vec::new();
         for i in 0..item.steps.len() {
             self.departed.clear();
             let steps = &item.steps[..=i];
             let effect = Arc::clone(&steps[i].effect);
+            if skipped.iter().any(|s| Arc::ptr_eq(s, &effect)) {
+                continue;
+            }
             if !self.all_hold_in(&effect.conditions, &item.ctx, steps) {
                 continue;
             }
@@ -117,6 +122,10 @@ impl Game {
                         paid = self.ask_yes(io, p, question, Some(item.ctx.source.obj.id))?
                             && self.pay(io, &unless.cost, &bill, None)?.is_some();
                     }
+                }
+                if unless.then.is_some_and(|then| then != paid) {
+                    let after = std::iter::successors(effect.next.clone(), |e| e.next.clone());
+                    skipped.extend(after);
                 }
                 if paid != unless.switched {
                     continue;
@@ -422,6 +431,11 @@ impl Game {
     /// Moves cards. An Aura that enters without being cast is attached to something its controller
     /// chooses. Without anything to choose it still enters, and then does not stay.
     fn arrive(&mut self, io: Io<'_, '_>, ids: &[CardId], to: Zone, how: Arrival) -> Result<Vec<Obj>, Stop> {
+        if to == Zone::Battlefield {
+            for id in ids {
+                self.before_entering(io, how.controller.unwrap_or(self.card(*id).owner), *id)?;
+            }
+        }
         if to != Zone::Battlefield || ids.iter().all(|id| self.card(*id).rules.enchant.is_none()) {
             return Ok(self.move_cards_with(ids, to, how));
         }

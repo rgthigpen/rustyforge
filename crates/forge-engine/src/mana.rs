@@ -10,7 +10,8 @@ use forge_cards::{CoreType, Supertype};
 use crate::cost::{Bill, Of, Owed};
 use crate::decide::{Agent, Choice, Question};
 use crate::rules::{
-    Activated, COLORLESS_MANA, Effect, Event, Kinds, Like, ManaSpec, Op, Part, Pay, Phase, Produced, What, Zone,
+    Activated, COLORLESS_MANA, Cost, Effect, Event, Kinds, Like, ManaSpec, Op, Part, Pay, Phase, Produced, Static,
+    What, Zone,
 };
 use crate::state::{AbilityRef, CardId, Ctx, Game, Mana, PlayerId, Snap, Step};
 use crate::turn::Stop;
@@ -193,13 +194,13 @@ impl Game {
     }
 
     /// A way to pay. Cards in `avoid` are not used up, nor tapped if that is said.
-    pub(crate) fn plan(&self, owed: &Owed, bill: &Bill<'_>, avoid: &[(CardId, bool)]) -> Option<Plan> {
+    pub(crate) fn plan(&self, cost: &Cost, owed: &Owed, bill: &Bill<'_>, avoid: &[(CardId, bool)]) -> Option<Plan> {
         let pool = self.usable_pool(bill);
         if owed.is_nothing() {
             return Some(Plan { spend: Some(Spend([0; SLOTS])), ..Plan::default() });
         }
         let life = self.player(bill.payer).life;
-        let sources = self.sources(bill, avoid);
+        let sources = self.sources(cost, bill, avoid);
         let mut budget = SIMPLE_STEPS;
         if could_pay(&pool, &sources, owed, false)
             && let Some(plan) = search(pool, &sources, &[], owed, life, &mut budget)
@@ -230,7 +231,7 @@ impl Game {
         None
     }
 
-    fn sources(&self, bill: &Bill<'_>, avoid: &[(CardId, bool)]) -> Vec<Source> {
+    fn sources(&self, cost: &Cost, bill: &Bill<'_>, avoid: &[(CardId, bool)]) -> Vec<Source> {
         let p = bill.payer;
         let mut out = Vec::new();
         let player = self.player(p);
@@ -244,7 +245,7 @@ impl Game {
                 }
             }
         }
-        let help = self.helpers(bill);
+        let help = self.helpers(cost, bill);
         let free = |id: &CardId| avoid.iter().all(|(a, _)| a != id);
         let mut helper = |id: CardId, kinds: u8, price| {
             let way = Way {
@@ -265,6 +266,9 @@ impl Game {
             helper(id, self.card(id).rules.colors.0, 2);
         }
         for id in help.improvise.into_iter().filter(free) {
+            helper(id, 0, 2);
+        }
+        for id in help.water.into_iter().filter(free) {
             helper(id, 0, 2);
         }
         out.sort_by_key(|s| s.price);
@@ -351,7 +355,28 @@ impl Game {
         {
             return false;
         }
+        if self.activation_forbidden(p, id, a) {
+            return false;
+        }
         a.conditions.is_empty() || self.all_hold(&a.conditions, &Ctx { you: p, ..self.ctx(id) })
+    }
+
+    /// Java: `StaticAbilityCantBeCast.cantBeActivatedAbility`.
+    fn activation_forbidden(&self, p: PlayerId, id: CardId, a: &Activated) -> bool {
+        let mut own = None;
+        self.battlefield.iter().any(|s| {
+            self.card(*s).rules.statics.iter().any(|st| {
+                let Static::NoActivation { card, sa, activator, zone, conditions } = &**st else { return false };
+                let ctx = self.ctx(*s);
+                let own = own.get_or_insert_with(|| self.ctx(id));
+                let bill = Bill { ctx: own, payer: p, of: Of::Ability(a), steps: None };
+                zone.is_none_or(|z| self.card(id).zone == z)
+                    && card.as_ref().is_none_or(|f| self.matches(f, &self.snap(id), &ctx))
+                    && activator.as_ref().is_none_or(|f| self.player_matches(f, p, &ctx))
+                    && (sa.is_empty() || sa.iter().any(|f| self.sa_matches(f, &bill, &ctx)))
+                    && self.all_hold(conditions, &ctx)
+            })
+        })
     }
 
     fn ways(&self, id: CardId, index: usize, a: &Activated, bill: &Bill<'_>) -> Vec<Way> {

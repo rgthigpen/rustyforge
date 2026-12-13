@@ -6,8 +6,8 @@ use forge_cards::CoreType;
 use forge_cards::mana::Colors;
 
 use crate::decide::{Agent, Choice, Question};
-use crate::rules::{Kw, Zone};
-use crate::state::{Attack, CardId, Combat, Game, Obj, PlayerId, Snap, Target};
+use crate::rules::{Kw, Static, Zone};
+use crate::state::{Attack, CardId, Combat, Game, Obj, PendingTrigger, PlayerId, Snap, Target};
 use crate::turn::Stop;
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
@@ -67,6 +67,18 @@ impl Game {
                 attacks.push((id, first));
             }
         }
+        let mut then = Vec::new();
+        for (id, _) in &attacks {
+            let statics = self.card(*id).rules.statics.clone();
+            for s in &statics {
+                let Static::ExertToAttack { then: effect, conditions } = &**s else { continue };
+                if self.all_hold(conditions, &self.ctx(*id)) && self.ask_yes(io, p, Question::Exert, Some(*id))? {
+                    self.exert(*id, p);
+                    then.extend(effect.iter().map(|t| PendingTrigger { trigger: Arc::clone(t), ctx: self.ctx(*id) }));
+                }
+            }
+        }
+        self.pending.extend(then);
         let alone = attacks.len() == 1;
         let made = attacks.iter().map(|(id, defender)| Attack {
             attacker: self.obj(*id),

@@ -8,7 +8,9 @@ use forge_cards::mana::ManaSymbol;
 use crate::cost::{Bill, Of};
 use crate::decide::{Agent, Choice, Question};
 use crate::mana::ManaUse;
-use crate::rules::{Activated, Base, Cost, Duration, Effect, Extra, Extras, Filter, Kw, Op, Phase, TargetSpec, Zone};
+use crate::rules::{
+    Activated, Base, Cost, Duration, Effect, Enters, Extra, Extras, Filter, Kw, Op, Phase, TargetSpec, Zone,
+};
 use crate::state::{AbilityRef, CardId, Ctx, Game, Mana, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
 
@@ -181,10 +183,28 @@ impl Game {
         Ok(picked.first().map(|i| open[*i].0.clone()))
     }
 
-    pub(crate) fn play_land(&mut self, p: PlayerId, id: CardId) {
+    /// Asks about permanents that enter tapped unless something is paid.
+    pub(crate) fn before_entering(&mut self, io: Io<'_, '_>, p: PlayerId, id: CardId) -> Result<(), Stop> {
+        let rules = Arc::clone(&self.card(id).rules);
+        for e in &rules.enters {
+            let Enters::TappedUnless(cost) = e else { continue };
+            let ctx = Ctx { you: p, ..self.ctx(id) };
+            let bill = Bill { ctx: &ctx, payer: p, of: Of::Effect, steps: Some(&[]) };
+            if self.can_pay(cost, &bill) {
+                let question = Question::PayUnless(format!("{} enters tapped", rules.name));
+                let paid = self.ask_yes(io, p, question, Some(id))? && self.pay(io, cost, &bill, None)?.is_some();
+                self.card_mut(id).paid_to_untap = paid;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn play_land(&mut self, io: Io<'_, '_>, p: PlayerId, id: CardId) -> Result<(), Stop> {
         self.player_mut(p).lands_played += 1;
         self.say(|g| format!("{} plays {}", g.player(p).name, g.name(id)));
+        self.before_entering(io, p, id)?;
         self.move_cards(&[id], Zone::Battlefield);
+        Ok(())
     }
 
     /// CR 601.2. False if it could not be completed; the caller then undoes everything.
@@ -213,6 +233,7 @@ impl Game {
         let bill = Bill { ctx: &ctx, payer: p, of: Of::Spell, steps: Some(&steps) };
         let Some(receipt) = self.pay(io, &cost, &bill, None)? else { return Ok(false) };
         self.spent_on(&receipt.mana, &bill);
+        let spent = i32::try_from(receipt.mana.len()).unwrap_or(0);
         ctx.spent = Arc::new(receipt.mana);
         ctx.source = self.snap(id);
         ctx.paid = receipt.cards;
@@ -220,6 +241,7 @@ impl Game {
         self.say(|g| format!("{} casts {}{aimed}", g.player(p).name, rules.name));
         self.stack.push(StackItem { spell: Some(id), ctx, steps, trigger: None, text: rules.name.clone() });
         io[usize::from(p.0)].stacked(self, p);
+        self.expend(p, spent);
         self.cast_event(id, p);
         Ok(true)
     }

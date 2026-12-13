@@ -32,6 +32,8 @@ enum Happened<'a> {
     Tapped { card: &'a Snap },
     Discarded { card: &'a Snap, player: PlayerId },
     TappedForMana { card: &'a Snap, player: PlayerId, made: u8 },
+    Expended { player: PlayerId, amount: i32 },
+    Exerted { card: &'a Snap, player: PlayerId },
 }
 
 impl Game {
@@ -83,6 +85,7 @@ impl Game {
             for e in &old.rules.enters {
                 match e {
                     Enters::Tapped(conditions) => tapped |= self.all_hold(conditions, &ctx),
+                    Enters::TappedUnless(_) => tapped |= !self.card(id).paid_to_untap,
                     Enters::Counters(kind, n, conditions) => {
                         if self.all_hold(conditions, &ctx) {
                             counters.push((kind.clone(), self.amount(n, &ctx, &[])));
@@ -122,6 +125,8 @@ impl Game {
         card.uses_ever.clear();
         card.remembered.clear();
         card.cant_be_countered = false;
+        card.paid_to_untap = false;
+        card.exerted_by.clear();
         let gifts = (std::mem::take(&mut card.enters_with), std::mem::take(&mut card.gains));
         if !(from_stack && to == Zone::Battlefield) {
             (card.x_paid, card.extras) = (0, Extras::default());
@@ -254,6 +259,12 @@ impl Game {
                 card(f, c) && player(by, *p)
             }
             (Event::Tapped { card: f }, Happened::Tapped { card }) => self.matches(f, card, ctx),
+            (Event::Expended { player: f, amount: wanted }, Happened::Expended { player: p, amount }) => {
+                wanted == amount && player(f, *p)
+            }
+            (Event::Exerted { card: f, player: by }, Happened::Exerted { card: c, player: p }) => {
+                card(f, c) && player(by, *p)
+            }
             (event, Happened::TappedForMana { card, player, made }) => {
                 self.tapped_for_mana_matches(event, card, *player, *made, ctx)
             }
@@ -278,6 +289,24 @@ impl Game {
         let card = self.snap(id);
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(card.controller), ..Cause::default() };
         self.happen(&Happened::Tapped { card: &card }, &cause);
+    }
+
+    /// Java: `Player.addExpentThisTurn`.
+    pub(crate) fn expend(&mut self, player: PlayerId, n: i32) {
+        for _ in 0..n {
+            self.player_mut(player).expended += 1;
+            let amount = self.player(player).expended;
+            let cause = Cause { player: Some(player), amount, ..Cause::default() };
+            self.happen(&Happened::Expended { player, amount }, &cause);
+        }
+    }
+
+    pub(crate) fn exert(&mut self, id: CardId, player: PlayerId) {
+        self.card_mut(id).exerted_by.push(player);
+        let card = self.snap(id);
+        self.say(|g| format!("{} exerts {}", g.player(player).name, g.name(id)));
+        let cause = Cause { card: Some(Arc::clone(&card)), player: Some(player), ..Cause::default() };
+        self.happen(&Happened::Exerted { card: &card, player }, &cause);
     }
 
     pub(crate) fn tapped_for_mana_matches(&self, e: &Event, card: &Snap, p: PlayerId, made: u8, ctx: &Ctx) -> bool {

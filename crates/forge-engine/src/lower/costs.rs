@@ -33,8 +33,20 @@ impl Lower<'_> {
         if out.mana.symbols.contains(&ManaSymbol::X) {
             out.x = self.worked_out_x()?;
         }
-        if c.mana_restriction.is_some() || c.waterbend.is_some() || c.mandatory {
+        if c.mana_restriction.is_some() || c.mandatory {
             return Err("cost special mana".to_owned());
+        }
+        if let Some(water) = &c.waterbend {
+            out.waterbend = Some(if water.symbols.is_empty() {
+                Amount::Fixed(water.generic)
+            } else if water.symbols[..] == [ManaSymbol::X] && water.generic == 0 {
+                out.x = self.worked_out_x()?;
+                out.x.clone().unwrap_or_else(|| Amount::Count(Box::new(Count::XPaid)))
+            } else {
+                return Err("cost Waterbend".to_owned());
+            });
+            out.mana.generic += water.generic;
+            out.mana.symbols.extend(&water.symbols);
         }
         out.x_min = c.x_min.unwrap_or(0);
         let taps = c.has(CostKind::Tap);
@@ -111,6 +123,7 @@ impl Lower<'_> {
             "Kicked 1" => paid(Extra::Kicker),
             "Kicked 2" => paid(Extra::SecondKicker),
             "Bargain" => paid(Extra::Bargain),
+            "OptionalCost" => paid(Extra::Generic),
             "Threshold" => at_least(Count::Cards(Zone::Graveyard, self.filter("Card.YouOwn")?), 7),
             "Metalcraft" => at_least(Count::Cards(Zone::Battlefield, self.filter("Artifact.YouCtrl")?), 3),
             "Delirium" => at_least(Count::TypesInGraveyard(Defined::You), 4),
@@ -216,7 +229,8 @@ impl Lower<'_> {
             }
             CostKind::Sacrifice => {
                 if part.arg(0) == Some("All") {
-                    return Err("cost Sac All".to_owned());
+                    let What::Cards(f) = what()? else { return Err("cost Sac All".to_owned()) };
+                    return Ok(Some(Part { pay: Pay::SacrificeAll(f), amount: Amount::Fixed(1) }));
                 }
                 Pay::Sacrifice(what()?)
             }
@@ -236,7 +250,10 @@ impl Lower<'_> {
             CostKind::Reveal => {
                 Pay::Reveal(vec![Zone::Hand], if part.arg(1) == Some("Hand") { What::Hand } else { what()? })
             }
-            CostKind::RevealOrChoose => Pay::Reveal(vec![Zone::Hand, Zone::Battlefield], what()?),
+            CostKind::Behold if part.arg(1).is_some_and(|t| t.contains("ChosenType")) => return Err(missing()),
+            CostKind::Forage => Pay::Forage,
+            CostKind::Exert => Pay::Exert(what()?),
+            CostKind::Behold | CostKind::RevealOrChoose => Pay::Reveal(vec![Zone::Hand, Zone::Battlefield], what()?),
             CostKind::SubCounter if part.args.len() <= 4 => {
                 if matches!(part.arg(0), Some("All" | "X1+")) {
                     return Err(format!("cost SubCounter {}", part.arg(0).unwrap_or_default()));

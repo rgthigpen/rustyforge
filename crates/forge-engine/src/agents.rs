@@ -222,13 +222,14 @@ impl Agent for Simple {
             Question::Target { harmful, .. } => pick_targets(g, d, *harmful),
             Question::Attack => attackers(g, d),
             Question::Block(id) => block(g, d, *id),
-            Question::Extra(_) | Question::May(_) | Question::PayUnless(_) => vec![0],
+            Question::Extra(_) | Question::Exert | Question::May(_) | Question::PayUnless(_) => vec![0],
             Question::X | Question::Times(_) => sorted(true, 1),
             Question::Find(_) | Question::KeepLegend => sorted(true, most),
             Question::Discard | Question::Sacrifice | Question::Bottom => sorted(false, d.min),
             Question::ScryBottom => Vec::new(),
             // the first amount offered is the usual one
             Question::CombatDamage(..) => vec![0],
+            Question::Assist | Question::Help => (0..d.min).collect(),
             _ => (0..d.min.max(1).min(most)).collect(),
         }
     }

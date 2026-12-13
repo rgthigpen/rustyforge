@@ -3,14 +3,14 @@
 
 use std::sync::Arc;
 
-use forge_cards::Keyword;
-use forge_cards::ability::{AbilityKind, SVar};
+use forge_cards::ability::{AbilityKind, SVar, StaticAbility};
 use forge_cards::compile::{Face, line};
 use forge_cards::cost::Cost as ScriptCost;
 use forge_cards::keyword::{KeywordArgs, KeywordCost, KeywordLine};
+use forge_cards::{CoreType, Keyword};
 
-use super::{Lower, Lowered, Reader};
-use crate::rules::{CardRules, Cost, Extra, Tag};
+use super::{Lower, Lowered, Reader, counter_kind};
+use crate::rules::{Amount, CardRules, Cost, Count, CounterKind, Enters, Extra, Spent, Tag};
 
 impl Lower<'_> {
     /// Reads a line as if the card had it, with these SVars besides its own.
@@ -52,6 +52,16 @@ impl Lower<'_> {
             K::Convoke => rules.pays_with.convoke = true,
             K::Improvise => rules.pays_with.improvise = true,
             K::Delve => rules.pays_with.delve = true,
+            K::Assist => rules.pays_with.assist = true,
+            K::Sunburst => {
+                let kind = if rules.is(CoreType::Creature) { CounterKind::P1P1 } else { counter_kind("CHARGE")? };
+                let colors = Amount::Count(Box::new(Count::SpentToCast(Spent::Colors)));
+                rules.enters.push(Enters::Counters(kind, colors, Vec::new()));
+            }
+            K::LevelUp => {
+                let text = format!("AB$ PutCounter | Cost$ {} | SorcerySpeed$ True | CounterType$ LEVEL", field());
+                self.made_up(&text, &[], Tag::Plain, rules)?;
+            }
             K::Kicker => match &k.args {
                 KeywordArgs::Cost(KeywordCost::Paid(c)) => rules.optional.push((Extra::Kicker, self.cost(c)?)),
                 KeywordArgs::Costs(costs) if costs.len() == 2 => {
@@ -142,11 +152,20 @@ impl Lower<'_> {
             K::Equip => {
                 let (cost, valid, _, more) = (field().to_owned(), field().to_owned(), field(), field());
                 let valid = if valid.is_empty() { "Creature.YouCtrl" } else { &valid };
+                let other = more.strip_prefix("AlternateCost$ ").map(str::to_owned);
+                let more = if other.is_some() { "" } else { more };
                 let more = if more.is_empty() { String::new() } else { format!(" | {more}") };
                 let text = format!(
                     "AB$ Attach | FromKeyword$ True | Cost$ {cost} | ValidTgts$ {valid} | SorcerySpeed$ True{more}"
                 );
                 self.made_up(&text, &[], Tag::Equip, rules)?;
+                // Forge offers it once for each cost
+                if let Some(cost) = other {
+                    let text = format!(
+                        "AB$ Attach | FromKeyword$ True | Cost$ {cost} | ValidTgts$ {valid} | SorcerySpeed$ True"
+                    );
+                    self.made_up(&text, &[], Tag::Equip, rules)?;
+                }
             }
             K::Fortify => {
                 let text = format!(
@@ -172,6 +191,21 @@ impl Lower<'_> {
             _ => return Ok(false),
         }
         Ok(true)
+    }
+
+    /// `S:Mode$ OptionalCost`: something that can be paid while casting this very card.
+    pub(crate) fn optional_cost(self, s: &StaticAbility, rules: &mut CardRules) -> Lowered<()> {
+        let r = Reader::new("OptionalCost", &s.params);
+        r.get("Mode");
+        if r.get("ValidCard") != Some("Card.Self")
+            || r.get("ValidSA") != Some("Spell")
+            || r.get("EffectZone") != Some("All")
+            || rules.optional.iter().any(|(e, _)| *e == Extra::Generic)
+        {
+            return Err("static OptionalCost for other cards".to_owned());
+        }
+        rules.optional.push((Extra::Generic, self.extra(r.need("Cost")?)?));
+        r.finish()
     }
 
     /// `K:AlternateAdditionalCost:Sac<1/Creature>:3 B`

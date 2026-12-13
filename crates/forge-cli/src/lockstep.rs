@@ -345,6 +345,12 @@ impl Follower {
                 let n = n.unwrap_or(0);
                 if extra.repeats() { number(n) } else { yes_no(n > 0) }
             }
+            Question::Exert => {
+                let i = self.find("exert", |r| player(r.get(1)) == Some(d.player));
+                yes_no(i.is_some_and(|i| list(self.records[i].get(2)).any(|id| Some(id) == source)))
+            }
+            // Forge's AI never asks for help
+            Question::Assist | Question::Help => Some(vec![0; d.min]),
             Question::OneCost => {
                 let i = self.find("costs", |r| Some(r.id(1)) == source)?;
                 let java = self.records[i].get(4).to_owned();
@@ -499,7 +505,16 @@ impl Follower {
                 Paying::Tap => self.taps(d),
                 Paying::Untap => self.paid_with(d, "Untapped"),
                 Paying::Exile | Paying::Return | Paying::ToLibrary | Paying::ToGraveyard => self.moved(g, d),
-                Paying::Reveal => self.paid_with(d, "Revealed"),
+                // without a line about it nobody can tell, and it does not matter
+                Paying::Reveal => self.paid_with(d, "Revealed").or_else(|| Some((0..d.min).collect())),
+                Paying::Exert => self.paid_with(d, "Exerted"),
+                Paying::Forage => {
+                    let i = self.find("costs", |r| Some(r.id(1)) == source)?;
+                    let lists = self.records[i].get(2).split(';');
+                    let n = lists.filter_map(|l| l.strip_prefix("Foraged=")).flat_map(list).count();
+                    let wanted = if n == 3 { "exile three cards" } else { "sacrifice a Food" };
+                    Some(vec![d.choices.iter().position(|c| *c == Choice::Text(wanted.to_owned()))?])
+                }
                 Paying::Counters | Paying::PutCounters => {
                     let known = |f: &Self, r: &Record| {
                         d.choices.iter().any(|c| matches!(c, Choice::Card(id) if f.is(r.id(1), *id)))

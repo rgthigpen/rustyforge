@@ -145,6 +145,9 @@ fn question(game: &Game, d: &Decision) -> String {
         Question::X => "Choose X:".to_owned(),
         Question::Extra(extra) => format!("Also pay for {extra:?}?"),
         Question::Times(extra) => format!("How often to pay for {extra:?}?"),
+        Question::Exert => "Exert it as it attacks?".to_owned(),
+        Question::Assist => "Ask for help with paying?".to_owned(),
+        Question::Help => "How much mana to pay for this spell?".to_owned(),
         Question::OneCost => "Pay which of these as well?".to_owned(),
         Question::Target { what, .. } => format!("Target {what}:"),
         Question::Share(name) => format!("How much to {name}?"),
@@ -169,6 +172,8 @@ fn question(game: &Game, d: &Decision) -> String {
             Paying::ToLibrary => "Put into the library to pay:",
             Paying::ToGraveyard => "Put into the graveyard to pay:",
             Paying::Whose => "Whose cards?",
+            Paying::Forage => "How to forage?",
+            Paying::Exert => "Exert:",
         }
         .to_owned(),
         Question::CounterKind => "Remove which counter?".to_owned(),

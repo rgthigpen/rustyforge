@@ -89,7 +89,7 @@ impl Game {
         self.turn += 1;
         let p = self.active;
         self.say(|g| format!("--- Turn {}: {} ---", g.turn, g.player(p).name));
-        self.players.iter_mut().for_each(|p| p.lands_played = 0);
+        self.players.iter_mut().for_each(|p| (p.lands_played, p.expended) = (0, 0));
         self.creature_died = false;
         self.resolved = 0;
         self.combats = 0;
@@ -101,8 +101,11 @@ impl Game {
         for id in self.battlefield.clone() {
             if self.card(id).controller == p {
                 let card = self.card_mut(id);
-                (card.tapped, card.settled) = (false, true);
+                (card.tapped, card.settled) = (card.tapped && card.exerted_by.contains(&p), true);
             }
+        }
+        for id in self.battlefield.clone() {
+            self.card_mut(id).exerted_by.retain(|by| *by != p);
         }
 
         self.step(io, Phase::Upkeep)?;
@@ -238,7 +241,7 @@ impl Game {
             }
             passes = 0;
             if let Choice::PlayLand(id) = choice {
-                self.play_land(player, id);
+                self.play_land(io, player, id)?;
                 failed.clear();
                 continue;
             }

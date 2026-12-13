@@ -7,8 +7,8 @@ use forge_cards::CoreType;
 use forge_cards::mana::{ManaCost, ManaSymbol};
 
 use crate::rules::{
-    Activated, Amount, Change, Cost, Count, More, Op, PriceChange, Prop, SaBase, SaFilter, SaProp, Static, Tag, Times,
-    Zone,
+    Activated, Amount, Change, Cost, Count, More, Op, Pay, PriceChange, Prop, SaBase, SaFilter, SaProp, Static, Tag,
+    Times, Zone,
 };
 use crate::state::{CardId, Ctx, Game, PlayerId, Step, Target};
 
@@ -347,8 +347,21 @@ impl Game {
     }
 
     /// Creatures, and so on, that could be tapped or cards that could be exiled instead of paying mana.
-    pub(crate) fn helpers(&self, bill: &Bill<'_>) -> Helpers {
+    pub(crate) fn helpers(&self, cost: &Cost, bill: &Bill<'_>) -> Helpers {
         let mut out = Helpers::default();
+        if let Some(most) = &cost.waterbend {
+            let most = usize::try_from(self.amount(most, bill.ctx, bill.steps.unwrap_or_default())).unwrap_or(0);
+            let own = self.battlefield.iter().copied().filter(|id| {
+                let c = self.card(*id);
+                let fits = c.rules.is(CoreType::Artifact) || c.rules.is(CoreType::Creature);
+                c.controller == bill.payer && !c.tapped && fits && (!cost.has(&Pay::Tap) || *id != bill.source())
+            });
+            let mut own: Vec<_> = own.collect();
+            // creatures may have something better to do
+            own.sort_by_key(|id| self.card(*id).rules.is(CoreType::Creature));
+            own.truncate(most);
+            out.water = own;
+        }
         if !bill.is_spell() {
             return out;
         }
@@ -379,6 +392,7 @@ pub(crate) struct Helpers {
     pub exile: Vec<CardId>,
     pub convoke: Vec<CardId>,
     pub improvise: Vec<CardId>,
+    pub water: Vec<CardId>,
 }
 
 /// Whether an amount depends on what is targeted.

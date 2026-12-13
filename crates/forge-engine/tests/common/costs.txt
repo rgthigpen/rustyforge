@@ -1,0 +1,149 @@
+Name:Gruul Signet
+ManaCost:2
+Types:Artifact
+A:AB$ Mana | Cost$ 1 T | Produced$ R G | SpellDescription$ Add {R}{G}.
+
+Name:Karplusan Forest
+ManaCost:no cost
+Types:Land
+A:AB$ Mana | Cost$ T | Produced$ C | SpellDescription$ Add {C}.
+A:AB$ Mana | Cost$ T | Produced$ Combo R G | SubAbility$ DBPain | SpellDescription$ Add {R} or {G}. CARDNAME deals 1 damage to you.
+SVar:DBPain:DB$ DealDamage | NumDmg$ 1 | Defined$ You
+
+Name:Lotus Petal
+ManaCost:0
+Types:Artifact
+A:AB$ Mana | Cost$ T Sac<1/CARDNAME> | Produced$ Any | SpellDescription$ Add one mana of any color.
+
+Name:Stoke the Flames
+ManaCost:2 R R
+Types:Instant
+K:Convoke
+A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 4 | SpellDescription$ CARDNAME deals 4 damage to any target.
+
+Name:Murderous Cut
+ManaCost:4 B
+Types:Instant
+K:Delve
+A:SP$ Destroy | ValidTgts$ Creature | SpellDescription$ Destroy target creature.
+
+Name:Dismember
+ManaCost:1 BP BP
+Types:Instant
+A:SP$ Pump | IsCurse$ True | ValidTgts$ Creature | NumAtt$ -5 | NumDef$ -5 | SpellDescription$ Target creature gets -5/-5 until end of turn.
+
+Name:Everflowing Chalice
+ManaCost:0
+Types:Artifact
+K:Multikicker:2
+K:etbCounter:CHARGE:XKicked:no Condition:CARDNAME enters with a charge counter on it for each time it was kicked.
+A:AB$ Mana | Cost$ T | Produced$ C | Amount$ X | SpellDescription$ Add {C} for each charge counter on CARDNAME.
+SVar:X:Count$CardCounters.CHARGE
+SVar:XKicked:Count$TimesKicked
+
+Name:Whispers of the Muse
+ManaCost:U
+Types:Instant
+A:SP$ Draw | AILogic$ AtOppEOT | SpellDescription$ Draw a card.
+K:Buyback:5
+
+Name:Barbed Lightning
+ManaCost:2 R
+Types:Instant
+K:Entwine:2
+A:SP$ Charm | Choices$ DBDmgC,DBDmgP
+SVar:DBDmgC:DB$ DealDamage | ValidTgts$ Creature | NumDmg$ 3 | SpellDescription$ CARDNAME deals 3 damage to target creature.
+SVar:DBDmgP:DB$ DealDamage | ValidTgts$ Player,Planeswalker | TgtPrompt$ Select target player or planeswalker | NumDmg$ 3 | SpellDescription$ CARDNAME deals 3 damage to target player or planeswalker.
+
+Name:Frogmite
+ManaCost:4
+Types:Artifact Creature Frog
+PT:2/2
+K:Affinity:Artifact
+
+Name:Trinisphere
+ManaCost:3
+Types:Artifact
+S:Mode$ SetCost | ValidCard$ Card | Type$ Spell | Amount$ 3 | RaiseTo$ True | IsPresent$ Card.Self+untapped | Description$ As long as CARDNAME is untapped, each spell that would cost less than three mana to cast costs three mana to cast. (Additional mana in the cost may be paid with any color of mana or colorless mana. For example, a spell that would cost {1}{B} to cast costs {2}{B} to cast instead.)
+
+Name:Thalia, Guardian of Thraben
+ManaCost:1 W
+Types:Legendary Creature Human Soldier
+PT:2/1
+K:First Strike
+S:Mode$ RaiseCost | ValidCard$ Card.nonCreature | Type$ Spell | Amount$ 1 | Description$ Noncreature spells cost {1} more to cast.
+
+Name:Goblin Electromancer
+ManaCost:U R
+Types:Creature Goblin Wizard
+PT:2/2
+S:Mode$ ReduceCost | ValidCard$ Instant,Sorcery | Type$ Spell | Activator$ You | Amount$ 1 | Description$ Instant and sorcery spells you cast cost {1} less to cast.
+
+Name:Illusionary Forces
+ManaCost:3 U
+Types:Creature Illusion
+PT:4/4
+K:Flying
+K:Cumulative upkeep:U
+
+Name:Pouncing Jaguar
+ManaCost:G
+Types:Creature Cat
+PT:2/2
+K:Echo:G
+
+Name:Gust Walker
+ManaCost:1 W
+Types:Creature Human Wizard
+PT:2/2
+S:Mode$ OptionalAttackCost | ValidCard$ Card.Self | Trigger$ TrigPump | Cost$ Exert<1/CARDNAME> | Description$ You may exert CARDNAME as it attacks. When you do, it gets +1/+1 and gains flying until end of turn. (An exerted creature won't untap during your next untap step.)
+SVar:TrigPump:DB$ Pump | Defined$ Self | NumAtt$ +1 | NumDef$ +1 | KW$ Flying | SpellDescription$ When you do, it gets +1/+1 and gains flying until end of turn.
+
+Name:Charging Binox
+ManaCost:7 G
+Types:Creature Beast
+PT:7/5
+K:Assist
+K:Trample
+
+Name:Stomping Ground
+ManaCost:no cost
+Types:Land Mountain Forest
+R:Event$ Moved | ValidCard$ Card.Self | Destination$ Battlefield | ReplaceWith$ DBTap | ReplacementResult$ Updated | Description$ As CARDNAME enters, you may pay 2 life. If you don't, it enters tapped.
+SVar:DBTap:DB$ Tap | ETB$ True | Defined$ Self | UnlessCost$ PayLife<2> | UnlessPayer$ You | StackDescription$ enters tapped.
+
+Name:Springleaf Drum
+ManaCost:1
+Types:Artifact
+A:AB$ Mana | Cost$ T tapXType<1/Creature> | Produced$ Any | SpellDescription$ Add one mana of any color.
+
+Name:Simian Spirit Guide
+ManaCost:2 R
+Types:Creature Ape Spirit
+PT:2/2
+A:AB$ Mana | Cost$ ExileFromHand<1/CARDNAME> | Produced$ R | ActivationZone$ Hand | SpellDescription$ Add {R}.
+
+Name:Wild Growth
+ManaCost:G
+Types:Enchantment Aura
+K:Enchant:Land
+T:Mode$ TapsForMana | ValidCard$ Card.AttachedBy | Execute$ TrigMana | Static$ True | TriggerDescription$ Whenever enchanted land is tapped for mana, its controller adds an additional {G}.
+SVar:TrigMana:DB$ Mana | Produced$ G | Amount$ 1 | Defined$ TriggeredCardController
+
+Name:Foggy Swamp Vinebender
+ManaCost:3 G
+Types:Creature Human Plant Ally
+PT:4/3
+S:Mode$ CantBlockBy | ValidAttacker$ Creature.Self | ValidBlocker$ Creature.powerLE2 | Description$ This creature can't be blocked by creatures with power 2 or less.
+A:AB$ PutCounter | Cost$ Waterbend<5> | Defined$ Self | CounterType$ P1P1 | CounterNum$ 1 | PlayerTurn$ True | SpellDescription$ Put a +1/+1 counter on this creature. Activate only during your turn.
+
+Name:Feed the Cycle
+ManaCost:1 B
+Types:Instant
+K:AlternateAdditionalCost:Forage:B
+A:SP$ Destroy | ValidTgts$ Creature,Planeswalker | TgtPrompt$ Select target creature or planeswalker | SpellDescription$ Destroy target creature or planeswalker.
+
+Name:Upwelling
+ManaCost:3 G
+Types:Enchantment
+S:Mode$ UnspentMana | Description$ Players don't lose unspent mana as steps and phases end.

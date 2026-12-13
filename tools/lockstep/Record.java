@@ -506,6 +506,13 @@ public final class Record {
             return yes("unless " + sa.getHostCard().getId(), super.payCostToPreventEffect(cost, sa, alreadyPaid, allPayers));
         }
 
+        @Override
+        public List<Card> exertAttackers(List<Card> attackers) {
+            List<Card> exerted = super.exertAttackers(attackers);
+            out.line("exert", Recorder.who(player), Recorder.ids(exerted));
+            return exerted;
+        }
+
         /** How deep in payments for mana abilities this is. Mana is also paid to find out whether that is possible. */
         private int paying;
 

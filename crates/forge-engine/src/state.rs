@@ -70,6 +70,10 @@ pub struct Card {
     pub cant_be_countered: bool,
     /// The mana it was cast with.
     pub spent: Arc<Vec<Mana>>,
+    /// It does not untap in the next untap step of these players.
+    pub exerted_by: Vec<PlayerId>,
+    /// Enters untapped, because that was paid for.
+    pub paid_to_untap: bool,
     /// Cards and players its abilities refer to later. Lasts while it stays in this zone.
     pub remembered: Vec<Target>,
     /// Uses this turn of abilities that have a limit.
@@ -154,6 +158,8 @@ pub struct Player {
     pub pool: Vec<Mana>,
     pub lands_played: u32,
     pub energy: i32,
+    /// Mana spent on spells this turn.
+    pub expended: i32,
     pub drew_from_empty: bool,
     pub lost: bool,
 }
@@ -365,6 +371,8 @@ impl Game {
             gains: Vec::new(),
             cant_be_countered: false,
             spent: Arc::default(),
+            exerted_by: Vec::new(),
+            paid_to_untap: false,
             remembered: Vec::new(),
             uses: Vec::new(),
             uses_ever: Vec::new(),
