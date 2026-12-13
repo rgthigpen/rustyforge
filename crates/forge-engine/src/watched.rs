@@ -399,9 +399,9 @@ impl Lower<'_> {
                 }
                 let key = if mode == T::BecomesTarget { Key::Target } else { Key::Targets };
                 any(&mut tests, "ValidTarget", key)?;
-                // Java gives it the card that the spell or ability comes from
+                // the card that the spell or ability comes from, or that gave it other targets
                 if mode == T::BecomesTargetOnce {
-                    any(&mut tests, "ValidCause", Key::Source)?;
+                    any(&mut tests, "ValidCause", Key::Cause)?;
                 }
                 if r.flag("Valiant")? {
                     tests.push(Test::Flag(Flag::Valiant, true));

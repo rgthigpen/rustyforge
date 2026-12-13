@@ -451,7 +451,11 @@ impl Game {
         let mut all: Vec<Target> = Vec::new();
         for t in self.defined(d, ctx, steps) {
             let gone = match t {
-                Target::Card(o) => !self.is_current(o) || *d == Defined::Source && o != ctx.source.obj,
+                // Java keeps the same object when a card moves to the battlefield
+                Target::Card(o) => {
+                    let another = *d == Defined::Source && o != ctx.source.obj;
+                    !self.is_current(o) || another && self.card(o.id).zone != Zone::Battlefield
+                }
                 Target::Player(p) => self.player(p).lost,
                 Target::Ability(_) => true,
             };

@@ -1164,7 +1164,10 @@ impl Game {
                 seen.push(*t);
             }
         }
-        self.became_targets(self.stack.len() - 1, &seen);
+        let cause = self.stack.last().map(|i| self.known(i.ctx.source.obj).unwrap_or(Arc::clone(&i.ctx.source)));
+        if let Some(cause) = cause {
+            self.became_targets(self.stack.len() - 1, &seen, &cause);
+        }
         if seen.iter().any(|t| self.is_crime(you, *t)) {
             self.player_mut(you).crimes += 1;
             self.player_event(TriggerType::CommitCrime, you, 0, None);
@@ -1172,7 +1175,7 @@ impl Game {
     }
 
     /// These are targeted now by what is at this place on the stack, and were not before.
-    pub(crate) fn became_targets(&mut self, at: usize, targets: &[Target]) {
+    pub(crate) fn became_targets(&mut self, at: usize, targets: &[Target], cause: &Arc<Snap>) {
         let item = &self.stack[at];
         let spell = Arc::new(Spell::of(item, self.known(item.ctx.source.obj).unwrap_or(Arc::clone(&item.ctx.source))));
         for &t in targets {
@@ -1194,7 +1197,8 @@ impl Game {
             let cause = Cause { player: Some(spell.you), ..Cause::default() }
                 .with(Key::SourceSA, [Thing::Spell(Arc::clone(&spell))])
                 .with(Key::Source, [Thing::Card(Arc::clone(&spell.source))])
-                .with(Key::Targets, targets.iter().filter_map(|t| self.as_thing(*t)));
+                .with(Key::Targets, targets.iter().filter_map(|t| self.as_thing(*t)))
+                .with(Key::Cause, [Thing::Card(Arc::clone(cause))]);
             let by_chance = |s: &Step| s.effect.target.as_ref().is_some_and(|t| t.at_random) && !s.targets.is_empty();
             let cause = cause.flag(Flag::Random, spell.item.steps.iter().any(by_chance));
             self.happen_watched(TriggerType::BecomesTargetOnce, cause);

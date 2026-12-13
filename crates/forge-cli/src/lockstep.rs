@@ -56,6 +56,10 @@ const AI_ODDITY: &str = "Forge's AI broke the rules: ";
 const RANDOM_ODDITY: &str = "a random player broke the rules: ";
 /// `CharmAi.chooseOptionsAi` stops once it has as many as it may, which it never notices for none.
 const TOO_MANY_MODES: &str = "Forge's AI broke the rules: it chose more modes than it may";
+/// See [`Follower::paid_with_none`].
+const NO_CARDS: &str = "it paid a cost of some cards with none at all";
+/// `CharmAi.chooseOptionsAi` goes through all of them once more at the end, and counts no pawprints then.
+const TOO_MANY_PRINTS: &str = "it chose modes that are worth more pawprints than there are";
 /// `ComputerUtilCombat.getDamageToKill` is content with 1 for what has `DestroyWhenDamaged`.
 const UNDERASSIGNED: &str = "Forge's AI broke the rules: it did not assign lethal damage to what any damage destroys";
 
@@ -153,7 +157,12 @@ impl Follower {
     /// wrong, if only with the recorder.
     fn fail(&mut self, problem: String) {
         let problem = match problem.strip_prefix(AI_ODDITY) {
-            Some(what) if what != MANA_GONE && self.acting.is_some_and(|p| self.is_random(p)) => {
+            Some(what)
+                if what != MANA_GONE
+                    && what != TOO_MANY_PRINTS
+                    && what != NO_CARDS
+                    && self.acting.is_some_and(|p| self.is_random(p)) =>
+            {
                 format!("{RANDOM_ODDITY}{what}")
             }
             _ => problem,
@@ -1028,6 +1037,10 @@ impl Follower {
                 if modes.len() > d.max {
                     self.fail(TOO_MANY_MODES.to_owned());
                 }
+                if d.source.is_some_and(|id| worth_too_much(g, id, &modes)) {
+                    self.fail(format!("{AI_ODDITY}{TOO_MANY_PRINTS}"));
+                    return None;
+                }
                 // a mode chosen twice is offered twice
                 let mut picked: Vec<usize> = Vec::new();
                 for m in modes {
@@ -1734,6 +1747,10 @@ impl Follower {
             self.fail(format!("{AI_ODDITY}{DYING_BLOCKER}"));
             return None;
         }
+        if self.paid_with_none(i) {
+            self.fail(format!("{AI_ODDITY}{NO_CARDS}"));
+            return None;
+        }
         if self.x_below_minimum(i) {
             self.fail(format!("{AI_ODDITY}it paid less for X than the cost allows"));
             return None;
@@ -2391,6 +2408,18 @@ impl Follower {
         let (x, rest): (Vec<_>, Vec<_>) = symbols.partition(|s| *s == "X");
         let rest: i32 = rest.iter().map(|s| s.parse().unwrap_or(1)).sum();
         Some((paid.split(',').filter(|m| !m.is_empty()).count() as i32 - rest) / x.len() as i32)
+    }
+
+    /// Whether a cost of "any number of cards" that have something together was paid with none. `CostExile.canPay`
+    /// looks for cards that have `withTotalManaSymbols_...`, as if that were about each of them, and is content with
+    /// the none that it finds, as nobody has explained `1+` to it.
+    fn paid_with_none(&self, act: usize) -> bool {
+        let id = self.records[act].id(3);
+        let costs = self.records[act + 1..self.until].iter().find(|r| r.kind() == "costs");
+        costs.is_some_and(|r| {
+            let paid = r.fields.last().map_or("", String::as_str);
+            r.id(1) == id && paid.starts_with("1+/") && paid.ends_with('/')
+        })
     }
 
     /// Whether what `action 12` is about is an ability of card 12 that discovers.
@@ -3133,6 +3162,9 @@ impl Agent for Seat {
                     if f.find("act", |r| f.dying_blocker(g, p, r)).is_some() {
                         f.fail(format!("{AI_ODDITY}{DYING_BLOCKER}"));
                     }
+                    if f.find("act", |_| true).is_some_and(|i| f.paid_with_none(i)) {
+                        f.fail(format!("{AI_ODDITY}{NO_CARDS}"));
+                    }
                     let act = f.next("act", |_| true).map(|r| r.fields.join(" "));
                     f.fail(format!("only passing is possible here, but Java did {act:?}"));
                 }
@@ -3453,6 +3485,10 @@ fn special_fits(g: &Game, r: &Record, card: CardId, c: &Choice) -> bool {
     // two kinds belong to no face and have no name
     let nameless = r.get(7) == "null" && r.get(8) == "-";
     match c {
+        // an ability that does not use the stack
+        Choice::Activate(id, n) if *id == card && g.card(card).rules.activated[*n].immediate => {
+            same_text(g, card, &g.card(card).rules.activated[*n].text, r.get(4))
+        }
         Choice::Special(id, kind) => {
             let named = match r.get(8) {
                 // older recordings call it the same when something cloaked is turned up for its mana cost
@@ -3517,6 +3553,16 @@ fn skip_aura_targets(records: &mut [Record]) {
             records[i + 1].used = true;
         }
     }
+}
+
+/// Whether these modes of a spell are worth more than it has.
+fn worth_too_much(g: &Game, id: CardId, modes: &[String]) -> bool {
+    let Some(Op::Charm { modes: all, prints, max, .. }) = g.card(id).rules.spell.as_ref().map(|e| &e.op) else {
+        return false;
+    };
+    let worth = |m: &String| all.iter().position(|(_, text)| text == m).and_then(|i| prints.get(i));
+    let forge_engine::rules::Amount::Fixed(most) = max else { return false };
+    modes.iter().filter_map(worth).sum::<usize>() > usize::try_from(*most).unwrap_or(0)
 }
 
 /// Whether it has an ability that destroys a creature because it was dealt damage.

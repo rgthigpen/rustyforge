@@ -160,7 +160,7 @@ impl Act for ChangeTargets {
             let (by, number) = (g.stack[at].ctx.you, g.stack[at].ctx.item);
             let cards = new_ones.iter().filter_map(|t| if let Target::Card(o) = t { Some(*o) } else { None });
             g.notice_targets(by, number, cards.collect());
-            g.became_targets(at, &new_ones);
+            g.became_targets(at, &new_ones, &ctx.source.clone());
         }
         Ok(())
     }

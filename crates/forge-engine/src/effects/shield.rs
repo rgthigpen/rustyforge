@@ -190,7 +190,9 @@ impl Act for Prevent {
                 open.extend(g.find(Zone::Battlefield, f, ctx).into_iter().map(|id| Target::Card(g.obj(id))));
             }
             if let Some(d) = players {
-                open.extend(g.defined_players(d, ctx, steps).into_iter().map(Target::Player));
+                let mut players = g.defined_players(d, ctx, steps);
+                players.sort_unstable_by_key(|p| p.0);
+                open.extend(players.into_iter().map(Target::Player));
             }
             whom = g.random_one("DamagePreventEffect", &open).into_iter().collect();
             g.remember(ctx, whom.clone());

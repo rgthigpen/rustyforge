@@ -21,7 +21,7 @@ use crate::watched::{Flag, Key, Spell, Thing};
 #[derive(Clone, Debug)]
 pub struct Waiting {
     event: Happened,
-    cause: Arc<Cause>,
+    pub(crate) cause: Arc<Cause>,
     /// The battlefield as abilities that look back in time see it.
     before: Arc<Vec<Arc<Snap>>>,
     /// What the same effect put onto the battlefield, which does not look back at it. Java:

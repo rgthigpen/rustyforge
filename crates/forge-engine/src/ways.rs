@@ -142,8 +142,13 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
                 .cost(&paid(price.unwrap_or(&k.details), keyword)?)?
                 .with(Pay::Return(What::Cards(l.filter("Creature.attacking+unblocked")?)), 1);
             let effect = simple(Op::Act(Arc::new(crate::effects::play::Ninjutsu)));
-            let ninjutsu =
-                Activated { tag: Tag::Ninjutsu, ..activated(cost, effect, format!("Ninjutsu {}", k.details)) };
+            let cost_text =
+                format!("{} Return<1/Creature.attacking+unblocked/unblocked attacker>", price.unwrap_or(&k.details));
+            let ninjutsu = Activated {
+                tag: Tag::Ninjutsu,
+                cost_text,
+                ..activated(cost, effect, format!("Ninjutsu {}", k.details))
+            };
             if price.is_some() {
                 rules.activated.push(Arc::new(Activated { zone: Zone::Command, ..ninjutsu.clone() }));
             }
