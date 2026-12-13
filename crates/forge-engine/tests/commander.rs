@@ -446,3 +446,82 @@ fn an_effect_goes_on_after_its_owner_but_only_once() {
     p.run(1);
     assert_eq!((effects(&p, YOU), effects(&p, THIRD)), (0, 0), "{}", p.log());
 }
+
+#[test]
+fn attacks_trigger_in_the_order_of_the_players() {
+    let mut p = Position::with_players(3);
+    p.field(ME, &["Ellie, Brick Master", "Craw Wurm", "Hill Giant"]);
+    // declared the other way round
+    p.moves(ME, &["attack Craw Wurm at third", "attack Hill Giant"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.life(THIRD)), (16, 13), "{}", p.log());
+    // what triggered last is first on the stack, and makes the first token
+    let log = p.log();
+    let hit = |who: &str| log.find(&format!("Cordyceps Infected deals 1 damage to {who}"));
+    assert!(hit("third").is_some() && hit("third") < hit("you"), "{log}");
+}
+
+#[test]
+fn a_planeswalker_that_is_a_creature_there_can_be_a_ninja() {
+    let mut p = Position::new();
+    p.field(ME, &["Island", "Swamp", "Swamp", "Grizzly Bears"]);
+    let kaito = p.hand(ME, &["Kaito, Bane of Nightmares"])[0];
+    p.moves(ME, &["attack Grizzly Bears", "use Kaito, Bane of Nightmares"]);
+    p.run(1);
+    assert_eq!(p.zone(kaito), Zone::Battlefield, "{}", p.log());
+    assert_eq!(p.life(YOU), 17, "{}", p.log());
+}
+
+/// Ilharg brings a god along, and only with enough devotion it is a creature.
+fn raze_boar(others: &[&str], moves: &[&str]) -> Position {
+    let mut p = Position::with_players(3);
+    p.field(ME, &["Ilharg, the Raze-Boar"]);
+    p.field(ME, others);
+    p.hand(ME, &["Purphoros, God of the Forge"]);
+    p.moves(ME, &["attack Ilharg, the Raze-Boar", "yes", "Purphoros, God of the Forge"]);
+    p.moves(ME, moves);
+    p.run(1);
+    p
+}
+
+#[test]
+fn a_god_that_is_a_creature_chooses_whom_it_attacks() {
+    let devoted = ["Raging Goblin", "Raging Goblin"];
+    let p = raze_boar(&devoted, &["then third"]);
+    assert_eq!((p.life(YOU), p.life(THIRD)), (14, 14), "{}", p.log());
+}
+
+#[test]
+#[should_panic(expected = "never happened: [\"then third\"]")]
+fn nobody_is_asked_whom_a_god_attacks_that_is_no_creature() {
+    raze_boar(&[], &["then third"]);
+}
+
+#[test]
+fn an_attacker_that_phases_out_stops_attacking() {
+    let mut p = Position::new();
+    p.field(ME, &["Craw Wurm", "Hill Giant"]);
+    p.field(YOU, &["Island"]);
+    p.hand(YOU, &["Slip Out the Back"]);
+    p.moves(ME, &["attack Craw Wurm", "attack Hill Giant"]);
+    p.moves(YOU, &["declareattackers", "cast Slip Out the Back", "Craw Wurm"]);
+    p.run(1);
+    let fights = p.fights.borrow();
+    assert_eq!(fights[0], "DeclareAttackers: Craw Wurm []; Hill Giant []", "{fights:?}");
+    assert_eq!(fights[1], "DeclareAttackers: Hill Giant []", "{fights:?}");
+    assert_eq!(p.life(YOU), 17, "{}", p.log());
+}
+
+#[test]
+fn what_a_creature_blocked_that_phases_out_stays_blocked() {
+    let mut p = Position::new();
+    let wurm = p.field(ME, &["Craw Wurm"])[0];
+    p.field(YOU, &["Island", "Hill Giant"]);
+    p.hand(YOU, &["Slip Out the Back"]);
+    p.moves(ME, &["attack Craw Wurm"]);
+    p.moves(YOU, &["Hill Giant blocks Craw Wurm", "declareblockers", "cast Slip Out the Back", "Hill Giant"]);
+    p.run(1);
+    let fights = p.fights.borrow();
+    assert!(fights.iter().any(|f| f == "DeclareBlockers: Craw Wurm blocked []"), "{fights:?}");
+    assert_eq!((p.life(YOU), p.game.card(wurm).damage), (20, 0), "{}", p.log());
+}

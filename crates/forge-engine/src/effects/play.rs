@@ -11,7 +11,7 @@ use forge_cards::{ApiType, CoreType};
 use super::{Act, Io};
 use crate::chars::mana_value;
 use crate::decide::{Choice, Question};
-use crate::events::Arrival;
+use crate::events::{Arrival, Joins};
 use crate::lasting::Until;
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader, simple};
@@ -724,7 +724,7 @@ impl Act for Ninjutsu {
         let o = ctx.source.obj;
         // a commander can do that from the command zone as well
         if g.is_current(o) && matches!(g.card(o.id).zone, Zone::Hand | Zone::Command) {
-            let attacks = g.instead_of_paid(o).map(|defender| (o.id, defender)).into_iter().collect();
+            let attacks = g.instead_of_paid(o).map(|defender| (o.id, Joins::Ninja(defender))).into_iter().collect();
             let how = Arrival { tapped: true, attacks, ..Arrival::default() };
             g.move_cards_with(io, &[o.id], Zone::Battlefield, &how)?;
         }
@@ -733,12 +733,11 @@ impl Act for Ninjutsu {
 }
 
 impl Game {
-    /// Whom a creature attacks as it enters, if an attacking creature was returned for it: the same one. It
+    /// Whom something attacks as it enters, if an attacking creature was returned for it: the same one. It
     /// does so already when anything notices that it has entered.
     pub(crate) fn instead_of_paid(&self, o: Obj) -> Option<Target> {
         let stand_ins = &self.combat.as_ref()?.stand_ins;
-        let creature = self.card(o.id).rules.is(CoreType::Creature);
-        stand_ins.iter().find(|(paid_for, _)| creature && *paid_for == o).map(|(_, defender)| *defender)
+        stand_ins.iter().find(|(paid_for, _)| *paid_for == o).map(|(_, defender)| *defender)
     }
 
     /// Java: `SpellAbilityEffect.registerDelayedTrigger`.

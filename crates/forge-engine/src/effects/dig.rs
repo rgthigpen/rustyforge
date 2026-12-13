@@ -8,7 +8,7 @@ use super::change_zone::Hides;
 use super::{Act, Io};
 use crate::chars::mana_value;
 use crate::decide::{Choice, Question};
-use crate::events::Arrival;
+use crate::events::{Arrival, Joins};
 use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind, zone};
 use crate::rules::{Amount, CounterKind, Defined, Filter, Op, Zone};
 use crate::state::{CardId, Ctx, Game, PlayerId, Step, Target};
@@ -320,11 +320,7 @@ impl Act for Dig {
             let (exile_counters, exiled_with) = exiled(self.to.0);
             let mut attacks = Vec::new();
             if self.attacking && self.to.0 == Zone::Battlefield {
-                for id in &taken {
-                    let (rules, owner) = (Arc::clone(&g.card(*id).rules), g.card(*id).owner);
-                    let whom = g.attack_on_arrival(io, ctx, &rules, owner, None)?;
-                    attacks.extend(whom.map(|t| (*id, t)));
-                }
+                attacks.extend(taken.iter().map(|id| (*id, Joins::chosen(ctx, None))));
             }
             let how = Arrival {
                 attacks,
@@ -496,10 +492,7 @@ impl DigUntil {
                 }
                 let mut attacks = Vec::new();
                 if self.attacking && to == Zone::Battlefield {
-                    let rules = Arc::clone(&g.card(id).rules);
-                    let controller = if self.control { ctx.you } else { g.card(id).owner };
-                    let whom = g.attack_on_arrival(io, ctx, &rules, controller, None)?;
-                    attacks.extend(whom.map(|t| (id, t)));
+                    attacks.push((id, Joins::chosen(ctx, None)));
                 }
                 let how = Arrival {
                     attacks,

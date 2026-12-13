@@ -18,7 +18,7 @@ use std::{fs, io};
 use forge_cards::CoreType;
 use forge_cards::cost::{Cost, CostKind, CostPart};
 use forge_cards::mana::ManaSymbol;
-use forge_engine::decide::Paying;
+use forge_engine::decide::{Paying, Refusal, Then};
 use forge_engine::mana::ManaUse;
 use forge_engine::replace::Occasion;
 use forge_engine::rules::{
@@ -288,6 +288,7 @@ impl Follower {
                 differences.push(format!("dungeons: Java {java:?}, here {here:?}"));
             }
         }
+        self.compare_combat(g, start, end, &mut differences);
         self.compare_stack(g, start, end, &mut differences);
         if differences.len() == 1 && self.targeted_again(g, start, end) {
             self.fail(format!("{AI_ODDITY}it chose another target for a trigger that was on the stack"));
@@ -327,6 +328,45 @@ impl Follower {
             self.fail(format!("{AI_ODDITY}it did not choose what to attach an equipment to"));
         } else {
             self.fail(differences.join("\n"));
+        }
+    }
+
+    /// Who attacks whom, and who blocks them.
+    fn compare_combat(&self, g: &Game, start: usize, end: usize, differences: &mut Vec<String>) {
+        let fight = |attacker: String, defender: String, mut blockers: Vec<String>| {
+            blockers.sort_unstable();
+            format!("{attacker} > {defender} < {}", blockers.join("+"))
+        };
+        let named = |id: CardId| self.java(id).map_or_else(|| g.name(id).to_owned(), |id| id.to_string());
+        let java = self.records[start..end].iter().filter(|r| r.kind() == "fight");
+        let mut java: Vec<_> = java
+            .map(|r| {
+                let blockers = r.get(3).split(',').filter(|b| !b.is_empty()).map(str::to_owned).collect();
+                fight(r.get(1).to_owned(), r.get(2).to_owned(), blockers)
+            })
+            .collect();
+        let attacks = g.combat.iter().flat_map(|c| &c.attacks).filter(|a| g.snap(a.attacker.id).obj == a.attacker);
+        let mut here: Vec<_> = attacks
+            .map(|a| {
+                let defender = match a.defender {
+                    Target::Player(p) => format!("p{}", p.0),
+                    // Java: `Combat.removeFromCombat` leaves a card that does not exist in its place, also
+                    // when it phases out
+                    Target::Card(o) if g.snap(o.id).obj != o || g.card(o.id).zone != Zone::Battlefield => {
+                        "-1".to_owned()
+                    }
+                    Target::Card(o) => named(o.id),
+                    Target::Ability(_) => String::new(),
+                };
+                let blockers = a.blockers.iter().filter(|b| g.snap(b.id).obj == **b).map(|b| named(b.id));
+                fight(named(a.attacker.id), defender, blockers.collect())
+            })
+            .collect();
+        java.sort_unstable();
+        here.sort_unstable();
+        if java != here {
+            java.retain(|f| here.iter().position(|h| h == f).map(|i| here.remove(i)).is_none());
+            differences.push(format!("combat: Java {java:?}, here {here:?}"));
         }
     }
 
@@ -2899,6 +2939,24 @@ fn guarded_by_x(g: &Game, target: Target, from: CardId) -> bool {
 struct Seat(Rc<RefCell<Follower>>);
 
 impl Agent for Seat {
+    /// Nothing looks at the blocks of Forge's AI: `InputBlock.onOk` asks `CombatUtil.validateBlocks` only for a
+    /// person. `AiBlockController.makeRequiredBlocks` puts a creature that has to block alone in front of something
+    /// that takes two, `removeIllegalBlocks` takes it away again, and another one is never sent along.
+    fn refused(&mut self, g: &Game, why: &Refusal) -> Then {
+        let Refusal::MustBlock { blocker, attacker } = *why else { return Then::Change };
+        let f = self.0.borrow();
+        let p = g.card(blocker).controller;
+        let declares = g.player(p).blocks_by.unwrap_or(p);
+        if f.problem.is_some() || f.is_random(declares) || !g.needs_several_blockers(attacker) {
+            return Then::Change;
+        }
+        let nobody = f.java(attacker).map(|id| format!("{id}<"));
+        let mut lines = f.records[f.at..f.until].iter().filter(|r| r.kind() == "block");
+        let unblocked = lines
+            .any(|r| player(r.get(1)) == Some(declares) && r.get(2).split(',').any(|a| Some(a) == nobody.as_deref()));
+        if unblocked { Then::LeaveUnblocked } else { Then::Change }
+    }
+
     fn decide(&mut self, g: &Game, d: &Decision) -> Vec<usize> {
         let mut f = self.0.borrow_mut();
         if f.problem.is_none() {

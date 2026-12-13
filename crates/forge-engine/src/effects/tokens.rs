@@ -9,7 +9,7 @@ use super::{Act, Io};
 use crate::at_end::{self, AtEnd};
 use crate::continuous::Granted;
 use crate::decide::Question;
-use crate::events::Arrival;
+use crate::events::{Arrival, Joins};
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind};
 use crate::rules::{AbilityChange, Amount, CardRules, CounterKind, Defined, Duration, KwSet, Op, Zone};
@@ -209,6 +209,12 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     Ok(Some(Op::Act(op)))
 }
 
+impl Joins {
+    pub(crate) fn chosen(ctx: &Ctx, whom: Option<Vec<Target>>) -> Self {
+        Self::Choose { by: ctx.you, source: ctx.source.obj.id, whom }
+    }
+}
+
 impl Game {
     /// Puts new tokens onto the battlefield.
     pub(crate) fn enter_tokens(
@@ -225,8 +231,7 @@ impl Game {
         Ok(())
     }
 
-    /// Whom something attacks that is about to enter attacking under a player's control, if it can.
-    /// Java: `addToCombat`.
+    /// Whom a permanent attacks that an effect has attack, if it can. Java: `addToCombat`.
     pub(crate) fn attack_on_arrival(
         &self,
         io: Io<'_, '_>,
@@ -242,24 +247,43 @@ impl Game {
         Ok(self.choose_objects(io, ctx.you, ctx.source.obj.id, &whom, (1, 1))?.first().copied())
     }
 
-    /// Creatures that have just entered join the attack without having been declared.
-    pub(crate) fn enter_attacking(&mut self, attacks: &[(CardId, Target)]) {
-        for (id, defender) in attacks {
-            let attacker = self.obj(*id);
-            if self.card(*id).zone != Zone::Battlefield {
+    /// What has just entered joins the attack without having been declared. Only now, with its counters and
+    /// with all that changes it there, is it certain whether it is a creature. Java: `ChangeZoneEffect` asks
+    /// in `addToCombat` after `GameAction.changeZone`, and `PermanentEffect` does the same for sneak, but
+    /// nobody asks that about ninjutsu.
+    pub(crate) fn enter_attacking(&mut self, io: Io<'_, '_>, attacks: &[(CardId, Joins)]) -> Result<(), Stop> {
+        if attacks.is_empty() || self.combat.is_none() {
+            return Ok(());
+        }
+        self.refresh();
+        for (id, joins) in attacks {
+            let card = self.card(*id);
+            if card.zone != Zone::Battlefield {
                 continue;
             }
-            if let Some(combat) = &mut self.combat {
-                let band = combat.attacks.iter().map(|a| a.band + 1).max().unwrap_or(0);
-                combat.attacks.push(Attack {
-                    attacker,
-                    defender: *defender,
-                    band,
-                    blocked: false,
-                    blockers: Vec::new(),
-                });
+            let creature = card.rules.is(CoreType::Creature);
+            let defender = match joins {
+                Joins::Choose { by, source, whom } if creature && card.controller == self.active => {
+                    let whom = whom.clone().unwrap_or_else(|| self.defenders(self.active));
+                    self.choose_objects(io, *by, *source, &whom, (1, 1))?.first().copied()
+                }
+                Joins::Instead(defender) if creature => Some(*defender),
+                Joins::Ninja(defender) => Some(*defender),
+                _ => None,
+            };
+            if let Some(defender) = defender {
+                self.add_attacker(*id, defender);
             }
         }
+        Ok(())
+    }
+
+    /// Java: `Combat.addAttacker`.
+    pub(crate) fn add_attacker(&mut self, id: CardId, defender: Target) {
+        let attacker = self.obj(id);
+        let Some(combat) = &mut self.combat else { return };
+        let band = combat.attacks.iter().map(|a| a.band + 1).max().unwrap_or(0);
+        combat.attacks.push(Attack { attacker, defender, band, blocked: false, blockers: Vec::new() });
     }
 }
 
@@ -329,7 +353,7 @@ impl Act for Make {
                             Attacked::Anyone => None,
                             Attacked::These(d) => Some(g.defined(d, ctx, steps)),
                         };
-                        how.attacks.extend(g.attack_on_arrival(io, ctx, &rules, p, these)?.map(|t| (*id, t)));
+                        how.attacks.push((*id, Joins::chosen(ctx, these)));
                     }
                 }
                 how.enchants = made.iter().copied().filter_map(|id| Some((id, enchanted?))).collect();
