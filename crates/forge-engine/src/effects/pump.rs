@@ -32,6 +32,8 @@ struct Pump {
     walks: Option<(Defined, Vec<(String, Gained)>)>,
     /// The one for the colour that was chosen before instead, and without one nothing at all happens.
     by_color: Vec<Arc<AbilityChange>>,
+    /// Some of it is about these players.
+    about: Option<Defined>,
     /// These too, if certain cards have them now.
     shared: Option<SharedKeywords>,
     /// Also whatever else can be a target and shares a colour with one.
@@ -125,6 +127,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             Some((l.defined_with(d, aim.targets)?, each.collect::<Lowered<_>>()?))
         }
     };
+    let mut about = None;
     let keywords = r.get("KW").filter(|_| shared.is_none() && random.is_none()).unwrap_or_default();
     let by_color = match r.get("DefinedKW") {
         None => Vec::new(),
@@ -134,6 +137,10 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 Ok(Arc::new(AbilityChange { gain, ..AbilityChange::default() }))
             };
             COLORS.iter().map(of).collect::<Lowered<_>>()?
+        }
+        Some("You") => {
+            about = Some(Defined::You);
+            Vec::new()
         }
         Some(d) => return Err(r.bad("DefinedKW", d)),
     };
@@ -155,6 +162,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         random,
         walks,
         by_color,
+        about,
         shared,
         radiance: r.flag("Radiance")?,
         hidden: granted.hidden,
@@ -204,6 +212,7 @@ impl Pump {
         let plain = AbilityChange::keywords(kws) == *self.gain
             && self.choice.is_empty()
             && self.by_color.is_empty()
+            && self.about.is_none()
             && self.shared.is_none()
             && self.random.is_none()
             && self.walks.is_none()
@@ -290,6 +299,14 @@ impl Act for Pump {
             }
         }
         let more = more.map(Arc::new);
+        let about = self.about.as_ref().map(|d| {
+            let mut own = AbilityChange::clone(&self.gain);
+            for p in g.defined_players(d, ctx, steps) {
+                own.gain = own.gain.against_opponents_of(p);
+            }
+            Arc::new(own)
+        });
+        let more = more.or(about);
         let mut gain = more.as_ref().or(with_shared.as_ref()).or(by_color).unwrap_or(&self.gain);
         if !self.choice.is_empty() && !affected.is_empty() {
             let choices = self.choice.iter().map(|(name, _)| Choice::Text(name.clone())).collect();

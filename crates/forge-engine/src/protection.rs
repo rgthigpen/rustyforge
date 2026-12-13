@@ -8,9 +8,10 @@ use std::sync::Arc;
 
 use forge_cards::mana::Colors;
 
+use crate::filters::Fact;
 use crate::lower::{Lower, Lowered};
-use crate::rules::{CardRules, Filter, Gained, Prop, Static, Zone};
-use crate::state::{CardId, Ctx, Game, Snap, Target};
+use crate::rules::{CardRules, Filter, Gained, OfGiver, Prop, Static, Zone};
+use crate::state::{CardId, Ctx, Game, PlayerId, Snap, Target};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Guard {
@@ -43,12 +44,24 @@ impl Lower<'_> {
     /// `Protection from red`, `Protection:Creature.nonHuman:non-Human creatures`
     pub(crate) fn protection(self, raw: &str, rules: &mut CardRules) -> Lowered<()> {
         let guard = if let Some(text) = raw.strip_prefix("Protection:") {
+            // the one who controls what gives it
+            let text = text.replace("ControlledBy Player.PlayerUID_HostCardControllerUID", "YouCtrl");
             let fields: Vec<_> = text.split(':').collect();
-            if fields[0].starts_with("Player") {
+            let given = match fields[0] {
+                "Card.ColorsYouCtrl" => Some(OfGiver::ColorsYouCtrl),
+                "Card.cmcNEChosenNumber,Emblem" => Some(OfGiver::NotChosenNumber),
+                "Player.OpponentOf PlayerUID_ChosenPlayerUID" => Some(OfGiver::AgainstOpponentOf(None)),
+                _ => None,
+            };
+            if given.is_none() && fields[0].starts_with("Player") {
                 return Err(format!("keyword Protection from {}", fields[0]));
             }
             Guard::Protection {
-                from: Some(self.filter(fields[0])?),
+                from: Some(match given {
+                    Some(given) => self.filter_with("Card", Prop::Given(given))?,
+                    None if fields[0] == "ChosenName" => self.filter("Card.NamedCard")?,
+                    None => self.filter(fields[0])?,
+                }),
                 except: match fields.get(2) {
                     None => None,
                     Some(&"Card.CardUID_HostCardUID") => Some(Except::Giver(None)),
@@ -61,6 +74,7 @@ impl Lower<'_> {
             let from = match raw.strip_prefix("Protection from ") {
                 Some("everything") => None,
                 Some("each color") => Some(self.filter("Card.nonColorless")?),
+                Some("NotCommanderColorID") => Some(self.filter_with("Card", Prop::Given(OfGiver::NotIdentity))?),
                 Some("colorless") => Some(self.filter("Card.Colorless")?),
                 Some(color) if Colors::from_name(color).is_some_and(|c| c.count() == 1) => Some(self.of_color(color)?),
                 _ => return Err(format!("keyword {raw}")),
@@ -79,12 +93,24 @@ impl Lower<'_> {
             return Err(format!("keyword Hexproof from {kind}"));
         }
         let color = Colors::from_name(kind).is_some_and(|c| c.count() == 1);
-        let from = if color { self.of_color(kind)? } else { self.filter(kind)? };
+        let from = match kind {
+            "CardColors" => self.filter_with("Card", Prop::Given(OfGiver::CardColors))?,
+            _ if color => self.of_color(kind)?,
+            _ => self.filter(kind)?,
+        };
         rules.statics.push(Arc::new(Static::Guard(Guard::HexproofFrom(from))));
         Ok(())
     }
 
     pub(crate) fn landwalk(self, details: &str, rules: &mut CardRules) -> Lowered<()> {
+        if details == "YourBasic" {
+            for land in ["Plains", "Island", "Swamp", "Mountain", "Forest"] {
+                let lands = self.filter_with(land, Prop::Given(OfGiver::YourBasic(land.to_owned())))?;
+                let name = format!("Landwalk:{land}");
+                rules.statics.push(Arc::new(Static::Guard(Guard::Landwalk { lands, name })));
+            }
+            return Ok(());
+        }
         let lands = self.filter(details.split(':').next().unwrap_or_default())?;
         rules.statics.push(Arc::new(Static::Guard(Guard::Landwalk { lands, name: format!("Landwalk:{details}") })));
         Ok(())
@@ -113,6 +139,29 @@ pub(crate) fn prevention(text: &str) -> Option<Guard> {
 }
 
 impl Gained {
+    /// What protects a player that gets this.
+    pub(crate) fn protections(&self) -> impl Iterator<Item = &Guard> {
+        self.named.iter().flat_map(|n| &n.gain.statics).filter_map(|s| match &**s {
+            Static::Guard(g @ Guard::Protection { .. }) => Some(g),
+            _ => None,
+        })
+    }
+
+    /// The same for the opponents of a player who is known by now.
+    pub(crate) fn against_opponents_of(&self, p: PlayerId) -> Self {
+        let mut own = self.clone();
+        for s in own.named.iter_mut().flat_map(|n| &mut n.gain.statics) {
+            if let Static::Guard(Guard::Protection { from: Some(f), .. }) = Arc::make_mut(s) {
+                for (_, prop) in f.0.iter_mut().flat_map(|a| &mut a.props) {
+                    if let Prop::Given(OfGiver::AgainstOpponentOf(who)) = prop {
+                        *who = Some(p);
+                    }
+                }
+            }
+        }
+        own
+    }
+
     /// These abilities as `giver` gives them, if it matters who does.
     pub(crate) fn given_by(&self, giver: crate::state::Obj) -> Option<Self> {
         let gives =
@@ -131,7 +180,11 @@ impl Gained {
     }
 
     fn with_giver(&self, giver: CardId) -> Option<Self> {
-        let chosen = |p: &(bool, Prop)| matches!(p.1, Prop::ChosenColor(_) | Prop::ChosenType | Prop::ChosenCard(_));
+        let chosen = |p: &(bool, Prop)| match &p.1 {
+            Prop::ChosenColor(_) | Prop::ChosenType | Prop::ChosenCard(_) | Prop::Given(_) => true,
+            Prop::Fact(f) => matches!(f, Fact::Named),
+            _ => false,
+        };
         let wants = |s: &Arc<Static>| match &**s {
             Static::Guard(Guard::Protection { except: Some(Except::Giver(None)), .. }) => true,
             Static::Guard(Guard::Protection { from: Some(f), giver: None, .. }) => {
@@ -156,6 +209,16 @@ impl Gained {
 }
 
 impl Game {
+    /// Whether something that a player has is protection from this card.
+    pub(crate) fn player_guarded_from(&self, p: PlayerId, source: &Snap) -> bool {
+        self.player(p).guards.iter().any(|g| match g {
+            Guard::Protection { from, giver, .. } => from.as_ref().is_none_or(|f| {
+                self.matches(f, source, &giver.map_or_else(|| self.ctx(source.obj.id), |giver| self.ctx(giver)))
+            }),
+            _ => false,
+        })
+    }
+
     fn guards(&self, id: CardId) -> impl Iterator<Item = &Guard> {
         self.card(id).rules.guards()
     }

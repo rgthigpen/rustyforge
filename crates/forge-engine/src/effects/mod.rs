@@ -59,7 +59,7 @@ mod phasing;
 mod plain;
 pub(crate) mod play;
 mod poison;
-mod protect;
+pub(crate) mod protect;
 mod pump;
 mod put_kinds;
 mod reorder;
@@ -878,7 +878,7 @@ impl Game {
         let players: Vec<_> = self
             .alive()
             .into_iter()
-            .filter(|p| !self.player(*p).untouchable && self.player_matches(enchant, *p, &ctx))
+            .filter(|p| !self.player_guarded_from(*p, &self.snap(id)) && self.player_matches(enchant, *p, &ctx))
             .collect();
         if !players.is_empty() {
             let choices = players.iter().copied().map(Choice::Player).collect();

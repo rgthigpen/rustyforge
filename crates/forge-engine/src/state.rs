@@ -526,8 +526,8 @@ pub struct Player {
     /// Crimes committed this turn.
     pub crimes: i32,
     /// Keywords that the player has.
-    /// Protection from everything.
-    pub untouchable: bool,
+    /// What they have protection from.
+    pub guards: Vec<crate::protection::Guard>,
     pub kws: KwSet,
     /// How many cards they start with, which is also how many they can keep unless something changes that.
     pub hand_size: i32,
