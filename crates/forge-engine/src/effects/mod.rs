@@ -51,6 +51,7 @@ mod pump;
 mod replacing;
 mod retarget;
 mod reveal;
+mod rooms;
 pub(crate) mod set_state;
 mod shield;
 mod stack;
@@ -128,6 +129,7 @@ const FAMILIES: &[Family] = &[
     phasing::lower,
     lessen::lower,
     retarget::lower,
+    |_, api, r, aim| rooms::lower(api, r, aim),
     protect::lower,
     earthbend::lower,
     crate::at_end::effect,

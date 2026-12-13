@@ -902,17 +902,29 @@ impl Game {
         }
     }
 
-    fn is_locked(&self, id: CardId, door: Face) -> bool {
+    pub(crate) fn is_locked(&self, id: CardId, door: Face) -> bool {
         let face = self.card(id).face;
         self.card(id).original().types.has_subtype("Room") && face != Face::Original && face != door
     }
 
     /// Java: `Card.unlockRoom`.
-    fn unlock(&mut self, id: CardId, p: PlayerId, door: Face) {
+    pub(crate) fn unlock(&mut self, id: CardId, p: PlayerId, door: Face) {
         let open = if self.card(id).face == Face::EmptyRoom { door } else { Face::Original };
         self.show_face(id, open);
         self.refresh();
         self.unlocked_event(id, p, door);
+    }
+
+    /// Java: `Card.lockRoom`.
+    pub(crate) fn lock(&mut self, id: CardId, door: Face) {
+        let left = match (self.card(id).face, door) {
+            (Face::Original, Face::LeftSplit) => Face::RightSplit,
+            (Face::Original, _) => Face::LeftSplit,
+            _ => Face::EmptyRoom,
+        };
+        self.show_face(id, left);
+        self.refresh();
+        self.say(|g| format!("a door of {} is locked", g.name(id)));
     }
 
     /// What `p` can do now without using the stack.

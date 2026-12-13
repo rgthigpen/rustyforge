@@ -2426,3 +2426,27 @@ fn a_card_that_was_not_cast_for_free_can_be_cast_later() {
         assert_eq!((p.zone(top), p.game.card(top).controller), (Zone::Battlefield, ME), "{}", p.log());
     }
 }
+
+#[test]
+fn a_door_can_be_unlocked_and_locked_again() {
+    let mut p = with_lands();
+    p.field(ME, &["Marina Vendrell"]);
+    let room = p.hand(ME, &["Derelict Attic"])[0];
+    let mut face = |door: &str, cast: bool| {
+        if cast {
+            p.moves(ME, &["cast Derelict Attic"]);
+        }
+        p.moves(ME, &["use Marina Vendrell", door]);
+        p.run(1);
+        let left = p.game.player(ME).library.len();
+        p.run(1);
+        (p.game.card(room).face, left)
+    };
+    // its first door draws two cards when it is opened, whoever or whatever opens it
+    assert_eq!(face("Widow's Walk", true), (Face::Original, 8));
+    assert_eq!(face("Derelict Attic", false).0, Face::RightSplit);
+    assert_eq!(face("Widow's Walk", false).0, Face::EmptyRoom);
+    let before = face("Widow's Walk", false);
+    let after = face("Derelict Attic", false);
+    assert_eq!((before.0, after.0, before.1 - after.1), (Face::RightSplit, Face::Original, 3));
+}

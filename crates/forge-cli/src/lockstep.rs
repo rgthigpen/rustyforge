@@ -1105,6 +1105,23 @@ impl Follower {
                 Some((0..d.choices.len()).filter(|i| picked(&d.choices[*i])).take(d.max).collect())
             }
             Question::DamageSource | Question::Source => self.chosen_one(d),
+            // there is no line for it, but the next state says which doors are open
+            Question::Door(doors) => {
+                let next = self.records[self.until..].iter().take_while(|r| r.kind() != "act");
+                let then = next.filter(|r| r.kind() == "permanent").find(|r| Some(r.id(1)) == source)?.get(12);
+                let now = g.card(d.source?).face;
+                let open = |door: Face| now == Face::Original || now == door;
+                let after = |door: Face| {
+                    let is = |d: Face| open(d) != (d == door);
+                    match (is(Face::LeftSplit), is(Face::RightSplit)) {
+                        (true, true) => "Original",
+                        (true, false) => "LeftSplit",
+                        (false, true) => "RightSplit",
+                        (false, false) => "EmptyRoom",
+                    }
+                };
+                Some(vec![doors.iter().position(|door| after(*door) == then)?])
+            }
             Question::Protection => {
                 let r = self.next("protection", |r| player(r.get(1)) == Some(d.player))?;
                 let chosen = Choice::Text(r.get(2).to_owned());

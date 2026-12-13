@@ -32,6 +32,8 @@ pub enum Question {
     OneCost,
     /// What to get protection from.
     Protection,
+    /// Which of these doors to lock or unlock.
+    Door(Vec<crate::rules::Face>),
     /// Cards to splice onto a spell.
     Splice,
     /// Whether to pay for this creature's attack or block.
