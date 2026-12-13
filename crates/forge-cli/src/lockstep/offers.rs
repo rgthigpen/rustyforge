@@ -95,7 +95,9 @@ impl Offers {
             Question::Block(id) => ("mayblock", Some(id)),
             _ => return,
         };
-        self.declare(g, d.player, ids, (at, until), &place);
+        // somebody else can declare for a player
+        let whose = blocker.map_or(g.active, |b| g.card(b).controller);
+        self.declare(g, whose, ids, (at, until), &place);
         let here = |(i, r): &&mut (usize, Record)| {
             (at..=until).contains(i) && r.kind() == kind && r.get(1) == format!("p{}", d.player.0)
         };

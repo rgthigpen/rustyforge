@@ -886,9 +886,41 @@ class RandomPlayer extends PlayerControllerAi {
             return of(open, cost.getAbilityAmount(ability));
         }
 
+        /** The colours for which there is something to discard, if a colour is chosen for that: Specialize. */
+        private List<String> colorsToDiscard() {
+            List<String> open = new ArrayList<>();
+            for (MagicColor.Color color : ColorSet.WUBRG) {
+                boolean fits = true;
+                for (CostPart part : ability.getPayCosts().getCostParts()) {
+                    if (part instanceof CostDiscard && part.getType().contains("ChosenColor")) {
+                        CardCollection hand = new CardCollection(player.getCardsIn(ZoneType.Hand));
+                        hand.remove(source);
+                        source.setChosenColors(List.of(color.getName()));
+                        fits = !CardLists.getValidCards(hand, part.getType().split(";"), player, source, ability).isEmpty();
+                        source.setChosenColors(null);
+                    }
+                }
+                if (fits) {
+                    open.add(color.getName());
+                }
+            }
+            return open;
+        }
+
+        @Override
+        public PaymentDecision visit(CostChooseColor cost) {
+            int n = cost.getAbilityAmount(ability);
+            List<String> open = colorsToDiscard();
+            return open.size() < n ? null : PaymentDecision.colors(player.getController().chooseColors("", ability, n, n, ColorSet.fromNames(open)));
+        }
+
         @Override
         public PaymentDecision visit(CostDiscard cost) {
             String type = cost.getType();
+            if (type.contains("ChosenColor") && !source.hasChosenColor()) {
+                // only whether it will be possible, before the colour is chosen
+                return colorsToDiscard().isEmpty() ? null : PaymentDecision.card(new CardCollection());
+            }
             if (cost.payCostFromSource() || type.equals("LastDrawn") || type.equals("Hand") || type.equals("Random") || type.contains("+")
                     || type.contains("DifferentNames")) {
                 return super.visit(cost);
@@ -1483,6 +1515,16 @@ class RandomPlayer extends PlayerControllerAi {
     @Override
     public byte chooseColor(String message, SpellAbility sa, ColorSet colors) {
         return isRandom() && !colors.isColorless() ? anyColor(colors) : super.chooseColor(message, sa, colors);
+    }
+
+    @Override
+    public ColorSet chooseColors(String message, SpellAbility sa, int min, int max, ColorSet options) {
+        if (!isRandom()) {
+            return super.chooseColors(message, sa, min, max, options);
+        }
+        List<String> names = new ArrayList<>();
+        options.forEach(c -> names.add(c.getName()));
+        return ColorSet.fromNames(some(names, between(min, Math.min(max, names.size()))));
     }
 
     @Override

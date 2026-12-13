@@ -79,7 +79,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         }
         ApiType::Goad => Arc::new(Goad {
             duration: if r.peek("Duration").is_some() { l.duration(r)? } else { Duration::YourNextTurn },
-            who: aim.who("Self")?,
+            // Java: `GoadEffect` asks for `Defined$` first
+            who: aim.defined_first("Self")?,
             stop: r.flag("NoLonger")?,
             remember: r.flag("RememberGoaded")?,
         }),

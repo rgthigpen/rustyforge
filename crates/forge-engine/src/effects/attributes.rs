@@ -32,6 +32,12 @@ pub(super) fn lower(_: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     if r.get("Attributes") == Some("Plotted") && r.get("Activate").is_none() {
         return Ok(Some(Op::Act(Arc::new(Plot(aim.who("Self")?)))));
     }
+    if r.get("Attributes") == Some("Commander") {
+        let on = r.get("Activate").is_none() || r.flag("Activate")?;
+        // what a permanent was made of becomes one as well, and only its owner's
+        r.get("IncludeAllComponentCards");
+        return Ok(Some(Op::Act(Arc::new(Lead { what: aim.who("Self")?, on }))));
+    }
     let attribute = match r.need("Attributes")? {
         "Prepared" => Attribute::Prepared,
         "Saddle" | "Saddled" => Attribute::Saddled,
@@ -78,6 +84,25 @@ impl Act for Plot {
                 let gain = Gained { casting, ..Gained::default() };
                 let change = AbilityChange { gain, ..AbilityChange::default() };
                 g.alter(vec![o], vec![What::Abilities(Arc::new(change))], Vec::new());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Makes cards their owner's commanders, or ends that.
+#[derive(Debug)]
+struct Lead {
+    what: Defined,
+    on: bool,
+}
+
+impl Act for Lead {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        for o in g.defined_cards(&self.what, ctx, steps) {
+            let parts = g.other_parts(o);
+            for part in [o].into_iter().chain(parts).filter(|o| g.is_current(*o)).collect::<Vec<_>>() {
+                g.set_commander(part.id, self.on);
             }
         }
         Ok(())

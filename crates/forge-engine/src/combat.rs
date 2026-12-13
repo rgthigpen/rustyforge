@@ -36,14 +36,17 @@ impl Game {
             && c.detained.is_empty()
     }
 
-    /// Those of the defenders it may attack. One who goaded it has to wait until nobody else can be.
+    /// Those of the defenders it may attack. One who goaded it has to wait as long as it can attack another
+    /// player for nothing. Java: `CombatUtil.getGoadedAlternatives`.
     fn defenders_for(&self, id: CardId, all: &[Target]) -> Vec<Target> {
         let goaders = self.card(id).now.goaded_by;
-        let other = |t: &&Target| matches!(t, Target::Player(p) if goaders & 1 << p.0 == 0);
-        let others: Vec<_> = all.iter().filter(other).copied().collect();
-        let mut open = if goaders == 0 || others.is_empty() { all.to_vec() } else { others };
         let awake = self.card(id).settled || self.has(id, Kw::Haste);
+        let mut open = all.to_vec();
         open.retain(|t| !self.cant_attack(id, *t) && (awake || self.attacks_as_if_haste(id, *t)));
+        let other = |t: &Target| matches!(t, Target::Player(p) if goaders & 1 << p.0 == 0);
+        if goaders != 0 && open.iter().any(|t| other(t) && self.attack_cost(id, *t).is_none()) {
+            open.retain(other);
+        }
         open
     }
 
@@ -84,9 +87,11 @@ impl Game {
         let mut attacks: Vec<(CardId, Target)> = Vec::new();
         let mut exerting = Vec::new();
         let (mut unpaid, mut refused) = (0, 0);
+        // Java: `PhaseHandler.declareAttackersTurnBasedAction`, where the one who declares is also told what is wrong
+        let declares = self.player(p).attacks_by.unwrap_or(p);
         // if not everything is paid for and the rest cannot attack without it, all is declared again
         while unpaid < DECLARATIONS {
-            let picked = self.ask(io, p, Question::Attack, None, choices.clone(), 0, max)?;
+            let picked = self.ask(io, declares, Question::Attack, None, choices.clone(), 0, max)?;
             attacks.clear();
             for i in picked {
                 if attacks.iter().all(|(id, _)| *id != options[i].0) {
@@ -95,7 +100,7 @@ impl Game {
             }
             let (allowed, why) = self.allowed_attack(p, &attacks);
             if let Some(why) = why.filter(|_| refused < MOST_REFUSALS)
-                && io[self.who_decides(p)].refused(self, &why)
+                && io[self.who_decides(declares)].refused(self, &why)
             {
                 refused += 1;
                 continue;
@@ -107,7 +112,9 @@ impl Game {
                 let statics = self.card(*id).rules.statics.clone();
                 for s in &statics {
                     let Static::ExertToAttack { then, conditions } = &**s else { continue };
-                    if self.all_hold(conditions, &self.ctx(*id)) && self.ask_yes(io, p, Question::Exert, Some(*id))? {
+                    if self.all_hold(conditions, &self.ctx(*id))
+                        && self.ask_yes(io, declares, Question::Exert, Some(*id))?
+                    {
                         crate::seen::worked(&**s);
                         exerting.push((*id, then.clone()));
                     }
@@ -394,10 +401,12 @@ impl Game {
         let Some(mut combat) = self.combat.clone() else { return Ok(()) };
         for p in self.opponents(self.active) {
             let before = combat.clone();
+            // Java: `PhaseHandler.declareBlockersFor`
+            let declares = self.player(p).blocks_by.unwrap_or(p);
             for refused in 0..=MOST_REFUSALS {
-                self.ask_for_blocks(io, p, &mut combat)?;
+                self.ask_for_blocks(io, p, declares, &mut combat)?;
                 let why = self.allow_blocks(p, &mut combat).filter(|_| refused < MOST_REFUSALS);
-                if !why.is_some_and(|why| io[self.who_decides(p)].refused(self, &why)) {
+                if !why.is_some_and(|why| io[self.who_decides(declares)].refused(self, &why)) {
                     break;
                 }
                 combat.clone_from(&before);
@@ -449,8 +458,14 @@ impl Game {
         Ok(())
     }
 
-    /// What this player wants to block, one creature after the other.
-    fn ask_for_blocks(&mut self, io: Io<'_, '_>, p: PlayerId, combat: &mut Combat) -> Result<(), Stop> {
+    /// What to block with each of this player's creatures, one after the other, as `declares` wants it.
+    fn ask_for_blocks(
+        &mut self,
+        io: Io<'_, '_>,
+        p: PlayerId,
+        declares: PlayerId,
+        combat: &mut Combat,
+    ) -> Result<(), Stop> {
         let limit = self.block_limit(p);
         for id in self.battlefield.clone() {
             let all = combat.attacks.iter().flat_map(|a| &a.blockers).map(|o| o.id);
@@ -476,7 +491,7 @@ impl Game {
             let (open, least) = if must.is_empty() { (open, usize::from(any)) } else { (must, 1) };
             let choices = open.iter().map(|i| Choice::Card(combat.attacks[*i].attacker.id)).collect();
             let most = self.most_blocks(id).min(open.len());
-            for i in self.ask(io, p, Question::Block(id), None, choices, least, most)? {
+            for i in self.ask(io, declares, Question::Block(id), None, choices, least, most)? {
                 let band = combat.attacks[open[i]].band;
                 let o = self.obj(id);
                 for a in combat.attacks.iter_mut().filter(|a| a.band == band && !a.blockers.contains(&o)) {

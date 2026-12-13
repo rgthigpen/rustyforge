@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::process::ExitCode;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{fs, io};
 
@@ -685,6 +686,9 @@ impl Follower {
         field("keywords", &format!("{java:?}"), &format!("{here:?}"));
         if r.fields.len() > 12 {
             let face = match &c.specialized {
+                // it has been face down, and is its front again or stays like that
+                Some((_, front)) if Arc::ptr_eq(front, &c.whole) => format!("{:?}", java_face(c.rules.face)),
+                Some(_) if c.whole.name.is_empty() => "FaceDown".to_owned(),
                 Some((color, _)) => format!("Specialize{}", ["W", "U", "B", "R", "G"][usize::from(*color)]),
                 None => format!("{:?}", java_face(c.rules.face)),
             };
@@ -2541,7 +2545,17 @@ impl Follower {
                 return;
             }
             if r.kind() == "move" && r.get(2) == "-" && r.get(3) == "None" && !self.ids.contains_key(&r.id(1)) {
-                let Some(i) = new.iter().position(|id| g.card(*id).whole.name == r.get(4)) else { return };
+                // Java can call a card by the name of a special printing here, and only here
+                let shown = || {
+                    let mut later = self.records[self.at..].iter();
+                    later.find(|l| l.kind() == "permanent" && l.id(1) == r.id(1)).map(|l| l.get(2))
+                };
+                // by its front if it is face down already
+                let called = |name: &str| {
+                    let named = |id: &CardId| g.card(*id).whole.name == name || g.card(*id).printed.name == name;
+                    new.iter().position(named)
+                };
+                let Some(i) = called(r.get(4)).or_else(|| called(shown()?)) else { return };
                 self.ids.insert(r.id(1), new.remove(i));
             }
             if r.kind() == "move" && r.get(2) == "-" && r.get(3) == "Command" && !self.ids.contains_key(&r.id(1)) {

@@ -616,6 +616,10 @@ impl Game {
         let (owner, prepared) = (old.owner, how.prepared);
         let from_stack = old.zone == Zone::Stack;
         if to != Zone::Battlefield {
+            // what is cast is turned up first
+            if to != Zone::Stack {
+                self.lose_itself(id);
+            }
             self.show_face(id, how.face.unwrap_or_default());
             self.card_mut(id).look_as_usual();
         }
