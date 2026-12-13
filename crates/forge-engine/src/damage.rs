@@ -85,6 +85,10 @@ pub struct Damage {
     pub prevented: i32,
 }
 
+/// Damage to these takes away counters (CR 120.3c and 120.3h).
+const SHIELDED: [(CoreType, CounterKind); 2] =
+    [(CoreType::Planeswalker, CounterKind::Loyalty), (CoreType::Battle, CounterKind::Defense)];
+
 impl Game {
     /// Deals damage now, or together with what else is being gathered. Says what was damaged and by
     /// which card, if that happened right away.
@@ -192,10 +196,10 @@ impl Game {
                 } else {
                     self.happen(event, cause);
                 }
-                if let Target::Card(o) = target
-                    && self.card(o.id).rules.is(CoreType::Planeswalker)
-                {
-                    self.remove_counters(o.id, &CounterKind::Loyalty, *n);
+                if let Target::Card(o) = target {
+                    for (_, kind) in SHIELDED.iter().filter(|(t, _)| self.card(o.id).rules.is(*t)).collect::<Vec<_>>() {
+                        self.remove_counters(o.id, kind, *n);
+                    }
                 }
                 dealt.push((Arc::clone(&source), *target, snap, *n));
             }
@@ -232,9 +236,9 @@ impl Game {
             let left = (c.now.toughness - c.damage).max(0);
             if c.deathtouched { 0 } else { left }
         });
-        let walker = c.rules.is(CoreType::Planeswalker);
-        let walker = walker.then(|| self.count_on(Target::Card(self.obj(id)), &CounterKind::Loyalty));
-        creature.into_iter().chain(walker).min().unwrap_or(0)
+        let counters = SHIELDED.iter().filter(|(t, _)| c.rules.is(*t));
+        let counters = counters.map(|(_, kind)| self.count_on(Target::Card(self.obj(id)), kind));
+        creature.into_iter().chain(counters).min().unwrap_or(0)
     }
 
     /// The same damage again, once for each source and once for everything that was damaged.

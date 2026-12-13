@@ -5,6 +5,7 @@ pub mod amounts;
 pub mod at_end;
 mod attach;
 mod attack_costs;
+mod battle;
 mod cast;
 mod chars;
 mod combat;

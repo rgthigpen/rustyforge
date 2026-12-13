@@ -142,6 +142,7 @@ pub enum CounterKind {
     P1P1,
     M1M1,
     Loyalty,
+    Defense,
     Lore,
     Stun,
     /// Gives the permanent this keyword.
@@ -177,6 +178,7 @@ impl CounterKind {
             Self::P1P1 => "P1P1",
             Self::M1M1 => "M1M1",
             Self::Loyalty => "LOYALTY",
+            Self::Defense => "DEFENSE",
             Self::Lore => "LORE",
             Self::Stun => "STUN",
             Self::Keyword(k) => k.name(),
@@ -253,6 +255,8 @@ pub enum Prop {
     Other,
     /// The source haunts it.
     Haunted,
+    /// A battle that one of these players protects, or an opponent.
+    ProtectedBy(Option<Box<Defined>>),
     /// The source is encoded on it.
     Encoded,
     /// In exile with suspend and a time counter.
@@ -2245,6 +2249,8 @@ pub enum Enters {
     Day,
     /// So many counters for each card in hand with one of its creature types that is revealed.
     Amplify(i32),
+    /// An opponent has to protect it, or else its controller does.
+    Protector(bool),
     /// So many counters if an opponent likes.
     Tribute(i32),
     /// So many counters for each of these sacrificed.

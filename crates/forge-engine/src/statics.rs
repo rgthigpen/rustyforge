@@ -543,11 +543,13 @@ impl Game {
         if card.now.kws.has(Kw::Defender) && !despite() {
             return true;
         }
+        // that is always about a player: whose planeswalker it is, or who protects the battle
+        let player = self.defending_player(defender).map(Target::Player);
         self.any_law(None, |rule, ctx| match rule {
             Rule::CantAttack { card: c, whom, unless } => {
                 self.fits(c, &card, ctx)
                     && self.fits_target(whom, defender, ctx)
-                    && !(unless.is_some() && self.fits_target(unless, defender, ctx))
+                    && !(unless.is_some() && player.is_some_and(|p| self.fits_target(unless, p, ctx)))
             }
             _ => false,
         })

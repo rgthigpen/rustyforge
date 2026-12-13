@@ -88,6 +88,8 @@ pub(super) struct Play {
     repeats: bool,
     /// Casts copies and leaves the cards where they are.
     copy: bool,
+    /// Casts the back of it, as a battle that was defeated is cast.
+    transformed: bool,
     remember: bool,
     forget: bool,
     forget_all: bool,
@@ -164,6 +166,7 @@ fn lower_play(l: Lower<'_>, r: &Reader<'_>, cards: Cards) -> Lowered<Op> {
         total: r.get("WithTotalCMC").map(|n| l.amount(n)).transpose()?,
         repeats: r.flag("AllowRepeats")?,
         copy: r.flag("CopyCard")?,
+        transformed: r.flag("CastTransformed")?,
         remember: r.flag("RememberPlayed")?,
         forget: r.flag("ForgetPlayed")?,
         forget_all: r.flag("ForgetRemembered")?,
@@ -299,6 +302,7 @@ impl Play {
     fn ways(&self, g: &Game, ctx: &Ctx, p: PlayerId, id: CardId) -> Vec<Way> {
         let whole = &g.card(id).whole;
         let faces: &[Face] = match whole.layout {
+            _ if self.transformed => &[Face::Backside],
             Layout::Split => &[Face::LeftSplit, Face::RightSplit, Face::Original],
             Layout::Modal => &[Face::Original, Face::Backside],
             Layout::Adventure | Layout::Omen => &[Face::Original, Face::Secondary],
@@ -450,6 +454,7 @@ impl Play {
             total: None,
             repeats: false,
             copy: false,
+            transformed: false,
             remember: false,
             forget: false,
             forget_all: false,

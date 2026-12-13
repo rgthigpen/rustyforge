@@ -327,8 +327,7 @@ impl<'a> Lower<'a> {
         let (mut missing, mut rules) = (Vec::new(), self.blank());
         for t in &f.types.core {
             use CoreType as T;
-            if matches!(t, T::Battle | T::Conspiracy | T::Dungeon | T::Phenomenon | T::Plane | T::Scheme | T::Vanguard)
-            {
+            if matches!(t, T::Conspiracy | T::Dungeon | T::Phenomenon | T::Plane | T::Scheme | T::Vanguard) {
                 missing.push(format!("type {t}"));
             }
         }
@@ -398,6 +397,9 @@ impl<'a> Lower<'a> {
         if let Some(loyalty) = &f.loyalty {
             let own = self.amount(loyalty).and_then(|n| self.enters_with_own(CounterKind::Loyalty, n));
             note(own.map(|r| rules.replacements.push(Arc::new(r))));
+        }
+        if f.types.is(CoreType::Battle) {
+            note(self.battle(&mut rules));
         }
         if rules.chapters > 0 && f.types.has_subtype("Saga") {
             let lore = self.enters_with_own(CounterKind::Lore, Amount::Fixed(1));
@@ -1138,6 +1140,7 @@ impl<'a> Lower<'a> {
             "sharesOwnerWith" => return yes(Prop::SharesOwner),
             "suspended" => return yes(Prop::Suspended),
             "HauntedBy" => return yes(Prop::Haunted),
+            "OppProtect" => return yes(Prop::ProtectedBy(None)),
             "EncodedWithSource" => return yes(Prop::Encoded),
             "CastSa Spell.MayPlaySource" => return yes(Prop::CastThanksToSource),
             "CastSa Spell.Mayhem" => return yes(Prop::CastFor(Alt::Mayhem)),
@@ -1252,6 +1255,9 @@ impl<'a> Lower<'a> {
         }
         if let Some(walk) = name.strip_prefix("hasKeyword").filter(|k| k.starts_with("Landwalk:")) {
             return yes(Prop::Landwalk(walk.to_owned()));
+        }
+        if let Some(who) = name.strip_prefix("ProtectedBy ") {
+            return yes(Prop::ProtectedBy(Some(Box::new(self.defined(who)?))));
         }
         // "withFlash" would find flashback in Java
         if let Some(k) = name.strip_prefix("hasKeyword").and_then(evergreen) {
@@ -2396,7 +2402,7 @@ impl<'a> Lower<'a> {
     }
 
     /// Counters that a card of some type always enters with.
-    fn enters_with_own(self, kind: CounterKind, n: Amount) -> Lowered<Replacement> {
+    pub(crate) fn enters_with_own(self, kind: CounterKind, n: Amount) -> Lowered<Replacement> {
         let text = format!("CARDNAME enters with {} counters.", kind.name());
         let put = simple(Op::Act(crate::effects::enters_with(kind, n)));
         Ok(Replacement::entering(self.filter("Card.Self")?, put, Vec::new(), text))
@@ -2974,9 +2980,10 @@ pub(crate) fn counter_kind(name: &str) -> Lowered<CounterKind> {
         "M1M1" => CounterKind::M1M1,
         "LOYALTY" => CounterKind::Loyalty,
         "LORE" => CounterKind::Lore,
+        "DEFENSE" => CounterKind::Defense,
         "STUN" | "Stun" => CounterKind::Stun,
         // these change the rules for whatever has them, or go on players
-        "Any" | "ALL" | "DEFENSE" | "POISON" | "ENERGY" | "RAD" | "TICKET" | "EachFromSource" | "AllColors" => {
+        "Any" | "ALL" | "POISON" | "ENERGY" | "RAD" | "TICKET" | "EachFromSource" | "AllColors" => {
             return Err(format!("counter {name}"));
         }
         _ if name.contains(',') => return Err(format!("counter {name}")),

@@ -1209,11 +1209,13 @@ impl Game {
         self.happen_watched(mode, cause);
     }
 
-    /// The player attacked, or the one whose planeswalker is.
+    /// The player attacked, or the one whose planeswalker is or who protects the battle.
     pub(crate) fn defending_player(&self, defender: Target) -> Option<PlayerId> {
         match defender {
             Target::Player(p) => Some(p),
-            Target::Card(o) => self.known(o).map(|s| s.controller),
+            Target::Card(o) => self
+                .known(o)
+                .and_then(|s| if s.types().is(CoreType::Battle) { s.marks.protector } else { Some(s.controller) }),
         }
     }
 
