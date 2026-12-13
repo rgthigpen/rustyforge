@@ -377,6 +377,7 @@ pub enum Milestone {
     Monarch,
     Blessing,
     MaxSpeed,
+    Night,
     /// A land entered under your control this turn.
     Landfall,
     /// A permanent you controlled left the battlefield this turn.
@@ -787,7 +788,9 @@ pub enum Event {
         card: Option<Filter>,
         first: bool,
     },
-    Exploited {
+    /// A creature sacrificed or tapped for another one, which is `by`.
+    Used {
+        how: Use,
         by: Option<Filter>,
         card: Option<Filter>,
     },
@@ -807,12 +810,20 @@ pub enum Deed {
     DiscardAll,
     MillAll,
     BecomeMonarch,
+    /// Day became night, or night day.
+    ChangeTime,
     /// One or more players lost life.
     LoseLife,
     /// A Class reached this level.
     GainLevel(i32),
     /// The Ring tempts a player, who may have chosen a bearer.
     Tempt,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Use {
+    Exploit,
+    Enlist,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -886,6 +897,8 @@ pub enum Enters {
     Counters(CounterKind, Amount, Vec<Condition>),
     /// A counter or haste.
     Riot,
+    /// It becomes day if it is neither day nor night.
+    Day,
     /// So many counters if an opponent likes.
     Tribute(i32),
     /// So many counters for each of these sacrificed.
@@ -958,7 +971,7 @@ impl Event {
     /// Whether an ability that triggers on this still does when its source has left too.
     pub fn looks_back(&self) -> bool {
         match self {
-            Self::Sacrificed { .. } | Self::Exploited { .. } => true,
+            Self::Sacrificed { .. } | Self::Used { how: Use::Exploit, .. } => true,
             Self::ZoneChange { from, to, .. } => {
                 let has = |zones: &Option<Vec<Zone>>, z| zones.as_ref().is_some_and(|l| l.contains(&z));
                 has(from, Zone::Battlefield)

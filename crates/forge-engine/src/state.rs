@@ -298,6 +298,11 @@ pub struct Game {
     pub pending: Vec<PendingTrigger>,
     pub at_end_of_combat: Vec<PendingTrigger>,
     pub monarch: Option<PlayerId>,
+    /// `None` while it is neither day nor night.
+    pub night: Option<bool>,
+    /// Who cast each spell this turn, and whose turn the last one was.
+    pub casts: Vec<PlayerId>,
+    pub last_active: Option<PlayerId>,
     /// What left the battlefield during the current effect. Some of its abilities still trigger.
     pub departed: Vec<Arc<Snap>>,
     pub creature_died: bool,
@@ -332,6 +337,9 @@ impl Game {
             pending: Vec::new(),
             at_end_of_combat: Vec::new(),
             monarch: None,
+            night: None,
+            casts: Vec::new(),
+            last_active: None,
             departed: Vec::new(),
             creature_died: false,
             moves: Vec::new(),

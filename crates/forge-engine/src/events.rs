@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::decide::{Agent, Question};
-use crate::rules::{CounterKind, Deed, Enters, Event, Kw, Phase, Zone};
+use crate::rules::{CounterKind, Deed, Enters, Event, Kw, Phase, Use, Zone};
 use crate::state::{
     AbilityRef, CardId, Cause, Ctx, Game, MoveNote, Moved, Obj, PendingTrigger, PlayerId, Snap, StackItem, Target,
 };
@@ -43,7 +43,7 @@ enum Happened<'a> {
     Tapped { card: &'a Snap },
     Discarded { card: &'a Snap, player: PlayerId },
     Did { deed: Deed, player: PlayerId, cards: &'a [Arc<Snap>], first: bool },
-    Exploited { by: &'a Snap, card: &'a Snap },
+    Used { how: Use, by: &'a Snap, card: &'a Snap },
     Explored { explorer: &'a Snap, found: Option<&'a Snap> },
 }
 
@@ -111,7 +111,7 @@ impl Game {
                         }
                     }
                     // settled before it began to move
-                    Enters::Riot | Enters::Tribute(_) | Enters::Devour(..) => {}
+                    Enters::Riot | Enters::Day | Enters::Tribute(_) | Enters::Devour(..) => {}
                 }
             }
         }
@@ -333,7 +333,9 @@ impl Game {
                     && (!is_first || *first)
                     && f.as_ref().is_none_or(|f| cards.iter().any(|c| self.matches(f, c, ctx)))
             }
-            (Event::Exploited { by: f, card: g }, Happened::Exploited { by, card: c }) => card(f, by) && card(g, c),
+            (Event::Used { how, by: f, card: g }, Happened::Used { how: so, by, card: c }) => {
+                how == so && card(f, by) && card(g, c)
+            }
             (Event::Explored { explorer: f, found: g }, Happened::Explored { explorer, found }) => {
                 card(f, explorer) && g.as_ref().is_none_or(|g| found.is_some_and(|c| self.matches(g, c, ctx)))
             }
@@ -353,6 +355,7 @@ impl Game {
     }
 
     pub(crate) fn cast_event(&mut self, id: CardId, player: PlayerId) {
+        self.casts.push(player);
         let card = self.sized_snap(id);
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(player), ..Cause::default() };
         self.happen(&Happened::Cast { card: &card, player }, &cause);
@@ -404,14 +407,14 @@ impl Game {
         self.happen(&Happened::Did { deed, player, cards, first }, &cause);
     }
 
-    pub(crate) fn exploit_event(&mut self, by: &Arc<Snap>, card: &Arc<Snap>) {
+    pub(crate) fn used_event(&mut self, how: Use, by: &Arc<Snap>, card: &Arc<Snap>) {
         let cause = Cause {
             card: Some(Arc::clone(by)),
             target: Some(Target::Card(card.obj)),
             target_snap: Some(Arc::clone(card)),
             ..Cause::default()
         };
-        self.happen(&Happened::Exploited { by, card }, &cause);
+        self.happen(&Happened::Used { how, by, card }, &cause);
     }
 
     pub(crate) fn explore_event(&mut self, explorer: &Arc<Snap>, found: Option<&Snap>) {

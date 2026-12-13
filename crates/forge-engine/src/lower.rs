@@ -22,7 +22,7 @@ use crate::rules::{
     ANY_COLOR, Activated, Affected, Alternative, Amount, Base, COLORLESS_MANA, CardRules, Cmp, Condition, Cost, Count,
     CounterKind, Deed, Defined, Duration, Effect, Enters, Event, Filter, Fold, Group, Kw, KwSet, MathOp, Measure,
     Milestone, Modifiers, Op, Phase, PlayerFold, PlayerTrait, Price, Produced, Prop, Shared, Static, TargetLimit,
-    TargetSpec, Trait, Trigger, Unless, Whose, Zone,
+    TargetSpec, Trait, Trigger, Unless, Use, Whose, Zone,
 };
 
 /// Why a card cannot be used yet, as `kind detail`.
@@ -527,6 +527,7 @@ impl<'a> Lower<'a> {
             "Monarch" => either(Milestone::Monarch, rest),
             "Blessing" => either(Milestone::Blessing, rest),
             "MaxSpeed" => either(Milestone::MaxSpeed, rest),
+            "Night" => either(Milestone::Night, rest),
             "YourSpeed" if rest.is_empty() => {
                 count(Count::OfPlayers(PlayerFold::Sum, Defined::You, PlayerTrait::Speed))
             }
@@ -1512,7 +1513,9 @@ impl<'a> Lower<'a> {
                     first: deed == Deed::Surveil && r.flag("FirstTime")?,
                 }
             }
-            T::Exploited => Event::Exploited { by: filter("ValidSource")?, card: filter("ValidCard")? },
+            T::Exploited => Event::Used { how: Use::Exploit, by: filter("ValidSource")?, card: filter("ValidCard")? },
+            T::Enlisted => Event::Used { how: Use::Enlist, by: filter("ValidCard")?, card: filter("ValidEnlisted")? },
+            T::DayTimeChanges => Event::Did { deed: Deed::ChangeTime, player: None, card: None, first: false },
             T::Explores => Event::Explored { explorer: filter("ValidCard")?, found: filter("ValidExplored")? },
             T::Taps => Event::Tapped { card: need("ValidCard")? },
             T::Discarded => Event::Discarded { card: filter("ValidCard")?, player: filter("ValidPlayer")? },
@@ -1670,6 +1673,7 @@ impl<'a> Lower<'a> {
             return Err(format!("replacement {}", rep.event));
         }
         let mut name = Some(r.need("ReplaceWith")?);
+        let becomes_day = r.get("DayTime") == Some("Neither");
         r.finish()?;
         while let Some(svar) = name {
             let Some(SVar::Ability(a)) = self.face.svars.get(svar) else { return Err(format!("sub-ability {svar}")) };
@@ -1680,7 +1684,11 @@ impl<'a> Lower<'a> {
             if r.get("Defined").is_some_and(|d| d != "Self") {
                 return Err("replacement of another card".to_owned());
             }
+            if becomes_day && a.api != ApiType::DayTime {
+                return Err("param Moved DayTime".to_owned());
+            }
             rules.enters.push(match a.api {
+                ApiType::DayTime if becomes_day && r.get("Value") == Some("Day") => Enters::Day,
                 ApiType::Tap => Enters::Tapped(conditions),
                 ApiType::PutCounter => Enters::Counters(
                     counter_kind(r.need("CounterType")?)?,
@@ -1936,6 +1944,7 @@ fn milestone(name: &str) -> Option<Milestone> {
         "Monarch" => Milestone::Monarch,
         "Blessing" => Milestone::Blessing,
         "MaxSpeed" => Milestone::MaxSpeed,
+        "Night" => Milestone::Night,
         "Revolt" => Milestone::Revolt,
         _ => return None,
     })

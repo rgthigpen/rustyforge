@@ -553,6 +553,7 @@ impl Game {
                 card_types(&cards, false) >= 4
             }
             Milestone::Monarch => self.monarch == Some(p),
+            Milestone::Night => self.night == Some(true),
             Milestone::MaxSpeed => self.player(p).standing.speed == crate::designations::MAX,
             Milestone::Blessing => self.player(p).standing.blessed,
             Milestone::Hellbent => self.player(p).hand.is_empty(),

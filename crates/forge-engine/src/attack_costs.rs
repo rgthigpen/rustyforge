@@ -8,7 +8,7 @@ use forge_cards::CoreType;
 use crate::decide::{Agent, Choice, Question};
 use crate::effects::named;
 use crate::lower::simple;
-use crate::rules::{Cost, Event, Filter, Kw, Op, Phase, Price, Static, Trigger};
+use crate::rules::{Cost, Event, Filter, Kw, Op, Phase, Price, Static, Trigger, Use};
 use crate::state::{CardId, Cause, Ctx, Game, PendingTrigger, PlayerId};
 use crate::turn::Stop;
 
@@ -131,6 +131,8 @@ impl Game {
         let chosen = self.ask_cards(io, p, Question::Enlist(id), Some(id), choices, 0, 1)?;
         let Some(helper) = chosen.first().copied() else { return Ok(()) };
         self.tap(helper);
+        let (by, card) = (self.snap(id), self.snap(helper));
+        self.used_event(Use::Enlist, &by, &card);
         let trigger = Trigger {
             event: Event::Phase { phase: Phase::DeclareAttackers, player: Filter(Vec::new()) },
             effect: simple(Op::Act(named::enlisted())),

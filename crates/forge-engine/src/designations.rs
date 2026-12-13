@@ -208,6 +208,27 @@ impl Game {
         }
     }
 
+    /// Java: `Game.setDayTime`.
+    pub(crate) fn set_night(&mut self, night: bool) {
+        let before = self.night.replace(night);
+        if before == Some(night) {
+            return;
+        }
+        self.say(|_| format!("it becomes {}", if night { "night" } else { "day" }));
+        if before.is_some() {
+            self.deed_event(Deed::ChangeTime, self.active, &[], 0);
+        }
+    }
+
+    /// CR 502.2: it depends on how many spells the last turn's player cast.
+    pub(crate) fn pass_time(&mut self, spells: usize) {
+        match self.night {
+            Some(false) if spells == 0 => self.set_night(true),
+            Some(true) if spells > 1 => self.set_night(false),
+            _ => {}
+        }
+    }
+
     /// Java: `Player.increaseSpeed` and `decreaseSpeed`.
     pub(crate) fn change_speed(&mut self, p: PlayerId, by: i32) {
         let old = self.player(p).standing.speed;

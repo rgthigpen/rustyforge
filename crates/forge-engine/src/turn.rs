@@ -122,6 +122,10 @@ impl Game {
 
         self.phase = Phase::Untap;
         self.do_phasing(p);
+        let casts = std::mem::take(&mut self.casts);
+        if let Some(last) = self.last_active.replace(p) {
+            self.pass_time(casts.iter().filter(|c| **c == last).count());
+        }
         for id in self.battlefield.clone() {
             if self.card(id).controller == p {
                 let card = self.card_mut(id);

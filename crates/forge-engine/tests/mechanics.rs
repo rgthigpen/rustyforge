@@ -494,3 +494,18 @@ fn phasing_out_parts_a_pair_for_good() {
     assert_eq!(p.zone(dog), Zone::Battlefield);
     assert_eq!([wolf, dog].map(|id| p.game.card(id).now.power), [4, 1]);
 }
+
+#[test]
+fn night_falls_after_a_turn_without_spells() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain"; 3]);
+    p.hand(ME, &["Brimstone Vandal"]);
+    p.moves(ME, &["cast Brimstone Vandal"]);
+    p.run(1);
+    assert_eq!(p.game.night, Some(false));
+    // I cast a spell in my turn, so it stays day in yours
+    p.run(1);
+    assert_eq!((p.game.night, p.life(YOU)), (Some(false), 20));
+    p.run(1);
+    assert_eq!((p.game.night, p.life(YOU)), (Some(true), 19));
+}

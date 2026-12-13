@@ -11,7 +11,7 @@ use crate::lower::{Aim, Lower, Lowered, Reader, simple};
 use crate::mechanics::Marks;
 use crate::poison::rad;
 use crate::rules::{
-    CardRules, CounterKind, Deed, Defined, Duration, Enters, Event, Filter, KwSet, Op, Phase, Trigger, Zone,
+    CardRules, CounterKind, Deed, Defined, Duration, Enters, Event, Filter, KwSet, Op, Phase, Trigger, Use, Zone,
 };
 use crate::state::{CardId, Ctx, Game, Moved, PendingTrigger, PlayerId, Step, Target};
 use crate::turn::Stop;
@@ -31,7 +31,7 @@ impl Act for Exploit {
         let gone = g.may_sacrifice(io, ctx.you, &self.creature, 1, ctx)?;
         let host = g.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
         for card in gone {
-            g.exploit_event(&host, &card);
+            g.used_event(Use::Exploit, &host, &card);
         }
         Ok(())
     }
@@ -296,10 +296,12 @@ impl Act for Bond {
     }
 }
 
-/// Java: `BecomeMonarchEffect`, `RingTemptsYouEffect`, `LearnEffect`.
+/// Java: `BecomeMonarchEffect`, `RingTemptsYouEffect`, `LearnEffect`, `DayTimeEffect`.
 #[derive(Debug)]
 enum Become {
     Monarch(Defined),
+    /// Night, day, or the other one.
+    Time(Option<bool>),
     Tempted,
     Learned(Defined),
 }
@@ -316,6 +318,12 @@ pub(super) fn lower(_: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     Ok(Some(Op::Act(Arc::new(match api {
         ApiType::BecomeMonarch => Become::Monarch(aim.targets_first("You")?),
         ApiType::RingTemptsYou => Become::Tempted,
+        ApiType::DayTime => Become::Time(match r.need("Value")? {
+            "Day" => Some(false),
+            "Night" => Some(true),
+            "Switch" => None,
+            v => return Err(r.bad("Value", v)),
+        }),
         ApiType::Learn => Become::Learned(aim.targets_first("You")?),
         _ => return Ok(None),
     }))))
@@ -329,6 +337,7 @@ impl Act for Become {
                     g.become_monarch(p);
                 }
             }
+            Self::Time(night) => g.set_night(night.unwrap_or(g.night != Some(true))),
             // nobody has a Lesson outside the game, so only discarding a card to draw one is left
             Self::Learned(who) => {
                 for p in g.defined_players(who, ctx, steps) {
@@ -407,6 +416,11 @@ impl Game {
             for e in &rules.enters {
                 match e {
                     Enters::Tapped(_) | Enters::Counters(..) => {}
+                    Enters::Day => {
+                        if self.night.is_none() {
+                            self.set_night(false);
+                        }
+                    }
                     Enters::Riot => {
                         // a counter is the price for not getting haste
                         if self.ask_yes(
