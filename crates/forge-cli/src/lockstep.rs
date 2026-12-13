@@ -1267,7 +1267,11 @@ impl Follower {
                     c.zone == Zone::Battlefield
                         && c.rules.replacements.iter().any(|r| matches!(r.on, Occasion::Damaged { .. }))
                 };
-                if least.is_some_and(|least| share < least) && g.cards.iter().any(changes) {
+                // what kills it without waste is offered first, and nothing goes past a blocker that gets less
+                let goes_past = self.records[i].get(2).split(',').any(|s| s.starts_with("rest="));
+                let first = if let Some(Choice::Number(n)) = d.choices.first() { *n } else { 0 };
+                let too_little = least.is_some_and(|least| share < least) || goes_past && share < first;
+                if too_little && g.cards.iter().any(changes) {
                     self.fail(format!(
                         "{AI_ODDITY}it assigned less than lethal damage to a blocker and the rest past it"
                     ));

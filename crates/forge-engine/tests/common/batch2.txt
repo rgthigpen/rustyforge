@@ -740,3 +740,26 @@ S:Mode$ CountersRemain | ValidCard$ Card.Self | EffectZone$ All | Description$ C
 S:Mode$ Continuous | Affected$ Card.Self | MayPlay$ True | AffectedZone$ Graveyard | EffectZone$ Graveyard | RaiseCost$ Discard<2/Card> | Description$ You may cast NICKNAME from your graveyard by discarding two cards in addition to paying its other costs.
 DeckHas:Ability$Counters|Discard
 DeckHints:Ability$Counters
+
+Name:Furnace of Rath
+ManaCost:1 R R R
+Types:Enchantment
+R:Event$ DamageDone | ActiveZones$ Battlefield | ValidSource$ Card,Emblem | ValidTarget$ Permanent,Player | ReplaceWith$ DmgTwice | Description$ If a source would deal damage to a permanent or player, it deals double that damage to that permanent or player instead.
+SVar:DmgTwice:DB$ ReplaceEffect | VarName$ DamageAmount | VarValue$ X
+SVar:X:ReplaceCount$DamageAmount/Twice
+SVar:PlayMain1:TRUE
+AI:RemoveDeck:Random
+
+Name:Fog Bank
+ManaCost:1 U
+Types:Creature Wall
+PT:0/2
+K:Defender
+K:Flying
+K:Prevent all combat damage that would be dealt to and dealt by CARDNAME.
+
+Name:Colossal Dreadmaw
+ManaCost:4 G G
+Types:Creature Dinosaur
+PT:6/6
+K:Trample
