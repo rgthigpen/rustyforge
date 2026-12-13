@@ -28,6 +28,11 @@ pub enum Until {
         player: PlayerId,
         armed: bool,
     },
+    /// The end of combat in this player's next turn after this one.
+    EndOfCombatOf {
+        player: PlayerId,
+        after: u32,
+    },
     Leaves(Obj),
     PhasesOut(Obj),
     /// Someone else gets control of it.
@@ -78,6 +83,15 @@ impl Game {
             Duration::WhileTapped if there && host.tapped => {
                 vec![Until::Leaves(o), Until::PhasesOut(o), Until::Untaps(o)]
             }
+            // phasing out does not end it. Java: `SpellAbilityEffect.addUntilCommand`
+            Duration::WhileTargetTapped => {
+                let target = ctx.targets.iter().find_map(|t| if let Target::Card(o) = t { Some(*o) } else { None })?;
+                if !self.on_battlefield(target) || !self.card(target.id).tapped {
+                    return None;
+                }
+                vec![Until::Leaves(target), Until::Untaps(target)]
+            }
+            Duration::EndOfCombatYourNextTurn => vec![Until::EndOfCombatOf { player: you, after: self.turn }],
             Duration::WhileAttached if there => {
                 vec![Until::Leaves(o), Until::PhasesOut(o), Until::Unattached(o, host.attached_to?)]
             }
@@ -112,7 +126,7 @@ impl Game {
     }
 
     /// Whether this permanent has not left, though it may be phased out.
-    fn has_stayed(&self, o: Obj) -> bool {
+    pub(crate) fn has_stayed(&self, o: Obj) -> bool {
         self.is_current(o) && matches!(self.card(o.id).zone, Zone::Battlefield | Zone::PhasedOut)
     }
 

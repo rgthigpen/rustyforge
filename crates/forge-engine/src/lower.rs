@@ -1758,6 +1758,7 @@ impl<'a> Lower<'a> {
             "ChosenCardController" => controller(Defined::ChosenCards),
             "ChosenCardOwner" => owner(Defined::ChosenCards),
             "ChosenPlayer" | "Player.Chosen" => Defined::ChosenPlayer,
+            "ChoosingPlayer" => Defined::ModeChooser,
             "ActivePlayer" | "Player.Active" => Defined::ActivePlayer,
             "EffectSource" if self.in_effect => Defined::EffectSource,
             "OriginalHost" => Defined::OriginalHost,
@@ -1843,6 +1844,9 @@ impl<'a> Lower<'a> {
             _ if self.trigger.is_none() => return Err(format!("defined {text}")),
             _ if let Some(d) = self.trigger.and_then(|t| self.watched_object(t, text)) => d?,
             "TriggeredCardLKILKICopy" if self.trigger == Some(T::ChangesZone) => Defined::TriggerCardBefore,
+            "TriggeredCardLKIController" if self.trigger == Some(T::ChangesZone) => {
+                controller(Defined::TriggerCardBefore)
+            }
             "TriggeredNewCardLKICopy" | "TriggeredNewCard" => Defined::NewTriggerCard,
             "TriggeredCardLKICopy" => Defined::TriggerCard,
             // a spell is what it was when it was cast
@@ -2073,6 +2077,7 @@ impl<'a> Lower<'a> {
                 zones: vec![Zone::Battlefield],
                 min: Amount::Fixed(0),
                 max: self.amount(r.need("Support")?)?,
+                at_first: None,
                 unique: false,
                 limits: Vec::new(),
                 divide: None,
@@ -2136,6 +2141,18 @@ impl<'a> Lower<'a> {
             let kinds = kinds.map(|t| CoreType::from_script(t).ok_or_else(|| r.bad("TargetsWithSharedTypes", t)));
             limits.push(TargetLimit::TypeOf(d, kinds.collect::<Lowered<_>>()?));
         }
+        match r.get("TargetsWithControllerProperty") {
+            None => {}
+            Some("cmcLECardsInGraveyard") => limits.push(TargetLimit::ManaValueUpToGraveyard),
+            Some("powerLECardsInGraveyard") => limits.push(TargetLimit::PowerUpToGraveyard),
+            Some(p) => return Err(r.bad("TargetsWithControllerProperty", p)),
+        }
+        match r.get("TargetsWithRelatedProperty") {
+            None => {}
+            Some("LEPower") => limits.push(TargetLimit::PowerUpTo),
+            Some("LECMC") => limits.push(TargetLimit::ManaValueUpTo),
+            Some(p) => return Err(r.bad("TargetsWithRelatedProperty", p)),
+        }
         if let Some(n) = r.get("MaxTotalTargetCMC") {
             limits.push(TargetLimit::TotalManaValue(self.amount(n)?));
         }
@@ -2149,6 +2166,14 @@ impl<'a> Lower<'a> {
             filter,
             min: r.get("TargetMin").map_or(Ok(Amount::Fixed(1)), |v| self.amount(v))?,
             max: r.get("TargetMax").map_or(Ok(Amount::Fixed(1)), |v| self.amount(v))?,
+            at_first: match r.get("ValidAfterStack") {
+                None => None,
+                // Java: `SpellAbility.isLegalAfterStack`, and the ability is taken back otherwise
+                Some(text) => match text.strip_prefix("Ability.IsTargeting ") {
+                    Some(f) => Some(self.filter(f)?),
+                    None => return Err(r.bad("ValidAfterStack", text)),
+                },
+            },
             unique: r.flag("TargetUnique")?,
             limits,
             divide,
@@ -2350,6 +2375,12 @@ impl<'a> Lower<'a> {
                     fresh,
                     random,
                     optional: r.flag("Optional")?,
+                    // Java: `CharmEffect.makeChoices` only knows opponents
+                    by_opponent: match r.get("Chooser") {
+                        None => false,
+                        Some("Opponent") => true,
+                        Some(who) => return Err(r.bad("Chooser", who)),
+                    },
                 }
             }
             ApiType::Mana | ApiType::ManaReflected => {
@@ -2375,6 +2406,10 @@ impl<'a> Lower<'a> {
             }
         };
         let not = if prefix.is_empty() { None } else { r.get("ConditionNotPresent") };
+        if !prefix.is_empty() && not.is_none() && r.peek("ConditionPresent").is_none() {
+            // it only says how many of those there have to be
+            r.get("ConditionCompare");
+        }
         // Forge only looks at this if there is something that has to be present
         r.get(if prefix.is_empty() { "PresentDefined" } else { "ConditionDefined" });
         if let Some(filter) = r.get(names[0]).or(not) {
@@ -2912,7 +2947,7 @@ impl<'a> Lower<'a> {
             T::CaseSolved => Event::Solved { card: filter("ValidCard")?, player: filter("ValidPlayer")? },
             T::DayTimeChanges => Event::Did { deed: Deed::ChangeTime, player: None, card: None, first: false },
             T::Explores => Event::Explored { explorer: filter("ValidCard")?, found: filter("ValidExplored")? },
-            T::Taps => Event::Tapped { card: need("ValidCard")? },
+            T::Taps => Event::Tapped { card: filter("ValidCard")?.unwrap_or_else(Filter::any_card) },
             T::Mutates => Event::Mutated { card: need("ValidCard")? },
             T::ManaExpend => {
                 let n = r.need("Amount")?;
@@ -2944,7 +2979,14 @@ impl<'a> Lower<'a> {
             }
             T::Transformed => Event::Transformed { card: need("ValidCard")? },
             T::BecomesPlotted => Event::Plotted { card: need("ValidCard")? },
-            T::TurnFaceUp => Event::TurnedUp { card: need("ValidCard")? },
+            T::TurnFaceUp => Event::TurnedUp {
+                card: need("ValidCard")?,
+                by_you: match r.get("ValidCause") {
+                    None => false,
+                    Some("SpellAbility.YouCtrl") => true,
+                    Some(v) => return Err(r.bad("ValidCause", v)),
+                },
+            },
             T::Attached => Event::Attached {
                 what: filter("ValidSource")?,
                 to: filter("ValidTarget")?,
@@ -3350,6 +3392,7 @@ impl<'a> Lower<'a> {
                 let changeling = keyword == Keyword::Changeling;
                 let modifiers = Modifiers {
                     chosen_type: false,
+                    chosen_name: false,
                     imprinted_types: false,
                     types: changeling.then(|| Arc::new(types)),
                     colors: (!changeling).then_some(ColorChange { colors: Colors::NONE, add: false, chosen: false }),
@@ -3515,6 +3558,7 @@ impl CardRules {
             zones: if named.is_empty() { vec![Zone::Battlefield] } else { named },
             min: Amount::Fixed(1),
             max: Amount::Fixed(1),
+            at_first: None,
             unique: false,
             limits: Vec::new(),
             divide: None,
@@ -3565,6 +3609,7 @@ pub(crate) fn activated(cost: Cost, effect: Arc<Effect>, text: String) -> Activa
         opponents_turn: false,
         first_combat: false,
         per_turn: None,
+        per_turn_counted: None,
         loyalty: false,
         power_up: false,
         exhaust: false,
@@ -3675,7 +3720,7 @@ pub(crate) fn milestone(name: &str) -> Option<Milestone> {
 }
 
 /// Java: `PhaseType.parseRange`, see [`phases`].
-fn during(text: &str) -> Lowered<Condition> {
+pub(crate) fn during(text: &str) -> Lowered<Condition> {
     let value = Amount::Count(Box::new(Count::During(phases(text)?)));
     Ok(Condition { value, cmp: Cmp::Eq, to: Amount::Fixed(1) })
 }

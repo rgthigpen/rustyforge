@@ -10,7 +10,7 @@ use crate::decide::{Choice, Question};
 use crate::lasting::Until;
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{AbilityChange, Defined, Duration, Filter, Op, Zone};
+use crate::rules::{AbilityChange, Amount, Cmp, Defined, Duration, Filter, Op, Zone};
 use crate::state::{Ctx, Game, Step, Target};
 use crate::turn::Stop;
 
@@ -36,7 +36,11 @@ struct Lose {
     untaps: bool,
     /// Its controller loses control of the source.
     lost: bool,
+    /// This is no longer attached to the permanent.
+    unattached: Option<Defined>,
     at: Option<Duration>,
+    /// Something about the permanent itself, compared with something about the source.
+    when: Option<(Amount, Cmp, Amount)>,
 }
 
 /// Several players get control of several permanents. Java: `ControlGainVariantEffect`.
@@ -71,6 +75,14 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             how => return Err(r.bad("ChangeController", how)),
         };
         return Ok(Some(Op::Act(Arc::new(Shuffle { these: l.filter(r.need("AllValid")?)?, how }))));
+    }
+    if api == ApiType::ExchangeControlVariant {
+        aim.mark();
+        if r.get("Zone").is_some_and(|z| z != "Battlefield") {
+            return Err("value ExchangeControlVariant Zone".to_owned());
+        }
+        let of = l.filter_by_type(r.get("Type").unwrap_or("Card"))?;
+        return Ok(Some(Op::Act(Arc::new(Swap { of }))));
     }
     if api != ApiType::GainControl {
         return Ok(None);
@@ -111,9 +123,18 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 lose.lost = true;
                 continue;
             }
+            "UntilSourceUnattached" => {
+                lose.unattached = Some(l.defined("TriggeredSource")?);
+                continue;
+            }
             "EOT" => Duration::EndOfTurn,
             "EndOfCombat" => Duration::EndOfCombat,
             "UntilTheEndOfYourNextTurn" => Duration::EndOfYourNextTurn,
+            "StaticCommandCheck" => {
+                let (cmp, to) = l.compare(r.need("StaticCommandSVarCompare")?)?;
+                lose.when = Some((l.amount(r.need("StaticCommandCheckSVar")?)?, cmp, to));
+                continue;
+            }
             other => return Err(r.bad("LoseControl", other)),
         };
         if lose.at.replace(at).is_some() {
@@ -131,6 +152,36 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         remember: r.flag("RememberControlled")?,
         lose,
     }))))
+}
+
+/// Two players get control of as many of each other's permanents, which one player chooses. Java:
+/// `ControlExchangeVariantEffect`.
+#[derive(Debug)]
+struct Swap {
+    of: Filter,
+}
+
+impl Act for Swap {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let [one, two] = g.defined_players(&Defined::Targets, ctx, steps)[..] else { return Ok(()) };
+        let all = g.find(Zone::Battlefield, &self.of, ctx);
+        let of = |g: &Game, p| all.iter().copied().filter(|id| g.card(*id).controller == p).collect::<Vec<_>>();
+        let (first, second) = (of(g, one), of(g, two));
+        let most = first.len().min(second.len());
+        let question = |p| Question::Find(format!("what {} gives away", g.player(p).name));
+        let choices = |ids: Vec<_>| ids.into_iter().map(Choice::Card).collect::<Vec<_>>();
+        let source = Some(ctx.source.obj.id);
+        let first = g.ask_cards(io, ctx.you, question(one), source, choices(first), 0, most)?;
+        let n = first.len();
+        let second = g.ask_cards(io, ctx.you, question(two), source, choices(second), n, n)?;
+        let time = g.tick();
+        for (ids, to) in [(first, two), (second, one)] {
+            for id in ids {
+                g.alter_at(time, vec![g.obj(id)], vec![What::Control(to)], Vec::new());
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Act for Shuffle {
@@ -223,9 +274,16 @@ impl Act for GainControl {
             if self.lose.lost {
                 until.push(Until::ControlOf(source));
             }
+            for by in self.lose.unattached.iter().flat_map(|d| g.defined_cards(d, ctx, steps)) {
+                until.extend([Until::Leaves(by), Until::PhasesOut(by), Until::Unattached(by, o.id)]);
+            }
             until.extend(self.lose.at.and_then(|at| g.until(at, ctx)).unwrap_or_default());
             let time = g.tick();
             g.alter_at(time, vec![o], vec![What::Control(who)], until);
+            if let Some((value, cmp, to)) = &self.lose.when {
+                let (value, cmp, to) = (value.clone(), *cmp, to.clone());
+                g.watches.push(crate::layers::Watch { source, card: o, time, value, cmp, to });
+            }
             if self.untap {
                 g.untap(o.id, None);
             }
