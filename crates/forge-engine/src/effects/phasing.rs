@@ -1,0 +1,116 @@
+//! Permanents that phase out and in again.
+
+use std::sync::Arc;
+
+use forge_cards::ApiType;
+
+use super::{Act, Io};
+use crate::lower::{Aim, Lower, Lowered, Reader};
+use crate::rules::{Defined, Filter, Kw, Op, Zone};
+use crate::state::{CardId, Ctx, Game, Obj, PhasedOut, PlayerId, Step, Target};
+use crate::turn::Stop;
+
+/// Java: `PhasesEffect`.
+#[derive(Debug)]
+struct Phases {
+    what: What,
+    remember: bool,
+}
+
+#[derive(Debug)]
+enum What {
+    These(Defined),
+    All(Option<Defined>, Filter),
+}
+
+pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
+    if api != ApiType::Phases {
+        return Ok(None);
+    }
+    let what = match r.get("AllValid") {
+        Some(f) => What::All(aim.whose()?, l.filter_by_type(f)?),
+        None => What::These(aim.targets_first("Self")?),
+    };
+    Ok(Some(Op::Act(Arc::new(Phases { what, remember: r.flag("RememberAffected")? }))))
+}
+
+impl Act for Phases {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let cards: Vec<Obj> = match &self.what {
+            What::These(d) => g.defined_cards(d, ctx, steps),
+            What::All(whose, f) => {
+                g.find_of(Zone::Battlefield, whose, f, ctx, steps).into_iter().map(|id| g.obj(id)).collect()
+            }
+        };
+        for o in cards {
+            if !g.on_battlefield(o) {
+                continue;
+            }
+            g.phase_out(o.id, true);
+            if self.remember {
+                g.remember(ctx, [Target::Card(o)]);
+            }
+        }
+        Ok(())
+    }
+
+    fn is_harmful(&self) -> bool {
+        true
+    }
+}
+
+impl Game {
+    /// Java: `Card.phase`. Whatever is attached phases out with it.
+    pub(crate) fn phase_out(&mut self, id: CardId, direct: bool) {
+        let Some(at) = self.battlefield.iter().position(|c| *c == id) else { return };
+        let after = self.battlefield[at + 1..].to_vec();
+        self.battlefield.remove(at);
+        self.say(|g| format!("{} phases out", g.name(id)));
+        // links like this one break. Java: `Card.switchPhaseState`
+        if let Some(partner) = self.card_mut(id).marks.paired.take() {
+            self.card_mut(partner.id).marks.paired = None;
+        }
+        let card = self.card_mut(id);
+        card.zone = Zone::PhasedOut;
+        let by = card.controller;
+        self.phased.push(PhasedOut { card: id, by, direct, after });
+        let attached = |g: &Self, c: &CardId| g.card(*c).attached_to == Some(id);
+        for c in self.battlefield.iter().copied().filter(|c| attached(self, c)).collect::<Vec<_>>() {
+            self.phase_out(c, false);
+        }
+    }
+
+    /// Brings a permanent back where it was among the others, with what left together with it.
+    fn phase_in(&mut self, id: CardId) {
+        let Some(i) = self.phased.iter().position(|p| p.card == id) else { return };
+        let was = self.phased.remove(i);
+        let at = self.battlefield.iter().position(|c| was.after.contains(c)).unwrap_or(self.battlefield.len());
+        self.battlefield.insert(at, id);
+        self.say(|g| format!("{} phases in", g.name(id)));
+        self.card_mut(id).zone = Zone::Battlefield;
+        let indirect = |g: &Self, p: &PhasedOut| !p.direct && g.card(p.card).attached_to == Some(id);
+        for c in self.phased.iter().filter(|p| indirect(self, p)).map(|p| p.card).collect::<Vec<_>>() {
+            self.phase_in(c);
+        }
+        if self.card(id).attached_to.is_some_and(|to| self.card(to).zone != Zone::Battlefield) {
+            self.card_mut(id).attached_to = None;
+        }
+    }
+
+    /// CR 502.1: before anything untaps. Java: `Untap.doPhasing`.
+    pub(crate) fn do_phasing(&mut self, p: PlayerId) {
+        let back: Vec<_> = self.phased.iter().filter(|c| c.by == p && c.direct).map(|c| c.card).collect();
+        let phasing = |id: &CardId| self.card(*id).controller == p && self.has(*id, Kw::Phasing);
+        let away: Vec<_> = self.battlefield.iter().copied().filter(phasing).collect();
+        for id in back {
+            self.phase_in(id);
+        }
+        for id in &away {
+            // what is attached to something that phases out goes with that
+            if self.card(*id).attached_to.is_none_or(|to| !away.contains(&to)) {
+                self.phase_out(*id, true);
+            }
+        }
+        self.refresh();
+    }
+}

@@ -89,7 +89,7 @@ impl Game {
             Pay::Tap => on_battlefield && !card.tapped && !self.sick(id),
             Pay::Untap => on_battlefield && card.tapped && !self.sick(id),
             Pay::Life => n <= 0 || payer.life >= n,
-            Pay::Energy => payer.energy >= n,
+            Pay::Energy => self.count_on(Target::Player(bill.payer), &crate::poison::energy()) >= n,
             Pay::Damage | Pay::Discard(What::Hand) | Pay::Reveal(_, What::Hand) => true,
             Pay::Mill => count <= payer.library.len(),
             Pay::Draw(who) => self.alive().into_iter().any(|p| self.player_matches(who, p, bill.ctx)),
@@ -368,8 +368,11 @@ impl Game {
         if !self.assist(io, bill, &mut owed)? {
             return Ok(false);
         }
-        let (spend, life) = if let Some(given) = io[usize::from(p.0)].payment(self, p, bill.source()) {
+        let (spend, life) = if let Some(mut given) = io[usize::from(p.0)].payment(self, p, bill.source()) {
             self.help(bill.source(), &given.helpers, &mut owed);
+            if let (None, Some(left)) = (&given.spent, given.left) {
+                self.settle_uses(&mut given.uses, &owed, left, bill);
+            }
             for u in &given.uses {
                 if !self.use_mana(io, p, u, None)? {
                     return Ok(false);
@@ -507,7 +510,9 @@ impl Game {
             Pay::Tap => self.tap(id),
             Pay::Untap => self.untap(id),
             Pay::Life => self.lose_life(p, n),
-            Pay::Energy => self.player_mut(p).energy -= n,
+            Pay::Energy => {
+                self.remove_player_counters(p, &crate::poison::energy(), n);
+            }
             Pay::Damage => {
                 let source = self.known(bill.ctx.source.obj).unwrap_or_else(|| Arc::clone(&bill.ctx.source));
                 self.deal_damage(&[(source, Target::Player(p), n)], false);

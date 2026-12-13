@@ -292,7 +292,7 @@ impl Lower<'_> {
     pub(crate) fn activated_ability(self, a: &Ability, r: &Reader<'_>, effect: Arc<Effect>) -> Lowered<Activated> {
         let mut cost = self.cost(a.cost.as_ref().ok_or("cost none")?)?;
         self.own_changes(r, &mut cost)?;
-        let text = a.params.get("SpellDescription").unwrap_or_default().replace("CARDNAME", &self.face.name);
+        let text = self.text(a.params.get("SpellDescription"));
         let from = cost.parts.iter().find_map(|p| match &p.pay {
             Pay::Exile { from, what: What::Source, .. } => Some(from[0]),
             Pay::Discard(What::Source) => Some(Zone::Hand),

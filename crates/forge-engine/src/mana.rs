@@ -186,6 +186,54 @@ impl Game {
         Some((plan.spend?, plan.life))
     }
 
+    /// Finds out which abilities were used when a recording only says what was tapped and which kind
+    /// of mana that made: together they have to make what is owed and what was left.
+    pub(crate) fn settle_uses(&self, uses: &mut [ManaUse], owed: &Owed, left: [i32; 6], bill: &Bill<'_>) {
+        let before = self.player(bill.payer).pool.len() as i32;
+        let wanted = owed.mana_value() + left.iter().sum::<i32>() - before;
+        let mut open: Vec<Vec<(usize, i32)>> = Vec::new();
+        for u in uses.iter() {
+            let rules = &self.card(u.card).rules;
+            let Some(first) = rules.activated.get(u.ability) else { return };
+            let kind = u.made.first().copied();
+            let mut list = Vec::new();
+            for (i, a) in rules.activated.iter().enumerate() {
+                let alike = a.is_mana
+                    && a.zone == first.zone
+                    && a.cost.has(&Pay::Tap) == first.cost.has(&Pay::Tap)
+                    && a.cost.uses_up_source() == first.cost.uses_up_source();
+                if !alike || !self.usable_now(bill.payer, u.card, i, a) {
+                    continue;
+                }
+                for w in self.ways(u.card, i, a, bill) {
+                    let own = w.owed.as_ref().map_or(0, Owed::mana_value);
+                    let fits = |o: &&Output| kind.is_none_or(|k| o.first().is_some_and(|set| set & (1 << k) != 0));
+                    list.extend(w.outputs.iter().find(fits).map(|o| (i, o.len() as i32 - own)));
+                }
+            }
+            // what the recording suggests comes first
+            list.sort_by_key(|(i, _)| *i != u.ability);
+            open.push(list);
+        }
+        fn add_up(open: &[Vec<(usize, i32)>], wanted: i32, dead: &mut Vec<(usize, i32)>) -> Option<Vec<usize>> {
+            let Some((first, rest)) = open.split_first() else { return (wanted == 0).then(Vec::new) };
+            if dead.contains(&(open.len(), wanted)) {
+                return None;
+            }
+            for (ability, n) in first {
+                if let Some(mut found) = add_up(rest, wanted - n, dead) {
+                    found.insert(0, *ability);
+                    return Some(found);
+                }
+            }
+            dead.push((open.len(), wanted));
+            None
+        }
+        if let Some(found) = add_up(&open, wanted, &mut Vec::new()) {
+            uses.iter_mut().zip(found).for_each(|(u, ability)| u.ability = ability);
+        }
+    }
+
     /// Whether exactly this mana pays, and how many Phyrexian symbols are then paid with life.
     pub(crate) fn pays_exactly(&self, owed: &Owed, mana: &[Mana], life: i32) -> Option<i32> {
         let mut pool = [0; SLOTS];

@@ -14,11 +14,12 @@ use forge_engine::state::CardId;
 use forge_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
 
 const TYPES: &str = "[BasicTypes]\nForest\nMountain\nIsland\nPlains\nSwamp\n[LandTypes]\nGate\n\
-    [EnchantmentTypes]\nAura\n[ArtifactTypes]\nEquipment\nBook\nFood\nTreasure\n\
-    [CreatureTypes]\nGoblin\nElf\nBear\nBeast\nWall\nBird\nTreefolk\nScarecrow\nGiant\nFaerie\nWizard\nHuman\nKnight\nDragon\nFrog\n";
+    [EnchantmentTypes]\nAura\nCurse\n[SpellTypes]\nArcane\n[ArtifactTypes]\nEquipment\nBook\nFood\nTreasure\n\
+    [CreatureTypes]\nGoblin\nElf\nBear\nBeast\nWall\nBird\nTreefolk\nScarecrow\nGiant\nFaerie\nWizard\nHuman\nKnight\nDragon\nCat\nElemental\nFrog\n";
 
 /// Every card the tests use, as Forge scripts them.
-const CARDS: [&str; 3] = [include_str!("cards.txt"), include_str!("layers.txt"), include_str!("costs.txt")];
+const CARDS: [&str; 4] =
+    [include_str!("cards.txt"), include_str!("layers.txt"), include_str!("mechanics.txt"), include_str!("costs.txt")];
 
 pub const ME: PlayerId = PlayerId(0);
 pub const YOU: PlayerId = PlayerId(1);
@@ -39,6 +40,10 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             "r_1_1_goblin" => "Goblin Token",
             "r_1_1_elemental" => "Elemental Token",
             "g_3_3_beast" => "Beast Token",
+            "r_2_2_rebel" => "Rebel Token",
+            "c_3_3_a_phyrexian_golem" => "Phyrexian Golem Token",
+            "c_a_food_sac" => "Food Token",
+            "ur_1_1_otter_prowess" => "Otter Token",
             other => panic!("no test token {other}"),
         }))
     };

@@ -5,12 +5,13 @@ use std::sync::Arc;
 use forge_cards::CoreType;
 use forge_cards::mana::ManaSymbol;
 
-use crate::chars::{mana_value, same_creature_type};
+use crate::chars::{mana_value, same_creature_type, shares};
 use crate::cost::{Bill, Of};
 use crate::decide::{Agent, Choice, Question};
+use crate::events::Arrival;
 use crate::mana::ManaUse;
 use crate::rules::{
-    Activated, Base, Cost, Duration, Effect, Enters, Extra, Extras, Filter, Kw, Op, Phase, Prop, TargetLimit,
+    Activated, Base, Cost, Duration, Effect, Extra, Extras, Filter, Kw, Op, Phase, Prop, Shared, TargetLimit,
     TargetSpec, Whose, Zone,
 };
 use crate::state::{AbilityRef, CardId, Ctx, Game, Mana, PlayerId, Root, Snap, StackItem, Step, Target};
@@ -33,6 +34,8 @@ impl Game {
     pub(crate) fn actions(&self, p: PlayerId, offer_mana: bool) -> Vec<Choice> {
         let mut out = vec![Choice::Pass];
         let player = self.player(p);
+        let split = |s: &StackItem| s.spell.is_some_and(|id| self.card(id).rules.kws.has(Kw::SplitSecond));
+        let split_second = self.stack.iter().any(split);
         for &id in &player.hand {
             let rules = &self.card(id).rules;
             if rules.is(CoreType::Land) {
@@ -41,7 +44,7 @@ impl Game {
                 {
                     out.push(Choice::PlayLand(id));
                 }
-            } else if self.can_cast(p, id) {
+            } else if !split_second && self.can_cast(p, id) {
                 out.push(Choice::Cast(id));
             }
         }
@@ -59,7 +62,11 @@ impl Game {
                 for (i, a) in self.card(id).rules.activated.iter().enumerate().filter(|(_, a)| usable(a)) {
                     let mana = a.is_mana;
                     // these are normally used while paying
-                    if a.zone == zone && (!mana || offer_mana) && self.can_activate(p, id, i, a) {
+                    if a.zone == zone
+                        && (!mana || offer_mana)
+                        && (mana || !split_second)
+                        && self.can_activate(p, id, i, a)
+                    {
                         out.push(if mana { Choice::MakeMana(id, i) } else { Choice::Activate(id, i) });
                     }
                 }
@@ -75,13 +82,18 @@ impl Game {
             return false;
         }
         let ctx = self.ctx(id);
-        // an extra payment can change how many targets are needed, and X which
+        // an extra payment or a promise can change how many targets are needed, and X which
+        let mut promised = ctx.clone();
+        Arc::make_mut(&mut promised.source).marks.gift = rules.gift.as_ref().and(self.opponents(p).first().copied());
+        let promises = if rules.gift.is_some() { vec![ctx, promised] } else { vec![ctx] };
         let none = Extras::default();
-        let ways = std::iter::once(none).chain(rules.optional.iter().map(|(e, _)| none.with(*e, 1)));
-        ways.into_iter().any(|extras| {
-            let ctx = Ctx { extras, ..ctx.clone() };
-            let payable = |cost: &Cost| self.can_start(p, cost, Of::Spell, rules.spell.as_deref(), &ctx);
-            self.spell_costs(id, extras).iter().any(payable)
+        let mut ways = std::iter::once(none).chain(rules.optional.iter().map(|(e, _)| none.with(*e, 1)));
+        ways.any(|extras| {
+            let costs = self.spell_costs(id, extras);
+            promises.iter().any(|ctx| {
+                let ctx = Ctx { extras, ..ctx.clone() };
+                costs.iter().any(|cost| self.can_start(p, cost, Of::Spell, rules.spell.as_deref(), &ctx))
+            })
         })
     }
 
@@ -187,48 +199,69 @@ impl Game {
         Ok(picked.first().map(|i| open[*i].0.clone()))
     }
 
-    /// Asks about permanents that enter tapped unless something is paid.
-    pub(crate) fn before_entering(&mut self, io: Io<'_, '_>, p: PlayerId, id: CardId) -> Result<(), Stop> {
-        let rules = Arc::clone(&self.card(id).rules);
-        for e in &rules.enters {
-            let Enters::TappedUnless(cost) = e else { continue };
-            let ctx = Ctx { you: p, ..self.ctx(id) };
-            let bill = Bill { ctx: &ctx, payer: p, of: Of::Effect, steps: Some(&[]) };
-            if self.can_pay(cost, &bill) {
-                let question = Question::PayUnless(format!("{} enters tapped", rules.name));
-                let paid = self.ask_yes(io, p, question, Some(id))? && self.pay(io, cost, &bill, None)?.is_some();
-                self.card_mut(id).paid_to_untap = paid;
-            }
-        }
-        Ok(())
-    }
-
     pub(crate) fn play_land(&mut self, io: Io<'_, '_>, p: PlayerId, id: CardId) -> Result<(), Stop> {
         self.player_mut(p).lands_played += 1;
         self.say(|g| format!("{} plays {}", g.player(p).name, g.name(id)));
-        self.before_entering(io, p, id)?;
-        self.move_cards(&[id], Zone::Battlefield);
+        let mut how = Arrival::default();
+        self.choose_entry(io, &[id], &mut how)?;
+        self.move_cards_with(&[id], Zone::Battlefield, how);
         Ok(())
+    }
+
+    /// Cards in hand whose text this spell gains, with what that costs. Java: `AbilityUtils.addSpliceEffects`.
+    fn choose_splices(&self, io: Io<'_, '_>, p: PlayerId, id: CardId) -> Result<Vec<(Arc<Effect>, Cost)>, Stop> {
+        let spell = self.snap(id);
+        let fits = |c: &CardId| {
+            let splice = self.card(*c).rules.splice.as_ref();
+            *c != id && splice.is_some_and(|(onto, _)| self.matches(onto, &spell, &self.ctx(*c)))
+        };
+        let choices: Vec<_> = self.player(p).hand.iter().copied().filter(fits).map(Choice::Card).collect();
+        let n = choices.len();
+        let chosen = self.ask_cards(io, p, Question::Splice, Some(id), choices, 0, n)?;
+        let of = |c: CardId| {
+            let rules = &self.card(c).rules;
+            Some((rules.spell.clone()?, rules.splice.as_ref()?.1.clone()))
+        };
+        Ok(chosen.into_iter().filter_map(of).collect())
     }
 
     /// CR 601.2. False if it could not be completed; the caller then undoes everything.
     pub(crate) fn cast(&mut self, io: Io<'_, '_>, p: PlayerId, id: CardId) -> Result<bool, Stop> {
         let rules = Arc::clone(&self.card(id).rules);
         let mut ctx = self.ctx(id);
-        let Some(cost) = self.choose_costs(io, p, id, &mut ctx)? else { return Ok(false) };
+        let Some(mut cost) = self.choose_costs(io, p, id, &mut ctx)? else { return Ok(false) };
+        let mut gift = None;
+        if rules.gift.is_some() {
+            let others = self.opponents(p);
+            let choices = others.iter().copied().map(Choice::Player).collect();
+            gift = self.ask(io, p, Question::Gift, Some(id), choices, 0, 1)?.first().map(|i| others[*i]);
+        }
+        let spliced = self.choose_splices(io, p, id)?;
+        for (_, more) in &spliced {
+            cost.add(more, true);
+        }
         ctx.x = self.choose_x(io, p, &cost, Of::Spell, &ctx)?;
         self.move_cards(&[id], Zone::Stack);
         let card = self.card_mut(id);
         (card.extras, card.x_paid, card.controller) = (ctx.extras, ctx.x, p);
+        card.marks.gift = gift;
         ctx.source = self.snap(id);
 
-        let steps = match &rules.spell {
+        let mut steps = match &rules.spell {
             Some(effect) => match self.choose_steps(io, p, effect, &ctx)? {
                 Some(steps) => steps,
                 None => return Ok(false),
             },
             None => Vec::new(),
         };
+        // what is spliced onto a spell with modes is paid for and lost: `CharmEffect.makeChoices` starts by
+        // taking away every effect that follows
+        let modal = rules.spell.as_ref().is_some_and(|e| matches!(e.op, Op::Charm { .. }));
+        for (effect, _) in spliced.iter().filter(|_| !modal) {
+            if !self.add_steps(io, p, effect, &ctx, &mut steps)? {
+                return Ok(false);
+            }
+        }
         if let Some(x) = &cost.x {
             ctx.x = self.amount(x, &ctx, &steps).max(0);
             self.card_mut(id).x_paid = ctx.x;
@@ -399,6 +432,15 @@ impl Game {
             TargetLimit::EachPlayer => others.iter().all(|c| c.controller != card.controller),
             TargetLimit::DifferentManaValue => others.iter().all(|c| mana_value(c) != mana_value(&card)),
             TargetLimit::DifferentNames => others.iter().all(|c| c.rules.name != card.rules.name),
+            TargetLimit::SameCardType => others.iter().all(|c| shares(Shared::CardType, c, &card)),
+            TargetLimit::TypeOf(d, kinds) => self.defined_cards(d, ctx, steps).iter().all(|o| {
+                let other = self.snap(o.id);
+                if kinds.is_empty() {
+                    shares(Shared::CardType, &other, &card)
+                } else {
+                    kinds.iter().any(|t| card.types().is(*t) && other.types().is(*t))
+                }
+            }),
             TargetLimit::SameCreatureType => others.iter().all(|c| same_creature_type(c, &card)),
             TargetLimit::TotalManaValue(n) => {
                 others.iter().map(|c| mana_value(c)).sum::<i32>() + mana_value(&card) <= self.amount(n, ctx, steps)
