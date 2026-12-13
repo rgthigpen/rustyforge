@@ -255,7 +255,7 @@ impl Act for ChangeAttack {
             }
             combat.attacks.retain(|a| a.attacker != o);
             combat.attacks.iter_mut().for_each(|a| a.blockers.retain(|b| *b != o));
-            g.enter_attacking(&[(o.id, whom)]);
+            g.add_attacker(o.id, whom);
             // what already triggered because it attacks is about the new player
             let defender = g.defending_player(whom);
             let attacks = |c: &Cause| c.card.as_ref().is_some_and(|s| s.obj == o) && c.defender.is_some();

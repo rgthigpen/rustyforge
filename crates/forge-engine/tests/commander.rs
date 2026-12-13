@@ -444,3 +444,39 @@ fn attacks_trigger_in_the_order_of_the_players() {
     let hit = |who: &str| log.find(&format!("Cordyceps Infected deals 1 damage to {who}"));
     assert!(hit("third").is_some() && hit("third") < hit("you"), "{log}");
 }
+
+#[test]
+fn a_planeswalker_that_is_a_creature_there_can_be_a_ninja() {
+    let mut p = Position::new();
+    p.field(ME, &["Island", "Swamp", "Swamp", "Grizzly Bears"]);
+    let kaito = p.hand(ME, &["Kaito, Bane of Nightmares"])[0];
+    p.moves(ME, &["attack Grizzly Bears", "use Kaito, Bane of Nightmares"]);
+    p.run(1);
+    assert_eq!(p.zone(kaito), Zone::Battlefield, "{}", p.log());
+    assert_eq!(p.life(YOU), 17, "{}", p.log());
+}
+
+/// Ilharg brings a god along, and only with enough devotion it is a creature.
+fn raze_boar(others: &[&str], moves: &[&str]) -> Position {
+    let mut p = Position::with_players(3);
+    p.field(ME, &["Ilharg, the Raze-Boar"]);
+    p.field(ME, others);
+    p.hand(ME, &["Purphoros, God of the Forge"]);
+    p.moves(ME, &["attack Ilharg, the Raze-Boar", "yes", "Purphoros, God of the Forge"]);
+    p.moves(ME, moves);
+    p.run(1);
+    p
+}
+
+#[test]
+fn a_god_that_is_a_creature_chooses_whom_it_attacks() {
+    let devoted = ["Raging Goblin", "Raging Goblin"];
+    let p = raze_boar(&devoted, &["then third"]);
+    assert_eq!((p.life(YOU), p.life(THIRD)), (14, 14), "{}", p.log());
+}
+
+#[test]
+#[should_panic(expected = "never happened: [\"then third\"]")]
+fn nobody_is_asked_whom_a_god_attacks_that_is_no_creature() {
+    raze_boar(&[], &["then third"]);
+}

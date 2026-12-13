@@ -12,7 +12,7 @@ use super::{Act, Io};
 use crate::at_end::{self, AtEnd};
 use crate::chars::mana_value;
 use crate::decide::{Choice, Question};
-use crate::events::Arrival;
+use crate::events::{Arrival, Joins};
 use crate::faces::Looks;
 use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind, zone, zones};
 use crate::rules::{Amount, CardRules, Condition, CounterKind, Defined, Face, Filter, Op, Static, Zone};
@@ -368,12 +368,7 @@ impl Landing {
             entering.push(*id);
         }
         if self.attacking && to == Zone::Battlefield {
-            for id in &entering {
-                let rules = Arc::clone(&g.card(*id).rules);
-                let controller = control.unwrap_or(g.card(*id).owner);
-                let whom = g.attack_on_arrival(io, ctx, &rules, controller, None)?;
-                how.attacks.extend(whom.map(|t| (*id, t)));
-            }
+            how.attacks.extend(entering.iter().map(|id| (*id, Joins::chosen(ctx, None))));
         }
         if let Some(rules) = self.effect.as_ref().filter(|_| to == Zone::Battlefield && !entering.is_empty()) {
             let source = g.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
