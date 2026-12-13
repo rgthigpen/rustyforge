@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use forge_cards::ApiType;
+use forge_cards::mana::Colors;
 
 use super::{Act, Io};
 use crate::at_end::{self, AtEnd};
@@ -10,7 +11,9 @@ use crate::continuous::fits_player;
 use crate::decide::{Choice, Question};
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{AbilityChange, Amount, Blocks, Defined, Duration, Filter, Gained, Kw, KwSet, MathOp, Op, Zone};
+use crate::rules::{
+    AbilityChange, Amount, Blocks, Defined, Duration, Filter, Gained, Kw, KwSet, MathOp, Op, SharedKeywords, Zone,
+};
 use crate::state::{Ctx, Game, Obj, Step, Target};
 use crate::turn::Stop;
 
@@ -22,6 +25,10 @@ struct Pump {
     gain: Arc<AbilityChange>,
     /// One of these instead, which the controller chooses.
     choice: Vec<(String, Arc<AbilityChange>)>,
+    /// These too, if certain cards have them now.
+    shared: Option<SharedKeywords>,
+    /// Also whatever else can be a target and shares a colour with one.
+    radiance: bool,
     hidden: KwSet,
     switches: usize,
     blocks: Option<Blocks>,
@@ -70,7 +77,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         Some("Triple") if api == ApiType::Pump => Ok(Size::Own(2)),
         n => l.change(n.unwrap_or("0")).map(Size::By),
     };
-    let granted = l.granted(r.get("KW").unwrap_or_default())?;
+    let shared = l.shared_keywords(r, "KW")?;
+    let granted = l.granted(r.get("KW").filter(|_| shared.is_none()).unwrap_or_default())?;
     let mut choice = Vec::new();
     if r.get("KW").is_none() && api == ApiType::Pump {
         for name in r.get("KWChoice").into_iter().flat_map(|v| v.split(',')) {
@@ -85,6 +93,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         toughness: size("NumDef")?,
         gain: Arc::new(AbilityChange { gain: granted.gain, ..AbilityChange::default() }),
         choice,
+        shared,
+        radiance: r.flag("Radiance")?,
         hidden: granted.hidden,
         switches: granted.switches,
         blocks: if r.flag("CanBlockAny")? {
@@ -123,6 +133,8 @@ impl Pump {
         let Gained { kws, .. } = self.gain.gain;
         let plain = AbilityChange::keywords(kws) == *self.gain
             && self.choice.is_empty()
+            && self.shared.is_none()
+            && !self.radiance
             && self.hidden == KwSet::EMPTY
             && self.switches == 0
             && self.blocks.is_none()
@@ -141,6 +153,20 @@ impl Pump {
     }
 }
 
+impl Game {
+    /// What else shares a colour with the nearest targets and could be one. Java: `CardUtil.getRadiance`.
+    fn radiance(&self, ctx: &Ctx, steps: &[Step]) -> Vec<Obj> {
+        let aimed = steps.iter().rev().find_map(|s| Some((s, s.effect.target.as_ref()?)));
+        let Some((step, spec)) = aimed else { return Vec::new() };
+        let targets: Vec<_> = step.targets.iter().filter_map(|t| self.target_card(*t)).collect();
+        let colors = targets.iter().fold(Colors::NONE, |all, id| all.union(self.card(*id).rules.colors));
+        let you = self.card(ctx.source.obj.id).controller;
+        let found = self.find(Zone::Battlefield, &spec.filter, &Ctx { you, ..ctx.clone() }).into_iter();
+        let found = found.filter(|id| !targets.contains(id) && self.card(*id).rules.colors.intersects(colors));
+        found.map(|id| self.obj(id)).collect()
+    }
+}
+
 impl Act for Pump {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let Some(until) = g.until(self.duration, ctx) else { return Ok(()) };
@@ -150,8 +176,17 @@ impl Act for Pump {
             let players = g.defined_players(what, ctx, steps);
             g.alter_players(players, &self.gain, until.clone());
         }
+        let mut affected = affected;
+        if self.radiance {
+            affected.extend(g.radiance(ctx, steps));
+        }
         let affected: Vec<_> = affected.into_iter().filter(|o| self.zones.contains(&g.card(o.id).zone)).collect();
-        let mut gain = &self.gain;
+        let with_shared = self.shared.as_ref().map(|shared| {
+            let mut change = AbilityChange::clone(&self.gain);
+            change.gain.add(g.shared_keywords(shared, ctx));
+            Arc::new(change)
+        });
+        let mut gain = with_shared.as_ref().unwrap_or(&self.gain);
         if !self.choice.is_empty() && !affected.is_empty() {
             let choices = self.choice.iter().map(|(name, _)| Choice::Text(name.clone())).collect();
             let picked = g.ask(io, ctx.you, Question::Keyword, Some(ctx.source.obj.id), choices, 1, 1)?;

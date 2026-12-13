@@ -224,7 +224,7 @@ impl Act for Over {
                 g.lose_game(io, p, Loss::Effect)?;
             }
         }
-        g.check_over();
+        g.check_over(io)?;
         Ok(())
     }
 }

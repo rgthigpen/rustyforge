@@ -44,6 +44,8 @@ pub struct Arrival {
     pub prepared: bool,
     /// Set for a spell on its way from the stack to the graveyard: whether it had no legal target.
     pub fizzled: Option<bool>,
+    /// A spell leaves the stack, and not just its card. Java: `AbilityKey.StackSa`.
+    pub with_spell: bool,
     /// Moved from the stack by something that does not stop the spell.
     pub spell_goes_on: bool,
     /// What chose haste when it entered.
@@ -74,6 +76,7 @@ pub enum Happened {
     Moved {
         from: Zone,
         to: Zone,
+        /// As it was, if it left the battlefield.
         card: Arc<Snap>,
         /// How the card is where it went.
         after: Arc<Snap>,
@@ -420,6 +423,9 @@ impl Game {
                 self.counters_together(counters, by);
             }
         }
+        let effects =
+            batch.moved.iter().zip(&batch.by).filter(|((.., to), by)| *to == Zone::Battlefield && by.is_some());
+        let newcomers = Arc::new(effects.map(|((_, new, _), _)| *new).collect::<Vec<_>>());
         for ((old, new, to), by) in batch.moved.into_iter().zip(batch.by) {
             // what left is judged by how it was, everything else by how it is
             let left = old.zone == Zone::Battlefield;
@@ -438,7 +444,8 @@ impl Game {
                 let after = Arc::clone(&after);
                 self.moves.push(MoveNote { before: Arc::clone(&old), after, from: old.zone, to });
             }
-            self.happen_later(Happened::Moved { from: old.zone, to, card, after }, cause, Arc::clone(&batch.field));
+            let event = Happened::Moved { from: old.zone, to, card, after };
+            self.happen_together(event, cause, Arc::clone(&batch.field), Arc::clone(&newcomers));
             // it went to its owner's side
             if left && old.controller != old.owner {
                 let (card, from) = (Arc::clone(&old), old.controller);
@@ -623,6 +630,7 @@ impl Game {
         card.zone = to;
         card.timestamp = time;
         card.world_since = None;
+        card.just_moved = card.commander;
         (card.controller, card.own_controller, card.controlled_since) = (owner, owner, 0);
         card.changes.clear();
         card.altered = false;
@@ -705,6 +713,8 @@ impl Game {
             if let Some(list) = self.zone_list(card.owner, to) {
                 match usize::try_from(how.position) {
                     Ok(at) if to == Zone::Library => list.insert(at.min(list.len()), part),
+                    // commanders come before everything else there
+                    _ if to == Zone::Command => list.insert(0, part),
                     _ => list.push(part),
                 }
             }
@@ -737,7 +747,7 @@ impl Game {
     }
 
     /// What was moved only until this leaves the battlefield is on its way back.
-    fn host_left(&mut self, host: Obj) {
+    pub(crate) fn host_left(&mut self, host: Obj) {
         let (gone, rest): (Vec<UntilLeft>, _) =
             std::mem::take(&mut self.until_left).into_iter().partition(|u| u.host == host);
         self.until_left = rest;
@@ -831,8 +841,9 @@ impl Game {
         let player = |f: &Option<_>, p: PlayerId| f.as_ref().is_none_or(|f| self.player_matches(f, p, ctx));
         match (event, happened) {
             (Event::ZoneChange { from, to, card: f }, Happened::Moved { from: was, to: now, card, after }) => {
-                // only what has to come from the battlefield is about how it was there
-                let looks_back = from.as_deref() == Some(&[Zone::Battlefield]) || *now == Zone::Battlefield;
+                // Java: `TriggerChangesZone.performTest` only looks back if that is the one place it is about
+                let looks_back =
+                    from.as_deref() == Some(&[Zone::Battlefield]) || matches!(now, Zone::Battlefield | Zone::Nowhere);
                 from.as_ref().is_none_or(|z| z.contains(was))
                     && to.as_ref().is_none_or(|z| z.contains(now))
                     && was != now

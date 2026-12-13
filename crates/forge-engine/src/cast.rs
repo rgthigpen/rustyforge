@@ -49,12 +49,13 @@ impl Game {
         let others = self.players.iter().filter(|o| !std::ptr::eq(*o, player));
         let others = others.flat_map(|o| o.hand.iter().chain(&o.graveyard).chain(&o.exile).chain(o.library.first()));
         let own = player.hand.iter().chain(&player.graveyard).chain(&player.exile).chain(player.library.first());
+        let commanders = player.command.iter().filter(|id| self.card(**id).commander);
         // what only a permission lets somebody else play
         let permits = |id| self.card(id).rules.statics.iter().any(|s| matches!(&**s, Static::MayPlay(_)));
         let permitted = self.static_sources().any(permits);
         let theirs = self.players.iter().filter(|o| permitted && !std::ptr::eq(*o, player));
         let theirs = theirs.flat_map(|o| o.library.first().into_iter().chain(&o.graveyard).chain(&o.hand));
-        for id in own.chain(others).chain(theirs).copied() {
+        for id in own.chain(others).chain(commanders).chain(theirs).copied() {
             for way in self.ways(p, id) {
                 let usual = way == Way::default();
                 if way.alt.is_none() && self.as_face(id, way.face).rules.is(CoreType::Land) {
@@ -71,11 +72,12 @@ impl Game {
                 Zone::Battlefield => &self.battlefield,
                 Zone::Hand => &player.hand,
                 Zone::Command => &player.command,
+                Zone::Exile => &player.exile,
                 _ => &player.graveyard,
             }
         };
         out.extend(self.specials(p).into_iter().map(|(id, kind)| Choice::Special(id, kind)));
-        for zone in [Zone::Battlefield, Zone::Hand, Zone::Graveyard, Zone::Command] {
+        for zone in [Zone::Battlefield, Zone::Hand, Zone::Graveyard, Zone::Exile, Zone::Command] {
             for &id in own(zone) {
                 // some abilities are for anyone to use
                 let own = self.card(id).controller == p;
@@ -83,7 +85,7 @@ impl Game {
                 for (i, a) in self.card(id).rules.activated.iter().enumerate().filter(|(_, a)| usable(a)) {
                     let mana = a.is_mana;
                     // these are normally used while paying
-                    if a.zone == zone
+                    if (a.zone == zone || a.also == Some(zone))
                         && (!mana || offer_mana)
                         && (mana || !split_second)
                         && self.can_activate(p, id, i, a)
@@ -115,7 +117,8 @@ impl Game {
             return out;
         }
         let warped = c.zone == Zone::Exile && c.warped && c.owner == p && c.entered_turn < self.turn;
-        let allowed = warped || c.zone == Zone::Exile && c.adventurer == Some(p);
+        let waits = c.commander && c.zone == Zone::Command && c.owner == p;
+        let allowed = waits || warped || c.zone == Zone::Exile && c.adventurer == Some(p);
         for face in faces {
             if c.whole.face(face).is_none() {
                 continue;
@@ -126,7 +129,8 @@ impl Game {
             let halves = face == Face::Original && c.whole.layout == Layout::Split;
             let way = Way { face, alt: None, permit: None };
             let home = if rules.aftermath { Zone::Graveyard } else { Zone::Hand };
-            if c.zone == home && c.owner == p && !halves {
+            // every way to cast a spell is open to a commander. Java: `Player.createCommanderEffect`
+            if (c.zone == home && c.owner == p || waits) && !halves {
                 out.push(way);
             }
             let usual = (!halves && (!rules.aftermath || c.zone == Zone::Graveyard)).then_some(None);
@@ -159,6 +163,9 @@ impl Game {
             }
             let adventurer = c.zone == Zone::Exile && c.adventurer == Some(p) && face == Face::Original;
             for (i, alt) in rules.ways.iter().enumerate() {
+                if waits && alt.is_spell() {
+                    out.push(Way { alt: Some(i), ..way });
+                }
                 if self.offers(p, id, alt) {
                     out.push(Way { alt: Some(i), ..way });
                     // what only adds to the cost goes with something that replaces the rest of it
@@ -672,6 +679,9 @@ impl Game {
         self.show_stacked(io, p);
         let brief = self.may_play(way.permit).is_some_and(|m| m.untimely);
         self.use_permit(way.permit);
+        if from == Zone::Command {
+            self.card_mut(id).commander_casts += 1;
+        }
         self.refresh();
         self.reset_triggers();
         self.dilemma_event();
@@ -717,6 +727,11 @@ impl Game {
         let riders = ctx.paid.iter().filter(|(how, _)| *how == Paid::Tapped).map(|(_, c)| Arc::clone(c));
         let riders: Vec<_> = riders.collect();
         self.count_use(id, used);
+        if ability.immediate {
+            self.say(|g| format!("{}: {}", g.player(p).name, ability.text));
+            self.run(io, &ability.effect.op, &mut ctx, &[])?;
+            return Ok(true);
+        }
         let aimed = self.aimed(&steps);
         self.say(|g| format!("{} activates {}{aimed}", g.player(p).name, g.name(id)));
         let x = ctx.x;

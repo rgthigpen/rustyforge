@@ -2,6 +2,7 @@
 
 mod coverage;
 mod dump;
+mod format;
 mod games;
 mod idle;
 mod lockstep;
@@ -19,6 +20,8 @@ use forge_cards::ability::SVar;
 use forge_cards::db::CardDb;
 use forge_cards::script::Code;
 use forge_engine::{Library, seen};
+
+use crate::format::Format;
 
 const USAGE: &str = "\
 Usage: forge [--res DIR] COMMAND
@@ -42,6 +45,8 @@ Usage: forge [--res DIR] COMMAND
                             half of each deck is then cards that were not on it
   lockstep DIR [KNOWN] [-v] replay games recorded from Java and compare every state. With KNOWN, also
                             says how many of the cards that are not on that list were used
+  --commander, --players N  for stress and decks: give everybody commanders; how many players there are
+
   exercised [--used|--random|--only-ai|--unused] DIR...
                             count the playable cards used in recorded games that match: by a player who
                             chooses at random, only by Forge's AI, or not at all. Or list one of these.
@@ -100,6 +105,10 @@ fn main() -> ExitCode {
     }
     let verbose = args.iter().any(|a| a == "-v");
     args.retain(|a| a != "-v");
+    let Some(format) = Format::take(&mut args) else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
 
     let result = match args[..] {
@@ -130,10 +139,11 @@ fn main() -> ExitCode {
             games::simulate(&res, a, b, number(rest, 0, Some(100)), number(rest, 1, Some(1)))
         }
         ["stress", ref rest @ ..] if rest.len() <= 2 => {
-            games::stress(&res, number(rest, 0, Some(1000)), number(rest, 1, Some(1)), verbose)
+            games::stress(&res, number(rest, 0, Some(1000)), number(rest, 1, Some(1)), format, verbose)
         }
         ["decks", dir, n, ref rest @ ..] if rest.len() <= 2 => {
-            games::write_decks(&res, dir, number(&[n], 0, None), number(rest, 0, Some(1)), rest.get(1).copied())
+            let seed = number(rest, 0, Some(1));
+            games::write_decks(&res, dir, (number(&[n], 0, None), seed), rest.get(1).copied(), format)
         }
         ["lockstep", dir, ref rest @ ..] if rest.len() <= 1 => lockstep::run(&res, dir, rest.first().copied(), verbose),
         ["exercised", what @ ("--used" | "--unused" | "--random" | "--only-ai"), ref dirs @ ..] if !dirs.is_empty() => {

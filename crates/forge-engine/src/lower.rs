@@ -322,6 +322,7 @@ impl<'a> Lower<'a> {
             opening: Vec::new(),
             enchant: None,
             splice: None,
+            intensity: 0,
             works_elsewhere: false,
             oracle: f.oracle.replace("\\n", "\n"),
             needs_decks: needs_decks(f),
@@ -439,6 +440,14 @@ impl<'a> Lower<'a> {
     /// The rules of any card, by name.
     pub(crate) fn card(self, name: &str) -> Lowered<Arc<CardRules>> {
         (self.tokens)(&format!("{CARD}{name}"))
+    }
+
+    /// The rules of a card, or of its rebalanced version if there is one.
+    pub(crate) fn balanced_card(self, name: &str) -> Lowered<Arc<CardRules>> {
+        match self.card(&format!("A-{name}")) {
+            Err(missing) if missing == format!("token {CARD}A-{name}") => self.card(name),
+            found => found,
+        }
     }
 
     // --- amounts and filters ---
@@ -567,6 +576,16 @@ impl<'a> Lower<'a> {
                 } else if let Some(("Morbid", rest)) = e.body.split_once('.') {
                     let (yes, no) = rest.split_once('.').ok_or_else(missing)?;
                     count(Count::Morbid(self.amount(yes)?, self.amount(no)?))
+                } else if let Some(("StartingPlayer", rest)) = e.body.split_once('.') {
+                    let (yes, no) = rest.split_once('.').ok_or_else(missing)?;
+                    count(Count::Began(self.amount(yes)?, self.amount(no)?))
+                } else if e.body.starts_with("DraftNotes") {
+                    // nobody takes notes in a draft that did not happen
+                    Ok(Amount::Fixed(0))
+                } else if let Some(("AltCost", rest)) = e.body.split_once('.') {
+                    let (yes, no) = rest.split_once('.').ok_or_else(missing)?;
+                    let paid = self.filter_with("Card", Prop::CastFor(Alt::AltCost))?;
+                    count(Count::SourceIs(paid, self.amount(yes)?, self.amount(no)?))
                 } else if let Some((name @ ("OptionalGenericCostPaid" | "Bargain" | "Teamwork"), rest)) =
                     e.body.split_once('.')
                 {
@@ -629,6 +648,10 @@ impl<'a> Lower<'a> {
                         "ChosenNumber" => count(Count::ChosenNumber),
                         "ResolvedThisTurn" => count(Count::Resolved),
                         "RememberedSize" => count(Count::RememberedSize),
+                        "Intensity" => count(Count::Of(
+                            Group::Defined(Defined::Source),
+                            Measure::Each(Fold::Sum, Trait::Intensity),
+                        )),
                         "RememberedNumber" => count(Count::RememberedNumber),
                         "ChosenSize" => count(Count::ChosenSize),
                         "ImprintedSize" => count(Count::ImprintedSize),
@@ -814,6 +837,7 @@ impl<'a> Lower<'a> {
             "CardsInGraveyard" => of(PlayerTrait::CardsIn(Zone::Graveyard)),
             "CardsInPlay" => of(PlayerTrait::CardsIn(Zone::Battlefield)),
             "TopOfLibraryCMC" => of(PlayerTrait::TopManaValue),
+            "TotalCommanderCastFromCommandZone" => of(PlayerTrait::CommanderCasts),
             "LandsPlayed" => of(PlayerTrait::LandsPlayed),
             "AttractionsVisitedThisTurn" => of(PlayerTrait::AttractionsVisited),
             "CardsDrawn" => of(PlayerTrait::Drawn),
@@ -913,6 +937,15 @@ impl<'a> Lower<'a> {
                 .and_then(|f| count(Count::Of(Group::Left(Zone::Battlefield, f), Measure::Count))),
             "YouDrewThisTurn" if rest.is_empty() => {
                 count(Count::OfPlayers(PlayerFold::Sum, Defined::You, PlayerTrait::Drawn))
+            }
+            "TotalCommanderCastFromCommandZone" if rest.is_empty() => {
+                count(Count::OfPlayers(PlayerFold::Sum, Defined::You, PlayerTrait::CommanderCasts))
+            }
+            "CommanderCastFromCommandZone" if rest.is_empty() => {
+                count(Count::Of(Group::Defined(Defined::Source), Measure::Each(Fold::Sum, Trait::CommanderCasts)))
+            }
+            "YourStartingLife" if rest.is_empty() => {
+                count(Count::OfPlayers(PlayerFold::Sum, Defined::You, PlayerTrait::StartingLife))
             }
             "TopOfLibraryCMC" if rest.is_empty() => {
                 count(Count::OfPlayers(PlayerFold::Sum, Defined::You, PlayerTrait::TopManaValue))
@@ -1171,12 +1204,14 @@ impl<'a> Lower<'a> {
             "enchanted" => return yes(Prop::Enchanted),
             "equipped" => return yes(Prop::Equipped),
             "ThisTurnEntered" => return yes(Prop::EnteredThisTurn),
+            "IsCommander" => return yes(Prop::Commander),
             "HasCounters" => return yes(Prop::HasCounters),
             "nonChosenCard" => return no(Prop::ChosenCard(false)),
             "ChosenType" => return yes(Prop::ChosenType),
             "IsNotChosenType" => return no(Prop::ChosenType),
             "ChosenColor" => return yes(Prop::ChosenColor(false)),
             "AnyChosenColor" => return yes(Prop::ChosenColor(true)),
+            "AssociatedWithChosenColor" => return yes(Prop::ChosenLand),
             "ChosenCtrl" => return yes(Prop::ControlledBy(Whose::Defined(Defined::ChosenPlayer))),
             "BackSide" => return yes(Prop::BackSide),
             "FrontSide" => return no(Prop::BackSide),
@@ -2028,11 +2063,13 @@ impl<'a> Lower<'a> {
             {
                 if let Some(value) = r.get(name) {
                     // nobody at all, which is more than not you
-                    if value.eq_ignore_ascii_case("None") {
+                    let none = value.eq_ignore_ascii_case("None");
+                    if none && name != "Revolt" {
                         return Err(r.bad(name, value));
                     }
                     let cmp = if value.eq_ignore_ascii_case("True") { Cmp::Ge } else { Cmp::Lt };
-                    out.extend(milestone(name).map(|m| Condition { cmp, ..reached(m) }));
+                    let what = if none { Some(Milestone::SomeRevolt) } else { milestone(name) };
+                    out.extend(what.map(|m| Condition { cmp, ..reached(m) }));
                 }
             }
             if let Some(phases) = r.get("ActivationPhases") {
@@ -2122,9 +2159,13 @@ impl<'a> Lower<'a> {
             "CommittedCrimeThisTurn" => (Count::Crimes, Cmp::Ge, 1),
             "StartingPlayer" => (Count::Measured(Measured::First), Cmp::Ge, 1),
             "Void" => {
-                // spells cast for their warp cost count as well, and there are none
-                let left = amounts::Group::Left(Zone::Battlefield, self.filter("Card.nonLand")?);
-                (Count::Measured(Measured::Cards(left, amounts::Measure::Amount)), Cmp::Ge, 1)
+                // Java: `Game.isVoid`. Something that is no land left, or a spell was cast for its warp cost
+                let any =
+                    |group| Amount::Count(Box::new(Count::Measured(Measured::Cards(group, amounts::Measure::Amount))));
+                let left = any(amounts::Group::Left(Zone::Battlefield, self.filter("Card.nonLand")?));
+                let warped = any(amounts::Group::Cast(self.filter("Card.CastSa Spell.Warp")?));
+                let one = Amount::Fixed(1);
+                (Count::Compare { a: left, cmp: Cmp::Ge, b: one.clone(), yes: one, no: warped }, Cmp::Ge, 1)
             }
             "PlayerTurn" => (Count::YourTurn, Cmp::Eq, 1),
             "NotPlayerTurn" => (Count::YourTurn, Cmp::Eq, 0),
@@ -2321,7 +2362,7 @@ impl<'a> Lower<'a> {
                 card: filter("ValidCard")?,
                 first: false,
             },
-            T::Scry | T::Surveil | T::Shuffled | T::SeekAll | T::MilledAll => {
+            T::Scry | T::Surveil | T::Shuffled | T::SeekAll | T::MilledAll | T::ConjureAll => {
                 // nothing shuffles a library but effects
                 r.get("ShuffleFromEffect");
                 let deed = match mode {
@@ -2329,6 +2370,7 @@ impl<'a> Lower<'a> {
                     T::Surveil => Deed::Surveil,
                     T::Shuffled => Deed::Shuffle,
                     T::SeekAll => Deed::Seek,
+                    T::ConjureAll => Deed::Conjure,
                     _ => Deed::MillAll,
                 };
                 Event::Did {
@@ -2594,7 +2636,11 @@ impl<'a> Lower<'a> {
                 crate::ways::may_play(self, &r, conditions)?
             }
             StaticMode::Continuous if r.get("MayLookAt").is_some() => crate::ways::may_look(self, &r, conditions)?,
-            StaticMode::Continuous => self.continuous(&r, conditions)?,
+            StaticMode::Continuous => {
+                // Java: `StaticAbilityContinuous` only looks at this together with `MayPlay$`
+                r.get("MayPlayWithoutManaCost");
+                self.continuous(&r, conditions)?
+            }
             StaticMode::AlternativeCost => crate::ways::cost_for_others(self, &r, conditions)?,
             StaticMode::CantAttackUnless => {
                 r.get("Trigger");
@@ -2752,8 +2798,17 @@ impl<'a> Lower<'a> {
             (Keyword::Ward, KeywordArgs::Cost(KeywordCost::Paid(c))) => {
                 crate::ward::add(self.cost(c)?, format!("Ward {}", k.details), rules);
             }
+            // only matters when a deck is put together
+            (Keyword::Partner | Keyword::ChooseABackground | Keyword::DoctorsCompanion, _) => {}
+            (Keyword::StartingIntensity, _) => {
+                rules.intensity += k.details.parse::<i32>().map_err(|_| format!("keyword line {}", k.raw))?;
+            }
             (Keyword::Protection, _) => self.protection(&k.raw, rules)?,
             (Keyword::Hexproof, _) => self.hexproof_from(&k.details, rules)?,
+            (Keyword::Bandswith, _) => {
+                let filter = self.filter(k.details.split(':').next().unwrap_or_default())?;
+                rules.statics.push(Arc::new(Static::BandsWith(filter)));
+            }
             (Keyword::Landwalk, _) => self.landwalk(&k.details, rules)?,
             (Keyword::Changeling | Keyword::Devoid, KeywordArgs::None) => {
                 let mut types = TypeChange::new(self.types);
@@ -2871,7 +2926,7 @@ impl<'a> Lower<'a> {
             "Class" => return self.class_level(raw.strip_prefix("Class:").unwrap_or_default(), rules),
             "MayEffectFromOpeningHand" => {
                 let effect = self.sub(fields.next().unwrap_or_default())?;
-                if effect.chain().any(|e| e.target.is_some()) {
+                if effect.chain().any(|e| e.target.is_some() || matches!(e.op, Op::Charm { .. })) {
                     return Err("keyword line MayEffectFromOpeningHand with targets".to_owned());
                 }
                 rules.opening.push((effect, fields.next().is_some_and(|f| f.eq_ignore_ascii_case("!PlayFirst"))));
@@ -2930,10 +2985,12 @@ pub(crate) fn simple(op: Op) -> Arc<Effect> {
 
 pub(crate) fn activated(cost: Cost, effect: Arc<Effect>, text: String) -> Activated {
     Activated {
+        immediate: false,
         cost,
         giver: None,
         effect,
         zone: Zone::Battlefield,
+        also: None,
         tag: Tag::Plain,
         is_mana: false,
         sorcery_speed: false,
@@ -2997,6 +3054,7 @@ fn measure(text: &str) -> Option<Lowered<Measure>> {
                 "CardCounters.ALL" => Trait::AllCounters,
                 "StickerPower" => Trait::StickerPower,
                 "StickerToughness" => Trait::StickerToughness,
+                "CommanderCastFromCommandZone" => Trait::CommanderCasts,
                 _ => match counter_kind(name.strip_prefix("CardCounters.")?) {
                     Ok(kind) => Trait::Counters(kind),
                     Err(missing) => return Some(Err(missing)),
@@ -3100,6 +3158,15 @@ pub(crate) fn special_flags(text: &str) -> Option<KwSet> {
         "CARDNAME must be blocked if able." => &[Kw::MustBeBlocked],
         "All creatures able to block CARDNAME do so." => &[Kw::Lure],
         "This card doesn't untap during your next untap step." => &[Kw::StaysTapped],
+        "CARDNAME can only attack alone." => &[Kw::AttacksOnlyAlone],
+        "CARDNAME can't attack alone." => &[Kw::NotAttackingAlone],
+        "CARDNAME can't block alone." => &[Kw::NotBlockingAlone],
+        "CARDNAME can't attack or block alone." => &[Kw::NotAttackingAlone, Kw::NotBlockingAlone],
+        "CARDNAME can't attack unless at least two other creatures attack." => &[Kw::AttacksWithTwo],
+        "CARDNAME can't block unless at least two other creatures block." => &[Kw::BlocksWithTwo],
+        "CARDNAME can't attack unless a creature with greater power also attacks." => &[Kw::AttacksWithStronger],
+        "CARDNAME can't block unless a creature with greater power also blocks." => &[Kw::BlocksWithStronger],
+        "CARDNAME can't attack unless a black or green creature also attacks." => &[Kw::AttacksWithBlackOrGreen],
         _ => return None,
     };
     Some(flags.iter().fold(KwSet::EMPTY, |all, k| all.with(*k)))
@@ -3135,6 +3202,7 @@ pub(crate) fn zone(name: &str) -> Lowered<Zone> {
         "Stack" => Zone::Stack,
         "AttractionDeck" => Zone::AttractionDeck,
         "ContraptionDeck" => Zone::ContraptionDeck,
+        "Command" => Zone::Command,
         _ => return Err(format!("zone {name}")),
     })
 }

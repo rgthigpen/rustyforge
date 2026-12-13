@@ -159,7 +159,7 @@ fn in_command_zone(mut s: Static) -> Lowered<Static> {
         | Static::ActivateAsIfHaste(..)
         | Static::KeepMana { .. } => {}
         // these are only looked for on the card they are about
-        Static::Continuous { .. } | Static::Guard(_) | Static::ExertToAttack { .. } => {
+        Static::Continuous { .. } | Static::Guard(_) | Static::ExertToAttack { .. } | Static::BandsWith(_) => {
             return Err("param Effect StaticAbilities about its own card".to_owned());
         }
     }

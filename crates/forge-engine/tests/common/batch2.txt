@@ -1,0 +1,549 @@
+Name:Static Orb
+ManaCost:3
+Types:Artifact
+S:Mode$ Continuous | Affected$ Player | AddKeyword$ UntapAdjust:Permanent:2 | IsPresent$ Card.Self+untapped | Description$ As long as CARDNAME is untapped, players can't untap more than two permanents during their untap steps.
+AI:RemoveDeck:All
+AI:RemoveDeck:Random
+SVar:NonStackingEffect:True
+Oracle:As long as Static Orb is untapped, players can't untap more than two permanents during their untap steps.
+
+Name:Winter Orb
+ManaCost:2
+Types:Artifact
+S:Mode$ Continuous | Affected$ Player | AddKeyword$ UntapAdjust:Land:1 | IsPresent$ Card.Self+untapped | Description$ As long as CARDNAME is untapped, players can't untap more than one land during their untap steps.
+SVar:NonStackingEffect:True
+AI:RemoveDeck:Random
+DeckHints:Type$Artifact
+Oracle:As long as Winter Orb is untapped, players can't untap more than one land during their untap steps.
+
+Name:Homeward Path
+ManaCost:no cost
+Types:Land
+A:AB$ Mana | Cost$ T | Produced$ C | SpellDescription$ Add {C}.
+A:AB$ GainControlVariant | Cost$ T | AILogic$ GainControlOwns | AllValid$ Creature | ChangeController$ CardOwner | SpellDescription$ Each player gains control of all creatures they own.
+Oracle:{T}: Add {C}.\n{T}: Each player gains control of all creatures they own.
+
+Name:Mogg Flunkies
+ManaCost:1 R
+Types:Creature Goblin
+PT:3/3
+K:CARDNAME can't attack or block alone.
+Oracle:Mogg Flunkies can't attack or block alone.
+
+Name:Wake the Reflections
+ManaCost:W
+Types:Sorcery
+A:SP$ CopyPermanent | Populate$ True
+DeckNeeds:Ability$Token
+Oracle:Populate. (Create a token that's a copy of a creature token you control.)
+
+Name:Blade of Selves
+ManaCost:2
+Types:Artifact Equipment
+S:Mode$ Continuous | AffectedDefined$ Equipped | Affected$ Creature | AddKeyword$ Myriad | Description$ Equipped creature has myriad. (Whenever it attacks, for each opponent other than defending player, you may create a token copy that's tapped and attacking that player or a planeswalker they control. Exile the tokens at end of combat.)
+K:Equip:4
+AI:RemoveDeck:Random
+DeckHas:Ability$Token
+Oracle:Equipped creature has myriad. (Whenever it attacks, for each opponent other than defending player, you may create a token copy that's tapped and attacking that player or a planeswalker they control. Exile the tokens at end of combat.)\nEquip {4}
+
+Name:Leyline of Sanctity
+ManaCost:2 W W
+Types:Enchantment
+K:MayEffectFromOpeningHand:FromHand
+SVar:FromHand:DB$ ChangeZone | Defined$ Self | Origin$ Hand | Destination$ Battlefield | SpellDescription$ If CARDNAME is in your opening hand, you may begin the game with it on the battlefield.
+S:Mode$ Continuous | Affected$ You | AddKeyword$ Hexproof | Description$ You have hexproof. (You can't be the target of spells or abilities your opponents control.)
+SVar:NonStackingEffect:True
+Oracle:If Leyline of Sanctity is in your opening hand, you may begin the game with it on the battlefield.\nYou have hexproof. (You can't be the target of spells or abilities your opponents control.)
+
+Name:Cathedral of Serra
+ManaCost:no cost
+Types:Land
+S:Mode$ Continuous | Affected$ Creature.White+Legendary+YouCtrl | AddKeyword$ Bands with other:Creature.Legendary:legendary creatures | Description$ White legendary creatures you control have "bands with other legendary creatures." (Any legendary creatures can attack in a band as long as at least one has "bands with other legendary creatures." Bands are blocked as a group. If at least two legendary creatures you control, one of which has "bands with other legendary creatures," are blocking or being blocked by the same creature, you divide that creature's combat damage, not its controller, among any of the creatures it's being blocked by or is blocking.)
+SVar:NonStackingEffect:True
+DeckHas:Keyword$Bands with other
+DeckNeeds:Type$Legendary & Color$White
+Oracle:White legendary creatures you control have "bands with other legendary creatures." (Any legendary creatures can attack in a band as long as at least one has "bands with other legendary creatures." Bands are blocked as a group. If at least two legendary creatures you control, one of which has "bands with other legendary creatures," are blocking or being blocked by the same creature, you divide that creature's combat damage, not its controller, among any of the creatures it's being blocked by or is blocking.)
+
+Name:Static Discharge
+ManaCost:1 R
+Types:Sorcery
+K:Starting intensity:3
+A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ X | SubAbility$ DBIntensify | SpellDescription$ CARDNAME deals damage equal to its intensity to any target, then perpetually increase the intensity of all cards you own named Static Discharge by 1.
+SVar:DBIntensify:DB$ Intensify | AllDefined$ Card.YouOwn+namedStatic Discharge | DefinedDesc$ all cards they own named Static Discharge
+SVar:X:Count$Intensity
+Oracle:Starting intensity 3\nStatic Discharge deals damage equal to its intensity to any target, then perpetually increase the intensity of all cards you own named Static Discharge by 1.
+
+Name:Loyal Drake
+ManaCost:2 U
+Types:Creature Drake
+PT:2/2
+K:Flying
+T:Mode$ Phase | Phase$ BeginCombat | ValidPlayer$ You | TriggerZones$ Battlefield | IsPresent$ Card.IsCommander+YouOwn+YouCtrl | Execute$ TrigDraw | TriggerDescription$ Lieutenant — At the beginning of combat on your turn, if you control your commander, draw a card.
+SVar:TrigDraw:DB$ Draw | Defined$ You | NumCards$ 1
+AI:RemoveDeck:Random
+Oracle:Flying\nLieutenant — At the beginning of combat on your turn, if you control your commander, draw a card.
+
+Name:Angelic Field Marshal
+ManaCost:2 W W
+Types:Creature Angel
+PT:3/3
+K:Flying
+S:Mode$ Continuous | Affected$ Creature.YouCtrl | AddKeyword$ Vigilance | IsPresent$ Card.IsCommander+YouOwn+YouCtrl | Description$ Lieutenant — As long as you control your commander, CARDNAME gets +2/+2 and creatures you control have vigilance.
+S:Mode$ Continuous | AffectedDefined$ Self | AddPower$ 2 | AddToughness$ 2 | IsPresent$ Card.IsCommander+YouOwn+YouCtrl
+SVar:BuffedBy:Card.IsCommander
+AI:RemoveDeck:NonCommander
+Oracle:Flying\nLieutenant — As long as you control your commander, Angelic Field Marshal gets +2/+2 and creatures you control have vigilance.
+
+Name:Genasi Rabble-Rouser
+ManaCost:1 R
+Types:Creature Elemental Shaman
+PT:1/3
+K:Double team
+A:AB$ PumpAll | Cost$ 1 R | ValidCards$ Creature.YouCtrl+namedGenasi Rabble-Rouser | NumAtt$ +1 | SpellDescription$ Creatures you control named Genasi Rabble-Rouser get +1/+0 until end of turn.
+DeckHints:Name$Genasi Rabble-Rouser
+Oracle:Double team\n{1}{R}: Creatures you control named Genasi Rabble-Rouser gets +1/+0 until end of turn.
+
+Name:Torsten Von Ursus
+ManaCost:3 G G W
+Types:Legendary Creature Human Soldier
+PT:5/5
+Oracle:
+
+Name:Wojek Siren
+ManaCost:W
+Types:Instant
+A:SP$ Pump | ValidTgts$ Creature | Radiance$ True | NumAtt$ +1 | NumDef$ +1 | SpellDescription$ Radiance — Target creature and each other creature that shares a color with it get +1/+1 until end of turn.
+AI:RemoveDeck:All
+Oracle:Radiance — Target creature and each other creature that shares a color with it get +1/+1 until end of turn.
+
+Name:Odric, Lunarch Marshal
+ManaCost:3 W
+Types:Legendary Creature Human Soldier
+PT:3/3
+T:Mode$ Phase | Phase$ BeginCombat | TriggerZones$ Battlefield | Execute$ TrigPump | TriggerDescription$ At the beginning of each combat, creatures you control gain first strike until end of turn if a creature you control has first strike. The same is true for flying, deathtouch, double strike, haste, hexproof, indestructible, lifelink, menace, reach, skulk, trample, and vigilance.
+SVar:TrigPump:DB$ PumpAll | ValidCards$ Creature.YouCtrl | KW$ First Strike & Flying & Deathtouch & Double Strike & Haste & Hexproof & Indestructible & Lifelink & Menace & Reach & Skulk & Trample & Vigilance | SharedKeywordsZone$ Battlefield | SharedRestrictions$ Creature.YouCtrl
+Oracle:At the beginning of each combat, creatures you control gain first strike until end of turn if a creature you control has first strike. The same is true for flying, deathtouch, double strike, haste, hexproof, indestructible, lifelink, menace, reach, skulk, trample, and vigilance.
+
+Name:Leadership Vacuum
+ManaCost:2 U
+Types:Instant
+A:SP$ ChangeZoneAll | ValidTgts$ Player | Origin$ Battlefield | Destination$ Command | ChangeType$ Permanent.IsCommander+TargetedPlayerCtrl | SubAbility$ DBDraw | SpellDescription$ Target player returns each commander they control from the battlefield to the command zone. Draw a card.
+SVar:DBDraw:DB$ Draw
+AI:RemoveDeck:NonCommander
+Oracle:Target player returns each commander they control from the battlefield to the command zone.\nDraw a card.
+
+Name:Splinter, the Mentor
+ManaCost:1 B
+Types:Legendary Creature Mutant Ninja Rat
+PT:2/2
+K:Menace
+T:Mode$ ChangesZone | ValidCard$ Card.Self,Creature.Other+!token+YouCtrl | Origin$ Battlefield | Destination$ Any | Execute$ TrigToken | TriggerZones$ Battlefield | TriggerDescription$ Whenever NICKNAME or another nontoken creature you control leaves the battlefield, create a Mutagen token.
+SVar:TrigToken:DB$ Token | TokenScript$ c_a_mutagen_sac | TokenOwner$ You
+K:Partner:Character select
+DeckHas:Ability$Token & Type$Artifact|Mutagen
+Oracle:Menace\nWhenever Splinter or another nontoken creature you control leaves the battlefield, create a Mutagen token.\nPartner—Character select (You can have two commanders if both have this ability.)
+
+Name:Mutagen Token
+ManaCost:no cost
+Types:Artifact Mutagen
+A:AB$ PutCounter | Cost$ 1 T Sac<1/CARDNAME/this token> | ValidTgts$ Creature | CounterType$ P1P1 | CounterNum$ 1 | SorcerySpeed$ True | SpellDescription$ Put a +1/+1 counter on target creature. Activate only as a sorcery.
+Oracle:{1}, {T}, Sacrifice this token: Put a +1/+1 counter on target creature. Activate only as a sorcery.
+
+Name:Permeating Mass
+ManaCost:G
+Types:Creature Spirit
+PT:1/3
+T:Mode$ DamageDone | ValidSource$ Card.Self | ValidTarget$ Creature | CombatDamage$ True | TriggerZones$ Battlefield | Execute$ TrigCopy | TriggerDescription$ Whenever CARDNAME deals combat damage to a creature, that creature becomes a copy of CARDNAME.
+SVar:TrigCopy:DB$ Clone | Defined$ Self | CloneZone$ Battlefield | CloneTarget$ TriggeredTargetLKICopy
+Oracle:Whenever Permeating Mass deals combat damage to a creature, that creature becomes a copy of Permeating Mass.
+
+Name:Mirage Mirror
+ManaCost:3
+Types:Artifact
+A:AB$ Clone | Cost$ 2 | ValidTgts$ Artifact,Creature,Enchantment,Land | TgtPrompt$ Select target artifact, creature, enchantment, or land. | Duration$ UntilEndOfTurn | SpellDescription$ CARDNAME becomes a copy of target artifact, creature, enchantment, or land until end of turn.
+AI:RemoveDeck:All
+Oracle:{2}: Mirage Mirror becomes a copy of target artifact, creature, enchantment, or land until end of turn.
+
+Name:Unsummon
+ManaCost:U
+Types:Instant
+A:SP$ ChangeZone | ValidTgts$ Creature | Origin$ Battlefield | Destination$ Hand | SpellDescription$ Return target creature to its owner's hand.
+Oracle:Return target creature to its owner's hand.
+
+Name:Baird, Steward of Argive
+ManaCost:2 W W
+Types:Legendary Creature Human Soldier
+PT:2/4
+K:Vigilance
+S:Mode$ CantAttackUnless | ValidCard$ Creature | Target$ You,Planeswalker.YouCtrl | Cost$ 1 | Description$ Creatures can't attack you or planeswalkers you control unless their controller pays {1} for each of those creatures.
+Oracle:Vigilance\nCreatures can't attack you or planeswalkers you control unless their controller pays {1} for each of those creatures.
+
+Name:Kismet
+ManaCost:3 W
+Types:Enchantment
+R:Event$ Moved | ValidCard$ Artifact.OppCtrl,Creature.OppCtrl,Land.OppCtrl | Destination$ Battlefield | ReplaceWith$ ETBTapped | ReplacementResult$ Updated | ActiveZones$ Battlefield | Description$ Artifacts, creatures, and lands your opponents control enter tapped.
+SVar:ETBTapped:DB$ Tap | ETB$ True | Defined$ ReplacedCard
+Oracle:Artifacts, creatures, and lands your opponents control enter tapped.
+
+Name:Thassa, God of the Sea
+ManaCost:2 U
+Types:Legendary Enchantment Creature God
+PT:5/5
+K:Indestructible
+S:Mode$ Continuous | AffectedDefined$ Self | RemoveType$ Creature | CheckSVar$ X | SVarCompare$ LT5 | Description$ As long as your devotion to blue is less than 5, NICKNAME isn't a creature. (Each {U} in the mana costs of permanents you control counts towards your devotion to blue.)
+SVar:X:Count$Devotion.Blue
+T:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigScry | TriggerDescription$ At the beginning of your upkeep, scry 1.
+SVar:TrigScry:DB$ Scry | ScryNum$ 1
+A:AB$ Effect | Cost$ 1 U | ValidTgts$ Creature.YouCtrl | TgtPrompt$ Select target creature you control | RememberObjects$ Targeted | ExileOnMoved$ Battlefield | StaticAbilities$ Unblockable | AILogic$ MakeUnblockable | StackDescription$ {c:Targeted} can't be blocked this turn. | SpellDescription$ Target creature you control can't be blocked this turn.
+SVar:Unblockable:Mode$ CantBlockBy | ValidAttacker$ Card.IsRemembered | Description$ This creature can't be blocked this turn.
+SVar:PlayMain1:TRUE
+SVar:BuffedBy:Permanent.Blue
+Oracle:Indestructible\nAs long as your devotion to blue is less than five, Thassa isn't a creature. (Each {U} in the mana costs of permanents you control counts toward your devotion to blue.)\nAt the beginning of your upkeep, scry 1.\n{1}{U}: Target creature you control can't be blocked this turn.
+
+Name:Coral Merfolk
+ManaCost:1 U
+Types:Creature Merfolk
+PT:2/1
+Oracle:
+
+Name:Ulamog's Despoiler
+ManaCost:6
+Types:Creature Eldrazi Processor
+PT:5/5
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Static$ True | Execute$ TrigPutCounters | TriggerDescription$ As CARDNAME enters, you may put two cards your opponents own from exile into their owners' graveyards. If you do, CARDNAME enters with four +1/+1 counters on it.
+SVar:TrigPutCounters:AB$ PutCounter | Cost$ ExiledMoveToGrave<2/Card.OppOwn/card an opponent owns> | Defined$ Self | CounterType$ P1P1 | CounterNum$ 4
+DeckHints:Keyword$Ingest
+Oracle:As Ulamog's Despoiler enters, you may put two cards your opponents own from exile into their owners' graveyards. If you do, Ulamog's Despoiler enters with four +1/+1 counters on it.
+
+Name:Profane Memento
+ManaCost:1
+Types:Artifact
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Graveyard | ValidCard$ Creature.!token+OppOwn | TriggerZones$ Battlefield | Execute$ TrigGainLife | TriggerDescription$ Whenever a creature card is put into an opponent's graveyard from anywhere, you gain 1 life.
+SVar:TrigGainLife:DB$ GainLife | Defined$ You | LifeAmount$ 1
+Oracle:Whenever a creature card is put into an opponent's graveyard from anywhere, you gain 1 life.
+
+Name:Industrial Advancement
+ManaCost:3 R
+Types:Enchantment
+T:Mode$ Phase | Phase$ End of Turn | ValidPlayer$ You | Execute$ TrigDig | TriggerZones$ Battlefield | TriggerDescription$ At the beginning of your end step, you may sacrifice a creature. If you do, look at the top X cards of your library, where X is that creature's mana value. You may put a creature card from among them onto the battlefield. Put the rest on the bottom of your library in a random order.
+SVar:TrigDig:AB$ Dig | Cost$ Sac<1/Creature> | DigNum$ X | Optional$ True | DestinationZone$ Battlefield | ChangeValid$ Creature | AILogic$ SacAndUpgrade | RestRandomOrder$ True
+SVar:X:Sacrificed$CardManaCost
+SVar:AIPreference:SacCost$Creature.!token+cmcGE1
+DeckHas:Ability$Sacrifice
+Oracle:At the beginning of your end step, you may sacrifice a creature. If you do, look at the top X cards of your library, where X is that creature's mana value. You may put a creature card from among them onto the battlefield. Put the rest on the bottom of your library in a random order.
+
+Name:Lukamina, Moon Druid
+ManaCost:2 G
+Types:Legendary Creature Human Druid
+PT:2/2
+K:Specialize:3:Wild Shape:Activate only if you control six or more lands.:IsPresent$ Land.YouCtrl | PresentCompare$ GE6
+T:Mode$ ChangesZone | ValidCard$ Card.wasCastByYou+Self | Destination$ Battlefield | Execute$ TrigSeek | TriggerDescription$ When CARDNAME enters, if you cast it, seek a land card with a basic land type.
+SVar:TrigSeek:DB$ Seek | Type$ Land.hasABasicLandType
+AlternateMode:Specialize
+SPECIALIZE:WHITE
+Name:Lukamina, Hawk Form
+ManaCost:2 G W
+Types:Legendary Creature Bird Druid
+PT:4/4
+K:Flying
+K:Lifelink
+T:Mode$ ChangesZone | ValidCard$ Card.Self | Origin$ Battlefield | Destination$ Graveyard | Execute$ TrigUnspecialize | TriggerDescription$ When CARDNAME dies, it unspecializes. If it unspecializes this way, return it to the battlefield tapped.
+SVar:TrigUnspecialize:DB$ SetState | Mode$ Unspecialize | RememberChanged$ True | SubAbility$ DBReturn
+SVar:DBReturn:DB$ ChangeZone | ConditionDefined$ Remembered | ConditionPresent$ Card | Origin$ Graveyard | Destination$ Battlefield | Tapped$ True | Defined$ Remembered
+DeckHas:Ability$LifeGain
+SPECIALIZE:BLUE
+Name:Lukamina, Crocodile Form
+ManaCost:2 G U
+Types:Legendary Creature Crocodile Druid
+PT:4/4
+T:Mode$ Specializes | ValidCard$ Card.Self | Execute$ TrigTap | TriggerDescription$ When this creature specializes, tap target nonland permanent an opponent controls. That permanent doesn't untap during its controller's untap step for as long as you control CARDNAME.
+SVar:TrigTap:DB$ Tap | ValidTgts$ Permanent.nonLand+OppCtrl | TgtPrompt$ Select target nonland permanent an opponent controls | SubAbility$ DBEffect
+SVar:DBEffect:DB$ Effect | RememberObjects$ Targeted | ForgetOnMoved$ Battlefield | ReplacementEffects$ DontUntap | Duration$ AsLongAsControl
+SVar:DontUntap:Event$ Untap | ValidCard$ Card.IsRemembered | ValidStepTurnToController$ You | Layer$ CantHappen | Description$ That creature doesn't untap during its controller's untap step for as long as you control EFFECTSOURCE.
+T:Mode$ ChangesZone | ValidCard$ Card.Self | Origin$ Battlefield | Destination$ Graveyard | Execute$ TrigUnspecialize | TriggerDescription$ When NICKNAME dies, it unspecializes. If it unspecializes this way, return it to the battlefield tapped.
+SVar:TrigUnspecialize:DB$ SetState | Defined$ TriggeredCard | Mode$ Unspecialize | RememberChanged$ True | SubAbility$ DBReturn
+SVar:DBReturn:DB$ ChangeZone | ConditionDefined$ Remembered | ConditionPresent$ Card | Origin$ Graveyard | Destination$ Battlefield | Tapped$ True | Defined$ Remembered
+SPECIALIZE:BLACK
+Name:Lukamina, Scorpion Form
+ManaCost:2 B G
+Types:Legendary Creature Scorpion Druid
+PT:4/4
+K:Deathtouch
+K:CARDNAME must be blocked if able.
+T:Mode$ ChangesZone | ValidCard$ Card.Self | Origin$ Battlefield | Destination$ Graveyard | Execute$ TrigUnspecialize | TriggerDescription$ When NICKNAME dies, it unspecializes. If it unspecializes this way, return it to the battlefield tapped.
+SVar:TrigUnspecialize:DB$ SetState | Defined$ TriggeredCard | Mode$ Unspecialize | RememberChanged$ True | SubAbility$ DBReturn
+SVar:DBReturn:DB$ ChangeZone | ConditionDefined$ Remembered | ConditionPresent$ Card | Origin$ Graveyard | Destination$ Battlefield | Tapped$ True | Defined$ Remembered
+SPECIALIZE:RED
+Name:Lukamina, Wolf Form
+ManaCost:2 R G
+Types:Legendary Creature Wolf Druid
+PT:4/4
+K:Menace
+T:Mode$ Specializes | ValidCard$ Card.Self | Execute$ TrigToken | TriggerDescription$ When this creature specializes or attacks, create a 2/2 green Wolf creature token.
+T:Mode$ Attacks | ValidCard$ Card.Self | Execute$ TrigToken | Secondary$ True | TriggerDescription$ Whenever this creature specializes or attacks, create a 2/2 green Wolf creature token.
+SVar:TrigToken:DB$ Token | TokenScript$ g_2_2_wolf
+T:Mode$ ChangesZone | ValidCard$ Card.Self | Origin$ Battlefield | Destination$ Graveyard | Execute$ TrigUnspecialize | TriggerDescription$ When NICKNAME dies, it unspecializes. If it unspecializes this way, return it to the battlefield tapped.
+SVar:TrigUnspecialize:DB$ SetState | Defined$ TriggeredCard | Mode$ Unspecialize | RememberChanged$ True | SubAbility$ DBReturn
+SVar:DBReturn:DB$ ChangeZone | ConditionDefined$ Remembered | ConditionPresent$ Card | Origin$ Graveyard | Destination$ Battlefield | Tapped$ True | Defined$ Remembered
+DeckHas:Ability$Token
+SPECIALIZE:GREEN
+Name:Lukamina, Bear Form
+ManaCost:2 G G
+Types:Legendary Creature Bear Druid
+PT:4/4
+K:Trample
+S:Mode$ Continuous | Affected$ Creature.YouCtrl+Other | AddPower$ 1 | AddToughness$ 1 | AddKeyword$ Trample | Description$ Other creatures you control get +1/+1 and have trample.
+T:Mode$ ChangesZone | ValidCard$ Card.Self | Origin$ Battlefield | Destination$ Graveyard | Execute$ TrigUnspecialize | TriggerDescription$ When CARDNAME dies, it unspecializes. If it unspecializes this way, return it to the battlefield tapped.
+SVar:TrigUnspecialize:DB$ SetState | Defined$ TriggeredCard | Mode$ Unspecialize | RememberChanged$ True | SubAbility$ DBReturn
+SVar:DBReturn:DB$ ChangeZone | ConditionDefined$ Remembered | ConditionPresent$ Card | Origin$ Graveyard | Destination$ Battlefield | Tapped$ True | Defined$ Remembered
+
+Name:Karlach, Raging Tiefling
+ManaCost:1 R
+Types:Legendary Creature Tiefling Barbarian
+PT:2/2
+K:First Strike
+K:Specialize:6:Rage Beyond Death:You may also activate this ability if CARDNAME is in your graveyard.:AdditionalActivationZone$ Graveyard
+DeckHas:Ability$Graveyard
+AlternateMode:Specialize
+SPECIALIZE:WHITE
+Name:Karlach, Tiefling Zealot
+ManaCost:1 R W
+Types:Legendary Creature Tiefling Barbarian
+PT:4/4
+K:First Strike
+K:Haste
+T:Mode$ Specializes | ValidCard$ Card.Self | TriggerZones$ Graveyard | Execute$ TrigReturn | TriggerDescription$ When this card specializes from your graveyard, return it from your graveyard to the battlefield. It perpetually gains "This creature can't block."
+SVar:TrigReturn:DB$ ChangeZone | Origin$ Graveyard | Destination$ Battlefield | Defined$ TriggeredCard | SubAbility$ DBEffect
+SVar:DBEffect:DB$ Effect | RememberObjects$ TriggeredCard | StaticAbilities$ PerpetualStatic | Duration$ Permanent
+SVar:PerpetualStatic:Mode$ Continuous | Affected$ Card.IsRemembered | AddKeyword$ CARDNAME can't block. | AffectedZone$ All | Description$ It perpetually gains "This creature can't block."
+T:Mode$ Specializes | ValidCard$ Card.Self | Execute$ TrigToken | TriggerDescription$ When this card specializes from any zone, create a 2/2 white Knight creature token. Creatures you control get +1/+1 and gain haste until end of turn.
+SVar:TrigToken:DB$ Token | TokenScript$ w_2_2_knight | SubAbility$ DBPumpAll
+SVar:DBPumpAll:DB$ PumpAll | ValidCards$ Creature.YouCtrl | NumAtt$ +1 | NumDef$ +1 | KW$ Haste
+DeckHas:Ability$Token & Type$Knight
+SPECIALIZE:BLUE
+Name:Karlach, Tiefling Spellrager
+ManaCost:1 U R
+Types:Legendary Creature Tiefling Barbarian
+PT:4/4
+K:First Strike
+K:Haste
+T:Mode$ Specializes | ValidCard$ Card.Self | TriggerZones$ Graveyard | Execute$ TrigReturn | TriggerDescription$ When this card specializes from your graveyard, return it from your graveyard to the battlefield. It perpetually gains "This creature can't block."
+SVar:TrigReturn:DB$ ChangeZone | Origin$ Graveyard | Destination$ Battlefield | Defined$ TriggeredCard | SubAbility$ DBEffect
+SVar:DBEffect:DB$ Effect | RememberObjects$ TriggeredCard | StaticAbilities$ PerpetualStatic | Duration$ Permanent
+SVar:PerpetualStatic:Mode$ Continuous | Affected$ Card.IsRemembered | AddKeyword$ CARDNAME can't block. | AffectedZone$ All | Description$ It perpetually gains "This creature can't block."
+T:Mode$ Specializes | ValidCard$ Card.Self | Execute$ TrigSeek | TriggerDescription$ When this card specializes from any zone, seek an instant or sorcery card with mana value 3 or less. Until end of turn, you may cast that card without paying its mana cost.
+SVar:TrigSeek:DB$ Seek | Type$ Instant.cmcLE3,Sorcery.cmcLE3 | RememberFound$ True | SubAbility$ DBEffect
+SVar:DBEffect:DB$ Effect | StaticAbilities$ MayPlay | RememberObjects$ Remembered | ForgetOnMoved$ Hand | SubAbility$ DBCleanup
+SVar:MayPlay:Mode$ Continuous | Affected$ Card.IsRemembered+nonLand | MayPlayWithoutManaCost$ True | AffectedZone$ Hand
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+DeckHints:Type$Instant|Sorcery
+SPECIALIZE:BLACK
+Name:Karlach, Tiefling Punisher
+ManaCost:1 B R
+Types:Legendary Creature Tiefling Barbarian
+PT:4/4
+K:First Strike
+K:Haste
+T:Mode$ Specializes | ValidCard$ Card.Self | TriggerZones$ Graveyard | Execute$ TrigReturn | TriggerDescription$ When this card specializes from your graveyard, return it from your graveyard to the battlefield. It perpetually gains "This creature can't block."
+SVar:TrigReturn:DB$ ChangeZone | Origin$ Graveyard | Destination$ Battlefield | Defined$ TriggeredCard | SubAbility$ DBEffect
+SVar:DBEffect:DB$ Effect | RememberObjects$ TriggeredCard | StaticAbilities$ PerpetualStatic | Duration$ Permanent
+SVar:PerpetualStatic:Mode$ Continuous | Affected$ Card.IsRemembered | AddKeyword$ CARDNAME can't block. | AffectedZone$ All | Description$ It perpetually gains "This creature can't block."
+T:Mode$ Specializes | ValidCard$ Card.Self | Execute$ TrigDraw | TriggerDescription$ When this card specializes from any zone, you may sacrifice a creature. If you do, you draw two cards and each opponent loses 2 life.
+SVar:TrigDraw:AB$ Draw | Cost$ Sac<1/Creature> | NumCards$ 2 | SubAbility$ DBLoseLife
+SVar:DBLoseLife:DB$ LoseLife | Defined$ Opponent | LifeAmount$ 2
+DeckHas:Ability$Sacrifice
+SPECIALIZE:RED
+Name:Karlach, Tiefling Berserker
+ManaCost:1 R R
+Types:Legendary Creature Tiefling Barbarian
+PT:4/4
+K:First Strike
+K:Haste
+T:Mode$ Specializes | ValidCard$ Card.Self | TriggerZones$ Graveyard | Execute$ TrigReturn | TriggerDescription$ When this card specializes from your graveyard, return it from your graveyard to the battlefield. It perpetually gains "This creature can't block."
+SVar:TrigReturn:DB$ ChangeZone | Origin$ Graveyard | Destination$ Battlefield | Defined$ TriggeredCard | SubAbility$ DBEffect
+SVar:DBEffect:DB$ Effect | RememberObjects$ TriggeredCard | StaticAbilities$ PerpetualStatic | Duration$ Permanent
+SVar:PerpetualStatic:Mode$ Continuous | Affected$ Card.IsRemembered | AddKeyword$ CARDNAME can't block. | AffectedZone$ All | Description$ It perpetually gains "This creature can't block."
+T:Mode$ Specializes | ValidCard$ Card.Self | Execute$ TrigPump | TriggerDescription$ When this card specializes from any zone, target creature an opponent controls can't block this turn.
+SVar:TrigPump:DB$ Pump | ValidTgts$ Creature.OppCtrl | KW$ HIDDEN CARDNAME can't block. | TgtPrompt$ Select target creature an opponent controls | IsCurse$ True
+SPECIALIZE:GREEN
+Name:Karlach, Tiefling Guardian
+ManaCost:1 R G
+Types:Legendary Creature Tiefling Barbarian
+PT:4/4
+K:First Strike
+K:Haste
+T:Mode$ Specializes | ValidCard$ Card.Self | TriggerZones$ Graveyard | Execute$ TrigReturn | TriggerDescription$ When this card specializes from your graveyard, return it from your graveyard to the battlefield. It perpetually gains "This creature can't block."
+SVar:TrigReturn:DB$ ChangeZone | Origin$ Graveyard | Destination$ Battlefield | Defined$ TriggeredCard | SubAbility$ DBEffect
+SVar:DBEffect:DB$ Effect | RememberObjects$ TriggeredCard | StaticAbilities$ PerpetualStatic | Duration$ Permanent
+SVar:PerpetualStatic:Mode$ Continuous | Affected$ Card.IsRemembered | AddKeyword$ CARDNAME can't block. | AffectedZone$ All | Description$ It perpetually gains "This creature can't block."
+T:Mode$ Specializes | ValidCard$ Card.Self | Execute$ TrigPump | TriggerDescription$ When this card specializes from any zone, another target creature you control gets +4/+4 until end of turn.
+SVar:TrigPump:DB$ Pump | ValidTgts$ Creature.Other+YouCtrl | TgtPrompt$ Select another target creature you control | NumAtt$ +4 | NumDef$ +4
+
+Name:Riling Dawnbreaker
+ManaCost:4 W
+Types:Creature Dragon
+PT:3/4
+K:Flying
+K:Vigilance
+T:Mode$ Phase | Phase$ BeginCombat | ValidPlayer$ You | Execute$ TrigPump | TriggerZones$ Battlefield | TriggerDescription$ At the beginning of combat on your turn, another target creature you control gets +1/+0 until end of turn.
+SVar:TrigPump:DB$ Pump | ValidTgts$ Creature.Other+YouCtrl | TgtPrompt$ Select another target creature you control | NumAtt$ +1
+AlternateMode:Omen
+ALTERNATE
+Name:Signaling Roar
+ManaCost:1 W
+Types:Sorcery Omen
+A:SP$ Token | TokenScript$ w_2_2_soldier | TokenOwner$ You | SpellDescription$ Create a 2/2 white Soldier creature token. (Then shuffle this card into its owner's library.)
+
+Name:Leyline of the Void
+ManaCost:2 B B
+Types:Enchantment
+K:MayEffectFromOpeningHand:FromHand
+SVar:FromHand:DB$ ChangeZone | Defined$ Self | Origin$ Hand | Destination$ Battlefield | SpellDescription$ If CARDNAME is in your opening hand, you may begin the game with it on the battlefield.
+R:Event$ Moved | ActiveZones$ Battlefield | Destination$ Graveyard | ValidCard$ Card.!token+OppOwn | ReplaceWith$ Exile | Description$ If a card would be put into an opponent's graveyard from anywhere, exile it instead.
+SVar:Exile:DB$ ChangeZone | Hidden$ True | Origin$ All | Destination$ Exile | Defined$ ReplacedCard
+SVar:NonStackingEffect:True
+AI:RemoveDeck:Random
+
+Name:Zombify
+ManaCost:3 B
+Types:Sorcery
+A:SP$ ChangeZone | Origin$ Graveyard | Destination$ Battlefield | TgtPrompt$ Choose target creature card in your graveyard | ValidTgts$ Creature.YouCtrl | SpellDescription$ Return target creature card from your graveyard to the battlefield.
+
+Name:Oglor, Devoted Assistant
+ManaCost:1 U
+Types:Legendary Creature Homunculus
+PT:1/1
+T:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | Execute$ DBDig | TriggerZones$ Battlefield | TriggerDescription$ At the beginning of your upkeep, look at the top two cards of your library, then put one of them into your graveyard.
+SVar:DBDig:DB$ Dig | Defined$ You | DigNum$ 2 | ChangeNum$ 1 | DestinationZone$ Graveyard | LibraryPosition2$ 0
+T:Mode$ ChangesZone | ValidCard$ Creature.YouOwn | Origin$ Library,Hand | Destination$ Graveyard | TriggerZones$ Battlefield | Execute$ TrigAnimate | TriggerDescription$ Whenever a creature card is put into your graveyard from your library or hand, it perpetually gains "When this card leaves your graveyard, create a tapped 2/2 black Zombie creature token."
+SVar:TrigAnimate:DB$ Animate | Defined$ TriggeredCard | Triggers$ LeavesGrave | Duration$ Perpetual
+SVar:LeavesGrave:Mode$ ChangesZone | Origin$ Graveyard | Destination$ Any | ValidCard$ Card.Self | Execute$ TrigToken | TriggerDescription$ When this card leaves your graveyard, create a tapped 2/2 black Zombie creature token.
+SVar:TrigToken:DB$ Token | TokenScript$ b_2_2_zombie | TokenTapped$ True
+DeckHas:Ability$Graveyard|Token & Type$Zombie & Color$Black
+DeckHints:Ability$Graveyard|Mill & Keyword$Disturb|Escape|Unearth
+
+Name:Hill Giant
+ManaCost:3 R
+Types:Creature Giant
+PT:3/3
+
+Name:Soldier Token
+ManaCost:no cost
+Colors:white
+Types:Creature Soldier
+PT:2/2
+
+Name:Zombie Token
+ManaCost:no cost
+Colors:black
+Types:Creature Zombie
+PT:2/2
+
+Name:Wolf Token
+ManaCost:no cost
+Colors:green
+Types:Creature Wolf
+PT:2/2
+
+Name:Wilson, Bear Comrade
+ManaCost:1 G
+Types:Legendary Creature Bear Warrior
+PT:2/2
+K:Reach
+K:Ward:2
+K:Trample
+K:Specialize:4
+AlternateMode:Specialize
+SPECIALIZE:WHITE
+Name:Wilson, Urbane Bear
+ManaCost:1 G W
+Types:Legendary Creature Bear Warrior
+PT:3/4
+K:Reach
+K:Trample
+K:Lifelink
+K:Ward:2
+A:AB$ TargetOnly | Cost$ 1 G W ExileFromGrave<1/CARDNAME> | ActivationZone$ Graveyard | ValidTgts$ Creature.YouCtrl | TgtPrompt$ Select target creature you control | SubAbility$ DBEffect | SorcerySpeed$ True | SpellDescription$ Target creature you control perpetually gains lifelink. Activate only as a sorcery.
+SVar:DBEffect:DB$ Effect | Name$ Wilson, Urbane Bear's Perpetual Effect | StaticAbilities$ PerpetualLifelink | RememberObjects$ Targeted | Duration$ Permanent | SubAbility$ DBCleanup
+SVar:PerpetualLifelink:Mode$ Continuous | Affected$ Card.IsRemembered | AddKeyword$ Lifelink | AffectedZone$ All | Description$ This creature perpetually gains lifelink.
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+DeckHas:Ability$LifeGain
+SPECIALIZE:BLUE
+Name:Wilson, Subtle Bear
+ManaCost:1 G U
+Types:Legendary Creature Bear Warrior
+PT:3/4
+K:Reach
+K:Trample
+K:Ward:2
+S:Mode$ CantBlockBy | ValidAttacker$ Creature.Self | Description$ CARDNAME can't be blocked.
+A:AB$ TargetOnly | Cost$ 1 G U ExileFromGrave<1/CARDNAME> | ActivationZone$ Graveyard | ValidTgts$ Creature.YouCtrl | TgtPrompt$ Select target creature you control | SubAbility$ DBEffect | SorcerySpeed$ True | SpellDescription$ Target creature you control perpetually gains "This creature can't be blocked." Activate only as a sorcery.
+SVar:DBEffect:DB$ Effect | Name$ Wilson, Subtle Bear's Perpetual Effect | StaticAbilities$ PerpetualUnblockable | RememberObjects$ Targeted | Duration$ Permanent
+SVar:PerpetualUnblockable:Mode$ Continuous | Affected$ Card.IsRemembered | AddStaticAbility$ Unblockable | AffectedZone$ All | Description$ This creature perpetually gains "This creature can't be blocked."
+SVar:Unblockable:Mode$ CantBlockBy | ValidAttacker$ Creature.Self | Description$ This creature can't be blocked.
+DeckHas:Ability$Graveyard
+SPECIALIZE:BLACK
+Name:Wilson, Fearsome Bear
+ManaCost:1 B G
+Types:Legendary Creature Bear Warrior
+PT:4/4
+K:Menace
+K:Reach
+K:Trample
+K:Ward:2
+A:AB$ TargetOnly | Cost$ 1 B G ExileFromGrave<1/CARDNAME> | ActivationZone$ Graveyard | ValidTgts$ Creature.YouCtrl | TgtPrompt$ Select target creature you control | SubAbility$ DBEffect | SorcerySpeed$ True | SpellDescription$ Target creature you control perpetually gains menace. Activate only as a sorcery.
+SVar:DBEffect:DB$ Effect | Name$ Wilson, Fearsome Bear's Perpetual Effect | StaticAbilities$ PerpetualMenace | RememberObjects$ Targeted | Duration$ Permanent | SubAbility$ DBCleanup
+SVar:PerpetualMenace:Mode$ Continuous | Affected$ Card.IsRemembered | AddKeyword$ Menace | AffectedZone$ All | Description$ This creature perpetually gains menace.
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+DeckHas:Keyword$Menace
+SPECIALIZE:RED
+Name:Wilson, Ardent Bear
+ManaCost:1 R G
+Types:Legendary Creature Bear Warrior
+PT:2/3
+K:Double Strike
+K:Reach
+K:Trample
+K:Ward:2
+A:AB$ TargetOnly | Cost$ 1 R G ExileFromGrave<1/CARDNAME> | ActivationZone$ Graveyard | ValidTgts$ Creature.YouCtrl | TgtPrompt$ Select target creature you control | SubAbility$ DBEffect | SorcerySpeed$ True | SpellDescription$ Target creature you control perpetually gains double strike. Activate only as a sorcery.
+SVar:DBEffect:DB$ Effect | Name$ Wilson, Ardent Bear's Perpetual Effect | StaticAbilities$ PerpetualDoubleStrike | RememberObjects$ Targeted | Duration$ Permanent | SubAbility$ DBCleanup
+SVar:PerpetualDoubleStrike:Mode$ Continuous | Affected$ Card.IsRemembered | AddKeyword$ Double Strike | AffectedZone$ All | Description$ This creature perpetually gains double strike.
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+DeckHas:Keyword$Double Strike
+SPECIALIZE:GREEN
+Name:Wilson, Majestic Bear
+ManaCost:1 G G
+Types:Legendary Creature Bear Warrior
+PT:5/5
+K:Reach
+K:Trample
+K:Ward:2
+A:AB$ TargetOnly | Cost$ 1 G G ExileFromGrave<1/CARDNAME> | ActivationZone$ Graveyard | ValidTgts$ Creature.YouCtrl | TgtPrompt$ Select target creature you control | SubAbility$ DBEffect | SorcerySpeed$ True | SpellDescription$ Target creature you control perpetually gets +1/+1 and gains reach, trample, and ward {2}. Activate only as a sorcery.
+SVar:DBEffect:DB$ Effect | Name$ Wilson, Majestic Bear's Perpetual Effect | StaticAbilities$ PerpetualPump | RememberObjects$ Targeted | Duration$ Permanent | SubAbility$ DBCleanup
+SVar:PerpetualPump:Mode$ Continuous | Affected$ Card.IsRemembered | AddPower$ 1 | AddToughness$ 1 | AddKeyword$ Reach & Trample & Ward:2 | AffectedZone$ All | Description$ This creature perpetually gets +1/+1 and gains reach, trample, and ward {2}.
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+
+Name:Grave Expectations
+ManaCost:B
+Types:Instant
+A:SP$ Charm | Choices$ DBHeist,DBExile
+SVar:DBHeist:DB$ Heist | ValidTgts$ Opponent | SpellDescription$ Heist target opponent's library.
+SVar:DBExile:DB$ ChangeZone | TargetMin$ 0 | TargetMax$ 3 | Origin$ Graveyard | Destination$ Exile | TgtPrompt$ Select up to three target cards from your opponents' graveyards | ValidTgts$ Card.OppOwn | SubAbility$ DBGainLife | SpellDescription$ Exile up to three target cards from your opponents' graveyards.
+SVar:DBGainLife:DB$ GainLife | LifeAmount$ 3 | SpellDescription$ You gain 3 life.
+DeckHas:Ability$LifeGain
+
+Name:Axavar, Fate Thief
+ManaCost:2 B R
+Types:Legendary Creature Drix Pirate
+PT:4/3
+T:Mode$ Phase | Phase$ End of Turn | ValidPlayer$ You | TriggerZones$ Battlefield | CheckSVar$ X | Execute$ TrigDiscard | TriggerDescription$ Void — At the beginning of your end step, if a nonland permanent left the battlefield this turn or a spell was warped this turn, discard a card, then heist target opponent's library.
+SVar:TrigDiscard:DB$ Discard | Defined$ You | NumCards$ 1 | Mode$ TgtChoose | SubAbility$ DBHeist
+SVar:DBHeist:DB$ Heist | ValidTgts$ Opponent
+SVar:X:Count$Void.1.0
+K:Warp:BR
+
+Name:Mister Immortal
+ManaCost:1 G
+Types:Legendary Creature Mutant Hero
+PT:2/1
+A:AB$ ChangeZone | Cost$ 2 G | Origin$ Graveyard,Exile | Destination$ Battlefield | ActivationZone$ Graveyard | AdditionalActivationZone$ Exile | Tapped$ True | SpellDescription$ Return this card from your graveyard or from exile to the battlefield tapped.

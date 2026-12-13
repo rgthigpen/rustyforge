@@ -152,6 +152,7 @@ impl Game {
                         }
                         self.player_mut(*p).damage_taken += n;
                         if combat {
+                            self.commander_damage(&source, *p, *n);
                             self.hit_players.push(Arc::clone(&source));
                         }
                         None

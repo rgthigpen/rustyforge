@@ -9,7 +9,7 @@ use crate::effects::Sprocket;
 use crate::lasting::Until;
 use crate::poison::{DEADLY, poison};
 use crate::replace::{Attempt, Loss, What};
-use crate::rules::{CounterKind, Kw, Phase, Way, Zone};
+use crate::rules::{CounterKind, Kw, Phase, UntapLimit, Way, Zone};
 use crate::state::{CardId, Ctx, Game, PlayerId, Target, Winner};
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
@@ -74,6 +74,9 @@ impl Game {
     /// Plays on from a prepared position, beginning with the active player's next turn.
     pub fn resume(&mut self, io: Io<'_, '_>, max_turns: u32) -> Result<Outcome, Stop> {
         assert_eq!(io.len(), self.players.len(), "one agent per player");
+        if self.turn == 0 {
+            self.use_opening_hands(io)?;
+        }
         while self.turn < max_turns {
             match self.take_turn(io) {
                 Err(Stop::Endless) => return Ok(Outcome::EndlessTurn),
@@ -82,10 +85,12 @@ impl Game {
             if let Some(winner) = self.winner {
                 return Ok(Outcome::Finished(winner));
             }
+            let previous = self.active;
             self.active = self.next_active(io)?;
             self.next_turn_triggers();
             let next = self.active;
             self.end(|u| *u == Until::Turn(next));
+            self.pass_losers(previous);
         }
         Ok(Outcome::TurnLimit)
     }
@@ -115,20 +120,26 @@ impl Game {
                 self.move_cards_with(io, &[id], Zone::Library, &how)?;
             }
         }
-        self.open_hands(io)?;
         Ok(())
     }
 
-    /// CR 103.6: cards that do something from an opening hand. Java: `runOpeningHandActions`.
-    fn open_hands(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
+    /// CR 103.6: what can be done with cards in an opening hand. Java: `GameAction.runOpeningHandActions`.
+    fn use_opening_hands(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
+        let first = self.active;
+        self.first = Some(first);
         for p in self.alive() {
-            for id in self.player(p).hand.clone() {
-                let rules = Arc::clone(&self.card(id).rules);
-                for (effect, second_only) in &rules.opening {
-                    let here = self.card(id).zone == Zone::Hand;
-                    let question = || Question::May(format!("{} from your opening hand", rules.name));
-                    if here && !(*second_only && p == self.active) && self.ask_yes(io, p, question(), Some(id))? {
-                        self.run_now(io, effect, self.ctx(id))?;
+            let usable = |id: &CardId| self.card(*id).rules.opening.iter().any(|(_, later)| !later || p != first);
+            let open: Vec<_> = self.player(p).hand.iter().copied().filter(usable).collect();
+            if open.is_empty() {
+                continue;
+            }
+            let choices = open.iter().copied().map(Choice::Card).collect();
+            for id in self.ask_cards(io, p, Question::OpeningHand, None, choices, 0, open.len())? {
+                for (effect, later) in self.card(id).rules.opening.clone() {
+                    if self.card(id).zone == Zone::Hand && (!later || p != first) {
+                        let ctx = Ctx { you: p, ..self.ctx(id) };
+                        self.say(|g| format!("{} uses {} in the opening hand", g.player(p).name, g.name(id)));
+                        self.run_now(io, &effect, ctx)?;
                     }
                 }
             }
@@ -265,6 +276,8 @@ impl Game {
                 self.draw(io, p, 1)?;
                 self.step(io, phase)?;
             }
+            // nobody attacks for a player who has lost. Java: `isSkippingPhase`
+            Phase::BeginCombat | Phase::DeclareAttackers if self.player(p).lost => {}
             Phase::DeclareAttackers => {
                 self.frozen = true;
                 self.declare_attackers(io)?;
@@ -321,7 +334,7 @@ impl Game {
         // decided for all of them before any untaps
         let able = |id: &CardId| !self.card(*id).exerted_by.contains(&p) && self.can_untap(*id, Some(p));
         let able: Vec<_> = own.iter().copied().filter(able).collect();
-        for id in able {
+        for id in self.within_untap_limits(io, p, able)? {
             if !self.has(id, Kw::MayStayTapped) || self.ask_yes(io, p, Question::Untap, Some(id))? {
                 self.untap(id, Some(p));
             }
@@ -337,6 +350,41 @@ impl Game {
             self.card_mut(id).exerted_by.retain(|by| *by != p);
         }
         Ok(())
+    }
+
+    /// What a player untaps out of this, if there are limits. Java: `Untap.doUntap`.
+    fn within_untap_limits(&self, io: Io<'_, '_>, p: PlayerId, untaps: Vec<CardId>) -> Result<Vec<CardId>, Stop> {
+        let mut limits = self.player(p).untap_limits.clone();
+        // the filters are about the player, so it does not matter whose context this is
+        let Some(any) = untaps.first() else { return Ok(untaps) };
+        let ctx = Ctx { you: p, ..self.ctx(*any) };
+        let is = |l: &UntapLimit, id: CardId| self.matches(&l.kind, &self.snap(id), &ctx);
+        let (mut limited, mut free): (Vec<_>, Vec<_>) =
+            untaps.into_iter().partition(|id| limits.iter().any(|l| is(l, *id)));
+        loop {
+            for l in limits.iter().filter(|l| l.number <= 0) {
+                limited.retain(|id| !is(l, *id));
+            }
+            limits.retain(|l| l.number > 0);
+            if limited.is_empty() {
+                return Ok(free);
+            }
+            let chosen = self.ask_cards(
+                io,
+                p,
+                Question::Find("a permanent to untap".to_owned()),
+                None,
+                limited.iter().copied().map(Choice::Card).collect(),
+                1,
+                1,
+            )?;
+            let Some(&id) = chosen.first() else { return Ok(free) };
+            for l in limits.iter_mut().filter(|l| is(l, id)) {
+                l.number -= 1;
+            }
+            limited.retain(|o| *o != id);
+            free.push(id);
+        }
     }
 
     /// CR 714.3b: Sagas get a lore counter before anything else happens in the first main phase.
@@ -572,11 +620,12 @@ impl Game {
             let poisoned = self.count_on(Target::Player(p), &poison()) >= DEADLY;
             let loses =
                 decked && self.lose_game(io, p, Loss::NoCards)? || poisoned && self.lose_game(io, p, Loss::Poison)?;
-            if loses || self.player(p).life <= 0 && self.lose_game(io, p, Loss::NoLife)? {
+            let commanded = self.has_lost_to_commander(p) && self.lose_game(io, p, Loss::Commander)?;
+            if loses || commanded || self.player(p).life <= 0 && self.lose_game(io, p, Loss::NoLife)? {
                 changed = true;
             }
         }
-        self.check_over();
+        self.check_over(io)?;
         Ok(changed)
     }
 
@@ -673,6 +722,9 @@ impl Game {
                 changed = true;
             }
         }
+        if !changed {
+            changed = self.return_commanders(io)?;
+        }
         Ok(changed)
     }
 
@@ -736,50 +788,14 @@ impl Game {
     }
 
     /// Whether at most one player is left.
-    pub(crate) fn check_over(&mut self) {
+    pub(crate) fn check_over(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
         let alive = self.alive();
         if alive.len() <= 1 && self.winner.is_none() {
             self.winner = Some(alive.first().copied());
         } else if alive.len() < self.players.len() && self.winner.is_none() {
-            self.remove_losers();
+            self.remove_losers(io)?;
         }
-    }
-
-    /// CR 800.4a: everything a player owns leaves with them.
-    fn remove_losers(&mut self) {
-        let lost: Vec<_> = self.player_ids().filter(|p| self.player(*p).lost).collect();
-        let gone = |id: &CardId, cards: &[crate::state::Card]| lost.contains(&cards[id.0 as usize].owner);
-        let cards = std::mem::take(&mut self.cards);
-        self.battlefield.retain(|id| !gone(id, &cards));
-        self.phased.retain(|p| !gone(&p.card, &cards));
-        self.stack.retain(|s| !lost.contains(&s.ctx.you) && s.spell.is_none_or(|id| !gone(&id, &cards)));
-        self.pending.retain(|t| !lost.contains(&t.ctx.you));
-        self.cards = cards;
-        for p in &lost {
-            let player = self.player_mut(*p);
-            for list in [
-                &mut player.library,
-                &mut player.hand,
-                &mut player.graveyard,
-                &mut player.exile,
-                &mut player.command,
-                &mut player.attraction_deck,
-                &mut player.junkyard,
-                &mut player.contraption_deck,
-                &mut player.sheets,
-            ] {
-                list.clear();
-            }
-        }
-        for i in 0..self.cards.len() {
-            if lost.contains(&self.cards[i].owner) {
-                self.cards[i].zone = Zone::Nowhere;
-                self.cards[i].stay += 1;
-            } else if self.cards[i].attached_to.is_some_and(|to| lost.contains(&self.card(to).owner)) {
-                self.cards[i].attached_to = None;
-            }
-        }
-        self.replace_lost_monarch();
+        Ok(())
     }
 
     // --- asking players ---
