@@ -39,7 +39,9 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     if api != ApiType::SetState {
         return Ok(None);
     }
-    let mode = match r.need("Mode")? {
+    // Java: `Card.changeCardState` without a mode
+    let turns_down = r.peek("Mode").is_none() && r.get("NewState") == Some("FaceDown");
+    let mode = match if turns_down { "TurnFaceDown" } else { r.need("Mode")? } {
         "Transform" => Mode::Transform,
         "Flip" => Mode::Flip,
         "TurnFaceUp" => Mode::Up,

@@ -618,3 +618,219 @@ fn a_reflexive_trigger_with_a_condition() {
         gains(watched("Fights", field, &["Present Case"], &["cast Present Case"]), life);
     }
 }
+
+/// Java: `CounterKeywordType` for a keyword that is more than a yes or no, and `withoutDecayed`.
+#[test]
+fn a_decayed_counter_gives_the_keyword() {
+    let mut p =
+        watched("Fights", &["Rot Keeper", "Grizzly Bears"], &["Rot Curse"], &["cast Rot Curse", "Grizzly Bears"]);
+    p.field(YOU, &["Island"]);
+    p.moves(ME, &["attack Grizzly Bears"]);
+    p.run(3);
+    // it can't block, is sacrificed after it has attacked, and did have decayed
+    assert!(!p.board(ME).contains(&"Grizzly Bears"), "{}", p.log());
+    assert_eq!(p.life(ME), 20, "{}", p.log());
+}
+
+/// Java: `NotDefinedParentTarget`.
+#[test]
+fn another_target_than_the_first_one() {
+    let mut p = Position::new();
+    let bears = p.field(ME, &["Forest", "Grizzly Bears"])[1];
+    let spell = p.hand(ME, &["Other Target"])[0];
+    p.moves(ME, &["cast Other Target", "you"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 18, "{}", p.log());
+    assert_eq!(p.game.card(bears).zone, Zone::Battlefield);
+    assert_eq!(p.game.card(spell).zone, Zone::Graveyard);
+    // it can't be chosen again
+    let mut p = Position::new();
+    p.field(ME, &["Forest", "Grizzly Bears", "Hill Giant"]);
+    p.hand(ME, &["Other Target"]);
+    p.moves(ME, &["cast Other Target", "Grizzly Bears", "Grizzly Bears"]);
+    p.run(1);
+    assert!(p.board(ME).contains(&"Grizzly Bears"), "{}", p.log());
+}
+
+/// Java: `SpellAbility.isLegalAfterStack`.
+#[test]
+fn a_target_that_has_to_fit_as_it_is_chosen() {
+    let with = |theirs: &[&str], moves: &[&str]| {
+        let mut p = watched("Fights", &["Beast Keeper"], &[], moves);
+        p.field(YOU, theirs);
+        p
+    };
+    gains(with(&["Hill Giant", "Hill Giant"], &["use Beast Keeper", "you"]), 4);
+    // with only as many creatures it cannot be used, which the test position complains about
+    let mut p = with(&["Hill Giant"], &["use Beast Keeper", "you"]);
+    let unused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| p.run(1)));
+    assert!(unused.is_err() && p.life(ME) == 20, "{}", p.log());
+}
+
+/// Java: `AbilityUtils.filterListByType` with `TriggeredCard`.
+#[test]
+fn a_permanent_that_shares_a_type_is_sacrificed() {
+    let mut p =
+        watched("Fights", &["Alike In Type", "Grizzly Bears"], &["Break It"], &["cast Break It", "Grizzly Bears"]);
+    p.field(YOU, &["Hill Giant", "Ornithopter"]);
+    p.run(1);
+    let creatures = p.board(YOU).into_iter().filter(|n| ["Hill Giant", "Ornithopter"].contains(n)).count();
+    assert_eq!(creatures, 1, "{}", p.log());
+}
+
+/// Java: `Card.addFlipResult` and `FlippedTails`.
+#[test]
+fn coins_are_remembered_for_each_player() {
+    for seed in 0..6 {
+        let mut p = watched("Fights", &[], &["Tails You Lose"], &["cast Tails You Lose"]);
+        p.game.rng = forge_engine::rng::JavaRandom::new(seed * 7_919_000_011);
+        p.run(1);
+        for who in [ME, YOU] {
+            assert!([17, 25].contains(&p.life(who)), "{}", p.log());
+        }
+    }
+}
+
+/// Java: `AbilityKey.Defender` of `AttackerBlocked`, and the players among `Defenders`.
+#[test]
+fn what_was_attacked_is_known() {
+    let mut p = Position::new();
+    p.field(ME, &["Brute In The Way", "Call The Attacked"]);
+    p.field(YOU, &["Hill Giant"]);
+    p.moves(ME, &["attack Brute In The Way", "attack Call The Attacked"]);
+    p.moves(YOU, &["Hill Giant blocks Brute In The Way"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (21, 18), "{}", p.log());
+}
+
+/// Java: `AbilityKey.Cards` of `SeekAll`.
+#[test]
+fn cards_that_were_sought() {
+    let mut p = watched("Fights", &["Seek Twice"], &["Seek One"], &["cast Seek One"]);
+    p.put(ME, Zone::Library, &["Ornithopter"]);
+    p.run(1);
+    let there = p.game.player(ME).graveyard.iter().filter(|id| p.game.name(**id) == "Ornithopter").count();
+    assert_eq!(there, 1, "{}", p.log());
+}
+
+/// Java: `StaticAbilityPanharmonicon` with `ValidActivator$`.
+#[test]
+fn only_what_i_cast_triggers_again() {
+    let mut p = watched(
+        "Fights",
+        &["Any Cast", "Cast Again"],
+        &["Shock", "Ornithopter"],
+        &["cast Shock", "you", "cast Ornithopter"],
+    );
+    p.field(YOU, &["Mountain"]);
+    p.hand(YOU, &["Shock"]);
+    p.moves(YOU, &["cast Shock", "you"]);
+    p.run(2);
+    // twice for my instant, and once for what is none and for that of the other player
+    assert_eq!(p.life(ME), 24, "{}", p.log());
+}
+
+/// Java: `StaticAbilityDisableTriggers` with `ValidTrigger$ Triggered.Ward`.
+#[test]
+fn ward_can_be_turned_off() {
+    for (field, life) in [(&["No Warding"][..], 20), (&[], 11)] {
+        let mut p = watched("Fights", field, &["Break It"], &["cast Break It", "Warded Giant"]);
+        p.field(YOU, &["Warded Giant"]);
+        p.run(1);
+        assert_eq!(p.life(ME), life, "{}", p.log());
+    }
+}
+
+/// Java: `CountersPutEffect` with `UpTo$` as it enters.
+#[test]
+fn it_enters_with_up_to_so_many_counters() {
+    for (choice, n) in [("0", 0), ("1", 1), ("2", 2)] {
+        let mut p = Position::new();
+        p.field(ME, &["Forest"]);
+        let shoes = p.hand(ME, &["Two Shoes"])[0];
+        p.moves(ME, &["cast Two Shoes", choice]);
+        p.run(1);
+        let have: i32 = p.game.card(shoes).counters.iter().map(|(_, n)| *n).sum();
+        assert_eq!(have, n, "{}", p.log());
+    }
+}
+
+/// Java: `Card.isBoon`.
+#[test]
+fn boons_are_counted() {
+    gains(watched("Fights", &[], &["Small Boon"], &["cast Small Boon"]), 1);
+}
+
+/// Java: `Player.discard` with `RememberDiscarded$` of the ability that is paid for.
+#[test]
+fn what_was_discarded_for_it_is_remembered() {
+    let hand = &["Discard Two", "Ornithopter", "Ornithopter"];
+    gains(watched("Fights", &[], hand, &["cast Discard Two", "yes"]), 2);
+}
+
+/// Java: `sharesNameWith` with something that is defined, asked of a spell.
+#[test]
+fn spells_with_the_name_of_a_card() {
+    for (card, life) in [("Shock", 20), ("Grizzly Bears", 18)] {
+        let mut p = Position::new();
+        p.field(ME, &["Forest"]);
+        p.field(YOU, &["Mountain"]);
+        p.hand(ME, &["Same Name Counter"]);
+        p.put(ME, Zone::Graveyard, &[card]);
+        p.hand(YOU, &["Shock"]);
+        p.moves(YOU, &["cast Shock", "me"]);
+        p.moves(ME, &["respond", "cast Same Name Counter"]);
+        p.run(2);
+        assert_eq!(p.life(ME), life, "{card}: {}", p.log());
+    }
+}
+
+/// Java: `blockingValid`.
+#[test]
+fn it_is_blocking_something_of_that_kind() {
+    for (attacker, dies) in [("Goblin Piker", true), ("Grizzly Bears", false)] {
+        let mut p = Position::new();
+        p.field(ME, &[attacker]);
+        p.field(YOU, &["Goblin Sting"]);
+        p.moves(ME, &[&format!("attack {attacker}")]);
+        p.moves(YOU, &[&format!("Goblin Sting blocks {attacker}")]);
+        p.run(1);
+        assert_eq!(!p.board(ME).contains(&attacker), dies, "{}", p.log());
+    }
+}
+
+/// Java: `Card.changeCardState` without a mode.
+#[test]
+fn it_is_turned_face_down_by_its_state() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest"]);
+    let beast = p.hand(ME, &["Skittish One"])[0];
+    p.moves(ME, &["cast Skittish One"]);
+    p.run(1);
+    assert_eq!(p.game.card(beast).now.power, 2, "{}", p.log());
+}
+
+/// Java: `GameEntity.canBeAttached`: a creature can be attached if it has reconfigure.
+#[test]
+fn an_effect_attaches_a_creature_with_reconfigure() {
+    let mut p = Position::new();
+    let [_, bears, blade] = p.field(ME, &["Forest", "Grizzly Bears", "Cat Blade"])[..] else { panic!() };
+    p.hand(ME, &["Hand It Over"]);
+    p.moves(ME, &["cast Hand It Over"]);
+    p.run(1);
+    assert_eq!(p.game.card(blade).attached_to, Some(bears), "{}", p.log());
+    assert!(!p.game.card(blade).rules.is(forge_cards::CoreType::Creature));
+}
+
+/// Java: `ControlGainVariantEffect` rotates `Game.ingamePlayers` itself, which `Game.getCardsIn` goes through.
+#[test]
+fn whose_cards_come_first_can_change_for_good() {
+    let mut p = Position::new();
+    p.field(YOU, &["Island"]);
+    p.hand(YOU, &["Homeward Way"]);
+    let first = |p: &Position| p.game.card(p.game.cards_in(Zone::Library)[0]).owner;
+    assert_eq!(first(&p), ME);
+    p.moves(YOU, &["cast Homeward Way"]);
+    p.run(2);
+    assert_eq!(first(&p), YOU, "{}", p.log());
+}

@@ -60,6 +60,8 @@ struct Flip {
     remember_loser: bool,
     /// Remembers how many were won, or lost.
     remember_number: Option<bool>,
+    /// The source remembers how it came up.
+    remember_result: bool,
     /// The name of the number of heads or tails.
     named: Option<String>,
     /// One flip for each of these players, who are remembered while the effects happen.
@@ -135,6 +137,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                     Some(what) => return Err(r.bad("RememberNumber", what)),
                 },
                 named: (no_call && amount.is_some()).then(|| r.get("SaveNumFlipsToSVar").unwrap_or("X").to_owned()),
+                remember_result: no_call && r.get("RememberResult").is_some(),
                 each: r.get("ForEachPlayer").map(|d| l.defined(d)).transpose()?,
             })
         }
@@ -391,6 +394,9 @@ impl Act for Flip {
                 }
                 if remember {
                     g.remember(ctx, [Target::Player(p)]);
+                }
+                if self.remember_result {
+                    g.chosen_mut(ctx).flips.push((p, name == "Wins"));
                 }
                 if let Some(effect) = effect {
                     ctx.set(name, count);

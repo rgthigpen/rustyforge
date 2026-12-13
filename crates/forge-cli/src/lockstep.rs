@@ -62,6 +62,10 @@ const NOT_HERE: &str = "Java made a card that cannot be played here yet: ";
 const RANDOM_ODDITY: &str = "a random player broke the rules: ";
 /// `CharmAi.chooseOptionsAi` stops once it has as many as it may, which it never notices for none.
 const TOO_MANY_MODES: &str = "Forge's AI broke the rules: it chose more modes than it may";
+/// See [`Follower::has_modes_twice`].
+const MODES_TWICE: &str = "each mode that it chose is there twice";
+/// `CharmAi.chooseOptionsAi` goes through all of them once more at the end, and counts no pawprints then.
+const TOO_MANY_PRINTS: &str = "it chose modes that are worth more pawprints than there are";
 /// `ComputerUtilCombat.getDamageToKill` is content with 1 for what has `DestroyWhenDamaged`.
 const UNDERASSIGNED: &str = "Forge's AI broke the rules: it did not assign lethal damage to what any damage destroys";
 
@@ -191,7 +195,12 @@ impl Follower {
     /// wrong, if only with the recorder.
     fn fail(&mut self, problem: String) {
         let problem = match problem.strip_prefix(AI_ODDITY) {
-            Some(what) if what != MANA_GONE && self.acting.is_some_and(|p| self.is_random(p)) => {
+            Some(what)
+                if what != MANA_GONE
+                    && what != TOO_MANY_PRINTS
+                    && what != MODES_TWICE
+                    && self.acting.is_some_and(|p| self.is_random(p)) =>
+            {
                 format!("{RANDOM_ODDITY}{what}")
             }
             _ => problem,
@@ -450,6 +459,16 @@ impl Follower {
                 let played = before.filter(|b| b.kind() == "act" && b.get(2) == "land" && b.get(3) == r.get(3));
                 let there = self.ids.get(&r.id(3)).is_some_and(|id| g.card(*id).zone == Zone::Battlefield);
                 there && played.count() > 0
+            }
+            // `PlayEffect` asks about the only card there is, even if it is a land and no more can be played
+            "confirm" if r.get(2).starts_with("action ") && r.get(3) == "yes" => {
+                let here = &self.records[self.at.min(start)..start];
+                let before = here.iter().take_while(|b| !std::ptr::eq(*b, r)).last();
+                let picked = before.filter(|b| b.kind() == "picks" && r.get(2).ends_with(&format!(" {}", b.get(2))));
+                picked.is_some_and(|b| {
+                    let land = self.ids.get(&b.id(4)).is_some_and(|id| g.card(*id).whole.is(CoreType::Land));
+                    land && !here.iter().any(|m| m.kind() == "move" && m.id(1) == b.id(4))
+                })
             }
             _ => false,
         }
@@ -1058,7 +1077,9 @@ impl Follower {
             differences.push(format!("{name}: Java {}, here {kicked}", r.get(5)));
         }
         let paid = |p: &&Record| p.kind() == "paid" && p.id(2) == r.id(2) && p.get(3) == "yes";
-        if let Some(paid) = self.records[self.at..at].iter().rev().find(paid) {
+        // what the card replaces itself is "paid" with nothing after that, such as being exiled instead of dying
+        let all = || self.records[self.at..at].iter().rev().filter(paid);
+        if let Some(paid) = all().find(|p| !p.get(4).is_empty()).or_else(|| all().next()) {
             let java = paid.get(4).split(',').filter_map(|m| m.split_once(':')?.0.parse().ok());
             let mut java: Vec<usize> = java.collect();
             let mut here: Vec<_> = top.ctx.spent.iter().map(|m| m.kind).collect();
@@ -1258,6 +1279,14 @@ impl Follower {
                 let modes: Vec<_> = modes.into_iter().filter(|m| !m.is_empty()).collect();
                 if modes.len() > d.max {
                     self.fail(TOO_MANY_MODES.to_owned());
+                }
+                if self.has_modes_twice(source, &modes) {
+                    self.fail(format!("{AI_ODDITY}{MODES_TWICE}"));
+                    return None;
+                }
+                if d.source.is_some_and(|id| worth_too_much(g, id, &modes)) {
+                    self.fail(format!("{AI_ODDITY}{TOO_MANY_PRINTS}"));
+                    return None;
                 }
                 // a mode chosen twice is offered twice
                 let mut picked: Vec<usize> = Vec::new();
@@ -2645,6 +2674,16 @@ impl Follower {
         Some((paid.split(',').filter(|m| !m.is_empty()).count() as i32 - rest) / x.len() as i32)
     }
 
+    /// Whether a spell went on the stack with each of the modes that were chosen for it twice. If
+    /// `PlayerControllerAi.chooseModeForAbility` finds no list of modes it makes one with `CharmAi.checkApiLogic`,
+    /// which already chains them to the spell, and then `CharmEffect.makeChoices` does that again.
+    fn has_modes_twice(&self, source: Option<JavaId>, modes: &[String]) -> bool {
+        let stack = self.find("stack", |r| Some(r.id(2)) == source);
+        let there = stack.and_then(|i| self.records[i].fields.get(11..)).unwrap_or_default();
+        let there: Vec<_> = there.iter().filter(|m| !m.is_empty()).collect();
+        !modes.is_empty() && there.len() == 2 * modes.len() && there.into_iter().eq(modes.iter().chain(modes))
+    }
+
     /// Whether what `action 12` is about is an ability of card 12 that discovers.
     fn discovers(&self, action: &str) -> bool {
         let Some(id) = action.strip_prefix("action ").and_then(|id| id.parse::<JavaId>().ok()) else { return false };
@@ -3815,6 +3854,16 @@ fn skip_aura_targets(records: &mut [Record]) {
 fn destroys_the_damaged(g: &Game, id: CardId) -> bool {
     let rules = &g.card(id).rules;
     rules.triggers.iter().any(|t| t.text.contains("dealt damage, destroy it"))
+}
+
+/// Whether these modes of a spell are worth more than it has.
+fn worth_too_much(g: &Game, id: CardId, modes: &[String]) -> bool {
+    let Some(Op::Charm { modes: all, prints, max, .. }) = g.card(id).rules.spell.as_ref().map(|e| &e.op) else {
+        return false;
+    };
+    let worth = |m: &String| all.iter().position(|(_, text)| text == m).and_then(|i| prints.get(i));
+    let forge_engine::rules::Amount::Fixed(most) = max else { return false };
+    modes.iter().filter_map(worth).sum::<usize>() > usize::try_from(*most).unwrap_or(0)
 }
 
 /// What differs is only blamed on an X that Forge's AI chose again if nothing differs with that X.

@@ -1485,9 +1485,14 @@ impl Game {
     pub(crate) fn blocked_event(&mut self, attacker: CardId, defender: Target, blockers: &[CardId]) {
         let attacker = self.snap(attacker);
         let blockers: Vec<_> = blockers.iter().map(|b| self.snap(*b)).collect();
-        let cause =
-            Cause { card: Some(Arc::clone(&attacker)), defender: self.defending_player(defender), ..Cause::default() }
-                .with(Key::Blockers, blockers.iter().cloned().map(Thing::Card));
+        let cause = Cause {
+            card: Some(Arc::clone(&attacker)),
+            target: Some(defender),
+            target_snap: self.target_snap(defender),
+            defender: self.defending_player(defender),
+            ..Cause::default()
+        }
+        .with(Key::Blockers, blockers.iter().cloned().map(Thing::Card));
         self.happen(Happened::Blocked { attacker: Arc::clone(&attacker) }, cause);
         for b in blockers {
             let cause = Cause::default()
@@ -1569,13 +1574,15 @@ impl Game {
     /// Something a player did with cards, after all of it. `n` is what abilities know as the amount.
     pub(crate) fn deed_event(&mut self, deed: Deed, player: PlayerId, cards: Vec<Arc<Snap>>, n: i32) {
         let first = deed != Deed::Surveil || self.player(player).surveilled == 0;
-        let cause = Cause { player: Some(player), amount: n, ..Cause::default() }.with(Key::Cause, self.doing());
+        let cause = Cause { player: Some(player), amount: n, ..Cause::default() }
+            .with(Key::Cause, self.doing())
+            .with(Key::Cards, cards.iter().cloned().map(Thing::Card));
         self.happen(Happened::Did { deed, player, cards, first }, cause);
     }
 
     /// Somebody scried, and put so many of the cards on the bottom.
     pub(crate) fn scry_event(&mut self, player: PlayerId, n: i32, away: i32) {
-        let cause = Cause { player: Some(player), amount: n, away, ..Cause::default() };
+        let cause = Cause { player: Some(player), amount: n, away, ..Cause::default() }.with(Key::Cause, self.doing());
         let event = Happened::Did { deed: Deed::Scry, player, cards: Vec::new(), first: true };
         self.happen(event, cause.flag(Flag::ToBottom, away > 0));
     }

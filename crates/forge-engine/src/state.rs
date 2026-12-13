@@ -265,6 +265,8 @@ pub struct Chosen {
     pub cards: Vec<Obj>,
     pub player: Option<PlayerId>,
     pub types: Option<String>,
+    /// Whose coins came up heads for it, or tails.
+    pub flips: Vec<(PlayerId, bool)>,
     /// Java: `Card.getChosenType2`.
     pub second_type: Option<String>,
     /// Types that were noted, one after the other.
@@ -1445,8 +1447,16 @@ impl Game {
         })
     }
 
+    /// The players in the order in which Java keeps them, which is not always that of their seats. See `first_seat`.
+    pub(crate) fn seats(&self) -> impl Iterator<Item = PlayerId> + use<> {
+        let (n, first) = (self.players.len(), usize::from(self.first_seat.0));
+        (0..n).map(move |i| PlayerId(((i + first) % n) as u8))
+    }
+
+    /// Java: `Game.getCardsIn`.
     pub fn cards_in(&self, zone: Zone) -> Vec<CardId> {
-        let from = |list: fn(&Player) -> &Vec<CardId>| self.players.iter().flat_map(list).copied().collect();
+        let from =
+            |list: fn(&Player) -> &Vec<CardId>| self.seats().flat_map(|p| list(self.player(p))).copied().collect();
         match zone {
             Zone::Library => from(|p| &p.library),
             Zone::Hand => from(|p| &p.hand),
@@ -1460,7 +1470,8 @@ impl Game {
             // one player's after the other's, as if each had an own battlefield
             Zone::Battlefield => {
                 let mut all = self.battlefield.clone();
-                all.sort_by_key(|id| self.card(*id).side);
+                let n = self.players.len();
+                all.sort_by_key(|id| (usize::from(self.card(*id).side.0) + n - usize::from(self.first_seat.0)) % n);
                 all
             }
             Zone::PhasedOut => self.phased.iter().map(|p| p.card).collect(),

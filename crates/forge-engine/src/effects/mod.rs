@@ -521,6 +521,13 @@ impl Game {
                         {
                             paid = true;
                             // what follows can be about what was given up
+                            if unless.remember {
+                                // Java: `Player.discard` asks the ability that is being paid for
+                                let discarded =
+                                    receipt.cards.iter().filter(|(how, _)| *how == crate::state::Paid::Discarded);
+                                let cards: Vec<_> = discarded.map(|(_, c)| Target::Card(self.obj(c.obj.id))).collect();
+                                self.remember(ctx, cards);
+                            }
                             ctx.paid.extend(receipt.cards);
                         }
                     }

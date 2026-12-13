@@ -814,6 +814,10 @@ impl<'a> Lower<'a> {
                     Err(missing())
                 }
             }
+            // the players among all that were attacked
+            "TriggeredPlayersDefenders" if self.trigger == Some(TriggerType::Attacks) && e.body == "Amount" => {
+                count(Count::TriggerAmount)
+            }
             "TriggerCount" if self.trigger == Some(TriggerType::Scry) && e.body == "ScryBottom" => {
                 count(Count::ScriedAway)
             }
@@ -1252,6 +1256,7 @@ impl<'a> Lower<'a> {
         let base = match a.base.as_str() {
             "Card" | "card" => Base::Card,
             "Emblem" => Base::Emblem,
+            "Boon" => Base::Boon,
             "Effect" => Base::Effect,
             "Permanent" => Base::Permanent,
             "Spell" => Base::Spell,
@@ -1843,6 +1848,9 @@ impl<'a> Lower<'a> {
             _ if let Some((all, some)) = all_but(text) => {
                 Defined::Except(Box::new(all), Box::new(self.defined_with(some, targets)?))
             }
+            // Decaying Soil gives itself the ability of its trigger as one to activate, which then finds nothing
+            "TriggeredNewCardLKICopy" if self.trigger.is_none() => Defined::All(Vec::new()),
+            _ if text.starts_with("Flipped") => Defined::Flipped { heads: text == "FlippedHeads" },
             _ if self.trigger.is_none() => return Err(format!("defined {text}")),
             _ if let Some(d) = self.trigger.and_then(|t| self.watched_object(t, text)) => d?,
             "TriggeredCardLKILKICopy" if self.trigger == Some(T::ChangesZone) => Defined::TriggerCardBefore,
@@ -1876,7 +1884,10 @@ impl<'a> Lower<'a> {
             "TriggeredAttackerOwner" if !blocks => owner(Defined::TriggerCard),
             "TriggeredEnlisted" if self.trigger == Some(T::Enlisted) => now(Defined::TriggerTarget),
             "TriggeredBlockerController" if blocks => controller(Defined::TriggerCard),
-            "TriggeredDefender" if self.trigger == Some(T::Attacks) => now(Defined::TriggerTarget),
+            "TriggeredCards" if self.trigger == Some(T::SeekAll) => now(Defined::Event(Key::Cards)),
+            "TriggeredDefender" if matches!(self.trigger, Some(T::Attacks | T::AttackerBlocked)) => {
+                now(Defined::TriggerTarget)
+            }
             _ => return Err(format!("defined {text}")),
         })
     }
@@ -2040,7 +2051,14 @@ impl<'a> Lower<'a> {
                     Some("WhenNotPaid") => Some(false),
                     Some(w) => return Err(r.bad("UnlessResolveSubs", w)),
                 };
-                Some(Unless { cost, cost_of, payer, switched: r.flag("UnlessSwitched")?, then })
+                Some(Unless {
+                    cost,
+                    cost_of,
+                    payer,
+                    switched: r.flag("UnlessSwitched")?,
+                    then,
+                    remember: r.get("RememberDiscarded").is_some(),
+                })
             }
         };
         let next = r.get("SubAbility").map(|name| self.sub(name)).transpose()?;
@@ -2080,7 +2098,9 @@ impl<'a> Lower<'a> {
         // Java: `EarthbendEffect.buildSpellAbility`
         let own = (api == ApiType::Earthbend).then_some("Land.YouCtrl");
         let Some(filter) = r.get("ValidTgts").or(own) else { return Ok(None) };
-        let filter = self.filter(filter)?;
+        // Java: `CardProperty`, `NotDefined`, where only this one is in any script
+        let other = filter.contains(".NotDefinedParentTarget");
+        let filter = self.filter(&filter.replace(".NotDefinedParentTarget", ""))?;
         let moves = matches!(api, ApiType::ChangeZone | ApiType::ChangeZoneAll);
         let players = filter.0.iter().any(|a| matches!(a.base, Base::Player | Base::You | Base::Opponent | Base::Any));
         let zones = match (r.get("TgtZone"), r.get("Origin")) {
@@ -2133,6 +2153,14 @@ impl<'a> Lower<'a> {
         }
         if let Some(n) = r.get("MaxTotalTargetPower") {
             limits.push(TargetLimit::TotalPower(self.amount(n)?));
+        }
+        if other {
+            limits.push(TargetLimit::NoneOf(seen_before("ParentTarget")?));
+        }
+        // Java: `SpellAbility.isLegalAfterStack`, which only looks once, as it is announced
+        if let Some(text) = r.get("ValidAfterStack") {
+            let who = text.strip_prefix("Ability.IsTargeting ").filter(|f| f.starts_with("Player"));
+            limits.push(TargetLimit::AtFirst(self.filter(who.ok_or_else(|| r.bad("ValidAfterStack", text))?)?));
         }
         if moves && let Some(kind) = r.get("TargetType") {
             limits.push(TargetLimit::Kind(self.filter(kind)?));
@@ -2264,7 +2292,12 @@ impl<'a> Lower<'a> {
                         Op::SacrificeSource
                     }
                     Some(f) => {
-                        Op::Sacrifice { who: who("You")?, filter: self.filter(f)?, amount: amount("Amount", "1")? }
+                        // Java: `AbilityUtils.filterListByType`
+                        Op::Sacrifice {
+                            who: who("You")?,
+                            filter: self.filter_by_type(f)?,
+                            amount: amount("Amount", "1")?,
+                        }
                     }
                     None => return Err("param Sacrifice without SacValid".to_owned()),
                 }
@@ -2332,16 +2365,19 @@ impl<'a> Lower<'a> {
                     }
                     _ => Err(format!("sub-ability {name}")),
                 });
-                let names = r.need("Choices")?.split(',');
-                let cost = |name: &str| match self.face.svars.get(name) {
-                    Some(SVar::Ability(a)) => a.params.get("Pawprint").and_then(|n| n.parse().ok()).unwrap_or(0),
-                    _ => 0,
+                let print = |name: &str| match self.face.svars.get(name) {
+                    Some(SVar::Ability(a)) => {
+                        let n = a.params.get("Pawprint").unwrap_or("1");
+                        n.parse::<usize>().ok().filter(|n| *n > 0).ok_or_else(|| r.bad("Pawprint", n))
+                    }
+                    _ => Err(format!("sub-ability {name}")),
+                };
+                let prints = match r.get("Pawprint") {
+                    None => Vec::new(),
+                    Some(_) => r.need("Choices")?.split(',').map(print).collect::<Lowered<_>>()?,
                 };
                 Op::Charm {
-                    budget: match r.get("Pawprint") {
-                        None => None,
-                        Some(n) => Some((self.amount(n)?, names.map(cost).collect())),
-                    },
+                    prints,
                     // Java: `CharmEffect.makeChoices`, where it always is an opponent
                     by_opponent: r.get("Chooser").is_some(),
                     modes: modes.collect::<Lowered<_>>()?,
@@ -3801,6 +3837,7 @@ pub(crate) fn counter_kind(name: &str) -> Lowered<CounterKind> {
         _ if name.contains(',') => return Err(format!("counter {name}")),
         // Java does not care how they are written
         "Verse" | "Quest" | "Time" | "Dread" | "Contract" => CounterKind::Named(name.to_uppercase().into()),
+        "Decayed" => CounterKind::Named(name.into()),
         _ if name.chars().any(|c| c.is_ascii_lowercase()) => {
             return evergreen(name).map(CounterKind::Keyword).ok_or_else(|| format!("counter {name}"));
         }

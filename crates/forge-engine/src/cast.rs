@@ -1060,6 +1060,11 @@ impl Game {
             out.extend(self.stack.iter().filter(|i| i.spell.is_none()).map(|i| i.as_target(self)));
         }
         out.retain(|t| self.is_legal(*t, spec, ctx, steps, &[]));
+        for limit in &spec.limits {
+            if let TargetLimit::AtFirst(f) = limit {
+                out.retain(|t| !matches!(t, Target::Player(p) if !self.player_matches(f, *p, ctx)));
+            }
+        }
         out
     }
 
@@ -1131,6 +1136,8 @@ impl Game {
                 others.iter().map(size).sum::<i32>() + size(&card) <= self.amount(n, ctx, steps)
             }
             TargetLimit::Kind(f) => self.matches(f, &card, ctx),
+            TargetLimit::NoneOf(d) => !self.defined_cards(d, ctx, steps).contains(&o),
+            TargetLimit::AtFirst(_) => true,
         })
     }
 
@@ -1301,21 +1308,18 @@ impl Game {
             };
             let controllers = self.controllers(&targets);
             steps.push(Step { effect: Arc::clone(e), targets, controllers, shares, chooser: None });
-            if let Op::Charm { min, max, repeat, budget, by_opponent, .. } = &e.op {
+            if let Op::Charm { modes, min, max, repeat, prints, by_opponent, .. } = &e.op {
                 let size = |a| usize::try_from(self.amount(a, ctx, &[])).unwrap_or(0);
                 let (min, max) = (size(min), size(max));
                 let mut open = self.open_modes(e, ctx);
+                let worth = |m: &(Arc<Effect>, String)| {
+                    let at = modes.iter().position(|(e, _)| Arc::ptr_eq(e, &m.0));
+                    at.and_then(|i| prints.get(i)).copied().unwrap_or(1)
+                };
                 if *repeat {
                     // each mode as often as it could be chosen, the same ones next to each other
-                    let most = |m: &(Arc<Effect>, String)| match (budget, &e.op) {
-                        (Some((most, costs)), Op::Charm { modes, .. }) => {
-                            let cost =
-                                modes.iter().position(|n| Arc::ptr_eq(&n.0, &m.0)).map_or(1, |k| costs[k].max(1));
-                            max.min(usize::try_from(self.amount(most, ctx, &[]) / cost).unwrap_or(0))
-                        }
-                        _ => max,
-                    };
-                    open = open.into_iter().flat_map(|m| std::iter::repeat_n(m, most(m))).collect();
+                    let times = |m: &(Arc<Effect>, String)| max / worth(m);
+                    open = open.into_iter().flat_map(|m| std::iter::repeat_n(m, times(m))).collect();
                 }
                 let (min, max) = if e.is_all_modes() { (open.len(), open.len()) } else { (min, max) };
                 if open.len() < min {
@@ -1346,12 +1350,12 @@ impl Game {
                     }
                     self.ask(io, chooser, Question::Mode, source, choices, min, max.min(open.len()))?
                 };
-                if let (Some((most, costs)), Op::Charm { modes, .. }) = (budget, &e.op) {
-                    let mut left = self.amount(most, ctx, &[]);
+                if !prints.is_empty() {
+                    // what is worth too much is not chosen anymore
+                    let mut left = max;
                     picked.retain(|i| {
-                        let cost = modes.iter().position(|m| Arc::ptr_eq(&m.0, &open[*i].0)).map_or(0, |k| costs[k]);
-                        let fits = cost <= left;
-                        left -= if fits { cost } else { 0 };
+                        let fits = worth(open[*i]) <= left;
+                        left -= if fits { worth(open[*i]) } else { 0 };
                         fits
                     });
                 }

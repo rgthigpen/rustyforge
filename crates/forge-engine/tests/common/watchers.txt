@@ -551,3 +551,148 @@ Types:Sorcery
 A:SP$ ChangeZoneAll | ChangeType$ Creature.token | Origin$ Hand | Destination$ Battlefield | SubAbility$ DBGain | SpellDescription$ Put all token cards from your hand onto the battlefield. You gain 1 life for each token created this turn.
 SVar:DBGain:DB$ GainLife | LifeAmount$ X
 SVar:X:Count$ThisTurnEntered_Battlefield_Card.tokenCreated+YouOwn
+
+Name:Rot Curse
+ManaCost:1
+Types:Sorcery
+A:SP$ PutCounter | ValidTgts$ Creature | CounterType$ Decayed | CounterNum$ 1 | SpellDescription$ Put a decayed counter on target creature.
+
+Name:Rot Keeper
+ManaCost:1
+Types:Enchantment
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Creature.YouCtrl+withoutDecayed | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Whenever a creature you control dies, if it didn't have decayed, you gain 1 life.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 1
+
+Name:Other Target
+ManaCost:1
+Types:Sorcery
+A:SP$ TargetOnly | ValidTgts$ Creature.YouCtrl | SubAbility$ DBDamage | SpellDescription$ Target creature you control deals 2 damage to any other target.
+SVar:DBDamage:DB$ DealDamage | ValidTgts$ Any.NotDefinedParentTarget,Player | DamageSource$ ParentTarget | NumDmg$ 2
+
+Name:Beast Keeper
+ManaCost:1
+Types:Creature Human
+PT:1/1
+A:AB$ GainLife | Cost$ 0 | ValidTgts$ Opponent | ValidAfterStack$ Ability.IsTargeting Player.withMoreCreaturesThanYou | Defined$ You | LifeAmount$ 4 | ActivationLimit$ 1 | SpellDescription$ Choose target opponent who controls more creatures than you. You gain 4 life.
+
+Name:Alike In Type
+ManaCost:1
+Types:Enchantment
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Creature.YouCtrl | Execute$ TrigSac | TriggerZones$ Battlefield | TriggerDescription$ Whenever a creature you control dies, each opponent sacrifices a permanent that shares a card type with it.
+SVar:TrigSac:DB$ Sacrifice | Amount$ 1 | SacValid$ TriggeredCard.sharesCardTypeWith | Defined$ TriggeredCardOpponent
+
+Name:Tails You Lose
+ManaCost:1
+Types:Sorcery
+A:SP$ FlipCoin | Flipper$ Player | NoCall$ True | RememberResult$ True | SubAbility$ DBLose | SpellDescription$ Each player flips a coin. Each player whose coin comes up tails loses 3 life.
+SVar:DBLose:DB$ LoseLife | Defined$ FlippedTails | LifeAmount$ 3 | SubAbility$ DBWin
+SVar:DBWin:DB$ GainLife | Defined$ FlippedHeads | LifeAmount$ 5 | SubAbility$ ResetFlips
+SVar:ResetFlips:DB$ Cleanup | ClearCoinFlips$ True
+
+Name:Brute In The Way
+ManaCost:1
+Types:Creature Ogre
+PT:4/5
+T:Mode$ AttackerBlocked | ValidCard$ Card.Self | Execute$ TrigLose | TriggerDescription$ Whenever CARDNAME becomes blocked, the player it's attacking loses 1 life.
+SVar:TrigLose:DB$ LoseLife | Defined$ TriggeredDefender.Opponent & Valid Planeswalker.TriggeredDefender | LifeAmount$ 1
+
+Name:Call The Attacked
+ManaCost:1
+Types:Creature Human
+PT:1/1
+T:Mode$ Attacks | ValidCard$ Card.Self | Execute$ TrigGain | TriggerDescription$ Whenever CARDNAME attacks, you gain 1 life for each player that was attacked.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:TriggeredPlayersDefenders$Amount
+
+Name:Seek Twice
+ManaCost:1
+Types:Enchantment
+T:Mode$ SeekAll | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigConjure | TriggerDescription$ Whenever you seek one or more cards, conjure a duplicate of each of those cards into your graveyard.
+SVar:TrigConjure:DB$ MakeCard | DefinedName$ TriggeredCards | Zone$ Graveyard | Conjure$ True
+
+Name:Seek One
+ManaCost:1
+Types:Sorcery
+A:SP$ Seek | Type$ Card.Artifact | SpellDescription$ Seek an artifact card.
+
+Name:Cast Again
+ManaCost:1
+Types:Enchantment
+S:Mode$ Panharmonicon | ValidMode$ SpellCast,SpellCopy,SpellCastOrCopy | ValidCard$ Permanent.YouCtrl | ValidCause$ Instant,Sorcery | ValidActivator$ You | Description$ If you casting or copying an instant or sorcery spell causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time.
+
+Name:Any Cast
+ManaCost:1
+Types:Enchantment
+T:Mode$ SpellCast | ValidCard$ Card | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Whenever a player casts a spell, you gain 1 life.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 1
+
+Name:No Warding
+ManaCost:1
+Types:Enchantment
+S:Mode$ DisableTriggers | ValidTrigger$ Triggered.Ward | ValidCard$ Creature.OppCtrl+inZoneBattlefield | Description$ Ward abilities of creatures your opponents control don't trigger.
+
+Name:Warded Giant
+ManaCost:1
+Types:Creature Giant
+PT:2/2
+K:Ward:PayLife<9>
+
+Name:Two Shoes
+ManaCost:1
+Types:Artifact
+K:ETBReplacement:Other:PutCounter
+SVar:PutCounter:DB$ PutCounter | UpTo$ True | Defined$ Self | CounterType$ SHOE | CounterNum$ 2 | ETB$ True | SpellDescription$ CARDNAME enters with up to two shoe counters on it.
+
+Name:Small Boon
+ManaCost:1
+Types:Creature Ogre
+PT:1/1
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigBoon | TriggerDescription$ When CARDNAME enters, you get a boon.
+SVar:TrigBoon:DB$ Effect | Boon$ True | Duration$ Permanent | Triggers$ EndStepTrig | SubAbility$ DBGain
+SVar:EndStepTrig:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | TriggerZones$ Command | Execute$ TrigGain | TriggerDescription$ At the beginning of your upkeep, you gain 4 life.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 4
+SVar:DBGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Count$ValidCommand Boon.YouOwn
+
+Name:Discard Two
+ManaCost:1
+Types:Sorcery
+A:SP$ ImmediateTrigger | UnlessCost$ Discard<2/Card> | UnlessPayer$ You | RememberDiscarded$ True | RememberObjects$ Remembered | UnlessSwitched$ True | Execute$ TrigGain | SpellDescription$ You may discard two cards. When you do, you gain life equal to the number of artifacts discarded this way.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Remembered$Valid Artifact
+
+Name:Same Name Counter
+ManaCost:1
+Types:Instant
+A:SP$ Counter | Defined$ ValidStack Spell.sharesNameWith ValidGraveyard Card.YouOwn | SpellDescription$ Counter each spell with the same name as a card in your graveyard.
+
+Name:Goblin Sting
+ManaCost:1
+Types:Creature Elf
+PT:1/1
+S:Mode$ Continuous | AffectedDefined$ Self | AddPower$ 3 | IsPresent$ Card.Self+blockingValid Goblin | Description$ CARDNAME gets +3/+0 as long as it's blocking a Goblin.
+
+Name:Skittish One
+ManaCost:1
+Types:Creature Beast
+PT:5/5
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ DBChange | TriggerDescription$ When CARDNAME enters, turn it face down.
+SVar:DBChange:DB$ SetState | NewState$ FaceDown
+K:Morph:5
+
+Name:Cat Blade
+ManaCost:1
+Types:Artifact Creature Equipment Cat
+PT:1/1
+S:Mode$ Continuous | AffectedDefined$ Equipped | AddPower$ 2 | Description$ Equipped creature gets +2/+0.
+K:Reconfigure:2
+
+Name:Hand It Over
+ManaCost:1
+Types:Sorcery
+A:SP$ Attach | Object$ Valid Equipment.YouCtrl | ValidTgts$ Creature.YouCtrl+nonArtifact | SpellDescription$ Attach all Equipment you control to target creature.
+
+Name:Homeward Way
+ManaCost:1
+Types:Sorcery
+A:SP$ GainControlVariant | AllValid$ Creature | ChangeController$ CardOwner | SpellDescription$ Each player gains control of all creatures they own.

@@ -263,6 +263,8 @@ pub enum Base {
     Card,
     /// An effect in the command zone that lasts for the rest of the game.
     Emblem,
+    /// An effect that is called that.
+    Boon,
     /// Anything that is only there to have an effect, emblems included.
     Effect,
     Permanent,
@@ -1029,6 +1031,10 @@ pub enum Defined {
     /// Controllers of these cards.
     ControllerOf(Box<Defined>),
     OwnerOf(Box<Defined>),
+    /// Players whose last flip for the source was that.
+    Flipped {
+        heads: bool,
+    },
 }
 
 impl Defined {
@@ -1115,6 +1121,10 @@ pub enum TargetLimit {
     TypeOf(Defined, Vec<CoreType>),
     /// Also matches this.
     Kind(Filter),
+    /// Not one of these cards.
+    NoneOf(Defined),
+    /// A player who matches this as the target is chosen. It does not matter later.
+    AtFirst(Filter),
 }
 
 /// One step of a spell or ability, with whatever follows it.
@@ -1140,6 +1150,8 @@ pub struct Unless {
     pub switched: bool,
     /// What follows only happens if it was paid, or only if it was not.
     pub then: Option<bool>,
+    /// The source remembers what was discarded for it.
+    pub remember: bool,
 }
 
 /// How long a change from a spell or ability lasts. `You` is its controller.
@@ -1472,8 +1484,8 @@ pub enum Op {
         fresh: Option<Fresh>,
         /// Nobody chooses them, if these conditions hold.
         random: Option<Vec<Condition>>,
-        /// What all of them together may cost, and each of them does.
-        budget: Option<(Amount, Vec<i32>)>,
+        /// What each mode is worth, if all of them together can only be worth `max`.
+        prints: Vec<usize>,
         /// An opponent chooses them.
         by_opponent: bool,
     },

@@ -27,6 +27,7 @@ fn effects_of(kind: &CounterKind) -> Vec<What> {
         CounterKind::Keyword(k) => {
             vec![What::Abilities(Arc::new(AbilityChange::keywords(KwSet::EMPTY.with(*k))))]
         }
+        CounterKind::Named(name) if &**name == "Decayed" => vec![What::Abilities(Arc::clone(&DECAYED))],
         // a land with no abilities but mana of its colours
         CounterKind::Named(name) if &**name == "MANABOND" => {
             let mut types = TypeChange::new(&TypeLists::default());
@@ -39,6 +40,17 @@ fn effects_of(kind: &CounterKind) -> Vec<What> {
         _ => Vec::new(),
     }
 }
+
+/// The keyword, which is more than a yes or no.
+static DECAYED: LazyLock<Arc<AbilityChange>> = LazyLock::new(|| {
+    let types = TypeLists::default();
+    let (raw, _) = forge_cards::script::RawCard::parse("Name:Decayed\nTypes:Creature\nK:Decayed\n");
+    let (card, _) = forge_cards::compile::compile(&raw, &types, |_| None);
+    let rules =
+        crate::lower::lower(&card, &types, &|name| Err(format!("token {name}"))).expect("it is a known keyword");
+    let gain = Gained { named: rules.named.clone(), ..Gained::default() };
+    Arc::new(AbilityChange { gain, ..AbilityChange::default() })
+});
 
 /// Mana of any color that the card has by then.
 static BONDED: LazyLock<Arc<Activated>> = LazyLock::new(|| {

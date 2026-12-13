@@ -67,6 +67,7 @@ impl Game {
         let base = match &a.base {
             Base::Card => !card.effect,
             Base::Effect => card.effect,
+            Base::Boon => card.effect && card.rules.name.ends_with("'s Boon"),
             Base::Emblem => card.effect && card.rules.name.starts_with("Emblem"),
             Base::Permanent => card.rules.is_permanent(),
             // Java: `Card.isSpell`, and any spell for the same word in a filter for abilities
@@ -1328,6 +1329,11 @@ impl Game {
                     Thing::Spell(s) => (s.kind == SpellKind::Spell).then_some(Target::Card(s.source.obj)),
                 };
                 things.filter_map(target).collect()
+            }
+            Defined::Flipped { heads } => {
+                let flips = &self.chosen(ctx).flips;
+                let last = |p: &PlayerId| flips.iter().rev().find(|(q, _)| q == p).is_some_and(|(_, h)| h == heads);
+                players(self.in_turn_order(self.alive(), Some(self.active)).into_iter().filter(last).collect())
             }
             Defined::ActivePlayer => players(vec![self.active]),
             Defined::ChosenCards => self.chosen(ctx).cards.iter().map(|o| Target::Card(self.obj(o.id))).collect(),

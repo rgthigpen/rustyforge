@@ -219,6 +219,7 @@ struct Cleanup {
     names: bool,
     /// Delayed triggers of the source.
     delayed: bool,
+    flips: bool,
 }
 
 const COLORS: [&str; 5] = ["white", "blue", "black", "red", "green"];
@@ -330,6 +331,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 colors: on("ClearChosenColor"),
                 names: on("ClearNamedCard"),
                 delayed: on("ClearTriggered"),
+                flips: on("ClearCoinFlips"),
             })
         }
         ApiType::ChoosePlayer => Arc::new(ChoosePlayer {
@@ -549,7 +551,7 @@ impl Game {
     fn all_cards(&self) -> Vec<CardId> {
         let zones = [Zone::Graveyard, Zone::Hand, Zone::Library, Zone::Battlefield, Zone::Exile, Zone::Command];
         let mut all = Vec::new();
-        for p in self.player_ids() {
+        for p in self.seats() {
             for zone in zones {
                 let of = |id: &CardId| {
                     let card = self.card(*id);
@@ -836,6 +838,9 @@ impl Act for Cleanup {
             g.delayed.retain(|d| d.from.source.obj.id != id);
         }
         let chosen = g.chosen_mut(ctx);
+        if self.flips {
+            chosen.flips.clear();
+        }
         if self.cards {
             chosen.cards.clear();
         }

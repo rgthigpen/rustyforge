@@ -887,6 +887,9 @@ impl Lower<'_> {
                     }
                     "Teamwork" => SpellProp::Source(self.filter("Card.Teamwork")?),
                     "MayPlaySource" => SpellProp::Source(thanks_to_source.clone()),
+                    _ if name.starts_with("sharesNameWith ") => {
+                        SpellProp::Source(self.filter(&format!("Card.{name}"))?)
+                    }
                     _ if name.starts_with("numTargets ") => match self.compare(&name[11..])? {
                         (cmp, Amount::Fixed(n)) => SpellProp::NumTargets(cmp, n),
                         _ => return Err(format!("spell filter {name}")),
