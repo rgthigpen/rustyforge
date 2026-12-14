@@ -781,3 +781,10 @@ Types:Creature Goblin
 PT:1/1
 T:Mode$ Attacks | ValidCard$ Card.Self | Execute$ TrigCopy | TriggerZones$ Battlefield | TriggerDescription$ Whenever CARDNAME attacks, you may blight 1. If you do, create a token that's a copy of that creature.
 SVar:TrigCopy:AB$ CopyPermanent | Cost$ Blight<1> | Defined$ CounterPutCards
+
+Name:Rotting Soil
+ManaCost:1
+Types:Enchantment
+S:Mode$ Continuous | AffectedDefined$ Self | AddTrigger$ TrigDies | Condition$ Threshold | Description$ Threshold — As long as there are seven or more cards in your graveyard, CARDNAME has "Whenever a creature is put into your graveyard from the battlefield, you gain 1 life."
+SVar:TrigDies:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Creature.YouOwn | Execute$ TrigGain | TriggerZones$ Battlefield | TriggerDescription$ Whenever a creature is put into your graveyard from the battlefield, you gain 1 life.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 1

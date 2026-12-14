@@ -998,3 +998,17 @@ fn it_shares_a_type_with_what_the_card_was() {
     // not the other artifact
     assert_eq!(zones, [Zone::Battlefield, Zone::Graveyard], "{}", p.log());
 }
+
+/// Java: `checkStaticAbilities` registers what a permanent has got from an event before
+/// `collectTriggerForWaiting` looks at that event. `checkStateEffects` holds it back until the dead are gone, and
+/// then it is too late.
+#[test]
+fn it_sees_the_death_that_gives_it_the_ability() {
+    // the creature is the seventh card in the graveyard both times
+    for (spell, there, life) in [("Break It", 6, 1), ("Shock", 5, 0)] {
+        let mut p = watched("Fights", &["Rotting Soil", "Grizzly Bears"], &[spell], &[&format!("cast {spell}")]);
+        p.put(ME, Zone::Graveyard, &vec!["Forest"; there]);
+        p.moves(ME, &["Grizzly Bears"]);
+        gains(p, life);
+    }
+}

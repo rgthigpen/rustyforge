@@ -218,7 +218,9 @@ impl Follower {
         // what comes from something that has just been done has no event in Java, and a room of a dungeon only has
         // its name
         let room = about.fields[2..].iter().any(|f| f.starts_with("RoomName="));
-        if !only_here.is_empty() && about.fields.len() > 2 && !room {
+        // and when life is gained it only says who does, and how much
+        let life = about.fields[2..].iter().any(|f| f.starts_with("LifeAmount="));
+        if !only_here.is_empty() && about.fields.len() > 2 && !room && !life {
             let java = about.fields[2..].join(" ");
             self.fail(format!("cause of {}: Java {java}, here also {only_here:?}", g.name(top.ctx.source.obj.id)));
         }
