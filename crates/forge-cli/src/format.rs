@@ -97,6 +97,13 @@ fn commander_deck(pool: &Pool, aim: Option<usize>, rng: &mut JavaRandom) -> Card
         allowed = allowed.union(Colors(1 << rng.below(5)));
     }
     let outside = Colors(!allowed.0);
+    // one in four has a companion, if there is one of its colours
+    let companion = (rng.below(4) == 0).then(|| {
+        let fits: Vec<_> = pool.companions.iter().filter(|(c, _)| !identity(c).intersects(outside)).collect();
+        (!fits.is_empty()).then(|| fits[rng.below(fits.len())])
+    });
+    let companion = companion.flatten();
+    let may_have = |c: &CardRules| companion.is_none_or(|(_, names)| names.contains(&c.name));
     let mut main = Deck::new();
     let mut lands = 0;
     let focus: Deck = pool.focus.iter().filter(|c| !identity(c).intersects(outside)).cloned().collect();
@@ -105,7 +112,7 @@ fn commander_deck(pool: &Pool, aim: Option<usize>, rng: &mut JavaRandom) -> Card
         let card = &from[rng.below(from.len())];
         let land = card.is(CoreType::Land);
         let known = |c: &Arc<CardRules>| c.name == card.name;
-        let fits = (land || card.mana_cost.is_some()) && !identity(card).intersects(outside);
+        let fits = (land || card.mana_cost.is_some()) && !identity(card).intersects(outside) && may_have(card);
         let room = if land { lands < 8 } else { main.len() - lands < 62 };
         if fits && room && !main.iter().chain(&commanders).chain(&pool.basics).any(known) {
             lands += usize::from(land);
@@ -119,5 +126,7 @@ fn commander_deck(pool: &Pool, aim: Option<usize>, rng: &mut JavaRandom) -> Card
     let basics = 100 - commanders.len() - main.len();
     main.extend((0..basics).map(|i| Arc::clone(&pool.basics[colors[i % colors.len()]])));
     add_own_decks(&mut main, &pool.all, &pool.focus, rng);
-    Cards { commanders, sideboard: sideboard(&main, &pool.all, rng), main }
+    let mut outside = sideboard(&main, &pool.all, rng);
+    outside.extend(companion.map(|(c, _)| Arc::clone(c)));
+    Cards { commanders, sideboard: outside, main }
 }

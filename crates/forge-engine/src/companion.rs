@@ -70,6 +70,21 @@ fn has_unique_symbols(card: &Arc<CardRules>) -> bool {
     true
 }
 
+impl Companion {
+    /// Whether a deck with a hundred different cards can have this one. `companion` and `card` are in this game. A deck
+    /// whose cards have to share a type is one of creatures, and one that has to be larger never fits.
+    pub fn allows(&self, g: &Game, companion: CardId, card: CardId) -> bool {
+        let rules = &g.card(card).whole;
+        match self {
+            Self::Only(f) => g.matches(f, &g.snap(card), &g.ctx(companion)),
+            Self::UniqueNames => true,
+            Self::UniqueSymbols => has_unique_symbols(rules),
+            Self::Larger => false,
+            Self::SharedType => rules.is(CoreType::Land) || rules.is(CoreType::Creature),
+        }
+    }
+}
+
 impl Game {
     /// The cards of a player outside the game that the deck allows as a companion. The library still has the whole
     /// deck.

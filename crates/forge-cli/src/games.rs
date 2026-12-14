@@ -40,6 +40,8 @@ pub struct Pool {
     /// Half of each deck comes from these, if there are any.
     pub focus: Deck,
     pub basics: Deck,
+    /// Cards that can be a companion in Commander, each with the names of what a deck with it can have.
+    pub companions: Vec<(Arc<CardRules>, HashSet<String>)>,
     /// For effects that make any card that there is.
     pub library: Library,
 }
@@ -123,6 +125,22 @@ fn playable(library: &Library) -> (Deck, Deck) {
     (pool, basics.iter().filter_map(|b| library.find(b).ok()).collect())
 }
 
+/// What each companion lets a deck have.
+fn companions(library: &Library, all: &Deck) -> Vec<(Arc<CardRules>, HashSet<String>)> {
+    let nobody = (0..2).map(|i| (format!("p{i}"), Vec::new())).collect();
+    let mut game = Game::new(library.clone(), nobody, 0, false);
+    let new = |game: &mut Game, c: &Arc<CardRules>| game.create(Arc::clone(c), PlayerId(0), Zone::Library, false);
+    let cards: Vec<_> = all.iter().map(|c| new(&mut game, c)).collect();
+    let able = |c: &&Arc<CardRules>| c.companion.is_some();
+    let able = all.iter().zip(&cards).filter(|(c, _)| able(c));
+    let allowed = able.filter_map(|(c, id)| {
+        let rule = c.companion.as_ref()?;
+        let fits = all.iter().zip(&cards).filter(|(_, card)| rule.allows(&game, *id, **card));
+        Some((Arc::clone(c), fits.map(|(c, _)| c.name.clone()).collect::<HashSet<_>>()))
+    });
+    allowed.filter(|(_, names)| !names.is_empty()).collect()
+}
+
 /// Writes the decks `tools/lockstep.sh` gives to Java, as `GAME-PLAYER.dck`.
 /// `known` is a file made by `playable --names` before some change. With it, half of each deck is cards
 /// that have become playable since.
@@ -149,7 +167,8 @@ pub fn write_decks(
     // with fewer decks than cards it is not always the same ones that get a deck about them
     JavaRandom::new(seed).shuffle(&mut focus);
     std::fs::create_dir_all(dir)?;
-    let pool = Pool { all, focus, basics, library };
+    let companions = if format.commander { companions(&library, &all) } else { Vec::new() };
+    let pool = Pool { all, focus, basics, companions, library };
     for game in 0..games {
         let mut rng = JavaRandom::new(seed + game);
         for player in 0..format.players {
@@ -190,7 +209,8 @@ pub fn stress(res: &Path, n: i64, seed: i64, format: Format, verbose: bool) -> i
     let start = Instant::now();
     let threads = std::thread::available_parallelism().map_or(1, Into::into) as i64;
     // every game shares the translated cards
-    let pool = &Pool { all, focus: Deck::new(), basics, library: library.clone() };
+    let companions = if format.commander { companions(&library, &all) } else { Vec::new() };
+    let pool = &Pool { all, focus: Deck::new(), basics, companions, library: library.clone() };
     if verbose && n == 1 {
         println!("{:?}", one_stress_game(pool, seed, format, true).1);
         return Ok(ExitCode::SUCCESS);
@@ -409,7 +429,7 @@ pub fn sideboard(deck: &Deck, pool: &[Arc<CardRules>], rng: &mut JavaRandom) -> 
     if own.is_empty() {
         return Deck::new();
     }
-    // a Companion would be chosen before the game, which is not here yet
+    // the deck would hardly ever allow a companion that comes from here
     let fits = |c: &&Arc<CardRules>| c.own_deck().is_none() && !c.oracle.contains("Companion \u{2014}");
     let from: Vec<_> = pool.iter().filter(fits).collect();
     let named = own.into_iter().filter(|c| c.oracle.contains(&format!("named {}", c.name)));
