@@ -125,6 +125,8 @@ class RandomPlayer extends PlayerControllerAi {
     private final Set<String> failed = new HashSet<>();
     /** While the AI pays mana, its own choices have to go together. */
     private int paying;
+    /** The creature that this player wanted to have its damage divided in another way, when last asked. */
+    private Card divides;
 
     RandomPlayer(Game game, Player p, LobbyPlayer lp, Random dice) {
         super(game, p, lp);
@@ -1345,7 +1347,8 @@ class RandomPlayer extends PlayerControllerAi {
     @Override
     public Map<Card, Integer> assignCombatDamage(Card attacker, CardCollectionView blockers, CardCollectionView remaining, int damage,
             GameEntity defender, boolean overrideOrder) {
-        boolean asYouLike = overrideOrder && attacker.hasKeyword(
+        // `overrideOrder` is always true with the rules of today, so what was answered has to tell
+        boolean asYouLike = attacker.equals(divides) && attacker.hasKeyword(
                 "You may assign CARDNAME's combat damage divided as you choose among defending player and/or any number of creatures they control.");
         boolean over = attacker.hasKeyword(Keyword.TRAMPLE) && defender != null;
         if (!isRandom() || !overrideOrder || !over && blockers.size() < 2 && !asYouLike || blockers.isEmpty()) {
@@ -1411,7 +1414,11 @@ class RandomPlayer extends PlayerControllerAi {
 
     @Override
     public boolean confirmStaticApplication(Card host, PlayerActionConfirmMode mode, String message, String logic) {
-        return isRandom() ? chance(0.5) : super.confirmStaticApplication(host, mode, message, logic);
+        boolean yes = isRandom() ? chance(0.5) : super.confirmStaticApplication(host, mode, message, logic);
+        if (mode == PlayerActionConfirmMode.AlternativeDamageAssignment) {
+            divides = yes ? host : null;
+        }
+        return yes;
     }
 
     @Override
