@@ -17,9 +17,9 @@ use crate::layers::Casting;
 use crate::mana::ManaUse;
 use crate::quirks::Quirk;
 use crate::rules::{
-    Activated, Affected, Alt, AltCast, Amount, Base, CardRules, Cost, Duration, Effect, Extra, Extras, Face, Filter,
-    Fresh, Kw, ManaSpec, Op, Pay, Pays, PaysWith, Permit, Phase, Prop, Shared, Static, Tag, TargetLimit, TargetSpec,
-    Way, What, Whose, Zone,
+    Activated, Affected, Alt, AltCast, Amount, Base, CardRules, Cost, Defined, Duration, Effect, Extra, Extras, Face,
+    Filter, Fresh, Kw, ManaSpec, Op, Pay, Pays, PaysWith, Permit, Phase, Prop, Shared, Static, Tag, TargetLimit,
+    TargetSpec, Way, What, Whose, Zone,
 };
 use crate::state::{
     AbilityKind, AbilityRef, CardId, Cast, Cause, Ctx, Game, Mana, OnStack, Paid, PlayerId, Root, Snap, StackItem,
@@ -596,6 +596,16 @@ impl Game {
         with.chain(without).collect()
     }
 
+    /// Whether this could be a target of every part of a spell or ability that has targets. Java: `CardProperty` with
+    /// `CanBeTargetedBy`.
+    pub(crate) fn fits_targets_of(&self, d: &Defined, card: &Snap, ctx: &Ctx) -> bool {
+        let Some(item) = self.items_of(d, ctx).into_iter().next() else { return false };
+        (0..item.steps.len()).all(|i| {
+            let spec = item.steps[i].effect.target.as_ref();
+            spec.is_none_or(|spec| self.is_legal(Target::Card(card.obj), spec, &item.ctx, &item.steps[..i], &[]))
+        })
+    }
+
     /// Cards in hand whose text this spell gains, with what that costs. Java: `AbilityUtils.addSpliceEffects`.
     fn choose_splices(
         &self,
@@ -603,7 +613,7 @@ impl Game {
         p: PlayerId,
         id: CardId,
         spell: &Arc<Snap>,
-    ) -> Result<Vec<(Arc<Effect>, Cost)>, Stop> {
+    ) -> Result<Vec<(CardId, Arc<Effect>, Cost)>, Stop> {
         let fits = |c: &CardId| {
             let splice = self.card(*c).rules.splice.as_ref();
             *c != id && splice.is_some_and(|(onto, _)| self.matches(onto, spell, &self.ctx(*c)))
@@ -613,7 +623,7 @@ impl Game {
         let chosen = self.ask_cards(io, p, Question::Splice, Some(id), choices, 0, n)?;
         let of = |c: CardId| {
             let rules = &self.card(c).rules;
-            Some((rules.spell.clone()?, rules.splice.as_ref()?.1.clone()))
+            Some((c, rules.spell.clone()?, rules.splice.as_ref()?.1.clone()))
         };
         Ok(chosen.into_iter().filter_map(of).collect())
     }
@@ -711,7 +721,8 @@ impl Game {
             gift = self.ask(io, p, Question::Gift, Some(id), choices, 0, 1)?.first().map(|i| others[*i]);
         }
         let spliced = self.choose_splices(io, p, id, &source)?;
-        for (_, more) in &spliced {
+        ctx.spliced = spliced.iter().map(|(c, ..)| *c).collect();
+        for (.., more) in &spliced {
             cost.add(more, true);
         }
         ctx.x = self.choose_x(io, p, &cost, Of::Spell, &ctx)?;
@@ -755,7 +766,7 @@ impl Game {
         // what is spliced onto a spell with modes is paid for and lost: `CharmEffect.makeChoices` starts by
         // taking away every effect that follows
         let modal = spell.as_ref().is_some_and(|e| matches!(e.op, Op::Charm { .. }));
-        for (effect, _) in spliced.iter().filter(|_| !modal) {
+        for (_, effect, _) in spliced.iter().filter(|_| !modal) {
             if !self.add_steps(io, p, effect, &ctx, &mut steps)? {
                 return Ok(false);
             }

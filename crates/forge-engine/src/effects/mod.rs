@@ -50,6 +50,7 @@ mod life;
 mod make_card;
 mod mana_change;
 mod manifest;
+mod many_piles;
 pub(crate) mod merge;
 pub(crate) mod named;
 mod notes;
@@ -186,6 +187,7 @@ const FAMILIES: &[Family] = &[
     stickers::lower,
     text::lower,
     flip_onto::lower,
+    many_piles::lower,
     tokens::lower,
     poison::lower,
     named::lower,

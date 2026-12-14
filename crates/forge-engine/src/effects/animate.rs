@@ -215,7 +215,14 @@ impl Act for Animate {
         if !cards.is_empty() {
             g.at_end(&self.at_end, &cards, ctx);
         }
-        g.alter_at(time, cards.clone(), what, until);
+        if self.duration == Duration::WhileFaceDown {
+            for o in &cards {
+                // Java: `Card.addFaceupCommand`, which is only run as it is turned up
+                g.alter_at(time, vec![*o], what.clone(), vec![crate::lasting::Until::TurnsUp(*o)]);
+            }
+        } else {
+            g.alter_at(time, cards.clone(), what, until);
+        }
         if matches!(&ctx.root, Some(Root::Activated(a)) if a.tag == Tag::Crew) {
             let by: Vec<_> = ctx.paid.iter().filter(|(how, _)| *how == Paid::Tapped).map(|(_, c)| c.clone()).collect();
             cards.iter().for_each(|o| g.ridden(o.id, false, by.clone()));

@@ -40,6 +40,7 @@ impl Game {
             spent: Arc::default(),
             mode_chooser: None,
             choose: Vec::new(),
+            spliced: Vec::new(),
             tapped_for_mana: false,
             mana_made: 0,
             attached: Vec::new(),
@@ -158,6 +159,7 @@ impl Game {
             | Prop::Descended
             | Prop::HasPoison(_) => false,
             Prop::SharesMostCommonColor => card.rules.colors.intersects(self.most_common_colors()),
+            Prop::FitsSpell(d) => self.fits_targets_of(d, card, ctx),
             Prop::SharesMadeColor => {
                 let made = ctx.cause.as_ref().map_or(0, |c| c.made) & crate::rules::ANY_COLOR;
                 card.rules.colors.intersects(Colors(made))

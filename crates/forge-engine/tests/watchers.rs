@@ -1127,3 +1127,75 @@ fn a_delayed_trigger_is_about_the_card_that_led_to_it() {
     assert_eq!(p.zone(thopter), Zone::Battlefield, "{}", p.log());
     assert!(p.log().contains("sacrifices Ornithopter"), "{}", p.log());
 }
+
+/// Java: `MultiplePilesEffect`. Each player picks two piles, the rest is the third, and one of them goes.
+#[test]
+fn one_of_three_piles_goes() {
+    let mut seen = std::collections::BTreeSet::new();
+    for seed in 0..30 {
+        let mut p = watched("Fights", &["Hill Giant", "Grizzly Bears", "Goblin Piker"], &["Three Piles"], &[]);
+        p.moves(ME, &["cast Three Piles", "then Hill Giant", "then Grizzly Bears"]);
+        p.game.rng = forge_engine::rng::JavaRandom::new(seed * 7_919_000_011);
+        p.run(1);
+        let left = |name| p.board(ME).contains(&name);
+        seen.insert([left("Hill Giant"), left("Grizzly Bears"), left("Goblin Piker")]);
+    }
+    // the two that were chosen first, the one that was left over, or the empty pile between them
+    let one_gone = [[false, false, true], [true, true, false], [true, true, true]];
+    assert_eq!(seen.into_iter().collect::<Vec<_>>(), one_gone);
+}
+
+/// Java: `CounterEffect` with `RememberSplicedOntoCounteredSpell`.
+#[test]
+fn what_was_spliced_onto_a_countered_spell_is_known() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain"; 6]);
+    p.field(YOU, &["Island"]);
+    let hand = p.hand(ME, &["Glacial Ray", "Glacial Ray", "Shock"]);
+    p.hand(YOU, &["Meddle"]);
+    p.moves(ME, &["cast Glacial Ray", "Glacial Ray", "you", "you"]);
+    p.moves(YOU, &["respond", "cast Meddle"]);
+    p.run(1);
+    let there: Vec<_> = hand.iter().map(|id| p.zone(*id)).collect();
+    assert_eq!((p.life(YOU), there), (20, vec![Zone::Graveyard, Zone::Graveyard, Zone::Hand]), "{}", p.log());
+}
+
+/// Java: `CountersNoteEffect`, as `EffectEffect` and `ChangeZoneEffect` use it.
+#[test]
+fn it_comes_back_with_the_counters_it_had() {
+    let mut p = watched("Fights", &["Small Coffin", "Grizzly Bears"], &["Break It"], &["use Small Coffin"]);
+    let bears = find(&p, "Grizzly Bears");
+    let kinds = [(forge_engine::rules::CounterKind::P1P1, 2), (forge_engine::rules::CounterKind::Lore, 1)];
+    p.game.card_mut(bears).counters = kinds.to_vec();
+    p.moves(ME, &["Grizzly Bears", "main2", "cast Break It"]);
+    p.run(1);
+    let card = p.game.card(bears);
+    let counters: Vec<_> = kinds.iter().map(|(k, _)| card.counters(k)).collect();
+    assert_eq!((card.zone, card.tapped, counters), (Zone::Battlefield, true, vec![2, 1]), "{}", p.log());
+}
+
+/// Java: `CardProperty` with `CanBeTargetedBy`.
+#[test]
+fn what_a_spell_could_target_instead() {
+    // every creature, or only the Giant
+    for (spell, life) in [("Break It", 2), ("Big Help", 1)] {
+        let moves = [&format!("cast {spell}")[..], "Spell Sharer"];
+        gains(watched("Fights", &["Spell Sharer", "Grizzly Bears", "Hill Giant"], &[spell], &moves), life);
+    }
+}
+
+/// Java: `AnimateEffectBase` with `UntilAnimatedFaceup`.
+#[test]
+fn it_lasts_until_the_card_is_turned_up() {
+    for (moves, size) in
+        [(&["cast Cover Up"][..], (7, 7)), (&["cast Cover Up", "main2", "use a face-down card"], (0, 0))]
+    {
+        // it is a Forest
+        let mut p = watched("Fights", &[], &["Cover Up"], moves);
+        p.run(1);
+        let id =
+            *p.game.battlefield.iter().find(|id| p.game.card(**id).entered_turn == p.game.turn).expect("it is there");
+        let now = &p.game.card(id).now;
+        assert_eq!((now.power, now.toughness), size, "{}", p.log());
+    }
+}

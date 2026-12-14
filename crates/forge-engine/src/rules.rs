@@ -428,6 +428,8 @@ pub enum Prop {
     Initiative,
     /// Has a color that no other is more common than among permanents.
     SharesMostCommonColor,
+    /// The spell or ability that the event is about could target it with everything that has targets.
+    FitsSpell(Defined),
     /// Has a color of the mana that the event made.
     SharesMadeColor,
     /// Whether this color is the most common one among permanents, whatever the card is.
@@ -1203,6 +1205,8 @@ pub enum Duration {
     WhileTapped,
     /// As long as what it targets is.
     WhileTargetTapped,
+    /// For each card it is about: until that card is turned face up.
+    WhileFaceDown,
     EndOfCombatYourNextTurn,
     /// As long as the source is attached to what it is attached to now.
     WhileAttached,

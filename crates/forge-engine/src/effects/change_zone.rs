@@ -40,6 +40,8 @@ struct Landing {
     control: Option<Defined>,
     counters: Vec<CounterKind>,
     counter_amount: Amount,
+    /// With the counters that its source has noted.
+    noted_counters: bool,
     /// Whether the cards come from a zone that nobody can simply point at.
     hidden: bool,
     attach_to: Option<Host>,
@@ -258,6 +260,7 @@ impl Landing {
                 Some(kinds) => kinds.split(',').map(counter_kind).collect::<Lowered<_>>()?,
             },
             counter_amount: l.amount(r.get("WithCountersAmount").unwrap_or("1"))?,
+            noted_counters: r.get("WithNotedCounters").is_some(),
             hidden: false,
             attach_to: match r.get("AttachedTo") {
                 None => None,
@@ -399,6 +402,8 @@ impl Landing {
             position,
             counters: if self.counts_later(to) {
                 Vec::new()
+            } else if self.noted_counters && to == Zone::Battlefield {
+                g.chosen(ctx).noted_counters.clone()
             } else {
                 self.counters.iter().map(|k| (k.clone(), amount)).collect()
             },

@@ -275,6 +275,8 @@ pub struct Chosen {
     pub second_type: Option<String>,
     /// Types that were noted, one after the other.
     pub noted_types: Vec<String>,
+    /// What counters something had, for an effect that brings it back with them.
+    pub noted_counters: Vec<(CounterKind, i32)>,
     pub colors: Option<Colors>,
     pub number: Option<i32>,
     pub names: Vec<String>,
@@ -662,6 +664,8 @@ pub struct Ctx {
     pub choose: Vec<usize>,
     /// For a mana ability: whether its cost included tapping.
     pub tapped_for_mana: bool,
+    /// Cards whose text a spell has gained.
+    pub spliced: Vec<CardId>,
     /// How much mana it has made so far.
     pub mana_made: i32,
     /// What was attached to the source before a mana ability was paid for.

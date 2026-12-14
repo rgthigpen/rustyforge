@@ -857,3 +857,45 @@ T:Mode$ Sacrificed | ValidPlayer$ You | ValidCard$ Artifact.YouCtrl | Execute$ T
 T:Mode$ ChangesZone | ValidCard$ Artifact.YouOwn | Origin$ Hand,Library | Destination$ Graveyard | TriggerZones$ Battlefield | Execute$ TrigDelay | TriggerDescription$ Whenever an artifact card is put into your graveyard from your hand or library, return it at the beginning of the next end step.
 SVar:TrigDelay:DB$ DelayedTrigger | Mode$ Phase | Phase$ End of Turn | ValidPlayer$ You | Execute$ TrigReturn | TriggerDescription$ Put that card onto the battlefield.
 SVar:TrigReturn:DB$ ChangeZone | Defined$ Spawner>TriggeredCard | GainControl$ True | Origin$ Graveyard | Destination$ Battlefield
+
+Name:Three Piles
+ManaCost:1
+Types:Sorcery
+A:SP$ MultiplePiles | Defined$ Player | Zone$ Battlefield | ValidCards$ Creature | RandomChosen$ True | Piles$ 3 | ChosenPile$ DBSacrifice | SpellDescription$ Each player separates all creatures they control into three piles and sacrifices one of them at random.
+SVar:DBSacrifice:DB$ SacrificeAll | ValidCards$ Card.IsRemembered
+
+Name:Meddle
+ManaCost:1
+Types:Instant
+A:SP$ Counter | TargetType$ Spell | ValidTgts$ Card | SubAbility$ DBDisCard | RememberSplicedOntoCounteredSpell$ True | SpellDescription$ Counter target spell. That spell's controller discards each card with the same name as a card spliced onto that spell.
+SVar:DBDisCard:DB$ Discard | Defined$ TargetedController | DiscardValid$ Card.sharesNameWith Remembered | Mode$ RevealDiscardAll | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+
+Name:Small Coffin
+ManaCost:1
+Types:Creature Wall
+PT:0/1
+A:AB$ Effect | Cost$ 1 | ValidTgts$ Creature.Other | Triggers$ LeavesPlay | ImprintCards$ Targeted | NoteCounterDefined$ Targeted | Duration$ Permanent | SubAbility$ DBExile | SpellDescription$ Exile target creature until this leaves the battlefield. It comes back with its counters.
+SVar:DBExile:DB$ ChangeZoneAll | Origin$ Battlefield | Destination$ Exile | ChangeType$ Targeted.Self
+SVar:LeavesPlay:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Any | ValidCard$ Card.EffectSource | Execute$ TrigReturn | TriggerController$ TriggeredCardController | OneOff$ True | TriggerDescription$ When EFFECTSOURCE leaves the battlefield, return that exiled card.
+SVar:TrigReturn:DB$ ChangeZone | Defined$ Imprinted | Origin$ Exile | Destination$ Battlefield | Tapped$ True | WithNotedCounters$ True
+
+Name:Spell Sharer
+ManaCost:1
+Types:Creature Angel
+PT:4/6
+T:Mode$ SpellAbilityCast | ValidSA$ Spell.nonCreature | ValidActivatingPlayer$ You | IsSingleTarget$ True | TargetsValid$ Card.Self | Execute$ TrigCount | TriggerZones$ Battlefield | TriggerDescription$ Whenever you cast a noncreature spell that targets only CARDNAME, you gain life equal to the number of other creatures that spell could target.
+SVar:TrigCount:DB$ GainLife | LifeAmount$ Count$Valid Creature.Other+CanBeTargetedByTriggeredSpellAbility
+
+Name:Cover Up
+ManaCost:1
+Types:Sorcery
+A:SP$ Manifest | RememberManifested$ True | SubAbility$ DBAnimate | SpellDescription$ Manifest the top card of your library. It has "{0}: Turn this creature face up" for as long as it remains face down.
+SVar:DBAnimate:DB$ Animate | Defined$ Remembered | Power$ 7 | Toughness$ 7 | Duration$ UntilAnimatedFaceup | Abilities$ ABTurn | SubAbility$ DBCleanup
+SVar:ABTurn:AB$ SetState | Cost$ 0 | Defined$ Self | Mode$ TurnFaceUp | SpellDescription$ Turn this creature face up.
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+
+Name:Big Help
+ManaCost:1
+Types:Instant
+A:SP$ Pump | ValidTgts$ Creature.powerGE3 | NumAtt$ +1 | SpellDescription$ Target creature with power 3 or greater gets +1/+0 until end of turn.

@@ -1499,6 +1499,9 @@ impl<'a> Lower<'a> {
             };
             return Ok((negated, prop));
         }
+        if let Some(d @ ("TriggeredSpellAbility" | "TriggeredSourceSA")) = name.strip_prefix("CanBeTargetedBy") {
+            return yes(Prop::FitsSpell(self.defined(d)?));
+        }
         if let Some(who) = name.strip_prefix("ControlledBy ") {
             return yes(Prop::ControlledBy(self.whose(who)?));
         }
@@ -2377,6 +2380,7 @@ impl<'a> Lower<'a> {
                     "RememberCountered",
                     "RememberForCounter",
                     "RememberCounteredCMC",
+                    "RememberSplicedOntoCounteredSpell",
                     "RememberCounteredSA",
                     "ConditionWouldDestroy",
                     "DestroyPermanent",
