@@ -407,12 +407,15 @@ impl<'a> Lower<'a> {
     /// The card without any abilities.
     pub(crate) fn blank(self) -> CardRules {
         let f = self.face;
+        // Java: `CardType.addAll` forgets subtypes that it does not know, such as Child
+        let mut types = f.types.clone();
+        types.drop_unfit_subtypes(self.types);
         CardRules {
             pays_with: PaysWith::default(),
             name: f.name.clone(),
             mana_cost: f.mana_cost.clone(),
             colors: f.colors,
-            types: Arc::new(f.types.clone()),
+            types: Arc::new(types),
             power: f.power.as_ref().map_or(0, |s| s.base),
             toughness: f.toughness.as_ref().map_or(0, |s| s.base),
             sized: f.power.is_some() || f.toughness.is_some(),
@@ -1498,7 +1501,7 @@ impl<'a> Lower<'a> {
             "BorderColorSilver" => return yes(Prop::Border(Border::Silver)),
             "couldAttackButNotAttacking" => return yes(Prop::CouldAttack),
             "canBeBeamedUp" => return yes(Prop::CanBeBeamedUp),
-            "setARN" | "setATQ" | "setHML" => return yes(Prop::FirstIn(name["set".len()..].to_owned())),
+            "setARN" | "setATQ" | "setHML" | "setWAR" => return yes(Prop::FirstIn(name["set".len()..].to_owned())),
             "IsPrepared" => return yes(Prop::Prepared),
             "faceDown" => return yes(Prop::FaceDown),
             "faceUp" => return no(Prop::FaceDown),
@@ -1986,8 +1989,9 @@ impl<'a> Lower<'a> {
             }
             "Registered" => Defined::Players,
             "SourceController" => controller(Defined::Source),
-            // there is only one other player
-            "NextPlayerToYourRight" | "NextOpponentToYourLeft" | "NextPlayerToYourLeft" => Defined::Opponents,
+            // everybody else is an opponent
+            "NextPlayerToYourLeft" | "NextOpponentToYourLeft" => Defined::NextTo(true),
+            "NextPlayerToYourRight" | "NextOpponentToYourRight" => Defined::NextTo(false),
             _ if text.starts_with("Opponent.HasCardsIn") => {
                 Defined::Where(Box::new(Defined::Opponents), self.filter(text)?)
             }
@@ -2757,9 +2761,6 @@ impl<'a> Lower<'a> {
                 ("WerewolfUntransformCondition", Count::SpellsLastTurn { by_one: true }, Cmp::Ge, 2),
                 ("APlayerHasMoreLifeThanEachOther", Count::Leaders { hand: false }, Cmp::Eq, 1),
                 ("APlayerHasMostCardsInHand", Count::Leaders { hand: true }, Cmp::Eq, 1),
-                // `PhaseHandler` counts an upkeep step before anything triggers in it, and asks for none. So this
-                // never happens
-                ("FirstUpkeep", Count::Leaders { hand: false }, Cmp::Lt, 0),
             ];
             for (name, count, cmp, n) in conditions {
                 if r.get(name).is_some() {
@@ -3158,8 +3159,9 @@ impl<'a> Lower<'a> {
             },
             T::AttackerBlocked => Event::Blocked { card: cx.filter(r.get("ValidCard").unwrap_or("Card"))? },
             T::Phase => Event::Phase {
-                // the first upkeep is never asked for, see `FirstUpkeep` in `more_conditions`
-                phases: phases(if r.peek("FirstUpkeep").is_some() { "Upkeep" } else { r.need("Phase")? })?,
+                // Java looks at the untap step for this once the upkeep has begun but is not counted yet:
+                // `PhaseHandler.isFirstUpkeep`. An additional upkeep has no such step before it
+                phases: phases(if r.get("FirstUpkeep").is_some() { "Untap" } else { r.need("Phase")? })?,
                 player: cx.filter(r.get("ValidPlayer").unwrap_or("Player"))?,
                 second_main: match r.get("PhaseCount") {
                     None => false,
@@ -3646,6 +3648,10 @@ impl<'a> Lower<'a> {
                 rules.kws = rules.kws.with(Kw::Trample).with(Kw::TramplesOver);
             }
             (Keyword::Enchant, _) => rules.set_enchant(self.filter(k.details.split(':').next().unwrap_or_default())?),
+            (Keyword::Riot, KeywordArgs::None) => {
+                let (itself, act) = (self.filter("Card.Self")?, simple(Op::Act(crate::effects::riot())));
+                rules.replacements.push(Arc::new(Replacement::entering(itself, act, Vec::new(), "Riot".to_owned())));
+            }
             // Java: CardFactoryUtil.addReplacementEffect
             (Keyword::Unleash, KeywordArgs::None) => {
                 let put = simple(Op::Act(crate::effects::enters_with(vec![CounterKind::P1P1], Amount::Fixed(1))));

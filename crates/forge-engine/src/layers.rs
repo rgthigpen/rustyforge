@@ -11,13 +11,14 @@ use forge_cards::mana::{Colors, ManaCost};
 use forge_cards::types::{TypeChange, TypeLine};
 use forge_cards::{CoreType, Supertype};
 
+use crate::cost::{Bill, Of};
 use crate::effects::stickers::renamed;
 use crate::lasting::Until;
 use crate::lower::{activated, simple};
 use crate::replace::Replacement;
 use crate::rules::{
     Activated, Affected, Alt, AltCast, Amount, Base, CardRules, Cmp, Cost, Count, Defined, Extra, Face, Filter, Kinds,
-    Kw, KwSet, Mummy, Op, PaysWith, Produced, Prop, Static, Trigger, Zone,
+    Kw, KwSet, Mummy, Op, PaysWith, Produced, Prop, SaFilter, SpendAs, Static, Trigger, Zone,
 };
 use crate::state::{Card, CardId, Chars, Ctx, Game, Obj, PlayerId, Snap, Target};
 
@@ -59,6 +60,8 @@ pub struct Gained {
     pub statics: Vec<Arc<Static>>,
     pub replacements: Vec<Arc<Replacement>>,
     pub casting: Casting,
+    /// More about some of the activated ones.
+    pub borrowed: Vec<Borrowed>,
 }
 
 /// Abilities that matter where a card can be cast, while it is, or as it enters.
@@ -214,7 +217,7 @@ impl AbilityChange {
 
     /// Whether it touches more than yes-or-no keywords.
     fn changes_rules(&self) -> bool {
-        let Gained { kws: _, named, activated, triggers, statics, replacements, casting } = &self.gain;
+        let Gained { kws: _, named, activated, triggers, statics, replacements, casting, borrowed: _ } = &self.gain;
         self.lose != Losing::Nothing
             || self.lose_this.is_some()
             || !self.lose_named.is_empty()
@@ -309,15 +312,34 @@ pub struct SharedKeywords {
 /// Cards whose activated or triggered abilities something has too.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CopiedAbilities {
-    pub of: Filter,
-    pub zones: Vec<Zone>,
-    pub what: CopiedKind,
+    pub of: CopiedFrom,
+    /// Activated abilities that fit one of these.
+    pub activated: Option<Vec<SaFilter>>,
+    pub triggered: bool,
+    /// How often each activated one can be used in a turn.
+    pub limit: Option<u32>,
+    /// What can be spent on them.
+    pub spend_as: Option<SpendAs>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CopiedKind {
-    Activated,
-    Triggered,
+#[derive(Clone, Debug, PartialEq)]
+pub enum CopiedFrom {
+    Cards(Filter, Vec<Zone>),
+    Defined(Defined),
+}
+
+/// An activated ability of another card, to which something applies that does not there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Borrowed {
+    pub ability: Arc<Activated>,
+    pub limit: Option<u32>,
+    pub spend_as: Option<SpendAs>,
+}
+
+impl Borrowed {
+    pub(crate) fn is(&self, a: &Activated) -> bool {
+        std::ptr::eq(Arc::as_ptr(&self.ability), a)
+    }
 }
 
 /// How many more attackers than one it can block.
@@ -596,7 +618,8 @@ impl CardRules {
     }
 
     pub(crate) fn gain(&mut self, gain: &Gained) {
-        let Gained { kws, named, activated, triggers, statics, replacements, casting } = gain;
+        let Gained { kws, named, activated, triggers, statics, replacements, casting, borrowed } = gain;
+        self.borrowed.extend(borrowed.iter().cloned());
         casting.add_to(self);
         self.kws = self.kws.union(*kws);
         self.activated.extend(activated.iter().cloned());
@@ -1295,13 +1318,34 @@ impl Game {
     }
 
     fn copy_abilities(&self, copies: &CopiedAbilities, ctx: &Ctx, gain: &mut Gained) {
-        for id in copies.zones.iter().flat_map(|z| self.cards_in(*z)) {
-            let card = self.look(id);
-            if self.matches(&copies.of, &card, ctx) {
-                match copies.what {
-                    CopiedKind::Triggered => gain.triggers.extend(card.rules.triggers.iter().cloned()),
-                    CopiedKind::Activated => gain.activated.extend(card.rules.activated.iter().cloned()),
+        let cards: Vec<_> = match &copies.of {
+            CopiedFrom::Cards(filter, zones) => {
+                let there = zones.iter().flat_map(|z| self.cards_in(*z)).map(|id| self.look(id));
+                there.filter(|card| self.matches(filter, card, ctx)).collect()
+            }
+            // what has left since is as it was then
+            CopiedFrom::Defined(d) => {
+                let then = &self.card(ctx.source.obj.id).remembered_as;
+                let seen = |o: Obj| then.iter().find(|s| s.obj == o).cloned().or_else(|| self.known(o));
+                self.defined_cards(d, ctx, &[]).into_iter().filter_map(seen).collect()
+            }
+        };
+        for card in cards {
+            let own = self.ctx_of(Arc::clone(&card));
+            let fits = |a: &&Arc<Activated>| {
+                let bill = Bill { ctx: &own, payer: own.you, of: Of::Ability(a), steps: None };
+                let these = copies.activated.as_ref();
+                these.is_some_and(|f| f.is_empty() || f.iter().any(|f| self.sa_matches(f, &bill, ctx)))
+            };
+            for ability in card.rules.activated.iter().filter(fits) {
+                gain.activated.push(Arc::clone(ability));
+                if copies.limit.is_some() || copies.spend_as.is_some() {
+                    let ability = Arc::clone(ability);
+                    gain.borrowed.push(Borrowed { ability, limit: copies.limit, spend_as: copies.spend_as });
                 }
+            }
+            if copies.triggered {
+                gain.triggers.extend(card.rules.triggers.iter().cloned());
             }
         }
     }
@@ -1597,7 +1641,8 @@ impl Game {
             *i == id.0 as usize || matches!(c.zone, Zone::Battlefield | Zone::Command) && !c.rules.statics.is_empty()
         };
         let mut could = self.cards.iter().enumerate().filter(counts);
-        if !self.cards.iter().any(about_entering) || !could.any(|(_, c)| c.rules.statics.iter().any(changes)) {
+        let asks = !rules.enters.is_empty() || self.cards.iter().any(about_entering);
+        if !asks || !could.any(|(_, c)| c.rules.statics.iter().any(changes)) {
             return Arc::clone(rules);
         }
         let mut ahead = self.clone();

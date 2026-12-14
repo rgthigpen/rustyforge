@@ -4,6 +4,7 @@
 mod common;
 
 use common::{ME, Position, Told, YOU};
+use forge_cards::editions::{Border, Printed};
 use forge_engine::PlayerId;
 use forge_engine::rules::{CounterKind, Zone};
 use forge_engine::state::CardId;
@@ -692,4 +693,42 @@ fn whoever_helped_to_pay_draws_too() {
         // nobody else is asked to draw on the first turn
         assert_eq!((mine, p.game.player(YOU).hand.len()), (drawn, drawn), "{}", p.log());
     }
+}
+
+#[test]
+fn a_secret_player_is_revealed_as_a_cost() {
+    for chosen in ["you", "third"] {
+        let mut p = Position::with_players(3);
+        p.field(ME, &["Mountain"; 6]);
+        p.field(YOU, &["Mountain"]);
+        p.hand(ME, &["Emissary of Grudges"]);
+        p.hand(YOU, &["Shock"]);
+        p.moves(
+            ME,
+            &["cast Emissary of Grudges", &format!("then {chosen}"), "main2", "respond", "use Emissary of Grudges"],
+        );
+        if chosen == "you" {
+            p.moves(ME, &["then you"]);
+        }
+        p.moves(YOU, &["main2", "cast Shock", "me"]);
+        p.run(1);
+        // only the spells of the player who was chosen
+        let lives = if chosen == "you" { (20, 18) } else { (18, 20) };
+        assert_eq!((p.life(ME), p.life(YOU)), lives, "{}", p.log());
+    }
+}
+
+#[test]
+fn a_saga_about_its_own_edition() {
+    let mut p = with("Swamp", 4, &[]);
+    p.hand(ME, &["War of the Spark"]);
+    for (who, first) in [(ME, "WAR"), (YOU, "LEA")] {
+        let mut rules = forge_engine::rules::CardRules::clone(&common::rules("Scathe Zombies"));
+        rules.printed = Printed { first: Some(first.into()), border: Border::Black };
+        p.game.place(std::sync::Arc::new(rules), who, Zone::Graveyard);
+    }
+    p.moves(ME, &["cast War of the Spark", "then Scathe Zombies"]);
+    p.run(1);
+    assert!(p.board(ME).contains(&"Scathe Zombies"), "{}", p.log());
+    assert!(!p.board(YOU).contains(&"Scathe Zombies"), "{}", p.log());
 }

@@ -86,7 +86,7 @@ pub(crate) use contraptions::Sprocket;
 pub(crate) use control::stored_for;
 pub(crate) use dying::then_dying;
 pub(crate) use effect::effect_rules;
-pub(crate) use entering::{enters_tapped, enters_with};
+pub(crate) use entering::{enters_tapped, enters_with, riot};
 pub(crate) use named::Unattach;
 
 /// `DB$ Mana` that its controller can do without. Java: `ManaEffect`.

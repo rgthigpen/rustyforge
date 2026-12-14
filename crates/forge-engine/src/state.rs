@@ -195,10 +195,12 @@ pub struct Card {
     pub transformed: u64,
     /// Cards and players its abilities refer to later. Lasts while it stays in this zone.
     pub remembered: Vec<Target>,
-    /// What was chosen for its abilities. Lasts as long.
+    /// Some of that as it was then.
+    pub remembered_as: Vec<Arc<Snap>>,
     /// A card made by an effect that counts as a token wherever that matters, and stays a card. Java:
     /// `Card.isTokenCard`.
     pub token_card: bool,
+    /// What was chosen for its abilities. Lasts as long.
     pub chosen: Chosen,
     /// Players whose spells or abilities targeted it this turn.
     pub targeted_by: Vec<PlayerId>,
@@ -786,6 +788,11 @@ impl StackItem {
 }
 
 impl StackItem {
+    /// Whether an event is known that triggered it, and `about` says more than what it remembers.
+    pub fn caused(&self) -> bool {
+        self.ctx.cause.is_some() && self.ctx.recalled.is_empty()
+    }
+
     /// What triggered it, to tell it from others of the same kind.
     pub fn about(&self, g: &Game) -> Vec<Target> {
         self.ctx.about(g)
@@ -1314,6 +1321,7 @@ impl Game {
             transformed: 0,
             remembered: Vec::new(),
             token_card: false,
+            remembered_as: Vec::new(),
             chosen: Chosen::default(),
             targeted_by: Vec::new(),
             attacks_this_turn: 0,

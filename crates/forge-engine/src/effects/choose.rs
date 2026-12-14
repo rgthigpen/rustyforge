@@ -25,7 +25,7 @@ struct ChooseCard {
     defined: Option<Defined>,
     /// Only what the chooser controls, or someone else does.
     controlled_by: Option<Option<Defined>>,
-    /// Only what somebody else than the chooser controls.
+    /// Only what the player next to the chooser controls, to the left if this is true.
     across: Option<bool>,
     /// What each player chose is kept apart.
     by_player: bool,
@@ -275,15 +275,10 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 controlled_by: match r.get("ControlledByPlayer") {
                     None => None,
                     Some("Chooser") => Some(None),
-                    // two players sit on both sides of each other
                     Some("Left" | "Right") => None,
                     Some(d) => Some(Some(l.defined_with(d, aim.targets)?)),
                 },
-                across: match r.get("ControlledByPlayer") {
-                    Some("Left") => Some(true),
-                    Some("Right") => Some(false),
-                    _ => None,
-                },
+                across: r.get("ControlledByPlayer").filter(|d| matches!(*d, "Left" | "Right")).map(|d| d == "Left"),
                 by_player: r.get("ChosenMap").is_some(),
                 first: r.get("StartingWith").map(|d| l.defined(d)).transpose()?,
                 apart: if let Some(n) = r.get("WithTotalPower") {
@@ -633,8 +628,8 @@ impl Act for ChooseCard {
                 open.retain(|t| matches!(t, Target::Card(o) if by.contains(&g.card(o.id).controller)));
             }
             if let Some(left) = self.across {
-                let by = g.next_to(p, left);
-                open.retain(|t| matches!(t, Target::Card(o) if g.card(o.id).controller == by));
+                let next = g.next_to(p, left);
+                open.retain(|t| matches!(t, Target::Card(o) if g.card(o.id).controller == next));
             }
             if let Some(apart) = &self.apart {
                 chosen.extend(self.one_by_one(g, io, p, ctx, (apart, open), (least, most))?);
