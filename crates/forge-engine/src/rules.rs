@@ -943,6 +943,8 @@ pub enum MathOp {
 /// Players or cards an effect refers to without targeting them.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Defined {
+    /// Of these, but not the players among them.
+    OnlyCards(Box<Defined>),
     /// Of what was on the battlefield before the player lost who triggered this.
     LastField(Filter),
     Source,

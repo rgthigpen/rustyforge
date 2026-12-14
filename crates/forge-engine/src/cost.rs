@@ -631,7 +631,7 @@ fn is_target(d: &Defined) -> bool {
     use Defined as D;
     match d {
         D::Targets | D::AllTargets | D::TargetedCards | D::TargetedPlayers | D::ParentTargets => true,
-        D::ControllerOf(d) | D::OwnerOf(d) | D::Now(d) => is_target(d),
+        D::ControllerOf(d) | D::OwnerOf(d) | D::Now(d) | D::OnlyCards(d) => is_target(d),
         _ => false,
     }
 }

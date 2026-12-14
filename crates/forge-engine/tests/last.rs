@@ -2596,3 +2596,14 @@ fn blue_mana_battery_gives_what_was_stored() {
     p.run(1);
     assert_eq!(p.zone(drake), Zone::Battlefield, "{}", p.log());
 }
+
+/// The spell targets a player as well, who gets no stun counter.
+#[test]
+fn homesickness_stuns_only_creatures() {
+    let mut p = with_lands();
+    let bears = p.field(YOU, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Homesickness"]);
+    p.moves(ME, &["cast Homesickness", "me", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((counters(&p, bears), p.game.player(ME).counters.len()), (1, 0), "{}", p.log());
+}

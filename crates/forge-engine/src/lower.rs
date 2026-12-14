@@ -2428,6 +2428,8 @@ impl<'a> Lower<'a> {
                     what if r.get("Defined").is_some_and(|d| d.starts_with("AttachedBy ")) => {
                         Defined::All(vec![Defined::Players, what])
                     }
+                    // `TargetedCard` is no player, although the same spell can have targeted one
+                    what if r.get("Defined").is_some_and(|d| d.ends_with("Card")) => Defined::OnlyCards(Box::new(what)),
                     what => what,
                 },
                 kind: counter_kind(r.need("CounterType")?)?,

@@ -1124,6 +1124,11 @@ impl Game {
         };
         let d_kind = d;
         match d {
+            Defined::OnlyCards(d) => {
+                let mut all = self.defined(d, ctx, steps);
+                all.retain(|t| matches!(t, Target::Card(_)));
+                all
+            }
             Defined::LastField(_) => {
                 self.as_they_were(d, ctx, steps).into_iter().map(|s| Target::Card(s.obj)).collect()
             }
