@@ -60,6 +60,9 @@ const AI_ODDITY: &str = "Forge's AI broke the rules: ";
 /// make any card that there is.
 const NOT_HERE: &str = "Java made a card that cannot be played here yet: ";
 const RANDOM_ODDITY: &str = "a random player broke the rules: ";
+/// The recorder made Java do something that neither its rules nor its AI would do. The game cannot be followed from
+/// there, and the recording has to be made again with a better recorder.
+const RECORDER_FAULT: &str = "the recording is at fault: ";
 /// `CharmAi.chooseOptionsAi` stops once it has as many as it may, which it never notices for none.
 const TOO_MANY_MODES: &str = "Forge's AI broke the rules: it chose more modes than it may";
 /// See [`Follower::has_modes_twice`].
@@ -200,8 +203,8 @@ impl Follower {
         let problem = match problem.strip_prefix(AI_ODDITY) {
             Some(what)
                 if what != MANA_GONE
+                    // until `RandomPlayer` no longer leaves these spells to the AI
                     && what != TOO_MANY_PRINTS
-                    && what != MODES_TWICE
                     && self.acting.is_some_and(|p| self.is_random(p)) =>
             {
                 format!("{RANDOM_ODDITY}{what}")
@@ -1297,7 +1300,7 @@ impl Follower {
                     self.fail(TOO_MANY_MODES.to_owned());
                 }
                 if self.has_modes_twice(source, &modes) {
-                    self.fail(format!("{AI_ODDITY}{MODES_TWICE}"));
+                    self.fail(format!("{RECORDER_FAULT}{MODES_TWICE}"));
                     return None;
                 }
                 if d.source.is_some_and(|id| worth_too_much(g, id, &modes)) {
@@ -2732,9 +2735,12 @@ impl Follower {
         Some((paid.split(',').filter(|m| !m.is_empty()).count() as i32 - rest) / x.len() as i32)
     }
 
-    /// Whether a spell went on the stack with each of the modes that were chosen for it twice. If
-    /// `PlayerControllerAi.chooseModeForAbility` finds no list of modes it makes one with `CharmAi.checkApiLogic`,
-    /// which already chains them to the spell, and then `CharmEffect.makeChoices` does that again.
+    /// Whether a spell went on the stack with each of the modes that were chosen for it twice.
+    ///
+    /// That comes from `RandomPlayer.chooseModeForAbility`, which leaves spells with pawprints to
+    /// `PlayerControllerAi.chooseModeForAbility`. That one expects that the AI has thought about the spell before and
+    /// has set the list of modes. As nobody has, it makes the list now with `CharmAi.checkApiLogic`, which chains the
+    /// modes to the spell itself, and then `CharmEffect.makeChoices` chains them again.
     fn has_modes_twice(&self, source: Option<JavaId>, modes: &[String]) -> bool {
         let stack = self.find("stack", |r| Some(r.id(2)) == source);
         let there = stack.and_then(|i| self.records[i].fields.get(11..)).unwrap_or_default();
@@ -4330,6 +4336,7 @@ pub fn exercised(res: &Path, what: Option<&str>, folders: &[&str]) -> io::Result
 pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::Result<ExitCode> {
     let mut exercised = BTreeSet::new();
     let (mut same, mut states, mut odd, mut not_here) = (0, 0, 0, Vec::new());
+    let mut faulty: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut empty = Vec::new();
     let mut kinds: BTreeMap<String, (usize, String)> = BTreeMap::new();
     let mut offers = offers::Total::default();
@@ -4351,6 +4358,10 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
                 odd += 1;
                 let what = p.lines().next().unwrap_or_default().trim_start_matches(AI_ODDITY);
                 oddities.entry(what.to_owned()).or_default().push(name);
+            }
+            Some(p) if p.starts_with(RECORDER_FAULT) => {
+                let what = p.lines().next().unwrap_or_default().trim_start_matches(RECORDER_FAULT);
+                faulty.entry(what.to_owned()).or_default().push(name);
             }
             Some(p) if p.starts_with(NOT_HERE) => not_here.push((name, p.trim_start_matches(NOT_HERE).to_owned())),
             Some(p) => {
@@ -4385,6 +4396,10 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
         for (what, games) in &oddities {
             println!("  {}: {what}, as in game {}", games.len(), games[0]);
         }
+    }
+    // always in full, because these games prove less than they seem to
+    for (what, games) in &faulty {
+        println!("{} recordings are at fault, {what}: game {}", games.len(), games.join(", "));
     }
     // always there, so that everybody sees it shrink
     println!("{} more match until Java made a card that cannot be played here yet", not_here.len());
