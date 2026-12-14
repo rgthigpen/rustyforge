@@ -17,9 +17,9 @@ use crate::layers::Casting;
 use crate::mana::ManaUse;
 use crate::quirks::Quirk;
 use crate::rules::{
-    Activated, Affected, Alt, AltCast, Amount, Base, CardRules, Cost, Duration, Effect, Extra, Extras, Face, Filter,
-    Fresh, Kw, ManaSpec, Op, Pay, Pays, PaysWith, Permit, Phase, Prop, Shared, Static, Tag, TargetLimit, TargetSpec,
-    Way, What, Whose, Zone,
+    Activated, Affected, Alt, AltCast, Amount, Base, CardRules, Cost, Defined, Duration, Effect, Extra, Extras, Face,
+    Filter, Fresh, Kw, ManaSpec, Op, Pay, Pays, PaysWith, Permit, Phase, Prop, Shared, Static, Tag, TargetLimit,
+    TargetSpec, Way, What, Whose, Zone,
 };
 use crate::state::{
     AbilityKind, AbilityRef, CardId, Cast, Cause, Ctx, Game, Mana, OnStack, Paid, PlayerId, Root, Snap, StackItem,
@@ -606,6 +606,16 @@ impl Game {
         with.chain(without).collect()
     }
 
+    /// Whether this could be a target of every part of a spell or ability that has targets. Java: `CardProperty` with
+    /// `CanBeTargetedBy`.
+    pub(crate) fn fits_targets_of(&self, d: &Defined, card: &Snap, ctx: &Ctx) -> bool {
+        let Some(item) = self.items_of(d, ctx).into_iter().next() else { return false };
+        (0..item.steps.len()).all(|i| {
+            let spec = item.steps[i].effect.target.as_ref();
+            spec.is_none_or(|spec| self.is_legal(Target::Card(card.obj), spec, &item.ctx, &item.steps[..i], &[]))
+        })
+    }
+
     /// Cards in hand whose text this spell gains, with what that costs. Java: `AbilityUtils.addSpliceEffects`.
     fn choose_splices(
         &self,
@@ -613,7 +623,7 @@ impl Game {
         p: PlayerId,
         id: CardId,
         spell: &Arc<Snap>,
-    ) -> Result<Vec<(Arc<Effect>, Cost)>, Stop> {
+    ) -> Result<Vec<(CardId, Arc<Effect>, Cost)>, Stop> {
         let fits = |c: &CardId| {
             let splice = self.card(*c).rules.splice.as_ref();
             *c != id && splice.is_some_and(|(onto, _)| self.matches(onto, spell, &self.ctx(*c)))
@@ -623,7 +633,7 @@ impl Game {
         let chosen = self.ask_cards(io, p, Question::Splice, Some(id), choices, 0, n)?;
         let of = |c: CardId| {
             let rules = &self.card(c).rules;
-            Some((rules.spell.clone()?, rules.splice.as_ref()?.1.clone()))
+            Some((c, rules.spell.clone()?, rules.splice.as_ref()?.1.clone()))
         };
         Ok(chosen.into_iter().filter_map(of).collect())
     }
@@ -736,7 +746,8 @@ impl Game {
             gift = self.ask(io, p, Question::Gift, Some(id), choices, 0, 1)?.first().map(|i| others[*i]);
         }
         let spliced = self.choose_splices(io, p, id, &source)?;
-        for (_, more) in &spliced {
+        ctx.spliced = spliced.iter().map(|(c, ..)| *c).collect();
+        for (.., more) in &spliced {
             cost.add(more, true);
         }
         ctx.x = self.choose_x(io, p, &cost, Of::Spell, &ctx)?;
@@ -784,7 +795,7 @@ impl Game {
         // what is spliced onto a spell with modes is paid for and lost: `CharmEffect.makeChoices` starts by
         // taking away every effect that follows
         let modal = spell.as_ref().is_some_and(|e| matches!(e.op, Op::Charm { .. }));
-        for (effect, _) in spliced.iter().filter(|_| !modal) {
+        for (_, effect, _) in spliced.iter().filter(|_| !modal) {
             if !self.add_steps(io, p, effect, &ctx, &mut steps)? {
                 return Ok(false);
             }
@@ -833,6 +844,9 @@ impl Game {
         self.dilemma_event();
         self.expend(p, spent);
         self.cast_event(id, p);
+        if cost.waterbend.is_some() {
+            self.bent(p, crate::annals::Bend::Water);
+        }
         if brief {
             self.sacrifice_after_flash(id, p);
         }
@@ -933,6 +947,9 @@ impl Game {
         self.rode_event(id, &ability, &riders);
         self.show_stacked(io, p);
         self.activated_event();
+        if cost.waterbend.is_some() {
+            self.bent(p, crate::annals::Bend::Water);
+        }
         if ability.tag == Tag::Cycling {
             let cause = Cause { player: Some(p), x: Some(x), ..Cause::default() }
                 .with(Key::Card, [Thing::Card(self.snap(id))])
@@ -1230,6 +1247,7 @@ impl Game {
                 others.iter().map(size).sum::<i32>() + size(&card) <= self.amount(n, ctx, steps)
             }
             TargetLimit::Kind(f) => self.matches(f, &card, ctx),
+            TargetLimit::NoneOf(d) => !self.defined_cards(d, ctx, steps).contains(&o),
         })
     }
 
@@ -1272,6 +1290,7 @@ impl Game {
                 !self.player(p).lost
                     && !protected
                     && !self.is_safe_from(p, ctx.source.controller)
+                    && !self.guarded_player(p, &ctx.source)
                     && self.player_matches(&spec.filter, p, ctx)
                     && !self.cant_target(t, None, ctx)
             }
@@ -1399,13 +1418,18 @@ impl Game {
             };
             let controllers = self.controllers(&targets);
             steps.push(Step { effect: Arc::clone(e), targets, controllers, shares, chooser: None });
-            if let Op::Charm { min, max, repeat, by_opponent, .. } = &e.op {
+            if let Op::Charm { modes, min, max, repeat, prints, by_opponent, .. } = &e.op {
                 let size = |a| usize::try_from(self.amount(a, ctx, &[])).unwrap_or(0);
                 let (min, max) = (size(min), size(max));
                 let mut open = self.open_modes(e, ctx);
+                let worth = |m: &(Arc<Effect>, String)| {
+                    let at = modes.iter().position(|(e, _)| Arc::ptr_eq(e, &m.0));
+                    at.and_then(|i| prints.get(i)).copied().unwrap_or(1)
+                };
                 if *repeat {
                     // each mode as often as it could be chosen, the same ones next to each other
-                    open = open.into_iter().flat_map(|m| std::iter::repeat_n(m, max)).collect();
+                    let times = |m: &(Arc<Effect>, String)| max / worth(m);
+                    open = open.into_iter().flat_map(|m| std::iter::repeat_n(m, times(m))).collect();
                 }
                 let (min, max) = if e.is_all_modes() { (open.len(), open.len()) } else { (min, max) };
                 if open.len() < min {
@@ -1435,6 +1459,15 @@ impl Game {
                 } else {
                     self.ask(io, chooser.unwrap_or(p), Question::Mode, source, choices, min, max.min(open.len()))?
                 };
+                if !prints.is_empty() {
+                    // what is worth too much is not chosen anymore
+                    let mut left = max;
+                    picked.retain(|i| {
+                        let fits = worth(open[*i]) <= left;
+                        left -= if fits { worth(open[*i]) } else { 0 };
+                        fits
+                    });
+                }
                 // modes happen in printed order
                 picked.sort_unstable();
                 let ctx = &Ctx { mode_chooser: chooser.or(ctx.mode_chooser), ..ctx.clone() };
@@ -1576,7 +1609,7 @@ fn spell_of(listed: &CardRules, rules: &CardRules, way: Way) -> Option<Arc<Effec
 /// `PlayEffect`.
 pub(crate) fn may_be_declined(rules: &CardRules, way: Way, terms: &Terms) -> bool {
     let certain = |what: &What| match what {
-        What::Cards(f) | What::Named(f, _) => *f != Filter::any_card(),
+        What::Cards(f) | What::OnTop(f) | What::Named(f, _) | What::OneType(f) => *f != Filter::any_card(),
         What::Random => false,
         What::Source | What::This(_) | What::Hand | What::LastDrawn | What::All => true,
     };
@@ -1607,7 +1640,7 @@ fn plain_cost(rules: &CardRules, way: Way, terms: Option<&Terms>) -> Cost {
             cost.more.extend(rules.extra_cost.more.iter().cloned());
             (cost, None)
         }
-        None => (rules.extra_cost.clone(), rules.mana_cost.as_ref()),
+        None => (rules.extra_cost.clone(), rules.cast_for.as_ref().or(rules.mana_cost.as_ref())),
     };
     if let Some(mana) = printed {
         cost.add(&Cost { mana: mana.clone(), ..Cost::default() }, true);

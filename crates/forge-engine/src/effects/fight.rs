@@ -1,15 +1,16 @@
 //! Creatures dealing damage to each other. Also the model for an effect in a file of its own.
 
+use crate::watched::{Key, Thing};
 use std::sync::Arc;
 
-use forge_cards::{ApiType, CoreType};
+use forge_cards::{ApiType, CoreType, TriggerType};
 
 use super::dying::Dying;
 use super::{Act, Io};
 use crate::decide::Question;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{Defined, Op};
-use crate::state::{Ctx, Game, Obj, Step, Target};
+use crate::state::{Cause, Ctx, Game, Obj, Step, Target};
 use crate::turn::Stop;
 
 #[derive(Debug)]
@@ -71,6 +72,11 @@ impl Act for Fight {
             ];
             g.annals.fought.extend([a.obj, b.obj]);
             g.deal(io, ctx, hits)?;
+            let fighters = [Thing::Card(a), Thing::Card(b)];
+            for f in fighters.clone() {
+                g.happen_watched(TriggerType::Fight, Cause::default().with(Key::Fighter, [f]));
+            }
+            g.happen_watched(TriggerType::FightOnce, Cause::default().with(Key::Fighters, fighters));
             if let Some(dying) = &self.dying {
                 dying.begin(g, ctx, steps);
             }

@@ -78,6 +78,7 @@ anything is tapped.
 | Chooses more modes than it may, if it may choose none: Bumi, King of Three Trials without a Lesson in the graveyard | `CharmAi.chooseOptionsAi` stops once it has as many as it may, and looks only after it has taken one | Read in Java |
 | Casts a spell from a zone that nothing can be cast from, because of a card like Grafdigger's Cage | `StaticAbilityCantBeCast` asks `Card.getCastFrom`, which `AiController.canPlaySa` sets for it. Other places in the AI ask without setting it | Read in Java |
 | Casts a spell for free because one effect lets it, with the permission of another one that says nothing about the cost. The first allows that once a turn, but this is not counted: Grenzo, Crooked Jailer with a card he heisted, Dragon's Smile | `Card.getAllPossibleAbilities` lists every other cost already, and `ComputerUtilAbility.getOriginalAndAltCostAbilities` then applies every permission to those again | Read in Java |
+| Chooses all modes of Season of the Bold and the like, worth six pawprints with a limit of five | `CharmAi.chooseOptionsAi` counts the pawprints while it looks for good modes, and not when it goes through the others once more for as many as it may have | Read in Java |
 
 **In Rust:** only ever choose from what the engine offers. Cashing in a dying blocker is a good idea
 and worth keeping.

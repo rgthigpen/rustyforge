@@ -194,10 +194,16 @@ impl Follower {
         // which player it is about is only written down by some kinds of triggers
         let players = java.iter().any(|t| matches!(t, Target::Player(_)));
         let told = |t: &Target| players || !matches!(t, Target::Player(_));
-        let only_here = top.about().into_iter().filter(|t| told(t) && !java.contains(&plain(g, *t)));
+        // the same card, even if it has moved since
+        let same = |a: &Target, b: &Target| match (a, b) {
+            (Target::Card(a), Target::Card(b)) => a.id == b.id,
+            (a, b) => a == b,
+        };
+        let known = |t: &Target| java.iter().any(|j| same(j, &plain(g, *t)));
+        let only_here = top.about(g).into_iter().filter(|t| told(t) && !known(t));
         let only_here: Vec<_> = only_here.collect();
         // what Java names and nothing here knows is no difference, but a missing cause would show in this
-        let here: Vec<_> = top.about().into_iter().map(|t| plain(g, t)).collect();
+        let here: Vec<_> = top.about(g).into_iter().map(|t| plain(g, t)).collect();
         for (key, values) in about.fields[2..].iter().filter_map(|f| f.split_once('=')) {
             let things: Vec<_> = values.split(',').filter_map(|t| self.target(t)).collect();
             if !things.is_empty() && things.iter().all(|t| !here.contains(t)) {
@@ -208,7 +214,9 @@ impl Follower {
         // what comes from something that has just been done has no event in Java, and a room of a dungeon only has
         // its name
         let room = about.fields[2..].iter().any(|f| f.starts_with("RoomName="));
-        if !only_here.is_empty() && about.fields.len() > 2 && !room {
+        // and when life is gained it only says who does, and how much
+        let life = about.fields[2..].iter().any(|f| f.starts_with("LifeAmount="));
+        if !only_here.is_empty() && about.fields.len() > 2 && !room && !life {
             let java = about.fields[2..].join(" ");
             self.fail(format!("cause of {}: Java {java}, here also {only_here:?}", g.name(top.ctx.source.obj.id)));
         }

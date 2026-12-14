@@ -21,6 +21,8 @@ enum Enters {
         chosen: Option<usize>,
         n: Amount,
         only: Option<Filter>,
+        /// That many at most, as the player likes.
+        up_to: bool,
     },
 }
 
@@ -58,7 +60,13 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>) -> Lowered<Optio
                     (names(r.need("CounterType")?)?, Some(kinds))
                 }
             };
-            Enters::Counters { of, chosen, n: l.amount(r.get("CounterNum").unwrap_or("1"))?, only }
+            Enters::Counters {
+                of,
+                chosen,
+                n: l.amount(r.get("CounterNum").unwrap_or("1"))?,
+                only,
+                up_to: r.get("UpTo").is_some(),
+            }
         }
         _ => Enters::Tapped(api == ApiType::Tap),
     }))))
@@ -68,7 +76,7 @@ impl Act for Enters {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let mut chosen = Vec::new();
         let n = match self {
-            Self::Counters { of, chosen: several, n, only } => {
+            Self::Counters { of, chosen: several, n, only, up_to } => {
                 let card = ctx.attempt.as_ref().and_then(|e| e.card.clone());
                 if !only.as_ref().is_none_or(|f| card.is_some_and(|c| g.matches(f, &c, ctx))) {
                     return Ok(());
@@ -85,7 +93,8 @@ impl Act for Enters {
                     open.retain(|k| Some(k) != kind.as_ref());
                     chosen.extend(kind);
                 }
-                g.amount(n, ctx, steps)
+                let n = g.amount(n, ctx, steps);
+                if *up_to { g.choose_number(io, ctx.you, ctx.source.obj.id, (0..=n.max(0)).collect())? } else { n }
             }
             Self::Tapped(_) => 0,
         };
@@ -111,5 +120,5 @@ pub(crate) fn enters_tapped() -> Arc<dyn Act> {
 }
 
 pub(crate) fn enters_with(kinds: Vec<CounterKind>, n: Amount) -> Arc<dyn Act> {
-    Arc::new(Enters::Counters { of: kinds, chosen: None, n, only: None })
+    Arc::new(Enters::Counters { of: kinds, chosen: None, n, only: None, up_to: false })
 }

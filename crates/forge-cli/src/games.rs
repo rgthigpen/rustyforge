@@ -24,10 +24,10 @@ pub type Deck = Vec<Arc<CardRules>>;
 type Named = (String, Deck, Deck);
 
 /// A game with these decks.
-fn new_game(decks: Vec<Named>, seed: i64, keep_log: bool) -> Game {
+fn new_game(library: &Library, decks: Vec<Named>, seed: i64, keep_log: bool) -> Game {
     let outside: Vec<_> = decks.iter().map(|(_, _, outside)| outside.clone()).collect();
     let decks = decks.into_iter().map(|(name, deck, _)| (name, deck)).collect();
-    let mut game = Game::new(decks, seed, keep_log);
+    let mut game = Game::new(library.clone(), decks, seed, keep_log);
     for (p, cards) in game.player_ids().zip(outside) {
         game.add_sideboard(p, cards);
     }
@@ -40,6 +40,8 @@ pub struct Pool {
     /// Half of each deck comes from these, if there are any.
     pub focus: Deck,
     pub basics: Deck,
+    /// For effects that make any card that there is.
+    pub library: Library,
 }
 
 fn read_decks(library: &Library, files: [&str; 2]) -> io::Result<Option<Vec<Named>>> {
@@ -71,7 +73,7 @@ pub fn play(res: &Path, a: &str, b: &str, seed: i64) -> io::Result<ExitCode> {
     let Some(mut decks) = read_decks(&library, [a, b])? else { return Ok(ExitCode::FAILURE) };
     decks[0].0 += " (you)";
     println!("Seed {seed}. Type ? for help.\n");
-    let mut game = new_game(decks, seed, true);
+    let mut game = new_game(&library, decks, seed, true);
     let mut agents: [Box<dyn Agent>; 2] = [Box::new(Human::default()), Box::new(Simple::default())];
     let result = game.play(&mut agents, 1000);
     Human::show_log(&game, &mut 0);
@@ -92,7 +94,7 @@ pub fn simulate(res: &Path, a: &str, b: &str, n: i64, seed: i64) -> io::Result<E
     let start = Instant::now();
     let (mut wins, mut draws, mut turns) = ([0u32; 2], 0, 0);
     for i in 0..n {
-        let mut game = new_game(decks.clone(), seed + i, false);
+        let mut game = new_game(&library, decks.clone(), seed + i, false);
         let mut agents: [Box<dyn Agent>; 2] = [Box::new(Simple::default()), Box::new(Simple::default())];
         match game.play(&mut agents, 200) {
             Ok(Outcome::Finished(Some(p))) => wins[usize::from(p.0)] += 1,
@@ -131,7 +133,8 @@ pub fn write_decks(
     known: Option<&str>,
     format: Format,
 ) -> io::Result<ExitCode> {
-    let (all, basics) = playable(&Library::load(res)?);
+    let library = Library::load(res)?;
+    let (all, basics) = playable(&library);
     let focus: Deck = match known {
         None => Vec::new(),
         Some(file) => {
@@ -144,7 +147,7 @@ pub fn write_decks(
         println!("{} cards are new", focus.len());
     }
     std::fs::create_dir_all(dir)?;
-    let pool = Pool { all, focus, basics };
+    let pool = Pool { all, focus, basics, library };
     for game in 0..games {
         let mut rng = JavaRandom::new(seed + game);
         for player in 0..format.players {
@@ -186,7 +189,7 @@ pub fn stress(res: &Path, n: i64, seed: i64, format: Format, verbose: bool) -> i
     let start = Instant::now();
     let threads = std::thread::available_parallelism().map_or(1, Into::into) as i64;
     // every game shares the translated cards
-    let pool = &Pool { all, focus: Deck::new(), basics };
+    let pool = &Pool { all, focus: Deck::new(), basics, library: library.clone() };
     if verbose && n == 1 {
         println!("{:?}", one_stress_game(pool, seed, format, true).1);
         return Ok(ExitCode::SUCCESS);
@@ -234,7 +237,7 @@ fn one_stress_game(pool: &Pool, seed: i64, format: Format, show: bool) -> (i64, 
         let mut rng = JavaRandom::new(seed);
         let cards: Vec<_> = (0..format.players).map(|_| format.random_cards(pool, None, &mut rng)).collect();
         let named = |(i, c): (usize, &Cards)| (format!("Player {}", i + 1), c.main.clone(), c.sideboard.clone());
-        let mut game = new_game(cards.iter().enumerate().map(named).collect(), seed, show);
+        let mut game = new_game(&pool.library, cards.iter().enumerate().map(named).collect(), seed, show);
         for (p, c) in game.player_ids().zip(cards) {
             game.add_commanders(p, c.commanders);
         }
@@ -292,7 +295,7 @@ fn kin(card: &CardRules, pool: &[Arc<CardRules>]) -> Deck {
 /// Two colours, 24 lands of which up to 4 are not basic, and 36 spells that they can pay for.
 /// With a `focus`, half of the deck comes from its cards. If one of them is named by `aim`, the deck is about that
 /// one: it has several copies of it, its colours, and cards of the kinds that it mentions.
-pub fn random_deck(Pool { all: pool, focus, basics }: &Pool, aim: Option<usize>, rng: &mut JavaRandom) -> Deck {
+pub fn random_deck(Pool { all: pool, focus, basics, .. }: &Pool, aim: Option<usize>, rng: &mut JavaRandom) -> Deck {
     let aimed = aim.and_then(|i| focus.get(i));
     let wanted = match aimed {
         Some(card) => identity(card),

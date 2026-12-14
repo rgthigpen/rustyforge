@@ -33,6 +33,8 @@ pub enum Rare {
     Piles,
     /// Whether this is a game with commanders.
     Commanders,
+    /// How many of the results stored on the source are the same.
+    SameRolls,
     /// Something about the event that led to a delayed trigger.
     Spawned(Box<Amount>),
 }
@@ -76,6 +78,7 @@ impl Lower<'_> {
                     }
                     "NumPiledGuessedSA" => Rare::Piles,
                     "ColorsColorIdentity" => Rare::IdentityColors,
+                    "MaxSameStoredRolls" => Rare::SameRolls,
                     "ActivatedThisGame" if self.in_trigger() => Rare::TimesTriggered,
                     _ => return Ok(None),
                 })
@@ -148,7 +151,7 @@ impl Game {
             }
             Rare::Noted(d) => {
                 let cards = self.defined_cards(d, ctx, steps);
-                count(cards.iter().map(|o| self.card(o.id).chosen.noted.len()).sum())
+                count(cards.iter().map(|o| self.card(o.id).chosen.noted_types.len()).sum())
             }
             Rare::SpentOnX { counted, allowed } => {
                 // Java: `ManaCostBeingPaid.getPayPriority`. Colored symbols come first, then X, then the rest
@@ -172,6 +175,10 @@ impl Game {
                 noted.map_or(0, |(_, n)| *n)
             }
             Rare::Piles => self.piles_this_turn,
+            Rare::SameRolls => {
+                let rolls = &self.card(ctx.source.obj.id).marks.rolls;
+                rolls.iter().map(|r| count(rolls.iter().filter(|o| *o == r).count())).max().unwrap_or(0)
+            }
             Rare::Commanders => i32::from(self.players.iter().any(|p| !p.commanders.is_empty())),
             Rare::IdentityColors => self.commander_identity(ctx.you).map_or(0, |c| c.count() as i32),
             Rare::EventTargets => {

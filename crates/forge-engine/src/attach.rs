@@ -90,7 +90,11 @@ impl Game {
             face.map_or_else(|| Arc::clone(&self.card(what).rules), |f| Arc::clone(&self.as_face(what, f).rules));
         let fits = |f| self.player_matches(f, p, &Ctx { you, ..self.ctx(what) });
         let creature = rules.is(CoreType::Creature);
-        !creature && !self.player(p).lost && !self.is_safe_from(p, you) && rules.enchant.as_ref().is_some_and(fits)
+        !creature
+            && !self.player(p).lost
+            && !self.is_safe_from(p, you)
+            && !self.guarded_player(p, &self.snap(what))
+            && rules.enchant.as_ref().is_some_and(fits)
     }
 
     /// Moves an Aura to a player. Java: `Card.attachToEntity`.

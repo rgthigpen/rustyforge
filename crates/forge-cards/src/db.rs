@@ -69,12 +69,18 @@ impl CardDb {
         }
         let compiled = parallel(&raws, |(raw, _)| compile(raw, &types, |name| fronts.get(name).map(|f| (*f).clone())));
 
-        let mut db = Self::default();
+        let mut entries = Vec::new();
         for ((path, (raw, mut problems)), (card, more)) in paths.iter().zip(raws).zip(compiled) {
             problems.extend(more);
             let path = path.strip_prefix(&root).unwrap_or(path).to_owned();
-            db.entries.push(Entry { path, raw, card, problems });
+            entries.push(Entry { path, raw, card, problems });
         }
+        Ok(Self::of(entries, types))
+    }
+
+    /// These and no others.
+    pub fn of(entries: Vec<Entry>, types: TypeLists) -> Self {
+        let mut db = Self { entries, types, ..Self::default() };
         // a card's own name counts before a face that another card happens to share
         for (i, e) in db.entries.iter().enumerate() {
             db.by_name.entry(e.card.name().to_lowercase()).or_insert(i);
@@ -84,8 +90,7 @@ impl CardDb {
                 db.by_name.entry(face.name.to_lowercase()).or_insert(i);
             }
         }
-        db.types = types;
-        Ok(db)
+        db
     }
 
     /// Finds a card by full name or by the name of any face, ignoring case.

@@ -20,7 +20,7 @@ const TYPES: &str = "[BasicTypes]\nForest\nMountain\nIsland\nPlains\nSwamp\n[Lan
     Skeleton\nTroll\nShaman\nDetective\nOtter\nAlly\nKithkin\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nImp\nSiren\nMerfolk\nArtificer\nFlagbearer\nCyclops\nEfreet\nVampire\nMinotaur\nInsect\nMutant\nWolf\nAvatar\nDog\nEldrazi\nFungus\nGargoyle\nAdvisor\nNoble\nDauthi\nKraken\nLeviathan\nOctopus\nSerpent\nGamma\nNightmare\nScientist\nHalfling\nMinion\nPegasus\nCitizen\nConstruct\nApe\nHomunculus\nTime\nVarmint\nBoar\nDevil\nMoonfolk\nWarlock\nBorg\nSpecter\nEye\nOgre\nSpider\nKavu\nOyster\nRebel\nHorse\nIllusion\nBerserker\nCentaur\nAssassin\nHydra\nMonger\nOctopus\nOrc\nPirate\nSymbiote\nUnicorn\nVillain\nDryad\nGoat\nKraken\nMercenary\nPhoenix\nSnake\nNinja\nOoze\nThopter\nTurtle\nRobot\nSphinx\nGolem\nBarbarian\nIncarnation\nMyr\nDruid\nAssembly-Worker\nCockatrice\nMouse\nShapeshifter\nSpike\nLhurgoyf\nDjinn\nElder\nBeholder\nWurm\nMonk\nScout\nGod\nHippogriff\nProcessor\nSorcerer\nSerpent\nTime Lord\nDoctor\nArcher\nCyberman\nGenasi\nDrake\nCrocodile\nRat\nScorpion\nTiefling\nTrilobite\nSurvivor\nNephilim\nElephant\nVedalken\nClown\nStarfish\nMite\nGlimmer\nLeech\nOx\nPlant\nRhino\n[WalkerTypes]\nBolas\nJace\nKaito\n[BattleTypes]\nSiege\n";
 
 /// Every card the tests use, as Forge scripts them.
-const CARDS: [&str; 18] = [
+const CARDS: [&str; 19] = [
     include_str!("last.txt"),
     include_str!("cards.txt"),
     include_str!("battles.txt"),
@@ -37,6 +37,7 @@ const CARDS: [&str; 18] = [
     include_str!("batch2.txt"),
     include_str!("share.txt"),
     include_str!("seldom.txt"),
+    include_str!("watchers.txt"),
     include_str!("tail.txt"),
     include_str!("pieces.txt"),
 ];
@@ -45,6 +46,21 @@ pub const ME: PlayerId = PlayerId(0);
 pub const YOU: PlayerId = PlayerId(1);
 /// Only in positions made with [`Position::with_players`].
 pub const THIRD: PlayerId = PlayerId(2);
+
+/// A library of these test cards only.
+#[allow(dead_code)]
+pub fn library(names: &[&str]) -> forge_engine::library::Library {
+    let types = TypeLists::parse(TYPES);
+    let entry = |name: &&str| {
+        let first = format!("Name:{name}");
+        let script = CARDS.iter().flat_map(|c| c.split("\n\n")).find(|s| s.trim().lines().next() == Some(&first));
+        let (raw, problems) = RawCard::parse(script.unwrap_or_else(|| panic!("no test card {name}")));
+        let (card, _) = compile(&raw, &types, |_| None);
+        forge_cards::db::Entry { path: std::path::PathBuf::new(), raw, card, problems }
+    };
+    let entries = names.iter().map(entry).collect();
+    forge_engine::library::Library::of(forge_cards::db::CardDb::of(entries, types.clone()), Default::default())
+}
 
 pub fn rules(name: &str) -> Arc<CardRules> {
     let script = CARDS
@@ -265,7 +281,7 @@ impl Position {
         let names = ["me", "you", "third", "fourth"].into_iter().take(n);
         let decks = names.map(|name| (name.to_owned(), vec![rules("Forest"); 10])).collect();
         Self {
-            game: Game::new(decks, 1, true),
+            game: Game::new(library(&[]), decks, 1, true),
             told: None,
             moves: (0..n).map(|_| Rc::default()).collect(),
             fights: Rc::default(),

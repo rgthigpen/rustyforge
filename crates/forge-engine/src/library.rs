@@ -6,10 +6,12 @@ use std::io;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
 
+use forge_cards::compile::{Face, compile};
 use forge_cards::db::{CardDb, Entry};
 
 use crate::lower::{CARD, Missing, lower};
 use crate::rules::CardRules;
+use crate::words::{Words, carry_over};
 
 /// What is known about names that were looked for, shared by all threads.
 type Known<T> = RwLock<HashMap<String, T>>;
@@ -19,13 +21,18 @@ thread_local! {
     static TRANSLATING: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Forge's cards and tokens.
-pub struct Library {
+/// Forge's cards and tokens. Clones share everything.
+#[derive(Clone)]
+pub struct Library(Arc<Shelf>);
+
+pub struct Shelf {
     pub cards: CardDb,
     tokens: HashMap<String, Entry>,
     types: forge_cards::types::TypeLists,
     lowered: Known<Result<Arc<CardRules>, DeckError>>,
     lowered_tokens: Known<Result<Arc<CardRules>, Missing>>,
+    /// What cards and tokens say with some words replaced.
+    reworded: Known<Result<Arc<CardRules>, Missing>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,6 +44,20 @@ pub enum DeckError {
     Empty,
 }
 
+impl std::ops::Deref for Library {
+    type Target = Shelf;
+
+    fn deref(&self) -> &Shelf {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Library {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Library of {} cards", self.cards.entries.len())
+    }
+}
+
 impl Library {
     /// Loads everything from Forge's `res` folder.
     pub fn load(res: &Path) -> io::Result<Self> {
@@ -45,8 +66,35 @@ impl Library {
             let name = e.path.file_stem()?.to_str()?.to_owned();
             Some((name, e))
         });
+        let tokens = tokens.collect();
+        Ok(Self::of(cards, tokens))
+    }
+
+    pub fn of(cards: CardDb, tokens: HashMap<String, Entry>) -> Self {
         let types = cards.types.clone();
-        Ok(Self { tokens: tokens.collect(), types, cards, lowered: Known::default(), lowered_tokens: Known::default() })
+        Self(Arc::new(Shelf {
+            tokens,
+            types,
+            cards,
+            lowered: Known::default(),
+            lowered_tokens: Known::default(),
+            reworded: Known::default(),
+        }))
+    }
+}
+
+impl Shelf {
+    /// The names of all faces that fit, whether the engine can play their cards or not. Java:
+    /// `CardDb.streamAllFaces`, where the back of a card is as good as its front.
+    pub fn names(&self, fits: impl Fn(&Face) -> bool) -> Vec<&str> {
+        let faces = self.cards.entries.iter().flat_map(|e| &e.card.faces);
+        faces.filter(|(_, f)| fits(f)).map(|(_, f)| f.name.as_str()).collect()
+    }
+
+    /// The names of all cards whose front fits.
+    pub fn fronts(&self, fits: impl Fn(&Face) -> bool) -> Vec<&str> {
+        let faces = self.cards.entries.iter().filter_map(|e| e.card.face(0));
+        faces.filter(|f| fits(f)).map(|f| f.name.as_str()).collect()
     }
 
     /// The rules of a card, or everything that is missing to play it.
@@ -84,7 +132,10 @@ impl Library {
             Some(entry) => {
                 let rules = lower(&entry.card, &self.types, &|name| self.token(name));
                 let kind = if name.starts_with(CARD) { "made card" } else { "token" };
-                rules.map(Arc::new).map_err(|m| format!("{kind} with {}", m.join(", ")))
+                let script = if name.starts_with(CARD) { None } else { Some(Arc::from(name)) };
+                rules
+                    .map(|rules| Arc::new(CardRules { script, ..rules }))
+                    .map_err(|m| format!("{kind} with {}", m.join(", ")))
             }
         };
         // what was translated for another token can have been refused because of that one
@@ -96,6 +147,28 @@ impl Library {
             lowered.insert(name.to_owned(), result.clone());
         }
         result
+    }
+
+    /// What this says once some of its words are others: its script is changed and translated again.
+    pub(crate) fn reworded(&self, now: &Arc<CardRules>, words: &Words) -> Result<Arc<CardRules>, Missing> {
+        let (entry, plain) = match &now.script {
+            Some(script) => (self.tokens.get(&**script), self.token(script)),
+            None => (self.cards.get(&now.name), self.find(&now.name).map_err(|e| e.to_string())),
+        };
+        let (Some(entry), Ok(plain)) = (entry, plain) else { return Err(format!("no script for {}", now.name)) };
+        let key = format!("{:?} {words:?}", now.script.as_deref().unwrap_or(&now.name));
+        let known = self.reworded.read().ok().and_then(|l| l.get(&key).cloned());
+        let new = known.unwrap_or_else(|| {
+            let front = |name: &str| self.cards.get(name).and_then(|e| e.raw.raw_face(0)).cloned();
+            let (card, _) = compile(&words.script(&entry.raw), &self.types, front);
+            let new = lower(&card, &self.types, &|name| self.token(name)).map_err(|m| m.join(", "));
+            let new = new.map(|rules| Arc::new(CardRules { script: now.script.clone(), ..rules }));
+            if let Ok(mut all) = self.reworded.write() {
+                all.insert(key, new.clone());
+            }
+            new
+        })?;
+        Ok(Arc::new(carry_over(now, &plain, CardRules::clone(&new), words)))
     }
 
     /// Reads a deck in Forge's `.dck` format: `4 Lightning Bolt|M10` lines under `[Main]`, and
