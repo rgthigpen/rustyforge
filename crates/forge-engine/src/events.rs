@@ -671,6 +671,7 @@ impl Game {
             self.departed.push(Arc::clone(old));
             self.unprepare(id);
             self.host_left(old.obj);
+            self.twins_left(id);
         }
         if matches!(old.zone, Zone::Battlefield | Zone::Graveyard) {
             let phased = self.cards_in(Zone::PhasedOut);
@@ -1361,6 +1362,22 @@ impl Game {
         }
         self.happen(event, cause);
         Ok(())
+    }
+
+    /// Java: `CardCopyService.copyCard` gives tokens that are made together the same list of `getLeavesPlayCommands`.
+    /// So what lasts until one of them leaves is over as soon as any of them does.
+    fn twins_left(&mut self, id: CardId) {
+        let Some(batch) = self.card(id).batch else { return };
+        let same = |c: &CardId| *c != id && self.card(*c).batch == Some(batch);
+        let twins: Vec<_> = self.battlefield.iter().copied().filter(same).map(|c| self.obj(c)).collect();
+        if !twins.is_empty() {
+            self.end(|u| matches!(u, crate::lasting::Until::Leaves(o) if twins.contains(o)));
+            for o in twins {
+                self.host_left(o);
+                self.unprepare(o.id);
+                self.card_mut(o.id).marks.ring_bearer = false;
+            }
+        }
     }
 
     /// Something was tapped for mana. What happens at once does so here, such as making more mana.

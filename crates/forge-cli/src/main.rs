@@ -9,6 +9,7 @@ mod idle;
 mod lockstep;
 mod offered;
 mod playable;
+mod silent;
 mod terminal;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -38,6 +39,9 @@ Usage: forge [--res DIR] COMMAND
   playable --names          list the cards the engine can play
   playable --for REASON     list the cards that wait for something, and what else they need
   idle [-v]       list parts of playable cards that are read but make no difference
+  silent DIR... [-v]
+                  replay recorded games and list abilities of cards that were on the battlefield for many
+                  turns in them and never did anything
   offered [CARD|FILE]
                   list playable cards, and abilities of theirs, that nobody is ever offered
   proven DIR... [FILE] [-v]  replay recorded games and list the building blocks of playable cards that did
@@ -134,6 +138,7 @@ fn main() -> ExitCode {
         }),
         ["proven", ref folders @ ..] if !folders.is_empty() => proven(&res, folders, verbose),
         ["idle"] => idle::run(&res, verbose),
+        ["silent", ref folders @ ..] if !folders.is_empty() => silent::run(&res, folders, verbose),
         ["combats", ref files @ ..] if !files.is_empty() => combats::run(&res, files, verbose),
         ["offered"] => offered::run(&res, None),
         ["offered", name] => offered::run(&res, Some(name)),
