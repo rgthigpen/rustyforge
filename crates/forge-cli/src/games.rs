@@ -206,7 +206,14 @@ pub fn stress(res: &Path, n: i64, seed: i64, format: Format, verbose: bool) -> i
                 scope.spawn(move || {
                     (t..n)
                         .step_by(threads as usize)
-                        .map(|i| one_stress_game(pool, seed + i, format, false))
+                        .map(|i| {
+                            // a game that ends the whole program can be read there
+                            let _ = std::fs::write(
+                                std::env::temp_dir().join(format!("forge-stress-{t}.txt")),
+                                (seed + i).to_string(),
+                            );
+                            one_stress_game(pool, seed + i, format, false)
+                        })
                         .collect::<Vec<_>>()
                 })
             })

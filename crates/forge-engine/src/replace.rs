@@ -479,6 +479,10 @@ pub(crate) fn applied_as(host: &Snap, r: &Arc<Replacement>) -> Applied {
     (host, Arc::clone(r))
 }
 
+/// Whoever copies a Spark Double with a Spark Double may choose again, as often as they like. Only if
+/// [`Game::guarded`] that ends at some point.
+const MOST_NESTED: usize = 100;
+
 /// A replacement effect and the card it is on.
 type Replacer = (Arc<Snap>, Arc<Replacement>);
 
@@ -555,7 +559,13 @@ impl Game {
         } else if outcome == Some(Outcome::Updated) {
             // others can still change what it has become
             let mut updated = Attempt { outcome: None, ..event.clone() };
-            match self.replace(io, &mut updated)? {
+            self.nested += 1;
+            if self.guarded && self.nested > MOST_NESTED {
+                return Err(Stop::Endless);
+            }
+            let next = self.replace(io, &mut updated)?;
+            self.nested -= 1;
+            match next {
                 None | Some(Outcome::Updated) => *event = updated,
                 other => outcome = other,
             }

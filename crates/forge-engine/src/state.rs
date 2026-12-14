@@ -947,6 +947,8 @@ pub struct Game {
     /// Whether a turn that looks as if it would never end is ended: [`crate::Outcome::EndlessTurn`]. For games that
     /// nobody watches. The rules know no such limit, and a person may want to go on.
     pub guarded: bool,
+    /// How many replacement effects are being applied to what the one before has made of an event.
+    pub(crate) nested: usize,
     /// Ends the game with [`crate::Stop::Left`] once this is set, which can be done from another thread while the game
     /// goes on. Copies of the game, such as those that a player thinks with, look at the same one.
     pub leave: Arc<AtomicBool>,
@@ -1132,6 +1134,7 @@ impl Game {
         let mut game = Self {
             library,
             guarded: false,
+            nested: 0,
             leave: Arc::default(),
             still: crate::still::Still::default(),
             copied: Vec::new(),
