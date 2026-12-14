@@ -79,6 +79,7 @@ impl Act for Earthbend {
             );
             g.leave_watches.push(LeaveWatch { card: land, trigger: Arc::new(trigger), ctx: ctx.clone() });
         }
+        g.bent(ctx.you, crate::annals::Bend::Earth);
         Ok(())
     }
 }

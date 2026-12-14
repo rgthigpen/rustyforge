@@ -18,6 +18,9 @@ use crate::rules::{
 use crate::state::{Ctx, Game, Obj, Step, Target};
 use crate::turn::Stop;
 
+/// Keywords about a player are translated for each seat.
+const MOST_PLAYERS: usize = 8;
+
 #[derive(Debug)]
 struct Pump {
     on: On,
@@ -26,6 +29,10 @@ struct Pump {
     gain: Arc<AbilityChange>,
     /// One of these instead, which the controller chooses.
     choice: Vec<(String, Arc<AbilityChange>)>,
+    /// The one for the type that was chosen by now, which stays that one.
+    by_type: Vec<(String, Arc<AbilityChange>)>,
+    /// One for each of these players, out of those for every seat.
+    by_player: Option<(Defined, Vec<Arc<AbilityChange>>)>,
     /// The one for the colour that was chosen before instead, and without one nothing at all happens.
     by_color: Vec<Arc<AbilityChange>>,
     /// These too, if certain cards have them now.
@@ -91,19 +98,34 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         n => l.change(n.unwrap_or("0")).map(Size::By),
     };
     let shared = l.shared_keywords(r, "KW")?;
-    let keywords = r.get("KW").filter(|_| shared.is_none()).unwrap_or_default();
-    let by_color = match r.get("DefinedKW") {
-        None => Vec::new(),
+    let text = r.get("KW").filter(|_| shared.is_none()).unwrap_or_default();
+    let change = |text: &str| -> Lowered<Arc<AbilityChange>> {
+        let gain = l.granted(text)?.gain;
+        Ok(Arc::new(AbilityChange { gain, ..AbilityChange::default() }))
+    };
+    // Java: `PumpEffect` writes what was chosen into the keyword as it resolves
+    let (mut by_type, mut by_player, mut by_color, mut plain) = (Vec::new(), None, Vec::new(), text);
+    match r.get("DefinedKW") {
+        None => {}
         Some("ChosenColor") if api == ApiType::Pump => {
-            let of = |color: &&str| {
-                let gain = l.granted(&keywords.replace("ChosenColor", color).replace("chosenColor", color))?.gain;
-                Ok(Arc::new(AbilityChange { gain, ..AbilityChange::default() }))
-            };
-            COLORS.iter().map(of).collect::<Lowered<_>>()?
+            let of = |color: &&str| change(&text.replace("ChosenColor", color).replace("chosenColor", color));
+            by_color = COLORS.iter().map(of).collect::<Lowered<_>>()?;
+            plain = "";
+        }
+        Some("ChosenType") if text.contains("ChosenType") => {
+            let lands = l.types_to_choose("Land").unwrap_or_default();
+            let one = |t: String| Ok((t.clone(), change(&text.replace("ChosenType", &t))?));
+            by_type = lands.into_iter().map(one).collect::<Lowered<_>>()?;
+            plain = "";
+        }
+        Some(d) if text.contains("PlayerUID_ChosenPlayerUID") => {
+            let seat = |n: usize| change(&text.replace("ChosenPlayerUID", &n.to_string()));
+            by_player = Some((l.defined_with(d, aim.targets)?, (0..MOST_PLAYERS).map(seat).collect::<Lowered<_>>()?));
+            plain = "";
         }
         Some(d) => return Err(r.bad("DefinedKW", d)),
-    };
-    let granted = l.granted(if by_color.is_empty() { keywords } else { "" })?;
+    }
+    let granted = l.granted(plain)?;
     let mut choice = Vec::new();
     if r.get("KW").is_none() && api == ApiType::Pump {
         for name in r.get("KWChoice").into_iter().flat_map(|v| v.split(',')) {
@@ -118,6 +140,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         toughness: size("NumDef")?,
         gain: Arc::new(AbilityChange { gain: granted.gain, ..AbilityChange::default() }),
         choice,
+        by_type,
+        by_player,
         by_color,
         shared,
         radiance: r.flag("Radiance")?,
@@ -131,7 +155,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         duration: l.duration(r)?,
         zones: zones?,
         remember: r.flag("RememberPumped")?,
-        at_end: at_end::lower(r)?,
+        at_end: at_end::lower(l, r)?,
         optional: {
             r.get("OptionQuestion");
             r.flag("Optional")?
@@ -144,13 +168,12 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         On::These(d) => d.is_player(),
         On::All(..) => false,
     };
-    if for_player
-        && (!fits_player(&pump.gain)
-            || !pump.choice.is_empty()
-            || !pump.by_color.is_empty()
-            || pump.hidden != KwSet::EMPTY
-            || pump.switches > 0)
-    {
+    let about_players = || {
+        let mut all = pump.by_player.iter().flat_map(|(_, all)| all).chain([&pump.gain]);
+        let chosen = pump.by_type.is_empty() && pump.by_color.is_empty() && pump.choice.is_empty();
+        chosen && all.all(|g| fits_player(g))
+    };
+    if for_player && (!about_players() || pump.hidden != KwSet::EMPTY || pump.switches > 0) {
         return Err(format!("value {api} KW$ for a player"));
     }
     if pump.duration == Duration::Perpetual
@@ -167,6 +190,8 @@ impl Pump {
         let Gained { kws, .. } = self.gain.gain;
         let plain = AbilityChange::keywords(kws) == *self.gain
             && self.choice.is_empty()
+            && self.by_type.is_empty()
+            && self.by_player.is_none()
             && self.by_color.is_empty()
             && self.shared.is_none()
             && !self.radiance
@@ -220,9 +245,25 @@ impl Act for Pump {
         if self.optional && !g.ask_yes(io, ctx.you, question(), Some(ctx.source.obj.id))? {
             return Ok(());
         }
+        let settled = if let Some((who, all)) = &self.by_player {
+            let mut change = AbilityChange::clone(&self.gain);
+            let them = g.defined_players(who, ctx, steps);
+            // Java gives up on everything then, the size included
+            if them.is_empty() {
+                return Ok(());
+            }
+            them.iter().filter_map(|p| all.get(usize::from(p.0))).for_each(|c| change.gain.add(c.gain.clone()));
+            Some(Arc::new(change))
+        } else if self.by_type.is_empty() {
+            None
+        } else {
+            let Some(chosen) = g.chosen(ctx).types.clone() else { return Ok(()) };
+            self.by_type.iter().find(|(t, _)| *t == chosen).map(|(_, c)| Arc::clone(c))
+        };
+        let own_gain = settled.as_ref().unwrap_or(&self.gain);
         if let On::These(what) = &self.on {
             let players = g.defined_players(what, ctx, steps);
-            g.alter_players(players, &self.gain, until.clone());
+            g.alter_players(players, own_gain, until.clone());
         }
         let mut affected = affected;
         if self.radiance {
@@ -230,11 +271,11 @@ impl Act for Pump {
         }
         let affected: Vec<_> = affected.into_iter().filter(|o| self.zones.contains(&g.card(o.id).zone)).collect();
         let with_shared = self.shared.as_ref().map(|shared| {
-            let mut change = AbilityChange::clone(&self.gain);
+            let mut change = AbilityChange::clone(own_gain);
             change.gain.add(g.shared_keywords(shared, ctx));
             Arc::new(change)
         });
-        let mut gain = with_shared.as_ref().or(by_color).unwrap_or(&self.gain);
+        let mut gain = with_shared.as_ref().or(by_color).unwrap_or(own_gain);
         if !self.choice.is_empty() && !affected.is_empty() {
             let choices = self.choice.iter().map(|(name, _)| Choice::Text(name.clone())).collect();
             let picked = g.ask(io, ctx.you, Question::Keyword, Some(ctx.source.obj.id), choices, 1, 1)?;

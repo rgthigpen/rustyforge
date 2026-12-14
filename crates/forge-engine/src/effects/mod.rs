@@ -1,8 +1,9 @@
 //! Resolving spells and abilities.
 
+use crate::watched::{Key, Spell, Thing};
 use std::sync::Arc;
 
-use forge_cards::{ApiType, CoreType};
+use forge_cards::{ApiType, CoreType, TriggerType};
 
 use crate::cost::{Bill, Of};
 use crate::decide::{Agent, Choice, Question};
@@ -11,7 +12,7 @@ use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::replace::{self, Attempt, Outcome};
 use crate::rules::{AbilityChange, Alt, Amount, CardRules, Deed, Defined, Effect, Face, Op, Tag, Trigger, Zone};
-use crate::state::{CardId, Ctx, Game, Moved, Obj, PlayerId, Root, StackItem, Step, Target};
+use crate::state::{CardId, Cause, Ctx, Game, Moved, Obj, PlayerId, Root, StackItem, Step, Target};
 use crate::turn::Stop;
 
 mod actions;
@@ -40,6 +41,7 @@ mod earthbend;
 mod effect;
 mod entering;
 mod fight;
+mod flip_onto;
 mod gain_control;
 mod gone;
 pub(crate) mod haunt;
@@ -48,6 +50,7 @@ mod life;
 mod make_card;
 mod mana_change;
 mod manifest;
+mod many_piles;
 pub(crate) mod merge;
 pub(crate) mod named;
 mod notes;
@@ -70,6 +73,7 @@ mod shield;
 mod small;
 mod stack;
 pub(crate) mod stickers;
+mod text;
 pub(crate) mod tokens;
 mod turns;
 pub(crate) mod upkeep;
@@ -77,7 +81,7 @@ pub(crate) mod upkeep;
 pub(crate) use contraptions::Sprocket;
 pub(crate) use dying::then_dying;
 pub(crate) use effect::effect_rules;
-pub(crate) use entering::{enters_tapped, enters_with};
+pub(crate) use entering::{enters_tapped, enters_with, riot};
 pub(crate) use named::Unattach;
 pub(crate) use replacing::shield_of;
 
@@ -183,6 +187,9 @@ const FAMILIES: &[Family] = &[
     set_state::lower,
     stack::lower,
     stickers::lower,
+    text::lower,
+    flip_onto::lower,
+    many_piles::lower,
     tokens::lower,
     poison::lower,
     named::lower,
@@ -236,6 +243,8 @@ impl Game {
         let fizzled = self.resolve_item(io, &mut item)?;
         self.resolving = before;
         self.refresh();
+        // Java: `resolveStack` ends with `checkStaticAbilities`, which runs `TriggerType.Always`
+        self.bless();
         self.reset_triggers();
         if let Some(id) = item.spell
             && self.card(id).zone == Zone::Stack
@@ -361,7 +370,16 @@ impl Game {
         if let Some(gift) = item.spell.and_then(|id| self.card(id).rules.gift.clone())
             && item.ctx.source.marks.gift.is_some()
         {
+            self.player_event(TriggerType::GiveGift, item.ctx.you, 0, None);
             self.run_now(io, &gift, item.ctx.clone())?;
+        }
+        // a permanent gives it as it enters
+        let gives = |t: &Arc<Trigger>| {
+            let gift = item.ctx.source.rules.gift.as_ref();
+            gift.is_some_and(|gift| Arc::ptr_eq(gift, &t.effect))
+        };
+        if item.trigger.as_ref().is_some_and(gives) {
+            self.player_event(TriggerType::GiveGift, item.ctx.you, 0, None);
         }
         if item.spell.is_none()
             && let Some(first) = item.steps.first()
@@ -373,6 +391,11 @@ impl Game {
         self.run_steps(io, &mut item.ctx, &item.steps, 0, &item.text)?;
         self.settle_attached(io)?;
         self.resolving_item = None;
+        let source = self.known(item.ctx.source.obj).unwrap_or_else(|| Arc::clone(&item.ctx.source));
+        let cause = Cause { player: Some(item.ctx.you), ..Cause::default() }
+            .with(Key::SpellAbility, [Thing::Spell(Arc::new(Spell::of(item, Arc::clone(&source))))])
+            .with(Key::Source, [Thing::Card(source)]);
+        self.happen_watched(TriggerType::AbilityResolves, cause);
         Ok(false)
     }
 
@@ -436,8 +459,8 @@ impl Game {
                 effect: Arc::clone(e),
                 targets: Vec::new(),
                 controllers: Vec::new(),
-                shares: Vec::new(),
                 chooser: None,
+                shares: Vec::new(),
             });
             next = e.next.as_ref();
         }
@@ -552,6 +575,13 @@ impl Game {
                         {
                             paid = true;
                             // what follows can be about what was given up
+                            if unless.remember {
+                                // Java: `Player.discard` asks the ability that is being paid for
+                                let discarded =
+                                    receipt.cards.iter().filter(|(how, _)| *how == crate::state::Paid::Discarded);
+                                let cards: Vec<_> = discarded.map(|(_, c)| Target::Card(self.obj(c.obj.id))).collect();
+                                self.remember(ctx, cards);
+                            }
                             ctx.paid.extend(receipt.cards);
                         }
                     }
@@ -682,12 +712,12 @@ impl Game {
             Op::Destroy { what, regenerate } => {
                 let cards = self.on_battlefield_only(self.defined_cards(what, ctx, steps));
                 let cards = self.in_graveyard_order(io, &cards);
-                self.destroy(io, &cards, *regenerate)?;
+                self.destroy(io, &cards, *regenerate, Some(ctx.you))?;
             }
             Op::DestroyAll { whose, filter, regenerate } => {
                 let cards = self.find_of_any(Zone::Battlefield, whose, filter, ctx, steps);
                 let cards = self.in_graveyard_order(io, &cards);
-                self.destroy(io, &cards, *regenerate)?;
+                self.destroy(io, &cards, *regenerate, Some(ctx.you))?;
             }
             Op::SacrificeSource => {
                 let o = ctx.source.obj;
@@ -757,10 +787,17 @@ impl Game {
             Op::Mana(made) => {
                 let mut kinds = 0;
                 for p in self.defined_players(&made.who, ctx, steps) {
-                    kinds |= self.add_mana(io, made, p, ctx, steps)?;
+                    let these = self.add_mana(io, made, p, ctx, steps)?;
+                    kinds |= these;
+                    if these != 0 {
+                        self.mana_added(io, ctx, p, these)?;
+                    }
                 }
                 if ctx.tapped_for_mana && kinds != 0 {
                     self.tapped_for_mana(io, ctx, kinds)?;
+                }
+                if made.firebends {
+                    self.bent(ctx.you, crate::annals::Bend::Fire);
                 }
             }
         }
@@ -774,17 +811,32 @@ impl Game {
         p: PlayerId,
         list: Vec<(Arc<CardRules>, PlayerId, i32)>,
     ) -> Result<Vec<CardId>, Stop> {
+        let list = self.tokens_instead(io, p, list)?;
+        Ok(self.new_tokens(list))
+    }
+
+    /// What replacement effects leave of the tokens that a player would create.
+    pub(crate) fn tokens_instead(
+        &mut self,
+        io: Io<'_, '_>,
+        p: PlayerId,
+        list: Vec<(Arc<CardRules>, PlayerId, i32)>,
+    ) -> Result<Vec<(Arc<CardRules>, PlayerId, i32)>, Stop> {
         let mut event = Attempt::about_player(p, replace::What::Tokens(list));
         if self.replace(io, &mut event)?.is_some_and(|o| o != Outcome::Updated) {
             return Ok(Vec::new());
         }
-        let replace::What::Tokens(list) = event.what else { return Ok(Vec::new()) };
+        Ok(if let replace::What::Tokens(list) = event.what { list } else { Vec::new() })
+    }
+
+    /// Tokens that are still nowhere.
+    pub(crate) fn new_tokens(&mut self, list: Vec<(Arc<CardRules>, PlayerId, i32)>) -> Vec<CardId> {
         let mut made = Vec::new();
         for (token, p, n) in list {
             self.say(|g| format!("{} creates {n} {}", g.player(p).name, token.name));
             made.extend((0..n).map(|_| self.create(Arc::clone(&token), p, Zone::Nowhere, true)));
         }
-        Ok(made)
+        made
     }
 
     /// False if it can't be countered. Java: `CounterEffect.removeFromStack`.
@@ -892,7 +944,8 @@ impl Game {
         let players: Vec<_> = self
             .alive()
             .into_iter()
-            .filter(|p| !self.is_safe_from(*p, you) && self.player_matches(enchant, *p, &ctx))
+            .filter(|p| !self.is_safe_from(*p, you) && !self.guarded_player(*p, &self.snap(id)))
+            .filter(|p| self.player_matches(enchant, *p, &ctx))
             .collect();
         if !players.is_empty() {
             let choices = players.iter().copied().map(Choice::Player).collect();

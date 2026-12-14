@@ -63,16 +63,17 @@ enum Cards {
     AnyOf(Vec<Arc<CardRules>>),
 }
 
-/// The cards that this card lets somebody choose the name of.
-fn choices_of_names(l: Lower<'_>) -> Lowered<Vec<Arc<CardRules>>> {
+/// The cards that this card lets somebody choose the name of, or `None` if that can be any.
+pub(super) fn choices_of_names(l: Lower<'_>) -> Lowered<Option<Vec<Arc<CardRules>>>> {
     let face = l.script();
     let of_svars = face.svars.iter().filter_map(|(_, v)| if let SVar::Ability(a) = v { Some(a) } else { None });
     let abilities = face.abilities.iter().chain(of_svars).filter(|a| a.api == ApiType::NameCard);
     let lists: Vec<_> = abilities.filter_map(|a| a.params.get("ChooseFromList")).collect();
     if lists.is_empty() {
-        return Err("param Play CopyFromChosenName".to_owned());
+        return Ok(None);
     }
-    lists.into_iter().flat_map(|names| names.split(',')).map(|name| l.card(&name.replace(';', ","))).collect()
+    let names = lists.into_iter().flat_map(|names| names.split(','));
+    names.map(|name| l.card(name.trim().replace(';', ",").as_str())).collect::<Lowered<_>>().map(Some)
 }
 
 #[derive(Clone, Debug)]
@@ -109,13 +110,19 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         Some(f) => {
             aim.mark();
             r.get("Defined");
-            let zones = r.get("ValidZone").map_or(Ok(vec![Zone::Hand]), crate::lower::zones)?;
+            let zones = match r.get("ValidZone") {
+                None => vec![Zone::Hand],
+                // cards that were only made to be copied
+                Some("None") => vec![Zone::Nowhere],
+                Some(names) => crate::lower::zones(names)?,
+            };
             Cards::Valid(zones, l.filter(f)?)
         }
         None => {
             r.get("ValidZone");
             if r.flag("CopyFromChosenName")? {
-                return lower_play(l, r, Cards::Named(choices_of_names(l)?)).map(Some);
+                return lower_play(l, r, Cards::Named(choices_of_names(l)?.ok_or("param Play CopyFromChosenName")?))
+                    .map(Some);
             }
             if let Some(list) = r.get("AnySupportedCard") {
                 let Some(names) = list.strip_prefix("Names:").filter(|_| r.get("RandomCopied").is_some()) else {

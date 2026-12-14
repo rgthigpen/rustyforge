@@ -1,5 +1,6 @@
 //! Effects that change the event a replacement effect applies to.
 
+use crate::decide::{Choice, Question};
 use std::sync::Arc;
 
 use forge_cards::ApiType;
@@ -7,7 +8,7 @@ use forge_cards::ApiType;
 use super::{Act, Io};
 use crate::lower::{Lower, Lowered, Reader};
 use crate::replace::{Attempt, Occasion, Outcome, What};
-use crate::rules::{Amount, CardRules, CounterKind, Defined, MathOp, Op};
+use crate::rules::{Amount, CardRules, CounterKind, Defined, Filter, MathOp, Op, Zone};
 use crate::state::{Ctx, Game, Step, Target};
 use crate::turn::Stop;
 
@@ -52,6 +53,8 @@ enum Tokens {
     Number(MathOp),
     Also(Vec<Arc<CardRules>>, Option<Amount>),
     Instead(Vec<Arc<CardRules>>),
+    /// Copies of one of these permanents, which the player chooses.
+    Copies(Filter),
     For(Defined),
 }
 
@@ -112,6 +115,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>) -> Lowered<Optio
             "Amount" => Tokens::Number(l.math(r.get("Amount").unwrap_or("Twice"))?),
             "AddToken" => Tokens::Also(tokens()?, r.get("Amount").map(|n| l.amount(n)).transpose()?),
             "ReplaceToken" if r.get("TokenScript") != Some("Chosen") => Tokens::Instead(tokens()?),
+            "ReplaceToken" => Tokens::Copies(l.filter(r.need("ValidChoices")?)?),
             "ReplaceController" => Tokens::For(l.defined(r.get("NewController").unwrap_or("You"))?),
             kind => return Err(r.bad("Type", kind)),
         }),
@@ -273,7 +277,7 @@ impl Act for Counters {
 }
 
 impl Act for Tokens {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let Some(What::Tokens(mut list)) = ctx.attempt.as_ref().map(|e| e.what.clone()) else { return Ok(()) };
         // the effect only counts the tokens it is about
         let valid = g.applying.last().and_then(|(_, r)| match &r.on {
@@ -302,6 +306,23 @@ impl Act for Tokens {
                 for (p, n) in by_player {
                     list.extend(tokens.iter().map(|t| (Arc::clone(t), p, amount.unwrap_or(n))));
                 }
+            }
+            Self::Copies(filter) => {
+                let open = g.find(Zone::Battlefield, filter, ctx);
+                // Java: with nothing to copy the event goes on as it was
+                let Some(&first) = open.first() else { return Ok(()) };
+                let by =
+                    ctx.attempt.as_ref().and_then(|e| if let Target::Player(p) = e.affected { Some(p) } else { None });
+                let choices = open.iter().copied().map(Choice::Card).collect();
+                let source = Some(ctx.source.obj.id);
+                let question = Question::Find("a permanent to copy".to_owned());
+                let picked = g.ask(io, by.unwrap_or(ctx.you), question, source, choices, 1, 1)?;
+                let chosen = picked.first().map_or(first, |i| open[*i]);
+                let rules = Arc::new(super::copy::copied(g, &g.snap(chosen), true).0);
+                for ((token, ..), _) in list.iter_mut().zip(fits).filter(|(_, fits)| *fits) {
+                    *token = Arc::clone(&rules);
+                }
+                list.retain(|(.., n)| *n > 0);
             }
             Self::For(who) => {
                 let new = g.defined_players(who, ctx, steps).first().copied().unwrap_or(ctx.you);

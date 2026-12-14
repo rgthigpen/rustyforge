@@ -28,6 +28,15 @@ pub struct Used {
     pub by: PlayerId,
 }
 
+/// Java: `Player.triggerElementalBend`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bend {
+    Air,
+    Earth,
+    Fire,
+    Water,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct PlayerPast {
     /// Damage taken in the turn before: all of it, and combat damage alone.
@@ -38,6 +47,8 @@ pub struct PlayerPast {
     /// Untapped lands as the player's own turn began.
     pub surge_lands: i32,
     pub tapped_land: bool,
+    /// How the player has bent in this turn.
+    pub bends: Vec<Bend>,
     /// Since the end of the player's own last turn, and during someone else's.
     pub combat_damage_since: bool,
     /// Whom the player attacked in their own last turn.
@@ -398,6 +409,7 @@ impl Game {
             }
             (past.hurt_last_turn, past.hand, past.life_lost_last_turn) = (hurt, hand, lost);
             past.tapped_land = false;
+            past.bends.clear();
             past.rolls.clear();
             past.lands.clear();
             (past.dice, past.flips, past.searches, past.dilemmas, past.explored) = (0, 0, 0, 0, 0);

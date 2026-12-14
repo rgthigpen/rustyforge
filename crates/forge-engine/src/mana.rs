@@ -14,7 +14,7 @@ use crate::rules::{
     ANY_COLOR, Activated, Alt, Amount, COLORLESS_MANA, Cost, Defined, Effect, Event, Extras, Kinds, Like, ManaSpec, Op,
     Part, Pay, Produced, Static, Valid, What, Zone,
 };
-use crate::state::{AbilityKind, AbilityRef, CardId, Ctx, Game, Mana, PlayerId, Snap, Step};
+use crate::state::{AbilityKind, AbilityRef, CardId, Ctx, Game, Mana, PlayerId, Root, Snap, Step};
 use crate::statics::{Law, Rule};
 use crate::turn::Stop;
 use forge_cards::mana::{Colors, ManaSymbol};
@@ -481,6 +481,7 @@ impl Game {
             || a.opponents_turn && self.active == p
             || a.first_combat && self.combats_over > 0
             || a.per_turn.is_some_and(|n| used >= n)
+            || self.card(id).rules.borrowed.iter().any(|b| b.is(a) && b.limit.is_some_and(|n| used >= n))
             || a.per_turn_counted
                 .as_ref()
                 .is_some_and(|n| i64::from(used) >= i64::from(self.amount(n, &self.ctx(id), &[])))
@@ -499,8 +500,10 @@ impl Game {
         if self.cant_activate(p, id, a) {
             return false;
         }
-        a.conditions.is_empty()
-            || self.all_hold(&a.conditions, &Ctx { you: p, kind: AbilityKind::Activated, ..self.ctx(id) })
+        a.conditions.is_empty() || {
+            let root = self.card(id).rules.activated.get(index).cloned().map(Root::Activated);
+            self.all_hold(&a.conditions, &Ctx { you: p, kind: AbilityKind::Activated, root, ..self.ctx(id) })
+        }
     }
 
     /// How often its loyalty abilities were activated this turn.
@@ -720,16 +723,28 @@ impl Game {
         let made = output.iter().fold(0, |set, k| set | k);
         let mut out = Vec::new();
         let card = self.snap(tapped);
-        for id in self.static_sources() {
+        // in the order in which they happen later
+        let made_at_all =
+            |e: &Event| matches!(e, Event::ManaAdded { by_mana_ability, .. } if *by_mana_ability != Some(false));
+        let tapped_for_it = |e: &Event| matches!(e, Event::TappedForMana { .. });
+        let sources: Vec<_> = self.static_sources().collect();
+        let both = sources.iter().map(|id| (*id, true)).chain(sources.iter().map(|id| (*id, false)));
+        for (id, at_all) in both {
             let zone = self.card(id).zone;
             for t in self.card(id).rules.triggers.iter().filter(|t| t.immediate && t.works_in(zone)) {
-                let Event::TappedForMana { .. } = &t.event else { continue };
+                if !(if at_all { made_at_all(&t.event) } else { tapped_for_it(&t.event) }) {
+                    continue;
+                }
                 let mut ctx = self.ctx(id);
-                if self.tapped_for_mana_matches(&t.event, &card, p, made, &ctx) && self.all_hold(&t.conditions, &ctx) {
+                if self.mana_event_matches(&t.event, &card, p, made, &ctx) && self.all_hold(&t.conditions, &ctx) {
                     let cause = Arc::new(self.tapped_for_mana_cause(&card, p, made));
                     ctx.cause = Some(Arc::clone(&cause));
-                    let event =
-                        Happened::TappedForMana { card: Arc::clone(&card), player: p, made, attached: Vec::new() };
+                    let card = Arc::clone(&card);
+                    let event = if at_all {
+                        Happened::ManaAdded { card, player: p, made, by_mana_ability: true }
+                    } else {
+                        Happened::TappedForMana { card, player: p, made, attached: Vec::new() }
+                    };
                     let times = 1 + self.trigger_counts(t, &ctx, (&event, &cause), &[], &mut None).1;
                     for e in (0..times).flat_map(|_| t.effect.chain()) {
                         if let Op::Mana(m) = &e.op
@@ -763,6 +778,8 @@ impl Game {
             return Ok(0);
         }
         let id = ctx.source.obj.id;
+        let chooser =
+            made.chooser.as_ref().and_then(|d| self.defined_players(d, ctx, steps).first().copied()).unwrap_or(p);
         let planned = ctx.choose.clone();
         let mut kinds = Vec::new();
         match &made.kinds {
@@ -789,7 +806,7 @@ impl Game {
                 for s in symbols {
                     // CR 106.8: one that is also two generic mana can be that
                     let two = if *generic && s.mana_value() == 2 { COLORLESS_MANA } else { 0 };
-                    match self.choose_kind(io, p, s.kinds() & ANY_COLOR | two, id, ctx)? {
+                    match self.choose_kind(io, chooser, s.kinds() & ANY_COLOR | two, id, ctx)? {
                         Some(5) => more += 2,
                         kind => kinds.extend(kind),
                     }
@@ -803,7 +820,7 @@ impl Game {
                     Kinds::Chosen { or, .. } => or | self.chosen_colors(ctx).0,
                     _ => 0,
                 };
-                let chosen = self.choose_kind(io, p, set, id, ctx)?;
+                let chosen = self.choose_kind(io, chooser, set, id, ctx)?;
                 ctx.choose.drain(..(n - 1).min(ctx.choose.len()));
                 kinds.extend(chosen.iter().cycle().take(if chosen.is_some() { n } else { 0 }));
             }
@@ -815,7 +832,7 @@ impl Game {
                     _ => 0,
                 };
                 for _ in 0..n {
-                    let Some(kind) = self.choose_kind(io, p, set, id, ctx)? else { break };
+                    let Some(kind) = self.choose_kind(io, chooser, set, id, ctx)? else { break };
                     let each = made.each.as_ref().map_or(1, |n| self.amount(n, ctx, steps));
                     let each = usize::try_from(each).unwrap_or(0);
                     ctx.choose.drain(..each.saturating_sub(1).min(ctx.choose.len()));
@@ -835,6 +852,7 @@ impl Game {
         let snow = source.types().supertypes.contains(&Supertype::Snow);
         let one = |kind: &usize| Mana { kind: *kind, snow, source: Arc::clone(&source), spec: made.spec.clone() };
         let mana = kinds.iter().map(one);
+        ctx.mana_made += i32::try_from(mana.len()).unwrap_or(0);
         self.player_mut(p).pool.extend(mana);
         Ok(kinds.iter().fold(0, |set, k| set | 1 << k))
     }

@@ -20,6 +20,8 @@ struct MakeEffect {
     rules: Arc<CardRules>,
     owner: Defined,
     remember: Vec<Defined>,
+    /// Also how they are now, whatever happens to them later. Java: `RememberLKI$`.
+    as_they_are: bool,
     /// Without anything to remember it would do nothing.
     needs_memory: bool,
     /// Only cards with one of these counters, and only as long as they have it.
@@ -29,6 +31,8 @@ struct MakeEffect {
     unique: bool,
     number: Option<Amount>,
     imprint: Option<Defined>,
+    /// The effect keeps in mind which counters this has.
+    note_counters: Option<Defined>,
     /// The source keeps it in mind as well.
     on_host: bool,
     /// What happens later to the card that made it.
@@ -120,9 +124,12 @@ fn make_effect(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<MakeEffec
     }
     let phased_in = r.get("ForgetOnPhasedIn").is_some();
     let needs_counter = r.get("ForgetCounter").map(counter_kind).transpose()?;
-    let remember = remembered(l, r, targets)?;
     // what belongs to a player who has lost is gone anyway
     r.get("ExileOnLost");
+    let copied = r.get("RememberLKI").into_iter().flat_map(|list| list.split(','));
+    let copied: Vec<_> = copied.map(|d| l.defined_with(d, targets)).collect::<Lowered<_>>()?;
+    let as_they_are = !copied.is_empty();
+    let remember = if as_they_are { copied } else { remembered(l, r, targets)? };
     let (forget, exile) = (r.get("ForgetOnMoved"), r.get("ExileOnMoved"));
     let on_cast = r.get("ForgetOnCast");
     // Java only looks at these if there can be something to remember
@@ -154,14 +161,16 @@ fn make_effect(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<MakeEffec
         rules: Arc::new(rules),
         owner: r.get("EffectOwner").map_or(Ok(Defined::You), |d| l.defined(d))?,
         remember,
+        as_they_are,
         needs_memory: forget.is_some() || exile.is_some() || needs_counter.is_some() || phased_in && known,
         needs_counter,
         duration: l.duration(r)?,
         unique: r.get("Unique").is_some(),
         number: r.get("SetChosenNumber").map(|n| l.amount(n)).transpose()?,
         on_host: r.get("ImprintOnHost").is_some(),
+        note_counters: r.get("NoteCounterDefined").map(|d| l.defined_with(d, targets)).transpose()?,
         imprint: r.get("ImprintCards").map(|d| l.defined_with(d, targets)).transpose()?,
-        at_end: at_end::lower(r)?,
+        at_end: at_end::lower(l, r)?,
     })
 }
 
@@ -221,6 +230,12 @@ fn later(l: Lower<'_>, r: &Reader<'_>, api: ApiType, targets: bool) -> Lowered<L
         }
         let (effect, cost) = inside.executed(r.need("Execute")?)?;
         Trigger {
+            // `TriggerHandler` asks for these when it triggers, like for any other one
+            conditions: l.conditions(r, "")?,
+            immediate: {
+                r.get("AfterReplacement");
+                r.get("Static").is_some()
+            },
             optional: match r.get("OptionalDecider") {
                 Some(d) => Some(l.defined(d)?),
                 None => cost.as_ref().filter(|c| !c.mandatory).map(|_| Defined::You),
@@ -260,10 +275,23 @@ impl Act for MakeEffect {
         if memory.is_empty() && self.needs_memory {
             return Ok(());
         }
+        let copies: Vec<_> = if self.as_they_are {
+            memory.iter().filter_map(|t| if let Target::Card(o) = t { Some(g.snap(o.id)) } else { None }).collect()
+        } else {
+            Vec::new()
+        };
         let number = self.number.as_ref().map(|n| g.amount(n, ctx, steps));
         let chosen = g.chosen(ctx).clone();
         let prevented = g.card(ctx.source.obj.id).prevented;
         let imprinted = self.imprint.as_ref().map_or_else(Vec::new, |d| g.defined_cards(d, ctx, steps));
+        let mut noted: Vec<(crate::rules::CounterKind, i32)> = Vec::new();
+        for id in self.note_counters.iter().flat_map(|d| g.defined_cards(d, ctx, steps)) {
+            for (kind, n) in g.counters_on(Target::Card(id)) {
+                // one number for each kind
+                noted.retain(|(k, _)| k != kind);
+                noted.push((kind.clone(), *n));
+            }
+        }
         let source = g.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
         for p in g.defined_players(&self.owner, ctx, steps) {
             if self.unique && g.player(p).command.iter().any(|id| g.name(*id) == self.rules.name) {
@@ -273,10 +301,12 @@ impl Act for MakeEffect {
             let id = g.add_effect(Arc::clone(&self.rules), p, &source, until);
             let card = g.card_mut(id);
             card.remembered.clone_from(&memory);
+            card.remembered_as.clone_from(&copies);
             card.prevented = prevented;
             card.needs_counter.clone_from(&self.needs_counter);
             card.chosen = chosen.clone();
             card.chosen.number = number.or(card.chosen.number);
+            card.chosen.noted_counters.clone_from(&noted);
             card.imprinted = imprinted.iter().copied().map(Target::Card).collect();
             if self.on_host {
                 let effect = g.obj(id);

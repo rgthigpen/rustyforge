@@ -40,6 +40,7 @@ pub enum Until {
     /// Someone else gets control of it.
     ControlOf(Obj),
     Untaps(Obj),
+    TurnsUp(Obj),
     Unattached(Obj, CardId),
     /// It stops being suspected.
     Absolved(Obj),
@@ -86,6 +87,8 @@ impl Game {
                 vec![Until::Leaves(o), Until::PhasesOut(o), Until::Untaps(o)]
             }
             // phasing out does not end it. Java: `SpellAbilityEffect.addUntilCommand`
+            // `Animate` adds which card
+            Duration::WhileFaceDown => Vec::new(),
             Duration::WhileTargetTapped => {
                 let target = ctx.targets.iter().find_map(|t| if let Target::Card(o) = t { Some(*o) } else { None })?;
                 if !self.on_battlefield(target) || !self.card(target.id).tapped {

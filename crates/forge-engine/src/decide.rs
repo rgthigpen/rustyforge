@@ -397,8 +397,8 @@ pub trait Agent {
         None
     }
 
-    /// The card made at random out of these, or `None` to leave it to the engine.
-    fn random_name(&mut self, _game: &Game, _player: PlayerId, _names: &[&str]) -> Option<usize> {
+    /// The card made at random out of these, or `None` to leave it to the engine. So many others are made before it.
+    fn random_name(&mut self, _game: &Game, _player: PlayerId, _names: &[&str], _before: usize) -> Option<usize> {
         None
     }
 
