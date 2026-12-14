@@ -46,6 +46,8 @@ pub enum Look {
     /// Its power is not what it says it is.
     PowerChanged,
     PowerRaised,
+    /// Turned face up this turn.
+    TurnedUp,
     /// One of these blocks it now.
     BlockedBy(Defined),
     /// Controlled by whoever the first remembered card attacks.
@@ -253,6 +255,7 @@ impl Lower<'_> {
         Ok(Some(match name {
             "powerNOTbasePower" => Look::PowerChanged,
             "powerGTbasePower" => Look::PowerRaised,
+            "turnedFaceUpThisTurn" => Look::TurnedUp,
             "isBlockedByRemembered" => Look::BlockedBy(Defined::Remembered),
             "DefenderCtrlForRemembered" => Look::DefenderOfRemembered,
             "ChosenColorSource" => Look::ChosenColorSource,
@@ -366,6 +369,7 @@ impl Game {
                 cmp.test(size, self.amount(n, ctx, &[]))
             }
             Look::PowerChanged => card.now.power != card.now.own_size.0,
+            Look::TurnedUp => self.card(card.obj.id).marks.turned_up,
             Look::PowerRaised => card.now.power > card.now.own_size.0,
             Look::BlockedBy(d) => {
                 let blockers = attacks().filter(|a| a.attacker == card.obj).flat_map(|a| &a.blockers);

@@ -751,6 +751,7 @@ impl Game {
             },
             None => Vec::new(),
         };
+        ctx.mode_chooser = steps.iter().find_map(|s| s.chooser);
         // what is spliced onto a spell with modes is paid for and lost: `CharmEffect.makeChoices` starts by
         // taking away every effect that follows
         let modal = spell.as_ref().is_some_and(|e| matches!(e.op, Op::Charm { .. }));
@@ -1058,7 +1059,13 @@ impl Game {
         let (effect, spec, min, legal) = part;
         if have.len() >= min {
             let controllers = self.controllers(&have);
-            steps.push(Step { effect: Arc::clone(effect), targets: have, controllers, shares: Vec::new() });
+            steps.push(Step {
+                effect: Arc::clone(effect),
+                targets: have,
+                controllers,
+                shares: Vec::new(),
+                chooser: None,
+            });
             let done = self.fill_targets(rest, ctx, steps, left);
             steps.pop();
             return done;
@@ -1104,6 +1111,9 @@ impl Game {
             out.extend(self.stack.iter().filter(|i| i.spell.is_none()).map(|i| i.as_target(self)));
         }
         out.retain(|t| self.is_legal(*t, spec, ctx, steps, &[]));
+        if let Some(f) = &spec.at_first {
+            out.retain(|t| self.target_matches(f, *t, ctx));
+        }
         out
     }
 
@@ -1144,6 +1154,11 @@ impl Game {
             })
             .collect();
         let size = |s: &Arc<Snap>| s.now.power;
+        // nothing is allowed if nothing is targeted before
+        let first = || {
+            let before = steps.iter().flat_map(|s| &s.targets);
+            before.copied().find_map(|t| if let Target::Card(o) = t { self.known(o) } else { None })
+        };
         spec.limits.iter().all(|l| match l {
             TargetLimit::ControllerIn(d) => self.defined_players(d, ctx, steps).contains(&card.controller),
             TargetLimit::Choosers => {
@@ -1151,6 +1166,12 @@ impl Game {
                 let who = spec.chooser.as_ref().map_or_else(Vec::new, |d| self.defined_players(d, ctx, steps));
                 who.contains(&card.controller)
             }
+            TargetLimit::ManaValueUpToGraveyard => {
+                mana_value(&card) <= self.player(card.controller).graveyard.len() as i32
+            }
+            TargetLimit::PowerUpToGraveyard => size(&card) <= self.player(card.controller).graveyard.len() as i32,
+            TargetLimit::PowerUpTo => first().is_some_and(|f| size(&card) <= size(&f)),
+            TargetLimit::ManaValueUpTo => first().is_some_and(|f| mana_value(&card) <= mana_value(&f)),
             TargetLimit::SameController => others.iter().all(|c| c.controller == card.controller),
             TargetLimit::DifferentControllers => others.iter().all(|c| c.controller != card.controller),
             TargetLimit::EachPlayer => others.iter().all(|c| c.controller != card.controller),
@@ -1216,7 +1237,7 @@ impl Game {
                     kws.has(Kw::Shroud) || kws.has(Kw::Hexproof) && p != ctx.you && !self.ignores_hexproof(ctx.you, t);
                 !self.player(p).lost
                     && !protected
-                    && !self.player(p).untouchable
+                    && !self.is_safe_from(p, ctx.source.controller)
                     && self.player_matches(&spec.filter, p, ctx)
                     && !self.cant_target(t, None, ctx)
             }
@@ -1343,8 +1364,8 @@ impl Game {
                 None => Default::default(),
             };
             let controllers = self.controllers(&targets);
-            steps.push(Step { effect: Arc::clone(e), targets, controllers, shares });
-            if let Op::Charm { min, max, repeat, .. } = &e.op {
+            steps.push(Step { effect: Arc::clone(e), targets, controllers, shares, chooser: None });
+            if let Op::Charm { min, max, repeat, by_opponent, .. } = &e.op {
                 let size = |a| usize::try_from(self.amount(a, ctx, &[])).unwrap_or(0);
                 let (min, max) = (size(min), size(max));
                 let mut open = self.open_modes(e, ctx);
@@ -1358,6 +1379,13 @@ impl Game {
                 }
                 let choices = open.iter().map(|(_, text)| Choice::Mode(text.clone())).collect();
                 let source = Some(ctx.source.obj.id);
+                let mut chooser = None;
+                if *by_opponent {
+                    let open: Vec<_> = self.opponents(p).into_iter().map(Target::Player).collect();
+                    let picked = self.choose_objects(io, p, ctx.source.obj.id, &open, (1, 1))?;
+                    chooser = picked.first().and_then(|t| if let Target::Player(p) = t { Some(*p) } else { None });
+                    steps.iter_mut().last().into_iter().for_each(|s| s.chooser = chooser);
+                }
                 // entwined spells have every mode without asking
                 let by_chance =
                     matches!(&e.op, Op::Charm { random: Some(conditions), .. } if self.all_hold(conditions, ctx));
@@ -1367,10 +1395,11 @@ impl Game {
                     let all: Vec<_> = (0..open.len()).collect();
                     self.random_some("CharmEffect", &all, max.min(open.len()))
                 } else {
-                    self.ask(io, p, Question::Mode, source, choices, min, max.min(open.len()))?
+                    self.ask(io, chooser.unwrap_or(p), Question::Mode, source, choices, min, max.min(open.len()))?
                 };
                 // modes happen in printed order
                 picked.sort_unstable();
+                let ctx = &Ctx { mode_chooser: chooser.or(ctx.mode_chooser), ..ctx.clone() };
                 for i in picked {
                     if !self.add_steps(io, p, &open[i].0, ctx, steps)? {
                         return Ok(false);
@@ -1601,7 +1630,8 @@ fn depends_on_targets(spec: &TargetSpec) -> bool {
             _ => false,
         }
     }
-    spec.limits.iter().any(|l| matches!(l, TargetLimit::ControllerIn(d) if refers(d)))
+    let related = |l: &TargetLimit| matches!(l, TargetLimit::PowerUpTo | TargetLimit::ManaValueUpTo);
+    spec.limits.iter().any(|l| related(l) || matches!(l, TargetLimit::ControllerIn(d) if refers(d)))
         || spec.filter.0.iter().flat_map(|a| &a.props).any(|(_, p)| match p {
             Prop::ControlledBy(Whose::Defined(d)) | Prop::OwnedBy(Whose::Defined(d)) | Prop::In(d) => refers(d),
             Prop::Shares(_, Some(d)) => refers(d),
