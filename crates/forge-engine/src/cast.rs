@@ -815,6 +815,9 @@ impl Game {
         self.dilemma_event();
         self.expend(p, spent);
         self.cast_event(id, p);
+        if cost.waterbend.is_some() {
+            self.bent(p, crate::annals::Bend::Water);
+        }
         if brief {
             self.sacrifice_after_flash(id, p);
         }
@@ -911,6 +914,9 @@ impl Game {
         self.rode_event(id, &ability, &riders);
         self.show_stacked(io, p);
         self.activated_event();
+        if cost.waterbend.is_some() {
+            self.bent(p, crate::annals::Bend::Water);
+        }
         if ability.tag == Tag::Cycling {
             let cause = Cause { player: Some(p), x: Some(x), ..Cause::default() }
                 .with(Key::Card, [Thing::Card(self.snap(id))])

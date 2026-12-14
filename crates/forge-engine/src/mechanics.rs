@@ -29,6 +29,8 @@ pub struct Marks {
     pub paired: Option<Obj>,
     /// The opponent who was promised a gift.
     pub gift: Option<PlayerId>,
+    /// Results of dice that are stored on it, the lowest first.
+    pub rolls: Vec<i32>,
     pub crewed: Riders,
     pub saddled: Riders,
     pub suspected: bool,

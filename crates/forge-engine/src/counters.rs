@@ -61,6 +61,7 @@ static BONDED: LazyLock<Arc<Activated>> = LazyLock::new(|| {
         each: None,
         who: Defined::You,
         chooser: None,
+        firebends: false,
         spec: None,
     });
     let text = "Add one mana of any of this card's colors.".to_owned();

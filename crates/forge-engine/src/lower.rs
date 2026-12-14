@@ -103,6 +103,7 @@ const UNREAD: &[(&str, &str)] = &[
     ("Token", "EffectZone"),
     ("ImmediateTrigger", "Defined"),
     ("Play", "Mandatory"),
+    ("DealDamage", "CounterNum"),
     // only for the text that people see
     ("ChooseCard", "ChoiceTitleAppend"),
     ("ChooseCard", "OrString"),
@@ -1058,6 +1059,7 @@ impl<'a> Lower<'a> {
                 self.filter(&body["SecondMostProminentColor ".len()..]).and_then(|f| count(Count::SecondColor(f)))
             }
             "Blessing" => either(Milestone::Blessing, rest),
+            "AllFourBend" => either(Milestone::AllBent, rest),
             "MaxSpeed" => either(Milestone::MaxSpeed, rest),
             "Night" => either(Milestone::Night, rest),
             "YourSpeed" if rest.is_empty() => {

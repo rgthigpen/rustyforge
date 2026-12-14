@@ -1199,3 +1199,57 @@ fn it_lasts_until_the_card_is_turned_up() {
         assert_eq!((now.power, now.toughness), size, "{}", p.log());
     }
 }
+
+/// Java: `StoreSVarEffect` with `Type$ Triggered`.
+#[test]
+fn the_greatest_mana_value_is_noted() {
+    let moves = &["use Exile Noter", "Hill Giant", "main2", "use Exile Noter", "Grizzly Bears"];
+    let mut p = watched("Fights", &["Exile Noter", "Grizzly Bears", "Hill Giant"], &[], moves);
+    let noter = find(&p, "Exile Noter");
+    p.run(1);
+    assert!(!p.board(ME).contains(&"Grizzly Bears"), "{}", p.log());
+    assert_eq!(p.game.card(noter).now.power, 4, "{}", p.log());
+}
+
+/// Java: `Player.triggerElementalBend`.
+#[test]
+fn all_four_elements() {
+    let moves = ["use Bend Watcher", "Grizzly Bears", "cast Earth Bending", "Forest", "use Bend Watcher #1"];
+    let fights = ["attack Bend Watcher"];
+    // air, earth and water, and fire as the last one
+    for (moves, life) in [(moves.to_vec(), 103), ([&moves[..], &fights].concat(), 113), (fights.to_vec(), 1)] {
+        gains(watched("Fights", &["Bend Watcher", "Grizzly Bears"], &["Earth Bending"], &moves), life);
+    }
+}
+
+/// Java: `TriggerRolledDie` with `ValidSA`.
+#[test]
+fn what_rolled_a_die_is_copied() {
+    gains(watched("Fights", &["Roll Copier"], &["Sure Roll"], &["cast Sure Roll"]), 4);
+}
+
+/// Java: `Card.getStoredRolls`. `RollDiceEffect.rerollDice` replaces only one of several that are the same.
+#[test]
+fn results_of_dice_are_stored() {
+    for (more, size) in [(&[][..], 6), (&["main2", "use Dice Keeper #1", "then yes", "then yes", "then yes"], 5)] {
+        let mut p = watched("Fights", &["Dice Keeper"], &[], &[&["use Dice Keeper"], more].concat());
+        let keeper = find(&p, "Dice Keeper");
+        p.run(1);
+        assert_eq!(p.game.card(keeper).now.power, size, "{}", p.log());
+    }
+}
+
+/// Java: `ChooseCardEffect` and `MakeCardEffect` with `ChosenMap`.
+#[test]
+fn copies_of_cards_that_another_player_has() {
+    let mut p = watched("Fights", &[], &["Juggling"], &["cast Juggling"]);
+    let theirs: Vec<_> = p.game.player(YOU).library.clone();
+    for id in theirs {
+        p.game.card_mut(id).zone = Zone::Nowhere;
+    }
+    p.game.player_mut(YOU).library.clear();
+    p.put(YOU, Zone::Library, &["Hill Giant"; 5]);
+    p.run(1);
+    let giants = p.game.player(ME).hand.iter().filter(|id| p.game.name(**id) == "Hill Giant").count();
+    assert_eq!((giants, p.game.player(YOU).library.len()), (3, 5), "{}", p.log());
+}

@@ -41,6 +41,8 @@ enum What {
     Itself(String),
     /// Cards with the names of these.
     Same(Defined),
+    /// Cards with the names of those that the player has chosen.
+    ChosenBy,
     /// Those of these whose names were chosen.
     Named(Vec<Arc<CardRules>>),
     /// Whatever cards have the names that were chosen.
@@ -80,6 +82,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         What::Cards(vec![l.card(name)?])
     } else if let Some(names) = r.get("Names") {
         What::Cards(list(names)?)
+    } else if r.get("DefinedName") == Some("ChosenMap") {
+        What::ChosenBy
     } else if let Some(d) = r.get("DefinedName") {
         aim.mark();
         What::Same(l.defined(d)?)
@@ -150,6 +154,11 @@ impl MakeCard {
             What::Itself(name) => {
                 let card = g.cards.iter().find(|c| !c.token && c.whole.name == *name);
                 card.map(|c| Arc::clone(&c.whole)).into_iter().collect()
+            }
+            What::ChosenBy => {
+                let map = &g.chosen(ctx).by_player;
+                let own = map.iter().filter(|(q, _)| *q == p).flat_map(|(_, cards)| cards);
+                own.map(|o| g.card(o.id)).filter(|c| !c.token).map(|c| Arc::clone(&c.whole)).collect()
             }
             What::Same(d) => {
                 let cards = g.defined(d, ctx, steps).into_iter().filter_map(|t| match t {

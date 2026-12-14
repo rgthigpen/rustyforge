@@ -604,6 +604,7 @@ pub(super) fn lower_more(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'
                 "Count" => l.amount(&format!("Count${text}"))?,
                 "CountSVar" => l.count_svar(text)?,
                 "Targeted" => l.amount(&format!("Targeted${text}"))?,
+                "Triggered" => l.amount(&format!("TriggeredCard${text}"))?,
                 _ => return Err(r.bad("Type", kind)),
             };
             let name = r.need("SVar")?.to_owned();

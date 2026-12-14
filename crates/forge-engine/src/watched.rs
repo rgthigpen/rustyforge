@@ -269,6 +269,8 @@ pub enum Test {
     /// The kind of event that made another ability trigger, as scripts call it.
     TriggeredBy(Vec<String>),
     Spell(Key, SpellFilter),
+    /// Nothing at all is known under this name.
+    Without(Key),
     /// The same, but the filter is asked as if it were the spell's own.
     SpellOnItself(SpellFilter),
     /// It is a spell or an ability of a card that the trigger remembers.
@@ -354,7 +356,8 @@ pub(crate) fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         }
         T::DiscardedAll | T::MilledOnce => &[Key::Player, Key::Cards],
         T::PayLife => &[Key::Player],
-        T::LifeLost | T::RolledDie | T::RolledDieOnce | T::FlippedCoin => &[Key::Player],
+        T::RolledDie => &[Key::Player, Key::SourceSA],
+        T::LifeLost | T::RolledDieOnce | T::FlippedCoin => &[Key::Player],
         T::Clashed | T::Vote => &[],
         T::VisitAttraction | T::ClaimPrize | T::CrankContraption | T::StickerPlaced => &[Key::Player, Key::Card],
         T::DamageDoneOnceByController => &[Key::Source, Key::Target],
@@ -362,7 +365,7 @@ pub(crate) fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         T::DungeonCompleted | T::TakesInitiative => &[Key::Player],
         T::Countered => &[Key::Card, Key::Cause, Key::SpellAbility],
         T::Proliferate | T::Investigated | T::CommitCrime | T::FacesDilemma => &[Key::Player],
-        T::Discover | T::CollectEvidence | T::Forage | T::GiveGift => &[Key::Player],
+        T::Discover | T::CollectEvidence | T::Forage | T::GiveGift | T::ElementalBend => &[Key::Player],
         T::Destroyed => &[Key::Card, Key::Causer],
         T::AbilityResolves => &[Key::Source, Key::SpellAbility],
         T::TokenCreatedOnce | T::PhaseOutAll | T::ManifestDread => &[Key::Cards],
@@ -643,6 +646,12 @@ impl Lower<'_> {
                     sides: number("ValidSides")?,
                     number: number("Number")?,
                 });
+                match (r.get("ValidSA"), r.get("InvertValidSA").is_some()) {
+                    (None, _) => {}
+                    (Some(f), false) => tests.push(Test::Spell(Key::SourceSA, self.spell_filter(f)?)),
+                    (Some("SpellAbility"), true) => tests.push(Test::Without(Key::SourceSA)),
+                    (Some(f), true) => return Err(r.bad("ValidSA", f)),
+                }
                 if r.get("RolledToVisitAttractions").is_some() {
                     tests.push(Test::Flag(Flag::Visiting, true));
                 }
@@ -669,7 +678,7 @@ impl Lower<'_> {
             | T::FacesDilemma => {
                 any(&mut tests, "ValidPlayer", Key::Player)?;
             }
-            T::Discover | T::CollectEvidence | T::Forage | T::GiveGift | T::ManifestDread => {
+            T::Discover | T::CollectEvidence | T::Forage | T::GiveGift | T::ManifestDread | T::ElementalBend => {
                 any(&mut tests, "ValidPlayer", Key::Player)?;
             }
             T::Destroyed => {
@@ -1253,6 +1262,7 @@ impl Game {
                     let mode = s.item.trigger.as_ref().map(|t| t.event.mode());
                     modes.iter().any(|m| mode == Some(m.as_str()))
                 }),
+                Test::Without(key) => cause.under(*key).next().is_none(),
                 Test::Spell(key, f) => cause.under(*key).any(|t| match t {
                     Thing::Spell(s) => self.spell_matches(f, s, ctx),
                     _ => false,

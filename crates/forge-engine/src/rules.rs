@@ -706,6 +706,8 @@ pub enum Milestone {
     Monarch,
     Initiative,
     Blessing,
+    /// Has bent all four elements in this turn.
+    AllBent,
     EnduringStory,
     MaxSpeed,
     Night,
@@ -1222,6 +1224,8 @@ pub struct Produced {
     pub who: Defined,
     /// Who chooses its color, if not whoever gets it.
     pub chooser: Option<Defined>,
+    /// Whoever controls the ability bends fire with it.
+    pub firebends: bool,
     /// What is special about this mana, if anything.
     pub spec: Option<Arc<ManaSpec>>,
 }

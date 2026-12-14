@@ -814,6 +814,7 @@ impl Game {
             Milestone::Night => self.night == Some(true),
             Milestone::MaxSpeed => self.player(p).standing.speed == crate::designations::MAX,
             Milestone::Blessing => self.player(p).standing.blessed,
+            Milestone::AllBent => self.past_of(p).bends.len() >= 4,
             Milestone::EnduringStory => self.player(p).standing.storied,
             Milestone::Hellbent => self.player(p).hand.is_empty(),
             Milestone::Landfall => {

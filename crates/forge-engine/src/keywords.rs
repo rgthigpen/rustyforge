@@ -130,9 +130,10 @@ fn lines(keyword: Keyword, details: &str) -> Option<String> {
                 ),
             )
         }
-        K::Firebending => {
-            trigger(ATTACKS, &format!("DB$ Mana | Defined$ You | CombatMana$ True | Produced$ R | Amount$ {n}"))
-        }
+        K::Firebending => trigger(
+            ATTACKS,
+            &format!("DB$ Mana | Defined$ You | CombatMana$ True | Produced$ R | Amount$ {n} | KwFirebending$ True"),
+        ),
         K::Flanking => trigger(
             "Mode$ AttackerBlockedByCreature | ValidCard$ Card.Self | ValidBlocker$ Creature.withoutFlanking \
              | TriggerZones$ Battlefield",

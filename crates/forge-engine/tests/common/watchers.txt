@@ -899,3 +899,60 @@ Name:Big Help
 ManaCost:1
 Types:Instant
 A:SP$ Pump | ValidTgts$ Creature.powerGE3 | NumAtt$ +1 | SpellDescription$ Target creature with power 3 or greater gets +1/+0 until end of turn.
+
+Name:Exile Noter
+ManaCost:1
+Types:Creature Spirit
+PT:*/5
+T:Mode$ ChangesZone | Destination$ Exile | ValidCard$ Card.!token | TriggerZones$ Battlefield | Execute$ TrigNoteNum | Static$ True
+SVar:TrigNoteNum:DB$ StoreSVar | SVar$ ExiledCMC | Type$ Triggered | Expression$ CardManaCost | ConditionCheckSVar$ X | ConditionSVarCompare$ GTExiledCMC
+SVar:ExiledCMC:Number$0
+SVar:X:TriggeredCard$CardManaCost
+S:Mode$ Continuous | EffectZone$ Battlefield | CharacteristicDefining$ True | SetPower$ ExiledCMC | Description$ CARDNAME's power is equal to the greatest number noted for it this turn.
+A:AB$ ChangeZone | Cost$ 0 | ValidTgts$ Creature | Origin$ Battlefield | Destination$ Exile | SpellDescription$ Exile target creature.
+
+Name:Bend Watcher
+ManaCost:1
+Types:Creature Avatar
+PT:1/1
+K:Firebending:2
+T:Mode$ ElementalBend | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Whenever you waterbend, earthbend, firebend, or airbend, you gain 1 life, or 10 life if you've done all four this turn.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Count$AllFourBend.10.1
+A:AB$ Airbend | Cost$ 0 | ValidTgts$ Creature.Other | SpellDescription$ Airbend target creature.
+A:AB$ GainLife | Cost$ Waterbend<1> | LifeAmount$ 100 | SpellDescription$ You gain 100 life.
+
+Name:Earth Bending
+ManaCost:1
+Types:Sorcery
+A:SP$ Earthbend | Num$ 1 | SpellDescription$ Earthbend 1.
+
+Name:Roll Copier
+ManaCost:1
+Types:Creature Goblin
+PT:1/1
+T:Mode$ RolledDie | TriggerZones$ Battlefield | ValidPlayer$ You | ValidSA$ Spell,Activated.!ManaAbility,Triggered.!ManaAbility | ValidResult$ 1 | ActivationLimit$ 1 | Execute$ TrigCopyTarget | TriggerDescription$ Whenever you roll a 1, copy the spell or ability that caused you to roll that die. This ability triggers only once each turn.
+T:Mode$ RolledDie | TriggerZones$ Battlefield | ValidPlayer$ You | ValidSA$ SpellAbility | InvertValidSA$ True | ValidResult$ 1 | Execute$ TrigGain | Secondary$ True | TriggerDescription$ Never for a spell.
+SVar:TrigCopyTarget:DB$ CopySpellAbility | Defined$ TriggeredSourceSA | MayChooseTarget$ True
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 50
+
+Name:Sure Roll
+ManaCost:1
+Types:Sorcery
+A:SP$ RollDice | Sides$ 1 | SubAbility$ DBGain | SpellDescription$ Roll a one-sided die. You gain 2 life.
+SVar:DBGain:DB$ GainLife | LifeAmount$ 2
+
+Name:Dice Keeper
+ManaCost:1
+Types:Creature Centaur
+PT:3/3
+A:AB$ RollDice | Cost$ 0 | Amount$ 3 | Sides$ 1 | StoreResults$ True | SpellDescription$ Roll three dice and store those results.
+A:AB$ RollDice | Cost$ 1 | Sides$ 1000000 | RerollResults$ True | SpellDescription$ You may reroll any number of stored results.
+S:Mode$ Continuous | AffectedDefined$ Self | AddPower$ X | AddToughness$ X | Description$ CARDNAME gets +X/+X, where X is the greatest number of stored results on it of the same value.
+SVar:X:Count$MaxSameStoredRolls
+
+Name:Juggling
+ManaCost:1
+Types:Sorcery
+A:SP$ ChooseCard | Defined$ Player | Amount$ 3 | AtRandom$ True | ChoiceZone$ Library | ControlledByPlayer$ Right | ChosenMap$ True | SubAbility$ DBConjure | SpellDescription$ Each player conjures a duplicate of each of three random cards from the library of the player to their right into their hand.
+SVar:DBConjure:DB$ MakeCard | Defined$ Player | DefinedName$ ChosenMap | Zone$ Hand | Conjure$ True

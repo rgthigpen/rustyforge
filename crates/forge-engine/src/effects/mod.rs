@@ -772,6 +772,9 @@ impl Game {
                 if ctx.tapped_for_mana && kinds != 0 {
                     self.tapped_for_mana(io, ctx, kinds)?;
                 }
+                if made.firebends {
+                    self.bent(ctx.you, crate::annals::Bend::Fire);
+                }
             }
         }
         Ok(())

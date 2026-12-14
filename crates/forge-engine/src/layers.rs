@@ -497,6 +497,7 @@ static LAND_MANA: LazyLock<[(&str, Arc<Activated>); 5]> = LazyLock::new(|| {
             each: None,
             who: Defined::You,
             chooser: None,
+            firebends: false,
             spec: None,
         };
         let symbol = ["W", "U", "B", "R", "G"][color.0.trailing_zeros() as usize];

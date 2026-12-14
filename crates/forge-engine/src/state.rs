@@ -275,6 +275,8 @@ pub struct Chosen {
     pub second_type: Option<String>,
     /// Types that were noted, one after the other.
     pub noted_types: Vec<String>,
+    /// The cards that each player has chosen. Java: `Card.getChosenMap`.
+    pub by_player: Vec<(PlayerId, Vec<Obj>)>,
     /// What counters something had, for an effect that brings it back with them.
     pub noted_counters: Vec<(CounterKind, i32)>,
     pub colors: Option<Colors>,

@@ -1619,6 +1619,15 @@ impl Game {
         self.happen_watched(mode, cause);
     }
 
+    /// A player has bent one of the elements.
+    pub(crate) fn bent(&mut self, p: PlayerId, how: crate::annals::Bend) {
+        let bends = &mut self.past_mut(p).bends;
+        if !bends.contains(&how) {
+            bends.push(how);
+        }
+        self.player_event(TriggerType::ElementalBend, p, 0, None);
+    }
+
     pub(crate) fn player_event(&mut self, mode: TriggerType, player: PlayerId, amount: i32, flag: Option<Flag>) {
         let cause = Cause { player: Some(player), amount, flags: flag.into_iter().collect(), ..Cause::default() }
             .with(Key::Player, [Thing::Player(player)]);

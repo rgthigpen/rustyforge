@@ -25,7 +25,9 @@ struct ChooseCard {
     /// Only what the chooser controls, or someone else does.
     controlled_by: Option<Option<Defined>>,
     /// Only what somebody else than the chooser controls.
-    across: bool,
+    across: Option<bool>,
+    /// What each player chose is kept apart.
+    by_player: bool,
     /// Who chooses first, if not the active player.
     first: Option<Defined>,
     apart: Option<Apart>,
@@ -264,7 +266,12 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                     Some("Left" | "Right") => None,
                     Some(d) => Some(Some(l.defined_with(d, aim.targets)?)),
                 },
-                across: matches!(r.get("ControlledByPlayer"), Some("Left" | "Right")),
+                across: match r.get("ControlledByPlayer") {
+                    Some("Left") => Some(true),
+                    Some("Right") => Some(false),
+                    _ => None,
+                },
+                by_player: r.get("ChosenMap").is_some(),
                 first: r.get("StartingWith").map(|d| l.defined(d)).transpose()?,
                 apart: if let Some(n) = r.get("WithTotalPower") {
                     Some(Apart::Total(l.amount(n)?))
@@ -592,8 +599,9 @@ impl Act for ChooseCard {
                 let by = by.as_ref().map_or_else(|| vec![p], |d| g.defined_players(d, ctx, steps));
                 open.retain(|t| matches!(t, Target::Card(o) if by.contains(&g.card(o.id).controller)));
             }
-            if self.across {
-                open.retain(|t| matches!(t, Target::Card(o) if g.card(o.id).controller != p));
+            if let Some(left) = self.across {
+                let by = g.next_to(p, left);
+                open.retain(|t| matches!(t, Target::Card(o) if g.card(o.id).controller == by));
             }
             if let Some(apart) = &self.apart {
                 chosen.extend(self.one_by_one(g, io, p, ctx, (apart, open), (least, most))?);
@@ -621,7 +629,13 @@ impl Act for ChooseCard {
                 continue;
             }
             if self.at_random && !open.is_empty() {
-                chosen.extend(g.random_some("ChooseCardEffect", &open, max));
+                let some = g.random_some("ChooseCardEffect", &open, max);
+                if self.by_player {
+                    let map = &mut g.chosen_mut(ctx).by_player;
+                    map.retain(|(q, _)| *q != p);
+                    map.push((p, cards(&some)));
+                }
+                chosen.extend(some);
                 continue;
             }
             let min = if self.mandatory { min.min(open.len()) } else { 0 };

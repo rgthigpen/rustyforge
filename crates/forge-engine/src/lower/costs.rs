@@ -585,7 +585,8 @@ impl Lower<'_> {
             return Err("param Mana Each".to_owned());
         }
         let chooser = r.get("Chooser").map(|d| self.defined(d)).transpose()?;
-        Ok(Produced { kinds, amount, each, who, chooser, spec })
+        let firebends = r.get("KwFirebending").is_some();
+        Ok(Produced { kinds, amount, each, who, chooser, firebends, spec })
     }
 
     fn reflected(self, r: &Reader<'_>, property: &str) -> Lowered<Kinds> {

@@ -358,7 +358,10 @@ impl Act for Airbend {
         g.holding_moves += 1;
         let done = self.airbend(g, io, ctx, steps);
         g.holding_moves -= 1;
-        done
+        if done? {
+            g.bent(ctx.you, crate::annals::Bend::Air);
+        }
+        Ok(())
     }
 
     fn is_harmful(&self) -> bool {
@@ -367,13 +370,15 @@ impl Act for Airbend {
 }
 
 impl Airbend {
-    fn airbend(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+    /// Whether anything went anywhere.
+    fn airbend(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<bool, Stop> {
+        let mut moved = false;
         for o in g.defined_cards(&self.what, ctx, steps) {
             let how =
                 Arrival { exiled_with: g.exiling(ctx, Zone::Exile), exiled_by: Some(ctx.you), ..Arrival::default() };
             g.stack.retain(|s| s.spell != Some(o.id));
             let cards: Vec<_> = std::iter::once(o).chain(g.other_parts(o)).map(|o| o.id).collect();
-            g.move_cards_with(io, &[o.id], Zone::Exile, &how)?;
+            moved |= !g.move_cards_with(io, &[o.id], Zone::Exile, &how)?.is_empty();
             let exiled = cards.into_iter().filter(|id| g.card(*id).zone == Zone::Exile && !g.card(*id).token);
             let exiled: Vec<_> = exiled.map(|id| Target::Card(g.obj(id))).collect();
             if exiled.is_empty() {
@@ -385,6 +390,6 @@ impl Airbend {
             g.run_nested(io, &self.allow, ctx, steps)?;
             g.change_memory(ctx, |remembered, _| remembered.clone_from(&before));
         }
-        Ok(())
+        Ok(moved)
     }
 }
