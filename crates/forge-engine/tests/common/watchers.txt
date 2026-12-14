@@ -816,3 +816,44 @@ Types:Enchantment
 S:Mode$ Continuous | AffectedDefined$ Self | AddTrigger$ TrigDies | Condition$ Threshold | Description$ Threshold — As long as there are seven or more cards in your graveyard, CARDNAME has "Whenever a creature is put into your graveyard from the battlefield, you gain 1 life."
 SVar:TrigDies:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Creature.YouOwn | Execute$ TrigGain | TriggerZones$ Battlefield | TriggerDescription$ Whenever a creature is put into your graveyard from the battlefield, you gain 1 life.
 SVar:TrigGain:DB$ GainLife | LifeAmount$ 1
+
+Name:Grey Sun
+ManaCost:1
+Types:Artifact
+T:Mode$ ManaAdded | ValidSource$ Land | ValidSA$ SpellAbility.ManaAbility | Produced$ G | Player$ You | Execute$ TrigMana | TriggerZones$ Battlefield | Static$ True | TriggerDescription$ Whenever a land's ability causes you to add {G}, add {G}.
+T:Mode$ ManaAdded | ValidSource$ Land | ValidSA$ SpellAbility.!ManaAbility | Produced$ G | Player$ You | Execute$ TrigMana | TriggerZones$ Battlefield | Secondary$ True | TriggerDescription$ Whenever a land's ability causes you to add {G}, add {G}.
+SVar:TrigMana:DB$ Mana | Produced$ G | Amount$ 1
+
+Name:Mana Grower
+ManaCost:1
+Types:Creature Elf Druid
+PT:1/1
+A:AB$ Mana | Cost$ T | Produced$ G | Amount$ 3 | SpellDescription$ Add {G}{G}{G}.
+T:Mode$ AbilityResolves | ValidSource$ Card.Self | ValidSpellAbility$ SpellAbility.ManaAbility | ActivationLimit$ 1 | TriggerZones$ Battlefield | Execute$ TrigPutCounter | TriggerDescription$ Whenever a mana ability of this creature resolves, put a number of +1/+1 counters on it equal to the amount of mana this creature produced.
+SVar:TrigPutCounter:DB$ PutCounter | CounterType$ P1P1 | CounterNum$ X
+SVar:X:TriggeredSpellAbility$AmountManaProduced
+
+Name:Same Color Land Watcher
+ManaCost:1
+Types:Enchantment
+T:Mode$ TapsForMana | ValidCard$ Land.YouCtrl | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Whenever you tap a land for mana, you gain 1 life if target creature shares a color with that mana.
+SVar:TrigGain:DB$ Pump | ValidTgts$ Creature.YouCtrl | SubAbility$ DBGain
+SVar:DBGain:DB$ GainLife | LifeAmount$ 1 | ConditionDefined$ Targeted | ConditionPresent$ Card.SharesColorWith TriggeredProduced
+
+Name:Merfolk Tapper
+ManaCost:1
+Types:Creature Wall
+PT:0/4
+T:Mode$ AbilityCast | ValidCard$ Card.Self | Static$ True | Execute$ TrigStore
+SVar:TrigStore:DB$ Bookkeeping | RememberObjects$ TriggeredSpellAbility>TappedCards
+A:AB$ Pump | Cost$ tapXType<1/Creature.Other> | Defined$ Self | NumAtt$ +2 | SpellDescription$ CARDNAME gets +2/+0 until end of turn.
+T:Mode$ Phase | Phase$ End of Turn | TriggerZones$ Battlefield | Execute$ TrigDestroy | TriggerDescription$ At the beginning of each end step, destroy what was tapped.
+SVar:TrigDestroy:DB$ Destroy | Defined$ Remembered
+
+Name:Late Return
+ManaCost:1
+Types:Enchantment
+T:Mode$ Sacrificed | ValidPlayer$ You | ValidCard$ Artifact.YouCtrl | Execute$ TrigDelay | TriggerZones$ Battlefield | TriggerDescription$ Whenever you sacrifice an artifact, return it at the beginning of the next end step.
+T:Mode$ ChangesZone | ValidCard$ Artifact.YouOwn | Origin$ Hand,Library | Destination$ Graveyard | TriggerZones$ Battlefield | Execute$ TrigDelay | TriggerDescription$ Whenever an artifact card is put into your graveyard from your hand or library, return it at the beginning of the next end step.
+SVar:TrigDelay:DB$ DelayedTrigger | Mode$ Phase | Phase$ End of Turn | ValidPlayer$ You | Execute$ TrigReturn | TriggerDescription$ Put that card onto the battlefield.
+SVar:TrigReturn:DB$ ChangeZone | Defined$ Spawner>TriggeredCard | GainControl$ True | Origin$ Graveyard | Destination$ Battlefield

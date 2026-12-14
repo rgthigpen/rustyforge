@@ -428,6 +428,8 @@ pub enum Prop {
     Initiative,
     /// Has a color that no other is more common than among permanents.
     SharesMostCommonColor,
+    /// Has a color of the mana that the event made.
+    SharesMadeColor,
     /// Whether this color is the most common one among permanents, whatever the card is.
     MostCommonColor(Colors),
     /// For players: has noted the source under this name.
@@ -957,6 +959,10 @@ pub enum Defined {
     ImprintedLki,
     /// What the spell that the source was was paid with in this way.
     PaidWhenCast(Paid),
+    /// What the spell or ability that the event is about was paid with in this way.
+    PaidForEvent(Paid),
+    /// The same about the event that led to a delayed trigger.
+    Spawned(Box<Defined>),
     /// The creatures that convoked the source.
     Convoked,
     /// Cards the source has imprinted.
@@ -2076,6 +2082,14 @@ pub enum Event {
         player: Option<Filter>,
         made: Option<u8>,
     },
+    /// A player got mana from this, however it made it. `by_mana_ability` says whether only mana abilities count, or
+    /// only everything else.
+    ManaAdded {
+        card: Option<Filter>,
+        player: Option<Filter>,
+        made: Option<u8>,
+        by_mana_ability: Option<bool>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2816,6 +2830,7 @@ impl Event {
             Self::Expended { .. } => "ManaExpend",
             Self::Exerted { .. } => "Exerted",
             Self::TappedForMana { .. } => "TapsForMana",
+            Self::ManaAdded { .. } => "ManaAdded",
             Self::Reflexive => "Immediate",
             Self::State => "Always",
             Self::Moves { .. } => "ChangesZoneAll",

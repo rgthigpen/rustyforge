@@ -319,7 +319,7 @@ pub enum Test {
 }
 
 /// Events that only exist in this form, and what Java lets their abilities refer to.
-fn keys(mode: TriggerType) -> Option<&'static [Key]> {
+pub(crate) fn keys(mode: TriggerType) -> Option<&'static [Key]> {
     use TriggerType as T;
     Some(match mode {
         T::AttackersDeclared | T::AttackersDeclaredOneTarget => {

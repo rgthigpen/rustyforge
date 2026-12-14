@@ -687,16 +687,28 @@ impl Game {
         let made = output.iter().fold(0, |set, k| set | k);
         let mut out = Vec::new();
         let card = self.snap(tapped);
-        for id in self.static_sources() {
+        // in the order in which they happen later
+        let made_at_all =
+            |e: &Event| matches!(e, Event::ManaAdded { by_mana_ability, .. } if *by_mana_ability != Some(false));
+        let tapped_for_it = |e: &Event| matches!(e, Event::TappedForMana { .. });
+        let sources: Vec<_> = self.static_sources().collect();
+        let both = sources.iter().map(|id| (*id, true)).chain(sources.iter().map(|id| (*id, false)));
+        for (id, at_all) in both {
             let zone = self.card(id).zone;
             for t in self.card(id).rules.triggers.iter().filter(|t| t.immediate && t.works_in(zone)) {
-                let Event::TappedForMana { .. } = &t.event else { continue };
+                if !(if at_all { made_at_all(&t.event) } else { tapped_for_it(&t.event) }) {
+                    continue;
+                }
                 let mut ctx = self.ctx(id);
-                if self.tapped_for_mana_matches(&t.event, &card, p, made, &ctx) && self.all_hold(&t.conditions, &ctx) {
+                if self.mana_event_matches(&t.event, &card, p, made, &ctx) && self.all_hold(&t.conditions, &ctx) {
                     let cause = Arc::new(self.tapped_for_mana_cause(&card, p, made));
                     ctx.cause = Some(Arc::clone(&cause));
-                    let event =
-                        Happened::TappedForMana { card: Arc::clone(&card), player: p, made, attached: Vec::new() };
+                    let card = Arc::clone(&card);
+                    let event = if at_all {
+                        Happened::ManaAdded { card, player: p, made, by_mana_ability: true }
+                    } else {
+                        Happened::TappedForMana { card, player: p, made, attached: Vec::new() }
+                    };
                     let times = 1 + self.trigger_counts(t, &ctx, (&event, &cause), &[], &mut None).1;
                     for e in (0..times).flat_map(|_| t.effect.chain()) {
                         if let Op::Mana(m) = &e.op
@@ -800,6 +812,7 @@ impl Game {
         let snow = source.types().supertypes.contains(&Supertype::Snow);
         let one = |kind: &usize| Mana { kind: *kind, snow, source: Arc::clone(&source), spec: made.spec.clone() };
         let mana = kinds.iter().map(one);
+        ctx.mana_made += i32::try_from(mana.len()).unwrap_or(0);
         self.player_mut(p).pool.extend(mana);
         Ok(kinds.iter().fold(0, |set, k| set | 1 << k))
     }

@@ -761,7 +761,11 @@ impl Game {
             Op::Mana(made) => {
                 let mut kinds = 0;
                 for p in self.defined_players(&made.who, ctx, steps) {
-                    kinds |= self.add_mana(io, made, p, ctx, steps)?;
+                    let these = self.add_mana(io, made, p, ctx, steps)?;
+                    kinds |= these;
+                    if these != 0 {
+                        self.mana_added(io, ctx, p, these)?;
+                    }
                 }
                 if ctx.tapped_for_mana && kinds != 0 {
                     self.tapped_for_mana(io, ctx, kinds)?;

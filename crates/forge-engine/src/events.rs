@@ -207,6 +207,12 @@ pub enum Happened {
         made: u8,
         attached: Vec<CardId>,
     },
+    ManaAdded {
+        card: Arc<Snap>,
+        player: PlayerId,
+        made: u8,
+        by_mana_ability: bool,
+    },
     Expended {
         player: PlayerId,
         amount: i32,
@@ -303,6 +309,7 @@ impl Event {
                 | (Self::Did { .. }, Happened::Did { .. })
                 | (Self::Explored { .. }, Happened::Explored { .. })
                 | (Self::TappedForMana { .. }, Happened::TappedForMana { .. })
+                | (Self::ManaAdded { .. }, Happened::ManaAdded { .. })
                 | (Self::Expended { .. }, Happened::Expended { .. })
                 | (Self::Exerted { .. }, Happened::Exerted { .. })
                 | (Self::Ridden(_), Happened::Ridden { .. })
@@ -1036,14 +1043,21 @@ impl Game {
             | (Event::Solved { card: f, player: by }, Happened::Solved { card: c, player: p }) => {
                 card(f, c) && player(by, *p)
             }
+            (
+                Event::ManaAdded { by_mana_ability: wanted, .. },
+                Happened::ManaAdded { card, player, made, by_mana_ability },
+            ) => {
+                wanted.is_none_or(|w| w == *by_mana_ability)
+                    && self.mana_event_matches(event, card, *player, *made, ctx)
+            }
             (event, Happened::TappedForMana { card, player, made, attached }) => {
                 // also if it is gone, sacrificed for the mana
                 if ctx.source.attached_to.is_none() && attached.contains(&ctx.source.obj.id) {
                     let source = Snap { attached_to: Some(card.obj.id), ..Snap::clone(&ctx.source) };
                     let ctx = Ctx { source: Arc::new(source), ..ctx.clone() };
-                    return self.tapped_for_mana_matches(event, card, *player, *made, &ctx);
+                    return self.mana_event_matches(event, card, *player, *made, &ctx);
                 }
-                self.tapped_for_mana_matches(event, card, *player, *made, ctx)
+                self.mana_event_matches(event, card, *player, *made, ctx)
             }
             _ => false,
         }
@@ -1295,8 +1309,13 @@ impl Game {
         self.happen(Happened::Exerted { card, player }, cause);
     }
 
-    pub(crate) fn tapped_for_mana_matches(&self, e: &Event, card: &Snap, p: PlayerId, made: u8, ctx: &Ctx) -> bool {
-        let Event::TappedForMana { card: f, player, made: wanted } = e else { return false };
+    /// Whether an ability that triggers on mana does so for this, whichever way it came about.
+    pub(crate) fn mana_event_matches(&self, e: &Event, card: &Snap, p: PlayerId, made: u8, ctx: &Ctx) -> bool {
+        let (Event::TappedForMana { card: f, player, made: wanted }
+        | Event::ManaAdded { card: f, player, made: wanted, .. }) = e
+        else {
+            return false;
+        };
         wanted.unwrap_or_else(|| self.chosen_colors(ctx).0) & made != 0
             && f.as_ref().is_none_or(|f| self.matches(f, card, ctx))
             && player.as_ref().is_none_or(|f| self.player_matches(f, p, ctx))
@@ -1304,6 +1323,31 @@ impl Game {
 
     pub(crate) fn tapped_for_mana_cause(&self, card: &Arc<Snap>, player: PlayerId, made: u8) -> Cause {
         Cause { card: Some(Arc::clone(card)), player: Some(player), made, ..Cause::default() }
+    }
+
+    /// A spell or ability has made mana for a player. Java: `AbilityManaPart.produceMana`, which says so before anything
+    /// was tapped for mana.
+    pub(crate) fn mana_added(&mut self, io: Io<'_, '_>, ctx: &mut Ctx, p: PlayerId, made: u8) -> Result<(), Stop> {
+        if !self.anything_triggers(|e| matches!(e, Event::ManaAdded { .. })) {
+            return Ok(());
+        }
+        let card = self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
+        let by_mana_ability = match &ctx.root {
+            Some(crate::state::Root::Activated(a)) => a.is_mana,
+            Some(crate::state::Root::Trigger(t)) => {
+                matches!(t.event, Event::TappedForMana { .. } | Event::ManaAdded { .. }) && t.effect.target.is_none()
+            }
+            _ => false,
+        };
+        let cause = self.tapped_for_mana_cause(&card, p, made);
+        let event = Happened::ManaAdded { card, player: p, made, by_mana_ability };
+        for mut t in self.triggers_at_once(&event, &cause) {
+            t.ctx.choose = std::mem::take(&mut ctx.choose);
+            let after = self.trigger_now(io, &t.trigger, t.ctx)?;
+            ctx.choose = after.choose;
+        }
+        self.happen(event, cause);
+        Ok(())
     }
 
     /// Something was tapped for mana. What happens at once does so here, such as making more mana.

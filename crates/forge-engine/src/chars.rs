@@ -41,6 +41,7 @@ impl Game {
             mode_chooser: None,
             choose: Vec::new(),
             tapped_for_mana: false,
+            mana_made: 0,
             attached: Vec::new(),
             gathered: None,
             recalled: Vec::new(),
@@ -157,6 +158,10 @@ impl Game {
             | Prop::Descended
             | Prop::HasPoison(_) => false,
             Prop::SharesMostCommonColor => card.rules.colors.intersects(self.most_common_colors()),
+            Prop::SharesMadeColor => {
+                let made = ctx.cause.as_ref().map_or(0, |c| c.made) & crate::rules::ANY_COLOR;
+                card.rules.colors.intersects(Colors(made))
+            }
             Prop::MostCommonColor(c) => c.intersects(self.most_common_colors()),
             Prop::Monarch | Prop::Initiative | Prop::Ventured | Prop::Blessed | Prop::Noted(_) | Prop::Attacked => {
                 false
@@ -175,7 +180,7 @@ impl Game {
             Prop::ActivatedForMana(mana) => {
                 // an ability that triggers on mana and makes more is one of mana too
                 let more = |t: &Arc<Trigger>| {
-                    matches!(t.event, Event::TappedForMana { .. })
+                    matches!(t.event, Event::TappedForMana { .. } | Event::ManaAdded { .. })
                         && t.effect.chain().any(|e| matches!(e.op, Op::Mana(_)))
                 };
                 card.rules.activated.iter().any(|a| a.is_mana == *mana) || *mana && card.rules.triggers.iter().any(more)
@@ -1162,6 +1167,17 @@ impl Game {
                 self.memory(ctx).into_iter().map(now).collect()
             }
             Defined::RememberedLki => self.memory(ctx).into_iter().map(|t| self.follow(t)).collect(),
+            Defined::Spawned(d) => {
+                let cause = ctx.cause.as_ref().and_then(|c| c.spawner.clone());
+                self.defined(d, &Ctx { cause, ..ctx.clone() }, steps)
+            }
+            Defined::PaidForEvent(how) => {
+                let things = ctx.cause.iter().flat_map(|c| c.under(crate::watched::Key::SpellAbility));
+                let spells =
+                    things.filter_map(|t| if let crate::watched::Thing::Spell(s) = t { Some(s) } else { None });
+                let paid = spells.flat_map(|s| s.item.ctx.paid.iter().filter(|(h, _)| h == how));
+                paid.map(|(_, s)| Target::Card(s.obj)).collect()
+            }
             Defined::PaidWhenCast(how) => {
                 let cast = self.known(ctx.source.obj).is_some_and(|s| s.cast.is_some());
                 let paid = self.card(ctx.source.obj.id).paid_when_cast.iter().filter(|(h, _)| cast && h == how);

@@ -825,6 +825,11 @@ impl<'a> Lower<'a> {
             "TriggeredPlayersDefenders" if self.trigger == Some(TriggerType::Attacks) && e.body == "Amount" => {
                 count(Count::TriggerAmount)
             }
+            "TriggeredSpellAbility"
+                if self.trigger == Some(TriggerType::AbilityResolves) && e.body == "AmountManaProduced" =>
+            {
+                count(Count::TriggerAmount)
+            }
             "TriggerCount" if self.trigger == Some(TriggerType::Scry) && e.body == "ScryBottom" => {
                 count(Count::ScriedAway)
             }
@@ -1480,6 +1485,7 @@ impl<'a> Lower<'a> {
                 None if rest.is_empty() => Prop::Shares(what, None),
                 None => break,
                 Some("MostProminentColor") if what == Shared::Color => Prop::SharesMostCommonColor,
+                Some("TriggeredProduced") if what == Shared::Color => Prop::SharesMadeColor,
                 Some("YourGraveyard") => Prop::SharesWithAny(what, Zone::Graveyard, self.filter("Card.YouOwn")?),
                 Some("Graveyard") => Prop::SharesWithAny(what, Zone::Graveyard, card()),
                 Some("Battlefield") => Prop::SharesWithAny(what, Zone::Battlefield, card()),
@@ -1714,6 +1720,20 @@ impl<'a> Lower<'a> {
             && self.reflexive
         {
             return self.defined_with(rest, targets);
+        }
+        if let Some(rest) = text.strip_prefix("Spawner>")
+            && self.spawner.is_some()
+        {
+            let then = Lower { trigger: self.spawner, spawner: None, recalls: false, ..self };
+            return Ok(Defined::Spawned(Box::new(then.defined_with(rest, targets)?)));
+        }
+        if let Some(how) = text.strip_prefix("TriggeredSpellAbility>").and_then(paid)
+            && self
+                .trigger
+                .and_then(crate::watched::keys)
+                .is_some_and(|k| k.contains(&crate::watched::Key::SpellAbility))
+        {
+            return Ok(Defined::PaidForEvent(how));
         }
         let controller = |d| Defined::ControllerOf(Box::new(d));
         let owner = |d| Defined::OwnerOf(Box::new(d));
@@ -3012,6 +3032,21 @@ impl<'a> Lower<'a> {
                 Event::Expended { player: filter("Player")?, amount }
             }
             T::Exerted => Event::Exerted { card: filter("ValidCard")?, player: filter("ValidPlayer")? },
+            T::ManaAdded => Event::ManaAdded {
+                card: filter("ValidSource")?,
+                player: filter("Player")?,
+                made: match r.get("Produced") {
+                    None => Some(63),
+                    Some("ChosenColor") => None,
+                    Some(text) => Some(mana_kinds(text).ok_or_else(|| r.bad("Produced", text))?),
+                },
+                by_mana_ability: match r.get("ValidSA") {
+                    None => None,
+                    Some("SpellAbility.ManaAbility") => Some(true),
+                    Some("SpellAbility.!ManaAbility") => Some(false),
+                    Some(text) => return Err(r.bad("ValidSA", text)),
+                },
+            },
             T::TapsForMana => Event::TappedForMana {
                 card: filter("ValidCard")?,
                 player: filter("Activator")?,
@@ -3689,6 +3724,7 @@ fn depends_on_step(d: &Defined) -> bool {
         // only filters for targets refer to the part before, which is known when they are asked
         Defined::Targets => true,
         Defined::Now(d)
+        | Defined::Spawned(d)
         | Defined::ControllerOf(d)
         | Defined::OwnerOf(d)
         | Defined::HostOf(d)

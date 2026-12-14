@@ -1071,3 +1071,59 @@ fn it_sees_the_death_that_gives_it_the_ability() {
         gains(p, life);
     }
 }
+
+/// Java: `TriggerManaAdded`, which happens at once for mana abilities. A player can count on that mana.
+#[test]
+fn more_mana_whenever_a_land_makes_some() {
+    let mut p = Position::new();
+    p.field(ME, &["Grey Sun", "Forest"]);
+    p.hand(ME, &["Grizzly Bears"]);
+    p.moves(ME, &["cast Grizzly Bears"]);
+    p.run(1);
+    assert!(p.board(ME).contains(&"Grizzly Bears"), "{}", p.log());
+}
+
+/// Java: `AbilityUtils.xCount` with `AmountManaProduced`, for `TriggerType.AbilityResolves` of `MagicStack.add`.
+#[test]
+fn as_many_counters_as_mana() {
+    let mut p = Position::new();
+    p.field(ME, &["Mana Grower"]);
+    p.hand(ME, &["Grizzly Bears"]);
+    let elf = find(&p, "Mana Grower");
+    p.moves(ME, &["cast Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.game.card(elf).counters(&forge_engine::rules::CounterKind::P1P1), 3, "{}", p.log());
+}
+
+/// Java: `CardProperty` with `SharesColorWith TriggeredProduced`.
+#[test]
+fn it_shares_a_color_with_the_mana() {
+    for (creature, life) in [("Grizzly Bears", 1), ("Hill Giant", 0)] {
+        let mut p = Position::new();
+        p.field(ME, &["Same Color Land Watcher", "Forest", creature]);
+        p.moves(ME, &["mana 0 Forest", creature]);
+        p.run(1);
+        assert_eq!(p.life(ME), 20 + life, "{}", p.log());
+    }
+}
+
+/// Java: `AbilityUtils.getDefinedCards` with `TriggeredSpellAbility>TappedCards`.
+#[test]
+fn what_was_tapped_for_an_ability_is_known() {
+    let moves = &["use Merfolk Tapper", "Grizzly Bears"];
+    let mut p = watched("Fights", &["Merfolk Tapper", "Grizzly Bears", "Hill Giant"], &[], moves);
+    p.run(1);
+    let board = p.board(ME);
+    assert_eq!((board.contains(&"Grizzly Bears"), board.contains(&"Hill Giant")), (false, true), "{}", p.log());
+}
+
+/// Java: `AbilityUtils.adjustTriggerContext` with `Spawner>`.
+#[test]
+fn a_delayed_trigger_is_about_the_card_that_led_to_it() {
+    let mut p =
+        watched("Fights", &["Late Return", "Ornithopter"], &["Moonlit Saga"], &["cast Moonlit Saga", "then yes"]);
+    let thopter = find(&p, "Ornithopter");
+    p.run(1);
+    assert_eq!(p.zone(thopter), Zone::Battlefield, "{}", p.log());
+    assert!(p.log().contains("sacrifices Ornithopter"), "{}", p.log());
+}

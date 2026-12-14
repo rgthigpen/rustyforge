@@ -175,7 +175,7 @@ impl Game {
             // what triggers at once can still change which there are. Java: `delayedTriggersWorkingCopy`
             let delayed = self.delayed.clone();
             // those for mana did not wait
-            let mana = matches!(w.event, Happened::TappedForMana { .. });
+            let mana = matches!(w.event, Happened::TappedForMana { .. } | Happened::ManaAdded { .. });
             let immediate = if mana { Vec::new() } else { self.find_triggers(&w, true) };
             for t in immediate {
                 if self.use_trigger(&t) {
@@ -394,7 +394,7 @@ impl Game {
             {
                 // what happens at once is not a triggered ability, except for mana
                 let more = match (trigger.immediate, &w.event) {
-                    (true, Happened::TappedForMana { .. }) => {
+                    (true, Happened::TappedForMana { .. } | Happened::ManaAdded { .. }) => {
                         Some(self.trigger_counts(trigger, &ctx, (&w.event, &w.cause), &w.before, moves).1)
                     }
                     (true, _) => Some(0),

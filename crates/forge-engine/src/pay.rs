@@ -17,7 +17,7 @@ use crate::state::{
     AbilityKind, AbilityRef, CardId, Cause, Ctx, Game, Mana, Moved, Paid, PlayerId, Root, Snap, StackItem, Target,
 };
 use crate::turn::Stop;
-use crate::watched::{Key, Thing};
+use crate::watched::{Key, Spell, Thing};
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
 
@@ -661,7 +661,7 @@ impl Game {
         self.annals.used.push(Used { ability: Arc::clone(ability), source, by: p });
         self.past_mut(p).tapped_land |= ctx.tapped_for_mana && ctx.source.types().is(CoreType::Land);
         // Java: `MagicStack.add`, which carries mana abilities out instead of putting them on the stack
-        self.activated_this(&StackItem {
+        let item = StackItem {
             spell: None,
             lost_card: false,
             ctx: Ctx { kind: AbilityKind::Activated, ..ctx.clone() },
@@ -672,8 +672,14 @@ impl Game {
             exhaust: ability.exhaust,
             power_up: ability.power_up,
             text: ability.text.clone(),
-        });
+        };
+        self.activated_this(&item);
         self.run_steps(io, &mut ctx, &steps, 0, &ability.text)?;
+        let source = self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
+        let cause = Cause { player: Some(p), amount: ctx.mana_made, ..Cause::default() }
+            .with(Key::SpellAbility, [Thing::Spell(Arc::new(Spell::of(&item, Arc::clone(&source))))])
+            .with(Key::Source, [Thing::Card(source)]);
+        self.happen_watched(TriggerType::AbilityResolves, cause);
         Ok(true)
     }
 
