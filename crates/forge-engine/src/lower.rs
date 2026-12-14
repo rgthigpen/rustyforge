@@ -1947,9 +1947,8 @@ impl<'a> Lower<'a> {
             _ if self.trigger.is_none() => return Err(format!("defined {text}")),
             _ if let Some(d) = self.trigger.and_then(|t| self.watched_object(t, text)) => d?,
             "TriggeredCardLKILKICopy" if self.trigger == Some(T::ChangesZone) => Defined::TriggerCardBefore,
-            "TriggeredCardLKIController" if self.trigger == Some(T::ChangesZone) => {
-                controller(Defined::TriggerCardBefore)
-            }
+            // Java: effects call `Card.setController` before `GameAction.changeZone` copies the card
+            "TriggeredCardLKIController" if self.trigger == Some(T::ChangesZone) => controller(Defined::TriggerCard),
             "TriggeredNewCardLKICopy" | "TriggeredNewCard" => Defined::NewTriggerCard,
             "TriggeredCardLKICopy" => Defined::TriggerCard,
             // a spell is what it was when it was cast

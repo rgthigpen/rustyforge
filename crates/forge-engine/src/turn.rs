@@ -4,6 +4,7 @@ use crate::watched::{Key, Thing};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use forge_cards::mana::Colors;
 use forge_cards::{CoreType, Supertype, TriggerType};
 
 use crate::decide::{Agent, Choice, Decision, Question};
@@ -12,7 +13,7 @@ use crate::lasting::Until;
 use crate::poison::{DEADLY, poison};
 use crate::replace::{Attempt, Loss, What};
 use crate::rules::{CounterKind, Kw, Phase, UntapLimit, Way, Zone};
-use crate::state::{CardId, Cause, Ctx, Game, PlayerId, Target, Winner};
+use crate::state::{Card, CardId, Cause, Ctx, Game, PlayerId, Target, Winner};
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
 
@@ -107,6 +108,7 @@ impl Game {
     fn begin(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
         self.active = PlayerId(self.rng.below(self.players.len()) as u8);
         self.say(|g| format!("{} goes first", g.player(g.active).name));
+        self.mark_colors(io)?;
         for p in self.alive() {
             let mut mulligans = 0;
             let hand_size = usize::try_from(self.player(p).hand_size).unwrap_or(0);
@@ -127,6 +129,20 @@ impl Game {
             for id in bottom {
                 let how = crate::events::Arrival { position: -1, ..Default::default() };
                 self.move_cards_with(io, &[id], Zone::Library, &how)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Each player circles two colors on every Cryptic Spires, if that was not done as the deck was built. Java:
+    /// `GameAction.runPreOpeningHandActions`, which asks only computer players.
+    fn mark_colors(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
+        for p in self.alive() {
+            let open = |c: &Card| c.owner == p && c.marked == Colors::NONE && *c.whole.name == *"Cryptic Spires";
+            for id in (0..self.cards.len() as u32).map(CardId) {
+                if open(self.card(id)) {
+                    self.card_mut(id).marked = self.ask_colors(io, p, id, 2)?;
+                }
             }
         }
         Ok(())

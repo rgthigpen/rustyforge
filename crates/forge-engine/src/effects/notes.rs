@@ -50,7 +50,11 @@ impl Act for Notes {
             }
         }
         if let Some(n) = &self.number {
-            let (n, name) = (g.amount(n, ctx, steps), ctx.source.rules.name.clone());
+            // Java: `Card.getName`, so what has just been exiled face down is noted as nothing at all
+            let source = g.card(ctx.source.obj.id);
+            let hidden = g.is_current(ctx.source.obj) && source.face.is_down();
+            let name = if hidden { source.rules.name.clone() } else { ctx.source.rules.name.clone() };
+            let n = g.amount(n, ctx, steps);
             for p in &players {
                 let noted = &mut g.player_mut(*p).noted_numbers;
                 noted.retain(|(have, _)| *have != name);

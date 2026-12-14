@@ -201,6 +201,7 @@ enough: one entry that came from reading alone turned out to be wrong.
 | Replacing the creature type Bat also changes "Battlefield" in the scripts. Wingnut, Bat on the Belfry gets triggers that work in the zone "Elftlefield", which is none | `AbilityUtils.getReplacedText` only asks that a word begins there, not that it ends | Shown by calling `Card.addChangedTextTypeWord` in Java |
 | A card that asks for one of several additional costs is cast without any of them if it is face down in exile. Disruption Protocol then costs only its mana | `PlaySpellAbility.playSpellAbility` turns the card up after `GameActionUtil.getAdditionalCostSpell` has asked it for its keywords | Seed 7400000, game 187: cast from exile with Gonti, Night Minister, with {U}{U} paid and nothing tapped |
 | Tempt with Mayhem copies nothing if every opponent declines, although it says that you copy the spell once anyway | `AbilityUtils.playerXCount` returns 0 if there are no players, before the `/Plus.1` of the script | Seed 7400000, game 56: the opponent says no, and the stack has only the first spell |
+| Lupine Harbingers gets a +1/+1 counter for every turn that its controller has begun, and not only for those since it was foretold | `BookkeepingEffect` notes the number under `Card.getName()`, which is empty by then because the card is face down in exile. `NotedNumber` asks for Lupine Harbingers and finds 0 | Seed 7420000, games 48, 72, 91 and 162 |
 
 ## Refused for a reason
 

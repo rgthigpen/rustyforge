@@ -1092,8 +1092,6 @@ impl Game {
                     format!("{} exiles {name} for later ({kind:?})", g.player(p).name)
                 });
                 self.move_cards(io, &[id], Zone::Exile)?;
-                // before it is turned face down
-                self.run_static_triggers(io)?;
                 let card = self.card_mut(id);
                 card.foretold = kind == Special::Foretell;
                 if kind == Special::Plot {

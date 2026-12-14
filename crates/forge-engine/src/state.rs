@@ -97,6 +97,8 @@ pub struct Card {
     pub rules: Arc<CardRules>,
     /// The changes that make it what it is now, worked out by [`Game::refresh`].
     pub changes: Vec<Applied>,
+    /// The colors that its player circled on it before the game.
+    pub marked: Colors,
     /// What it would say, the words that were changed, and what it says with them.
     pub reworded: Option<(Arc<CardRules>, crate::words::Words, Arc<CardRules>)>,
     /// Whether it is changed although it is not on the battlefield.
@@ -1257,6 +1259,7 @@ impl Game {
             rules,
             changes: Vec::new(),
             reworded: None,
+            marked: Colors::NONE,
             altered: false,
             stickers: Vec::new(),
             owner,

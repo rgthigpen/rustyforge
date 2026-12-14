@@ -1253,6 +1253,8 @@ pub enum Kinds {
     Fixed(Vec<u8>),
     /// Each a color of a commander's identity. There are no commanders yet, and then it is none.
     Identity,
+    /// Each one of the colors that were marked on the card before the game, or colorless if there are none.
+    Marked,
     /// All of it one kind that other cards have or could make.
     Like(Like),
     /// The chosen color, or one of these kinds. `each` is chosen separately.

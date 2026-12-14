@@ -620,7 +620,9 @@ impl Game {
         let started = batch.map(|b| if self.table.moves.is_empty() { &b.there } else { &self.table.there });
         let there: OnceCell<HashSet<Obj>> = OnceCell::new();
         let there = || there.get_or_init(|| started.into_iter().flatten().copied().collect());
-        for (i, c) in self.cards.iter().enumerate() {
+        // Java: `Game.forEachCardInGame`, which leaves cards out that are no part of the game
+        let outside = matches!(event.affected, Target::Card(o) if self.card(o.id).zone == Zone::Sideboard);
+        for (i, c) in self.cards.iter().enumerate().filter(|(_, c)| outside || c.zone != Zone::Sideboard) {
             let id = CardId(i as u32);
             let now = !c.rules.replacements.is_empty() || !c.counters.is_empty() || new == Some(id);
             if !now && !able.contains(&id) {

@@ -69,6 +69,8 @@ const TOO_MANY_MODES: &str = "Forge's AI broke the rules: it chose more modes th
 const MODES_TWICE: &str = "each mode that it chose is there twice";
 /// `PlayerControllerAi.chooseCardName` ends with that name, whatever was asked for.
 const MORPHLING: &str = "it named Morphling because no card fits";
+/// `ComputerUtilMana.payManaCost` does not call `Card.setXManaCostPaidByColor`, as `PlaySpellAbility` does for a person.
+const NO_X_COLORS: &str = "it did not say which colors of mana it spent on X, and gained no life";
 /// `CharmAi.chooseOptionsAi` goes through all of them once more at the end, and counts no pawprints then.
 const TOO_MANY_PRINTS: &str = "it chose modes that are worth more pawprints than there are";
 /// `ComputerUtilCombat.getDamageToKill` is content with 1 for what has `DestroyWhenDamaged`.
@@ -209,6 +211,7 @@ impl Follower {
                     && what != TOO_MANY_PRINTS
                     // nor does it know a name if there is none
                     && what != MORPHLING
+                    && what != NO_X_COLORS
                     && self.acting.is_some_and(|p| self.is_random(p)) =>
             {
                 format!("{RANDOM_ODDITY}{what}")
@@ -292,7 +295,7 @@ impl Follower {
                 "commander" => self.compare_commanders(g, r, &mut differences),
                 // see `compare_details`
                 "permanent" if priority.is_none() && self.is_down(g, r.id(1)) => {}
-                "permanent" => self.compare_permanent(g, r, &mut differences),
+                "permanent" => self.compare_permanent(g, r, priority.is_none(), &mut differences),
                 _ => {}
             }
         }
@@ -306,7 +309,9 @@ impl Follower {
         }
         // those who have lost are not listed
         let listed: Vec<_> = state_players(&self.records[start..]).filter_map(|r| player(r.get(1))).collect();
-        for p in g.alive().into_iter().filter(|p| !listed.contains(p)) {
+        // and in a draw that is nobody. Java: `Player.intentionalDraw`
+        let draw = priority.is_none() && g.winner == Some(None) && listed.is_empty();
+        for p in g.alive().into_iter().filter(|p| !listed.contains(p) && !draw) {
             differences.push(format!("{} has lost in Java, not here", g.player(p).name));
         }
         if self.records.iter().take(500).any(|r| r.kind() == "writes") {
@@ -410,11 +415,24 @@ impl Follower {
             self.fail(format!("{AI_ODDITY}it counted what it only thought about among what it had animated"));
         } else if self.named_anything(start) {
             self.fail(format!("{AI_ODDITY}{MORPHLING}"));
+        } else if self.soul_burn(start, &differences) {
+            self.fail(format!("{AI_ODDITY}{NO_X_COLORS}"));
         } else if self.left_equipment(g, start, end) {
             self.fail(format!("{AI_ODDITY}it did not choose what to attach an equipment to"));
         } else {
             self.fail(differences.join("\n"));
         }
+    }
+
+    /// Whether nobody gained life from Soul Burn, the only card that asks for the colors that were spent on X, and
+    /// nothing else is different.
+    fn soul_burn(&self, start: usize, differences: &[String]) -> bool {
+        let burnt = |r: &Record| r.kind() == "move" && r.get(2) == "Stack" && r.get(4) == "Soul Burn";
+        let less = |d: &String| {
+            let (java, here) = d.strip_prefix('p')?.split_once(" life: Java ")?.1.split_once(", here ")?;
+            Some(java.parse::<i32>().ok()? < here.parse().ok()?)
+        };
+        self.records[self.at..start].iter().any(burnt) && differences.len() == 1 && less(&differences[0]) == Some(true)
     }
 
     /// Whether a card was named before this state although there was none that could be.
@@ -494,7 +512,18 @@ impl Follower {
                     let same = s.kind() == "sacrifice" && (s.get(1), s.id(2)) == (r.get(1), r.id(2));
                     s.used && same && list(r.get(3)).filter(|id| moved(*id)).all(named)
                 };
-                !list(r.get(3)).any(moved) || here.iter().any(|s| paid(s) || again(s))
+                // a card that could have been cast like that and is still in the hand has cost nothing, and whatever
+                // has gone since then went for something else
+                let tried = |id: &CardId| {
+                    let about = |o: &Record| match o.kind() {
+                        "act" => o.id(3) == r.id(2),
+                        "costs" | "paid" | "move" => [o.id(1), o.id(2)][usize::from(o.kind() == "paid")] == r.id(2),
+                        _ => false,
+                    };
+                    g.card(*id).zone == Zone::Hand && !here.iter().any(about)
+                };
+                let tried = self.ids.get(&r.id(2)).is_some_and(tried);
+                tried || !list(r.get(3)).any(moved) || here.iter().any(|s| paid(s) || again(s))
             }
             // Java asks first and only then finds out whether it is possible at all. Whoever wanted to play a card
             // that cannot be played still has it where it was, and whoever did not want to pay has paid nothing
@@ -514,16 +543,23 @@ impl Follower {
                     card.and_then(|id| self.ids.get(&id)).is_some_and(is_contraption)
                         && after.any(|c| c.kind() == "choose" && c.get(3) == "entity")
                 };
-                // `PlayEffect` asks about the only card there is, even if it is a land and no more can be played
-                let no_more_lands = || {
+                // `PlayEffect` asks about the only card there is, even if it is a land and no more can be played, or a
+                // spell that may not be cast. That one is put on the stack and back, which only its next move tells
+                let not_played = || {
                     let before = here.iter().take_while(|b| !std::ptr::eq(*b, r)).last();
                     before.filter(|b| b.kind() == "picks" && b.get(2) == id).is_some_and(|b| {
                         let land = self.ids.get(&b.id(4)).is_some_and(|id| g.card(*id).whole.is(CoreType::Land));
-                        land && !here.iter().any(|m| m.kind() == "move" && m.id(1) == b.id(4))
+                        let after = here.iter().skip_while(|o| !std::ptr::eq(*o, r));
+                        let mut moves = after.filter(|m| m.kind() == "move" && m.id(1) == b.id(4));
+                        match (moves.next(), moves.next()) {
+                            (None, _) => land,
+                            (Some(to), Some(next)) => to.get(3) == "Stack" && next.get(2) == to.get(2),
+                            _ => false,
+                        }
                     })
                 };
                 match (what, r.get(3)) {
-                    ("action", "yes") => here.iter().any(picked) && !here.iter().any(moved) || no_more_lands(),
+                    ("action", "yes") => here.iter().any(picked) && !here.iter().any(moved) || not_played(),
                     ("trigger", "no") => costs || cranks(),
                     ("trigger", _) => cranks(),
                     _ => false,
@@ -994,7 +1030,7 @@ impl Follower {
         }
     }
 
-    fn compare_permanent(&self, g: &Game, r: &Record, out: &mut Vec<String>) {
+    fn compare_permanent(&self, g: &Game, r: &Record, last: bool, out: &mut Vec<String>) {
         let name = r.get(2);
         let Some(id) = self.ids.get(&r.id(1)).copied() else {
             out.push(format!("{name}: unknown token in Java"));
@@ -1018,7 +1054,15 @@ impl Follower {
         field("sickness", r.get(6), if creature && !c.settled && !g.has(id, Kw::Haste) { "sick" } else { "ready" });
         field("damage", r.get(7), &c.damage.to_string());
         let size = if creature { format!("{}/{}", c.now.power, c.now.toughness) } else { "-".to_owned() };
-        field("size", r.get(8), &size);
+        // Java does not ask any more what its own abilities make of it once the game is over, such as those that count
+        // the life of players or whether it has dealt damage
+        let counts = || {
+            let own = |s: &forge_engine::rules::Static| matches!(s, forge_engine::rules::Static::Continuous { .. });
+            last && c.rules.statics.iter().any(|s| own(s))
+        };
+        if !counts() {
+            field("size", r.get(8), &size);
+        }
         let mut counters: Vec<_> = c.counters.iter().map(|(k, n)| format!("{}={n}", k.name())).collect();
         counters.sort_unstable();
         let counters = if counters.is_empty() { "-".to_owned() } else { counters.join(",") };
@@ -1040,7 +1084,9 @@ impl Follower {
         here.extend(c.rules.named.iter().filter(|n| n.name.starts_with("Hexproof")).map(|_| "hexproof".to_owned()));
         here.extend(c.rules.named.iter().filter(|n| n.name.starts_with("Toxic")).map(|_| "toxic".to_owned()));
         let java = names(r.get(11));
-        field("keywords", &format!("{java:?}"), &format!("{here:?}"));
+        if !counts() {
+            field("keywords", &format!("{java:?}"), &format!("{here:?}"));
+        }
         if r.fields.len() > 12 {
             field("face", r.get(12), &java_state(c, c.rules.face));
         }
@@ -1859,8 +1905,16 @@ impl Follower {
                     let known = |f: &Self, r: &Record| {
                         d.choices.iter().any(|c| matches!(c, Choice::Card(id) if f.is(r.id(1), *id)))
                     };
-                    let i = self.counters(*how == Paying::PutCounters, known)?;
-                    let id = self.records[i].id(1);
+                    let id = match self.counters(*how == Paying::PutCounters, known) {
+                        Some(i) => self.records[i].id(1),
+                        // no counter at all is not written down, but it is paid with something
+                        None => {
+                            let of = |r: &Record| r.kind() == "costs" && Some(r.id(1)) == source;
+                            let r = self.records[self.at..self.until].iter().find(|r| of(r))?;
+                            let on = r.get(2).split(';').find_map(|l| l.strip_prefix("CounterPut="))?;
+                            on.parse().ok()?
+                        }
+                    };
                     Some(vec![d.choices.iter().position(|c| matches!(c, Choice::Card(x) if self.is(id, *x)))?])
                 }
                 Paying::Whose => {
@@ -3350,7 +3404,8 @@ fn makes(a: &Activated, kind: usize) -> bool {
             Kinds::Like(_) => true,
             Kinds::Identity => false,
             // whether it can be this one depends on the game
-            Kinds::Chosen { .. } | Kinds::ColorsOf(_) | Kinds::Again | Kinds::Noted | Kinds::Symbols { .. } => true,
+            Kinds::Chosen { .. } | Kinds::ColorsOf(_) | Kinds::Again | Kinds::Noted => true,
+            Kinds::Marked | Kinds::Symbols { .. } => true,
         },
         _ => false,
     })

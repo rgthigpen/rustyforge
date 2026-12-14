@@ -29,8 +29,6 @@ pub struct Waiting {
     /// What the same effect put onto the battlefield, which does not look back at it. Java:
     /// `CardZoneTable.triggerChangesZoneAll`.
     newcomers: Arc<Vec<Obj>>,
-    /// What does not use the stack has happened.
-    ran: bool,
     /// The abilities that trigger, once that is settled.
     found: Option<Vec<PendingTrigger>>,
     /// It happened while something was resolving.
@@ -101,7 +99,6 @@ impl Game {
             cause: Arc::new(cause),
             before,
             newcomers,
-            ran: false,
             found: None,
             resolving: self.resolving.is_some(),
         });
@@ -115,7 +112,6 @@ impl Game {
             cause: Arc::new(cause),
             before,
             newcomers,
-            ran: false,
             found: None,
             resolving: self.resolving.is_some(),
         };
@@ -206,22 +202,10 @@ impl Game {
         Ok(())
     }
 
-    /// What triggers without using the stack, at once and not when the next player gets priority. Java:
-    /// `TriggerHandler.runTrigger`.
-    pub(crate) fn run_static_triggers(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
-        let mut waiting = std::mem::take(&mut self.waiting);
-        for w in &mut waiting {
-            self.run_static(io, w)?;
-        }
-        self.waiting.splice(0..0, waiting);
-        Ok(())
-    }
-
-    fn run_static(&mut self, io: Io<'_, '_>, w: &mut Waiting) -> Result<bool, Stop> {
+    /// What triggers without using the stack.
+    fn run_static(&mut self, io: Io<'_, '_>, w: &Waiting) -> Result<bool, Stop> {
         // those for mana did not wait
-        if matches!(w.event, Happened::TappedForMana { .. } | Happened::ManaAdded { .. })
-            || std::mem::replace(&mut w.ran, true)
-        {
+        if matches!(w.event, Happened::TappedForMana { .. } | Happened::ManaAdded { .. }) {
             return Ok(false);
         }
         let mut changed = false;
@@ -245,7 +229,7 @@ impl Game {
             changed |= w.event.is_entering();
             // what triggers at once can still change which there are. Java: `delayedTriggersWorkingCopy`
             let delayed = self.delayed.clone();
-            changed |= self.run_static(io, &mut w)?;
+            changed |= self.run_static(io, &w)?;
             let found = w.found.take().unwrap_or_else(|| self.find_triggers(&w, false));
             for t in found {
                 if self.use_trigger(&t) {
@@ -348,7 +332,6 @@ impl Game {
             cause: Arc::new(cause.clone()),
             before: Arc::default(),
             newcomers: Arc::default(),
-            ran: false,
             found: None,
             resolving: self.resolving.is_some(),
         };
@@ -365,7 +348,9 @@ impl Game {
         let then = Then::default();
         let active = |id: CardId| any(id, &self.card(id).rules.triggers) || had.contains(&id);
         let others = (0..self.cards.len()).map(|i| CardId(i as u32));
-        let others = others.filter(|id| !matches!(self.card(*id).zone, Zone::Battlefield | Zone::Nowhere));
+        // Java: `Game.forEachCardInGame`
+        let elsewhere = |zone| !matches!(zone, Zone::Battlefield | Zone::Nowhere | Zone::Sideboard);
+        let others = others.filter(|id| elsewhere(self.card(*id).zone));
         for id in self.battlefield.iter().copied().chain(others).filter(|id| active(*id)) {
             self.triggers_of(&self.snap(id), w, &then, false, &wanted, (&mut left, &mut out));
         }

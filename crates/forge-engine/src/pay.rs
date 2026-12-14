@@ -811,11 +811,8 @@ impl Game {
             // only people learn something from it
             Pay::RevealChosen { .. } => {}
             Pay::ChooseColor => {
-                let colors = ["white", "blue", "black", "red", "green"];
-                let choices = colors.iter().map(|c| Choice::Text((*c).to_owned())).collect();
-                let picked = self.ask(io, p, Question::Choose(Wanted::Colors), Some(id), choices, count, count)?;
-                let mask = picked.iter().fold(0, |mask, i| mask | 1 << i);
-                self.card_mut(id).chosen.colors = (mask != 0).then_some(Colors(mask));
+                let colors = self.ask_colors(io, p, id, count)?;
+                self.card_mut(id).chosen.colors = (colors != Colors::NONE).then_some(colors);
             }
             Pay::Choose(effect) => {
                 let ctx = Ctx { you: p, ..self.ctx(id) };
@@ -1036,6 +1033,14 @@ impl Game {
     fn with_twins(&self, cards: Vec<CardId>) -> Vec<CardId> {
         let twin = |id: &CardId| cards.iter().any(|o| o != id && self.name(*o) == self.name(*id));
         cards.iter().copied().filter(twin).collect()
+    }
+
+    /// This many different colors.
+    pub(crate) fn ask_colors(&self, io: Io<'_, '_>, p: PlayerId, id: CardId, n: usize) -> Result<Colors, Stop> {
+        let colors = ["white", "blue", "black", "red", "green"];
+        let choices = colors.iter().map(|c| Choice::Text((*c).to_owned())).collect();
+        let picked = self.ask(io, p, Question::Choose(Wanted::Colors), Some(id), choices, n, n)?;
+        Ok(Colors(picked.iter().fold(0, |mask, i| mask | 1 << i)))
     }
 
     /// One after another, so that enough others with one of the types that they share are left.
