@@ -8,7 +8,7 @@ use forge_cards::keyword::KeywordLine;
 
 use super::{Act, Io};
 use crate::lower::{Lower, Lowered, simple};
-use crate::rules::{Amount, CardRules, Defined, Effect, Op, TargetSpec, Zone};
+use crate::rules::{Amount, CardRules, Effect, Op, TargetSpec, Zone};
 use crate::state::{Ctx, Game, Step, Target};
 use crate::turn::Stop;
 
@@ -18,10 +18,17 @@ struct Haunt;
 
 impl Act for Haunt {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
-        let source = g.defined_cards(&Defined::Source, ctx, steps);
-        let Some(source) = source.into_iter().find(|o| g.is_current(*o) && !g.card(o.id).token) else { return Ok(()) };
+        let source = ctx.source.obj;
         let Some(Target::Card(haunted)) = steps.last().and_then(|s| s.targets.first()).copied() else { return Ok(()) };
-        if g.card(source.id).zone == Zone::Graveyard {
+        let card = g.card(source.id);
+        // for Java it is still the same card if it has returned from the graveyard to the battlefield
+        // (`GameAction.changeZone` only copies what goes anywhere else), and is exiled from there
+        let there = match card.zone {
+            Zone::Graveyard => card.stay == source.stay || card.stay == source.stay + 1,
+            Zone::Battlefield => card.stay == source.stay + 2,
+            _ => false,
+        };
+        if there && !card.token {
             g.move_cards(io, &[source.id], Zone::Exile)?;
             g.card_mut(source.id).haunting = (g.card(source.id).zone == Zone::Exile).then_some(haunted);
         }
@@ -36,10 +43,14 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
     }
     let effect = l.sub(&k.details)?;
     let moves = "Mode$ ChangesZone | ValidCard$";
+    // as Java has it, with a word that should have been replaced
+    let text = "TriggerDescription$ When CARDNAME enters or the creature it haunts dies, ABILITY";
     let dies = "Origin$ Battlefield | Destination$ Graveyard";
-    let haunted = format!("{moves} Creature.HauntedBy | {dies} | TriggerZones$ Exile");
+    let haunted = format!("{moves} Creature.HauntedBy | {dies} | TriggerZones$ Exile | {text}");
     rules.triggers.push(Arc::new(l.overridden(&haunted, Arc::clone(&effect))?));
-    rules.triggers.push(Arc::new(l.overridden(&format!("{moves} Card.Self | Destination$ Battlefield"), effect)?));
+    rules
+        .triggers
+        .push(Arc::new(l.overridden(&format!("{moves} Card.Self | Destination$ Battlefield | {text}"), effect)?));
     let target = TargetSpec {
         filter: l.filter("Creature")?,
         zones: vec![Zone::Battlefield],
@@ -58,6 +69,8 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
         limits: Vec::new(),
     };
     let haunt = Arc::new(Effect { target: Some(target), ..Effect::clone(&simple(Op::Act(Arc::new(Haunt)))) });
-    rules.triggers.push(Arc::new(l.overridden(&format!("{moves} Card.Self | {dies}"), haunt)?));
+    rules
+        .triggers
+        .push(Arc::new(l.overridden(&format!("{moves} Card.Self | {dies} | TriggerDescription$ Haunt"), haunt)?));
     Ok(())
 }

@@ -285,6 +285,8 @@ impl Game {
 
     fn run_phase(&mut self, io: Io<'_, '_>, phase: Phase, attacked: &mut bool) -> Result<(), Stop> {
         let p = self.active;
+        // day and night can have turned something over, and what that does matters for what triggers now
+        self.as_they_transform(io)?;
         match phase {
             Phase::Untap => {
                 self.untap_step(io, p)?;

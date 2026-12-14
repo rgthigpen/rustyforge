@@ -59,7 +59,10 @@ impl Game {
             self.leave_watches.retain(|w| w.ctx.you != p);
             self.delayed.retain(|d| d.from.you != p);
         }
-        self.refresh();
+        // nothing is worked out again once the game is over
+        if self.winner.is_none() {
+            self.refresh();
+        }
         Ok(())
     }
 
@@ -121,8 +124,9 @@ impl Game {
         }
         let hosted: Vec<_> =
             self.battlefield.iter().copied().filter(|o| self.card(*o).attached_to == Some(id)).collect();
+        // Java: `Card.removeAttachedTo`, with which nothing triggers and a bestowed card stays an Aura
         for other in hosted {
-            self.detach(other, Arc::clone(&old));
+            self.card_mut(other).attached_to = None;
         }
         // also from what nobody sees at the moment
         for other in self.phased.iter().map(|p| p.card).collect::<Vec<_>>() {

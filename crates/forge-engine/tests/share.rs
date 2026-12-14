@@ -69,14 +69,16 @@ fn barren_glory_wants_nothing_else_and_an_empty_hand() {
 }
 
 #[test]
-fn an_additional_upkeep_never_comes_from_paradox_haze() {
-    // Java counts the first upkeep before it asks whether there has been none
+fn the_first_upkeep_of_a_turn_is_followed_by_another_one() {
     let mut p = Position::new();
     p.field(ME, &["Island", "Island", "Island"]);
     p.hand(ME, &["Paradox Haze"]);
-    p.moves(ME, &["cast Paradox Haze", "me"]);
-    p.run(3);
-    assert!(!p.log().contains("Paradox Haze triggers"), "{}", p.log());
+    p.moves(ME, &["cast Paradox Haze", "you"]);
+    p.run(2);
+    // once in their turn, and not again in the upkeep that it adds
+    assert_eq!(p.log().matches("Paradox Haze triggers").count(), 1, "{}", p.log());
+    p.run(2);
+    assert_eq!(p.log().matches("Paradox Haze triggers").count(), 2, "{}", p.log());
 }
 
 #[test]
@@ -658,4 +660,86 @@ fn what_a_loser_had_leaves_nothing_behind() {
     p.moves(ME, &["respond", "cast Shock", "you"]);
     p.run(2);
     assert_eq!((p.game.winner, p.game.stack.len()), (Some(Some(ME)), 0), "{}", p.log());
+}
+
+#[test]
+fn types_that_java_does_not_know_are_forgotten() {
+    // Minotaur Child Guest, and no list has Child
+    let mut p = Position::new();
+    let champion = p.field(ME, &["Wee Champion"])[0];
+    assert_eq!(p.game.card(champion).rules.types.subtypes, ["Minotaur", "Guest"]);
+}
+
+#[test]
+fn cards_of_a_player_who_has_lost_still_count_as_exiled() {
+    let mut p = Position::with_players(3);
+    p.field(ME, &["River Song's Diary", "Mountain", "Mountain"]);
+    p.field(YOU, &["Mountain", "Mountain"]);
+    p.hand(ME, &["Shock", "Shock"]);
+    p.hand(YOU, &["Shock", "Shock"]);
+    p.moves(ME, &["cast Shock", "third", "cast Shock", "third"]);
+    p.moves(YOU, &["main1", "cast Shock", "third", "cast Shock", "third"]);
+    p.run(2);
+    p.game.player_mut(YOU).life = 0;
+    p.run(2);
+    assert!(p.game.player(YOU).lost, "{}", p.log());
+    assert!(p.log().contains("if there are four or more cards exiled"), "{}", p.log());
+}
+
+#[test]
+fn creatures_without_abilities_do_not_devour() {
+    for splendor in [false, true] {
+        let mut p = Position::new();
+        p.field(ME, &["Swamp", "Swamp", "Swamp", "Swamp", "Swamp", "Swamp", "Craw Wurm", "Grizzly Bears"]);
+        let feaster = p.hand(ME, &["Feaster of Fools"])[0];
+        if splendor {
+            let aura = p.field(YOU, &["Overwhelming Splendor"])[0];
+            p.game.card_mut(aura).marks.enchants = Some(ME);
+        }
+        p.moves(ME, &["cast Feaster of Fools"]);
+        if !splendor {
+            p.moves(ME, &["yes", "Craw Wurm", "Grizzly Bears"]);
+        }
+        p.run(1);
+        let devoured = p.game.card(feaster).marks.devoured.len();
+        assert_eq!(devoured, if splendor { 0 } else { 2 }, "{}", p.log());
+    }
+}
+
+#[test]
+fn a_gargoyle_that_is_back_can_only_haunt_itself() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp"; 7]);
+    p.hand(ME, &["Necromantic Selection"]);
+    let gargoyle = p.field(YOU, &["Graven Dominator"])[0];
+    p.moves(ME, &["cast Necromantic Selection", "Graven Dominator"]);
+    p.run(1);
+    // it was exiled from the battlefield then
+    assert_eq!(p.zone(gargoyle), Zone::Exile, "{}", p.log());
+}
+
+#[test]
+fn a_bestowed_card_stays_an_aura_if_its_host_goes_with_a_loser() {
+    let mut p = Position::with_players(3);
+    let bears = p.field(YOU, &["Grizzly Bears"])[0];
+    p.field(ME, &["Forest", "Forest"]);
+    let elk = p.hand(ME, &["Trickster's Elk"])[0];
+    p.moves(ME, &["cast Trickster's Elk with Bestow", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.game.card(elk).attached_to, Some(bears), "{}", p.log());
+    p.game.player_mut(YOU).life = 0;
+    p.run(1);
+    assert_eq!(p.zone(elk), Zone::Graveyard, "{}", p.log());
+}
+
+#[test]
+fn what_happens_at_the_end_of_turn_is_also_set_up_for_what_has_left() {
+    let mut p = Position::new();
+    p.field(ME, &["Chimeric Coils", "Island", "Island"]);
+    p.field(YOU, &["Forest", "Forest", "Forest"]);
+    p.hand(YOU, &["Naturalize"]);
+    p.moves(ME, &["use Chimeric Coils", "1"]);
+    p.moves(YOU, &["respond", "cast Naturalize", "Chimeric Coils"]);
+    p.run(1);
+    assert!(p.log().contains("Chimeric Coils triggers: Sacrifice at End"), "{}", p.log());
 }

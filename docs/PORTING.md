@@ -187,7 +187,7 @@ enough: one entry that came from reading alone turned out to be wrong.
 | Brazen Bluff always exiles the spell, although its controller may say no | `ChangeZoneEffect.removeFromStack` does not look at `Optional$` | Seed 7380000, games 191 and 274 of the first run of 360: it resolves, nobody is asked, the spell is exiled |
 | What leaves the battlefield is turned to its front before replacement effects look at it. "If a creature would die" does nothing for a Dragon-Kami's Egg, whose front is a Saga, although the Egg is a creature | `GameAction.changeZone`, where `setState(CardStateName.Original)` comes before `ReplacementType.Moved` | In recordings |
 | A card that is discovered and must not be cast, for example because of Drannith Magistrate, is offered anyway. Whoever says yes leaves it in exile instead of getting it into the hand | `DiscoverEffect` | In recordings |
-| Paradox Haze never triggers | `PhaseHandler` counts an upkeep before its triggers run, and `isFirstUpkeep` asks whether none has been counted yet | Read in Java |
+| What was exiled with a card still counts after its owner has lost and it has left the game, for example for River Song's Diary | `Game.onPlayerLost` takes such cards out of what others remember, but not out of `Card.exiledCards` | In a recording |
 | Triggers of a player who has lost, from an effect that goes on without them, wait for ever | `MagicStack.chooseOrderOfSimultaneousStackEntry` | Read in Java |
 
 ## Refused for a reason

@@ -511,3 +511,52 @@ ManaCost:no cost
 Colors:green,blue
 Types:Creature Fractal
 PT:0/0
+
+Name:Wee Champion
+ManaCost:R
+Types:Creature Minotaur Child Guest
+PT:0/1
+T:Mode$ StickerPlaced | ValidPlayer$ You | StickerKind$ Name,Ability,PT | TriggerZones$ Battlefield | Execute$ TrigPump | TriggerDescription$ Whenever you place a sticker, CARDNAME gets +1/+1 until end of turn. If it's an art sticker, instead put a +1/+1 counter on CARDNAME.
+T:Mode$ StickerPlaced | ValidPlayer$ You | StickerKind$ Art | TriggerZones$ Battlefield | Execute$ TrigCounter | Secondary$ True | TriggerDescription$ Whenever you place an art sticker, put a +1/+1 counter on CARDNAME.
+SVar:TrigPump:DB$ Pump | Defined$ Self | NumAtt$ +1 | NumDef$ +1
+SVar:TrigCounter:DB$ PutCounter | Defined$ Self | CounterType$ P1P1 | CounterNum$ 1
+DeckHas:Ability$Counters
+
+Name:Graven Dominator
+ManaCost:4 W W
+Types:Creature Gargoyle
+PT:4/4
+K:Flying
+K:Haunt:TrigAnimate
+SVar:TrigAnimate:DB$ AnimateAll | ValidCards$ Creature.StrictlyOther | Power$ 1 | Toughness$ 1 | SpellDescription$ Each other creature has base power and toughness 1/1 until end of turn.
+
+Name:Overwhelming Splendor
+ManaCost:6 W W
+Types:Enchantment Aura Curse
+K:Enchant:Player
+SVar:AttachAILogic:Curse
+S:Mode$ Continuous | Affected$ Creature.EnchantedPlayerCtrl | SetPower$ 1 | SetToughness$ 1 | RemoveAllAbilities$ True | Description$ Creatures enchanted player controls lose all abilities and have base power and toughness 1/1.
+S:Mode$ CantBeActivated | Activator$ Player.EnchantedBy | ValidSA$ Activated.!ManaAbility+!Loyalty | Description$ Enchanted player can't activate abilities that aren't mana abilities or loyalty abilities.
+
+Name:Feaster of Fools
+ManaCost:4 B B
+Types:Creature Demon
+PT:3/3
+K:Convoke
+K:Flying
+K:Devour:2
+DeckHas:Ability$Counters
+
+Name:Trickster's Elk
+ManaCost:2 G
+Types:Enchantment Creature Elk
+PT:3/3
+K:Bestow:1 G
+S:Mode$ Continuous | AffectedDefined$ Enchanted | Affected$ Creature | SetPower$ 3 | SetToughness$ 3 | SetColor$ Green | RemoveAllAbilities$ True | AddType$ Creature & Elk | RemoveCardTypes$ True | RemoveCreatureTypes$ True | Description$ Enchanted creature loses all abilities and is a green Elk creature with base power and toughness 3/3.
+
+Name:Chimeric Coils
+ManaCost:1
+Types:Artifact
+A:AB$ Animate | Cost$ X 1 | Defined$ Self | Power$ X | Toughness$ X | Types$ Creature,Artifact,Construct | RemoveCreatureTypes$ True | AtEOT$ Sacrifice | Duration$ Permanent | SpellDescription$ CARDNAME becomes an X/X Construct artifact creature. Sacrifice it at the beginning of the next end step.
+SVar:X:Count$xPaid
+AI:RemoveDeck:All

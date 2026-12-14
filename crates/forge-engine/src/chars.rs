@@ -1176,7 +1176,14 @@ impl Game {
             }
             Defined::ExiledWith => {
                 let with = |id: &CardId| self.card(*id).exiled_with == Some(ctx.source.obj);
-                let cards = self.cards_in(Zone::Exile).into_iter().filter(with);
+                // Java still counts those of a player who has lost: `Game.onPlayerLost` leaves `exiledCards` alone
+                let gone = |id: &CardId| {
+                    let c = self.card(*id);
+                    let exiled = c.last.as_ref().is_some_and(|last| last.zone == Zone::Exile);
+                    c.zone == Zone::Nowhere && !c.token && exiled && self.player(c.owner).gone
+                };
+                let all = (0..self.cards.len()).map(|i| CardId(i as u32));
+                let cards = self.cards_in(Zone::Exile).into_iter().chain(all.filter(gone)).filter(with);
                 cards.map(|id| Target::Card(self.obj(id))).collect()
             }
             Defined::TopOfLibrary(n) => {

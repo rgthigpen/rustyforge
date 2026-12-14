@@ -128,7 +128,8 @@ impl Follower {
         let said = |kind: &'static str| self.records[start..end].iter().filter(move |r| r.kind() == kind);
         for (java, id) in ids {
             let c = g.card(id);
-            let nowhere = matches!(c.zone, Zone::Nowhere | Zone::Library);
+            // Java writes nothing about these zones
+            let nowhere = matches!(c.zone, Zone::Nowhere | Zone::Library | Zone::Sideboard);
             if nowhere || c.effect_of.is_some() || lies_with_loser(g, id) {
                 continue;
             }

@@ -1565,7 +1565,8 @@ impl Game {
             *i == id.0 as usize || matches!(c.zone, Zone::Battlefield | Zone::Command) && !c.rules.statics.is_empty()
         };
         let mut could = self.cards.iter().enumerate().filter(counts);
-        if !self.cards.iter().any(about_entering) || !could.any(|(_, c)| c.rules.statics.iter().any(changes)) {
+        let asks = !rules.enters.is_empty() || self.cards.iter().any(about_entering);
+        if !asks || !could.any(|(_, c)| c.rules.statics.iter().any(changes)) {
             return Arc::clone(rules);
         }
         let mut ahead = self.clone();

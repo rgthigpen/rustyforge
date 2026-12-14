@@ -1608,6 +1608,25 @@ class RandomPlayer extends PlayerControllerAi {
         return isRandom() && !faces.isEmpty() ? any(faces).getName() : super.chooseCardName(sa, faces, message);
     }
 
+    /** A card in the game, if its name is one that can be chosen. Forge's AI does not look at what can be. */
+    @Override
+    public String chooseCardName(SpellAbility sa, java.util.function.Predicate<ICardFace> cpp, String valid, String message) {
+        if (!isRandom()) {
+            return super.chooseCardName(sa, cpp, valid, message);
+        }
+        java.util.TreeSet<String> names = new java.util.TreeSet<>();
+        for (Card c : getGame().getCardsInGame()) {
+            if (c.getRules() != null) {
+                for (ICardFace face : c.getRules().getAllFaces()) {
+                    if (face != null && cpp.test(face)) {
+                        names.add(face.getName());
+                    }
+                }
+            }
+        }
+        return names.isEmpty() ? super.chooseCardName(sa, cpp, valid, message) : any(new ArrayList<>(names));
+    }
+
     @Override
     public CounterType chooseCounterType(List<CounterType> options, SpellAbility sa, String prompt, Map<String, Object> params) {
         return isRandom() && !options.isEmpty() ? any(options) : super.chooseCounterType(options, sa, prompt, params);
