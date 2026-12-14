@@ -614,7 +614,7 @@ impl Card {
 
     /// What it says before anything but copying changes it. A copy that does not have the face this
     /// shows is the front. Java: `CardCloneStates.get`.
-    pub(crate) fn base(&self) -> &Arc<CardRules> {
+    pub fn base(&self) -> &Arc<CardRules> {
         // a copy that is turned face down is what the effect says as well
         let original = if self.face.is_down() { &self.whole } else { self.original() };
         let closed = self.face == Face::EmptyRoom && !original.types.has_subtype("Room");
