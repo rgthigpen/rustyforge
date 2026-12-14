@@ -1967,3 +1967,18 @@ fn everybody_else_has_lost_if_an_effect_wins_the_game() {
     p.run(1);
     assert_eq!((p.game.player(ME).lost, p.game.player(YOU).lost), (false, true), "{}", p.log());
 }
+
+/// Java: `PlaySpellAbility.announceType` asks for the opponent first, and then the graveyard is counted.
+#[test]
+fn spoils_of_war_counts_the_graveyard_of_the_chosen_opponent() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp"; 4]);
+    let [bears, seeker] = [0, 1].map(|i| p.field(ME, &[["Grizzly Bears", "Glory Seeker"][i]])[0]);
+    p.put(ME, Zone::Graveyard, &["Craw Wurm"]);
+    p.put(YOU, Zone::Graveyard, &["Craw Wurm", "Sol Ring", "Shock", "Glory Seeker"]);
+    p.hand(ME, &["Spoils of War"]);
+    p.moves(ME, &["cast Spoils of War", "Grizzly Bears", "Glory Seeker"]);
+    p.run(1);
+    let on = [bears, seeker].map(|id| counters(&p, id, &CounterKind::P1P1));
+    assert_eq!((on[0] + on[1], on.iter().all(|n| *n > 0)), (3, true), "{}", p.log());
+}

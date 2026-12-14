@@ -2257,3 +2257,10 @@ SVar:WinnerDecided:DB$ WinsGame | Defined$ Player.lifeEQX | ConditionPresent$ Ca
 SVar:GameIsADraw:DB$ GameDrawn | ConditionPresent$ Card.Self+counters_EQ0_OMEN | ConditionCheckSVar$ NumHighestLife | ConditionSVarCompare$ GE2
 SVar:X:PlayerCountPlayers$HighestLifeTotal
 SVar:NumHighestLife:PlayerCountPlayers$TiedForHighestLife
+
+Name:Spoils of War
+ManaCost:X B
+Types:Sorcery
+Text:X is the number of artifact and/or creature cards in an opponent's graveyard as you cast this spell.
+A:SP$ PutCounter | AnnounceType$ Opponent | ValidTgts$ Creature | TgtPrompt$ Select target creature to distribute counters to | CounterType$ P1P1 | CounterNum$ X | TargetMin$ 0 | TargetMax$ X | DividedAsYouChoose$ X | SpellDescription$ Distribute X +1/+1 counters among any number of target creatures.
+SVar:X:Count$LastStateGraveyardWithFallback Creature.ChosenCtrl,Artifact.ChosenCtrl
