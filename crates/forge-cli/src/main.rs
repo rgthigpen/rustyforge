@@ -2,6 +2,7 @@
 
 mod combats;
 mod coverage;
+mod crowd;
 mod dump;
 mod format;
 mod games;
@@ -31,6 +32,8 @@ Usage: forge [--res DIR] COMMAND
   play DECK DECK [SEED]     play the first deck yourself against the second
   sim DECK DECK [N] [SEED]  let two automatic players play N games (default 100)
   stress [N] [SEED]         play N games with random decks of every playable card
+
+  crowd [CARD|TOKEN]...     how long a turn takes with 50 to 500 of the same for each of two players
 
   check [-v]      load every card and token script and count problems (-v lists them)
   show NAME       print one card as the engine sees it
@@ -149,6 +152,7 @@ fn main() -> ExitCode {
         ["stress", ref rest @ ..] if rest.len() <= 2 => {
             games::stress(&res, number(rest, 0, Some(1000)), number(rest, 1, Some(1)), format, verbose)
         }
+        ["crowd", ref kinds @ ..] => crowd::run(&res, kinds),
         ["decks", dir, n, ref rest @ ..] if rest.len() <= 2 => {
             let seed = number(rest, 0, Some(1));
             games::write_decks(&res, dir, (number(&[n], 0, None), seed), rest.get(1).copied(), format)

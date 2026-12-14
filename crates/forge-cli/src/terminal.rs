@@ -155,6 +155,7 @@ fn question(game: &Game, d: &Decision) -> String {
         Question::Mode => "Choose:".to_owned(),
         Question::X => "Choose X:".to_owned(),
         Question::Extra(extra) => format!("Also pay for {extra:?}?"),
+        Question::MoreMana { .. } => "How much more mana to pay, for a +1/+1 counter each?".to_owned(),
         Question::Times(extra) => format!("How often to pay for {extra:?}?"),
         Question::Exert => "Exert it as it attacks?".to_owned(),
         Question::Assist => "Ask for help with paying?".to_owned(),

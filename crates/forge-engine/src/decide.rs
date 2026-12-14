@@ -22,6 +22,10 @@ pub enum Question {
     Extra(Extra),
     /// How often to pay this as well.
     Times(Extra),
+    /// How much more to pay for a spell that usually costs this, for a counter each.
+    MoreMana {
+        usual: i32,
+    },
     /// Whether to exert this creature as it attacks.
     Exert,
     /// Whose help to ask for to pay generic mana, if anyone's.
@@ -219,6 +223,8 @@ pub enum Choice {
         source: CardId,
         /// What the event was about.
         about: Vec<Target>,
+        /// How much the event was about, such as life that was gained.
+        amount: i32,
         text: String,
     },
     /// An ability on the stack.
@@ -363,6 +369,12 @@ pub trait Agent {
     /// its AI leaves it for later (`ComputerUtil.playNoStack`).
     fn settles_triggers(&self, _game: &Game, _p: PlayerId) -> bool {
         true
+    }
+
+    /// In which order these creatures were declared as blockers, which is the order in which their costs are paid.
+    /// `None` is the order in which they came to the battlefield.
+    fn blockers_declared(&self, _game: &Game, _blockers: &[CardId]) -> Option<Vec<CardId>> {
+        None
     }
 
     /// A copy of a spell was made and is about to go on the stack.

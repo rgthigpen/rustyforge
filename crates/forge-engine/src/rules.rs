@@ -92,6 +92,14 @@ evergreen! {
     AttacksWithStronger = "can't attack unless one with greater power does",
     BlocksWithStronger = "can't block unless one with greater power does",
     AttacksWithBlackOrGreen = "can't attack unless a black or green creature does",
+    FlameBurst = "counts as Flame Burst",
+    MuscleBurst = "counts as Muscle Burst",
+    ReturnsAsItUntaps = "is returned to its owner's hand as your permanents untap",
+    NotRedirected = "damage to it can't be redirected",
+    BuysCounters = "lets more mana be paid for creature spells, for a +1/+1 counter each",
+    // these are for players
+    AssignsDamageOfAttackers = "assigns the combat damage of creatures attacking them",
+    PaysLifeForBlack = "may pay 2 life instead of {B}",
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -365,6 +373,8 @@ pub enum Prop {
     ChosenMode(String),
     /// Of the first chosen colour, or of any of them.
     ChosenColor(bool),
+    /// What a keyword says about the card that gives it.
+    Given(OfGiver),
     /// With the basic land type of the chosen colour. Java: `AssociatedWithChosenColor`.
     ChosenLand,
     Fact(Fact),
@@ -375,6 +385,14 @@ pub enum Prop {
     DoubleFaced,
     CanTransform,
     AdventureCard,
+    /// The oldest edition that has a card with this name is this one, or no edition has any. Java: `set...`.
+    FirstIn(String),
+    /// Can be returned to cast the source for "beam me up". Java: `StaticAbilityCantBeBeamedUp`.
+    CanBeBeamedUp,
+    /// Could have been declared as one more attacker. Java: `CombatUtil.couldAttackButNotAttacking`.
+    CouldAttack,
+    /// Java: `BorderColor...`. Basic lands are black there.
+    Border(forge_cards::editions::Border),
     Prepared,
     WasCast,
     /// Cast from this zone, belonging to `you` or else to its controller, if that matters.
@@ -488,6 +506,22 @@ pub enum Prop {
 pub enum Whose {
     Matching(Filter),
     Defined(Defined),
+}
+
+/// Parts of keywords that are put in when they are given. Java: `StaticAbilityContinuous`, where `AddKeyword$` is
+/// read.
+#[derive(Clone, Debug, PartialEq)]
+pub enum OfGiver {
+    /// Has one of the colors of the permanents you control, or none if they have none.
+    ColorsYouCtrl,
+    /// Has a color that your commanders do not have. Colorless if they have them all.
+    NotIdentity,
+    /// You control a land of this type.
+    YourBasic(String),
+    /// Its mana value is not the number that was chosen.
+    NotChosenNumber,
+    /// It has a color of the card that has the keyword.
+    CardColors,
 }
 
 /// What two cards can have in common.
@@ -673,6 +707,8 @@ pub enum PlayerFold {
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlayerTrait {
     Life,
+    /// What `StoreSVar` has kept for the player.
+    Stored,
     CardsIn(Zone),
     /// Cards that match, as seen by the player.
     Valid(Vec<Zone>, Filter),
@@ -939,6 +975,8 @@ pub enum MathOp {
     ThirdUp,
     ThirdDown,
     Absolute,
+    /// That many times with itself.
+    Power(Amount),
     NotNegative,
     Negate,
 }
@@ -972,6 +1010,8 @@ pub enum Defined {
     RememberedPlayers,
     /// What the spell in the event targets.
     SpellTargets,
+    /// The players who have paid for some of it.
+    SpellPayers,
     /// Imprinted cards as they were, if they are not there any more.
     ImprintedLki,
     /// What the spell that the source was was paid with in this way.
@@ -1015,6 +1055,12 @@ pub enum Defined {
     TriggerCardBefore,
     /// The card that gives the ability, or the source itself.
     OriginalHost,
+    /// The card that was remembered last.
+    LastRemembered,
+    /// Whoever cast the source.
+    Caster,
+    /// What that remembers.
+    OriginalHostRemembered,
     /// The other object of the event: what was damaged, the blocker, ...
     TriggerTarget,
     TriggerPlayer,
@@ -1258,8 +1304,12 @@ pub enum Kinds {
     Fixed(Vec<u8>),
     /// Each a color of a commander's identity. There are no commanders yet, and then it is none.
     Identity,
+    /// Each one of the colors that were marked on the card before the game, or colorless if there are none.
+    Marked,
     /// All of it one kind that other cards have or could make.
     Like(Like),
+    /// The same, with each chosen separately.
+    LikeEach(Like),
     /// The chosen color, or one of these kinds. `each` is chosen separately.
     Chosen { or: u8, each: bool },
     /// One of each color among these cards.
@@ -1356,6 +1406,14 @@ pub enum SaProp {
     Special(SpecialFor),
     /// Something about its card.
     Card(Prop),
+    /// One of its targets is one of these.
+    Targeting(Defined),
+}
+
+impl SaFilter {
+    pub(crate) fn asks_targets(&self) -> bool {
+        self.props.iter().any(|(_, p)| matches!(p, SaProp::Targeting(_)))
+    }
 }
 
 /// What a special action is for, as far as mana can be limited to it. Java: `SpellAbilityProperty`.
@@ -1602,6 +1660,8 @@ pub struct Cost {
     pub chosen_only: bool,
     /// The mana cost of this card as well, with so much less generic mana.
     pub mana_of: Option<(Defined, i32)>,
+    /// The mana cost of the card that is exiled to pay this has to be paid too, after everything else.
+    pub mana_of_exiled: bool,
     /// An X in that mana cost is what was paid for it.
     pub with_x: bool,
 }
@@ -1644,8 +1704,27 @@ pub enum What {
     LikeColored,
     /// The same in these zones, instead of the usual one.
     InZones(Vec<Zone>, Filter),
+    /// Cards that also have to be something together.
+    Set(Filter, Together),
     /// Cards that all have one of their card types in common.
     OneType(Filter),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Together {
+    /// That many card types among them.
+    Types(usize),
+    /// So many symbols of these colors in their mana costs.
+    Symbols(Colors, i32),
+    /// Exactly this mana value.
+    ManaValue(Amount),
+}
+
+impl Together {
+    /// Whether the cost says how many cards there are. Otherwise it is any number, and at least one.
+    pub(crate) fn counts(&self) -> bool {
+        matches!(self, Self::Types(_))
+    }
 }
 
 /// Owners cards a part of a cost can be paid with.
@@ -1731,6 +1810,11 @@ pub enum Pay {
     Unattach(What),
     /// Flip this many coins.
     Flip,
+    /// Roll this many dice, and write the sum down under this name. Java: `CostRollDice`.
+    Roll {
+        sides: i32,
+        name: String,
+    },
     /// Add mana of this kind.
     AddMana(usize),
     /// Half of the payer's life, rounded up.
@@ -1761,12 +1845,13 @@ impl Pay {
             | Self::Reveal(..)
             | Self::Forage
             | Self::Exert(_) => 5,
-            Self::AddMana(_) => 5,
+            Self::AddMana(_) | Self::Choose(_) => 5,
             Self::PutCounters(..) | Self::PlayerCounters(_) => 6,
             Self::Flip => 22,
+            Self::Roll { .. } => 5,
             Self::HalfLife | Self::Life | Self::Energy => 7,
             Self::Damage | Self::Counters(..) | Self::AnyCounters(..) => 8,
-            Self::ChooseColor | Self::Choose(_) => 8,
+            Self::ChooseColor => 8,
             Self::RevealChosen { .. } => 20,
             Self::Discard(_) | Self::Return(_) | Self::ToLibrary { .. } => 10,
             Self::Exile { from, .. } if from.contains(&Zone::Library) => 20,
@@ -1905,6 +1990,11 @@ pub enum Tag {
     Outlast,
     Saddle,
     Station,
+    Ninjutsu,
+    Unearth,
+    Backup,
+    /// Gives a Class its next level.
+    Class,
     Embalm,
     Eternalize,
 }
@@ -1970,6 +2060,8 @@ pub struct Activated {
     pub activator: Option<Filter>,
     /// A mana ability that cannot be used while paying for something.
     pub not_while_paying: bool,
+    /// Creatures can be tapped instead of paying mana, as with convoke.
+    pub with_creatures: bool,
     /// What is chosen before its targets are.
     pub chooses: Option<Arc<Effect>>,
     pub conditions: Vec<Condition>,
@@ -2224,6 +2316,8 @@ pub struct Trigger {
     pub finds_aura: bool,
     /// As for [`Activated::giver`].
     pub giver: Option<Obj>,
+    /// The keyword that it belongs to.
+    pub tag: Tag,
 }
 
 impl Trigger {
@@ -2258,6 +2352,7 @@ impl Trigger {
             tests: Vec::new(),
             zones: Some(vec![Zone::Battlefield]),
             chapter: None,
+            tag: Tag::Plain,
             name: String::new(),
             cost: None,
             text: text.into(),
@@ -2759,6 +2854,8 @@ pub struct CardRules {
     pub statics: Vec<Arc<Static>>,
     pub replacements: Vec<Arc<Replacement>>,
     pub enters: Vec<Enters>,
+    /// How many loyalty counters it enters with.
+    pub loyalty: Option<Amount>,
     /// The last chapter of a Saga.
     pub chapters: i32,
     /// What it may do from an opening hand, and whether only for a player who does not go first.
@@ -2789,6 +2886,10 @@ pub struct CardRules {
     pub other_lights: Vec<Vec<u8>>,
     /// The decks that something in its script takes cards from, so that its player needs them.
     pub needs_decks: Vec<Zone>,
+    /// Which editions have it. Tokens have none and count as black.
+    pub printed: forge_cards::editions::Printed,
+    /// All of these are its names as well. Java: `Card.hasNonLegendaryCreatureNames`.
+    pub also_called: Option<Arc<std::collections::BTreeSet<String>>>,
     /// The other faces. Only the front has them.
     pub faces: Vec<Arc<CardRules>>,
     /// Set where the mana value does not come from the mana cost: the back of a transforming card has
@@ -2797,6 +2898,23 @@ pub struct CardRules {
 }
 
 impl CardRules {
+    /// Java: `Card.sharesNameWith(String)`. Something face down has no name.
+    pub(crate) fn is_called(&self, name: &str) -> bool {
+        !name.is_empty() && (self.name == name || self.also_called.as_ref().is_some_and(|all| all.contains(name)))
+    }
+
+    /// Java: `Card.sharesNameWith(Card)`.
+    pub(crate) fn shares_name(&self, other: &Self) -> bool {
+        self.is_called(&other.name)
+            || other.is_called(&self.name)
+            || self.also_called.is_some() && other.also_called.is_some()
+    }
+
+    /// Java: `Card.hasNoName`.
+    pub(crate) fn is_nameless(&self) -> bool {
+        self.name.is_empty() && self.also_called.is_none()
+    }
+
     /// The deck of its own that it is a card of. Java: `CardType.getGamePieceType`.
     pub fn own_deck(&self) -> Option<Zone> {
         if self.is(CoreType::Stickers) {

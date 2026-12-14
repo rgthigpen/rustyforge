@@ -157,7 +157,12 @@ impl Lower<'_> {
                 }
             }
             K::Affinity => {
-                let what = field();
+                let what = match field() {
+                    "Affinity" => "Permanent.withAffinity",
+                    "Outlaw" => "Permanent.Outlaw",
+                    "Historic" => "Permanent.Historic",
+                    what => what,
+                };
                 let join = if what.contains('.') { "+" } else { "." };
                 let count = format!("Count$Valid {what}{join}YouCtrl");
                 let text =
@@ -195,6 +200,8 @@ impl Lower<'_> {
             }
             K::Typecycling => {
                 let (what, cost) = (field().to_owned(), field().to_owned());
+                // Java: `KeywordWithCostAndType.getValidType`
+                let what = if what == "Affinity" { "Card.withAffinity".to_owned() } else { what };
                 let text = format!(
                     "AB$ ChangeZone | Cost$ {cost} Discard<1/CARDNAME> | ActivationZone$ Hand | Origin$ Library \
                      | Destination$ Hand | ChangeType$ {what} | SpellDescription$ Search your library for a {what} \
@@ -239,6 +246,8 @@ impl Lower<'_> {
                 let valid = if valid.is_empty() { "Creature.YouCtrl" } else { &valid };
                 let other = more.strip_prefix("AlternateCost$ ").map(str::to_owned);
                 let more = if other.is_some() { "" } else { more };
+                // what Shredder's Armor has there is not a parameter: it lacks a colon, so Java never sees the limit
+                let more = if more.contains('$') { more } else { "" };
                 let more = if more.is_empty() { String::new() } else { format!(" | {more}") };
                 // a card can have one for creatures and one for something else
                 let what = if what.is_empty() { "creature" } else { &what };

@@ -11,7 +11,7 @@ use crate::lower::{Aim, Lower, Lowered, Reader, zone};
 use crate::quirks::Quirk;
 use crate::replace::Doing;
 use crate::rules::{Amount, CounterKind, Deed, Defined, Filter, Op, Zone};
-use crate::state::{CardId, Ctx, Game, Moved, Obj, PlayerId, Step, Target};
+use crate::state::{CardId, Ctx, Game, Moved, Obj, PlayerId, Root, Step, Target};
 use crate::turn::Stop;
 
 /// Java: `DrawEffect`.
@@ -264,8 +264,13 @@ impl Act for Discard {
         }
         // Forge keeps them in a map, so not in turn order
         discards.sort_by_key(|(p, _)| *p);
+        // Java does not call it an effect if a special action does it, as with Circling Vultures
+        let special = matches!(&ctx.root, Some(Root::Activated(a)) if a.immediate);
         for (_, cards) in discards {
-            let gone = g.discard_by(io, &cards, Some(ctx.you))?;
+            g.discards_at_random = matches!(self.mode, Mode::Random);
+            let gone = g.discard_by(io, &cards, (!special).then_some(ctx.you));
+            g.discards_at_random = false;
+            let gone = gone?;
             if self.remember {
                 g.remember(ctx, gone.into_iter().map(Target::Card));
             }

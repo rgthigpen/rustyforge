@@ -54,13 +54,6 @@ enum What {
     Valid(SpellFilter),
 }
 
-/// Java: `ChangeXEffect`.
-#[derive(Debug)]
-struct ChangeX {
-    what: What,
-    value: Amount,
-}
-
 /// Java: `CounterEffect`, for what the plain one does not know.
 #[derive(Debug)]
 struct Counter {
@@ -121,12 +114,11 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             })
         }
         ApiType::ChangeX => {
-            let Some("TriggeredSpellAbility") = r.get("Defined") else {
-                return Err("param ChangeX Defined".to_owned());
-            };
             aim.mark();
-            let what = What::Spells(l.defined_with("TriggeredSpellAbility", false)?);
-            Arc::new(ChangeX { what, value: l.amount(r.need("Value")?)? })
+            Arc::new(ChangeX {
+                what: l.defined_with(r.need("Defined")?, aim.targets)?,
+                value: l.amount(r.need("Value")?)?,
+            })
         }
         ApiType::Counter => {
             let what = match r.get("Defined") {
@@ -181,6 +173,34 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     Ok(Some(Op::Act(op)))
 }
 
+/// Java: `ChangeXEffect`.
+#[derive(Debug)]
+struct ChangeX {
+    what: Defined,
+    value: Amount,
+}
+
+impl Act for ChangeX {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let n = g.amount(&self.value, ctx, steps);
+        let items = g.spells(&What::Spells(self.what.clone()), ctx, steps);
+        // what triggered as a spell was cast can have seen it before it had a place on the stack
+        let same = |i: &StackItem, at: &StackItem| {
+            i.ctx.item == at.ctx.item || i.spell.is_some() && i.spell == at.spell && g.is_current(i.ctx.source.obj)
+        };
+        let places: Vec<_> = (0..g.stack.len()).filter(|at| items.iter().any(|i| same(i, &g.stack[*at]))).collect();
+        for at in places {
+            let item = &mut g.stack[at];
+            item.ctx.x = n;
+            Arc::make_mut(&mut item.ctx.source).x_paid = n;
+            if let Some(id) = item.spell {
+                g.card_mut(id).x_paid = n;
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Game {
     /// Spells an effect refers to, as they were on the stack.
     fn spells(&self, what: &What, ctx: &Ctx, steps: &[Step]) -> Vec<StackItem> {
@@ -218,6 +238,26 @@ impl Game {
             return things.filter_map(spell_item).map(now).collect();
         }
         self.stack_positions(d, ctx, steps).into_iter().map(|at| self.stack[at].clone()).collect()
+    }
+
+    pub(super) fn is_spell_like(&self, f: &SpellFilter, item: &StackItem, ctx: &Ctx) -> bool {
+        let source = item.spell.map_or_else(|| Arc::clone(&item.ctx.source), |id| self.snap(id));
+        self.spell_matches(f, &Spell::of(item, source), ctx)
+    }
+
+    /// Where on the stack everything like this is, from the top.
+    pub(super) fn places_like(&self, f: &SpellFilter, ctx: &Ctx) -> Vec<usize> {
+        let like = self.spells(&What::Valid(f.clone()), ctx, &[]);
+        let place = |i: &StackItem| self.stack.iter().position(|s| s.ctx.item == i.ctx.item);
+        like.iter().filter_map(place).collect()
+    }
+
+    pub(crate) fn count_spells(&self, d: &Defined, f: &SpellFilter, ctx: &Ctx, steps: &[Step]) -> usize {
+        let fits = |i: &StackItem| {
+            let source = i.spell.map_or_else(|| Arc::clone(&i.ctx.source), |id| self.snap(id));
+            self.spell_matches(f, &Spell::of(i, source), ctx)
+        };
+        self.spells(&What::Spells(d.clone()), ctx, steps).iter().filter(|i| fits(i)).count()
     }
 
     /// The spells and abilities that a filter refers to, as they are now or last were.
@@ -319,7 +359,11 @@ impl Game {
             }
         }
         self.say(|g| format!("{} copies {}", g.player(you).name, ctx.source.rules.name));
-        self.stack.push(StackItem { spell, ctx, steps, ..item.clone() });
+        let item = StackItem { spell, ctx, steps, ..item.clone() };
+        if self.ends_in_a_draw(&item) {
+            return Ok(());
+        }
+        self.stack.push(item);
         self.number_top();
         self.note_stack();
         io[self.who_decides(you)].stacked(self, you);
@@ -427,29 +471,6 @@ impl Act for Copy {
 
     fn cant_be_copied(&self) -> bool {
         self.cant_be_copied
-    }
-}
-
-impl Act for ChangeX {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
-        let x = g.amount(&self.value, ctx, steps);
-        for item in g.spells(&self.what, ctx, steps) {
-            // Java changes it for the card as well, which knows it when it enters
-            if let Some(id) = item.spell {
-                g.card_mut(id).x_paid = x;
-            }
-            let same = |s: &&mut StackItem| match item.spell {
-                Some(id) => s.spell == Some(id),
-                None => s.ctx.item != 0 && s.ctx.item == item.ctx.item,
-            };
-            if let Some(there) = g.stack.iter_mut().find(same) {
-                there.ctx.x = x;
-                if item.spell.is_some() {
-                    Arc::make_mut(&mut there.ctx.source).x_paid = x;
-                }
-            }
-        }
-        Ok(())
     }
 }
 

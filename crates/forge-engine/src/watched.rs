@@ -13,8 +13,8 @@ use forge_cards::mana::ManaSymbol;
 use crate::effects::stickers::{StickerKind, sticker_kind};
 use crate::events::Happened;
 use crate::lower::{Lower, Lowered, Reader, counter_kind, zone};
-use crate::rules::{Amount, Cmp, CounterKind, Defined, Effect, Event, Filter, Tag, Zone};
-use crate::state::{Cause, Ctx, Game, PendingTrigger, PlayerId, Root, Snap, StackItem, Step, Target};
+use crate::rules::{Amount, Cmp, CounterKind, Defined, Effect, Event, Filter, Op, Tag, Zone};
+use crate::state::{Cause, Ctx, Game, Paid, PendingTrigger, PlayerId, Root, Snap, StackItem, Step, Target};
 
 /// What an object is to an event. Java: `AbilityKey`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,6 +139,16 @@ pub enum SpellKind {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpellFilter(Vec<(SpellBase, Vec<(bool, SpellProp)>)>);
 
+impl SpellFilter {
+    pub(crate) fn aimed_at(f: Filter) -> Self {
+        Self(vec![(SpellBase::Any, vec![(false, SpellProp::AimedAt(f))])])
+    }
+
+    pub(crate) fn with_one_target() -> Self {
+        Self(vec![(SpellBase::Any, vec![(false, SpellProp::NumTargets(Cmp::Eq, 1))])])
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SpellBase {
     Any,
@@ -175,10 +185,14 @@ enum SpellProp {
     SingleTarget,
     /// One of its targets is one of these.
     Targeting(Defined),
+    /// One of its targets is like this.
+    AimedAt(Filter),
     Loyalty,
     ManaAbility,
     /// How much mana was spent on it.
     ManaSpent(Cmp, Amount),
+    /// One of these players has paid for some of it.
+    ManaSpentBy(Filter),
     /// That much of it was made by such cards.
     ManaFrom(Filter, Amount),
     TapCost,
@@ -196,6 +210,10 @@ enum SpellProp {
     Other,
     /// Activated by a keyword such as equip.
     Tag(Tag),
+    Boast,
+    /// The first thing it does is one of several.
+    Modal,
+    SacrificedToPay,
     NumTargets(Cmp, i32),
     /// Asked of the card it comes from.
     Source(Filter),
@@ -213,6 +231,10 @@ pub enum Flag {
     Visiting,
     /// Cumulative upkeep.
     Paid,
+    /// Nobody chose the cards, the targets or the modes.
+    Random,
+    /// Sacrificed for a spell with emerge, or tapped for teamwork.
+    Helping,
     /// It was the library of whoever searched it.
     /// Or: the ability belongs to what made it trigger.
     Own,
@@ -333,6 +355,8 @@ pub enum Test {
     CastThisTurn(Filter, Cmp, i32),
     /// Some of the damage is from such a source to such a target, and only that counts from here on.
     Damage(Option<Filter>, Option<Filter>),
+    /// The spell or ability costs {X}.
+    CostsX,
     SingleTarget,
     /// What was damaged, from the point of view of what caused that.
     LikeCause(Filter),
@@ -379,7 +403,7 @@ pub(crate) fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         T::DiscardedAll | T::MilledOnce => &[Key::Player, Key::Cards],
         T::PayLife => &[Key::Player],
         T::RolledDie => &[Key::Player, Key::SourceSA],
-        T::LifeLost | T::RolledDieOnce | T::FlippedCoin => &[Key::Player],
+        T::LifeLost | T::RolledDieOnce | T::FlippedCoin | T::FlippedCoinOnce => &[Key::Player],
         T::Clashed | T::Vote => &[],
         T::VisitAttraction | T::ClaimPrize | T::CrankContraption | T::StickerPlaced => &[Key::Player, Key::Card],
         T::DamageDoneOnceByController => &[Key::Source, Key::Target],
@@ -478,6 +502,10 @@ impl Lower<'_> {
                 }
                 let key = if mode == T::BecomesTarget { Key::Target } else { Key::Targets };
                 any(&mut tests, "ValidTarget", key)?;
+                // the card that the spell or ability comes from, or that gave it other targets
+                if mode == T::BecomesTargetOnce {
+                    any(&mut tests, "ValidCause", Key::Cause)?;
+                }
                 if r.flag("Valiant")? {
                     tests.push(Test::Flag(Flag::Valiant, true));
                 }
@@ -708,6 +736,7 @@ impl Lower<'_> {
                 }
             }
             T::PayLife
+            | T::FlippedCoinOnce
             | T::LifeLost
             | T::RolledDieOnce
             | T::Proliferate
@@ -811,10 +840,17 @@ impl Lower<'_> {
         {
             tests.push(Test::Amount(cmp, n));
         }
-        let first =
-            matches!(mode, T::BecomesTarget | T::Cycled | T::CounterAddedOnce | T::LifeLost | T::CounterTypeAddedAll);
+        let first = matches!(
+            mode,
+            T::BecomesTarget | T::Cycled | T::CounterAddedOnce | T::LifeLost | T::Investigated | T::CounterTypeAddedAll
+        );
         if first && r.flag("FirstTime")? {
             tests.push(Test::Flag(Flag::FirstTime, true));
+        }
+        // Java only looks whether it is there
+        let by_chance = matches!(mode, T::BecomesTargetOnce | T::DiscardedAll | T::FacesDilemma);
+        if by_chance && r.get("Random").is_some() {
+            tests.push(Test::Flag(Flag::Random, true));
         }
         Ok(Some(tests))
     }
@@ -908,7 +944,16 @@ impl Lower<'_> {
                     tests.push(Test::AtLeast { key: Key::Blockers, filter: self.filter(f)?, cmp, n });
                 }
             }
+            T::Sacrificed => match r.get("WhileKeyword") {
+                None => {}
+                Some("Spell.withEmerge") => tests.push(Test::Flag(Flag::Helping, true)),
+                Some(f) => return Err(r.bad("WhileKeyword", f)),
+            },
             T::LifeGained | T::Taps => {
+                // Java only looks whether it is there
+                if mode == T::Taps && r.get("Teamwork").is_some() {
+                    tests.push(Test::Flag(Flag::Helping, true));
+                }
                 if let Some(f) = r.get("ValidSource").filter(|_| mode == T::LifeGained) {
                     tests.push(Test::Any { key: Key::LifeFrom, filter: self.filter(f)?, inverted: false });
                 }
@@ -1005,8 +1050,16 @@ impl Lower<'_> {
                         }
                     }
                     "Cycling" => SpellProp::Tag(Tag::Cycling),
+                    "Outlast" => SpellProp::Tag(Tag::Outlast),
+                    "Ninjutsu" => SpellProp::Tag(Tag::Ninjutsu),
+                    "Unearth" => SpellProp::Tag(Tag::Unearth),
+                    "Backup" => SpellProp::Tag(Tag::Backup),
+                    "Boast" => SpellProp::Boast,
+                    "Modal" => SpellProp::Modal,
+                    "SacrificedToPay" => SpellProp::SacrificedToPay,
+                    "Warp" => SpellProp::Source(self.filter("Card.CastSa Spell.Warp")?),
                     _ if name.starts_with("IsTargeting ") => {
-                        SpellProp::Targeting(self.defined(&name["IsTargeting ".len()..])?)
+                        SpellProp::Targeting(self.defined(&name["IsTargeting ".len()..].replace('~', "+"))?)
                     }
                     "Teamwork" => SpellProp::Source(self.filter("Card.Teamwork")?),
                     "wasCastByYou" => SpellProp::Source(self.filter("Card.wasCastByYou")?),
@@ -1021,6 +1074,9 @@ impl Lower<'_> {
                         (cmp, Amount::Fixed(n)) => SpellProp::NumTargets(cmp, n),
                         _ => return Err(format!("spell filter {name}")),
                     },
+                    _ if name.starts_with("ManaSpentBy ") => {
+                        SpellProp::ManaSpentBy(self.filter(&name["ManaSpentBy ".len()..])?)
+                    }
                     _ if name.starts_with("ManaSpent ") => {
                         let (cmp, n) = self.compare(&name["ManaSpent ".len()..])?;
                         SpellProp::ManaSpent(cmp, n)
@@ -1032,8 +1088,9 @@ impl Lower<'_> {
                     }
                     // everything else that is about how it was cast or paid for
                     _ if self.type_or_color(name.strip_prefix("non").unwrap_or(name)).is_none()
-                        && name != "Other"
-                        && name != "Self" =>
+                        && !["Other", "Self", "Colorless", "Permanent", "IsRemembered"].contains(&name)
+                        && !name.starts_with("named")
+                        && !name.starts_with("sharesNameWith") =>
                     {
                         return Err(format!("spell filter {}", name.split(' ').next().unwrap_or(name)));
                     }
@@ -1052,6 +1109,7 @@ impl Lower<'_> {
             let spell = Defined::Event(Key::SpellAbility);
             return match text {
                 "TriggeredSpellAbilityTargets" => Some(Ok(Defined::SpellTargets)),
+                "TriggeredSpellAbility>ManaSpender" => Some(Ok(Defined::SpellPayers)),
                 // the players among them, and who controls the others
                 "TriggeredSpellAbilityTargetsOrController" => {
                     let controllers = Defined::ControllerOf(Box::new(Defined::SpellTargets));
@@ -1061,6 +1119,10 @@ impl Lower<'_> {
                 "TriggeredSpellAbilityController" => Some(Ok(Defined::ControllerOf(Box::new(spell)))),
                 _ => None,
             };
+        }
+        if text == "TriggeredTargetHostCard" && mode == TriggerType::BecomesTarget {
+            // a spell is known by its card here
+            return Some(Ok(Defined::Event(Key::Target)));
         }
         if mode == TriggerType::SpellCast && text == "TriggeredCurrentCastSpells" {
             return Some(Ok(Defined::Event(Key::CurrentCastSpells)));
@@ -1141,7 +1203,7 @@ impl Cause {
 
 impl Spell {
     /// What was spent on it.
-    fn mana(&self) -> &[crate::state::Mana] {
+    pub(crate) fn mana(&self) -> &[crate::state::Mana] {
         if self.kind == SpellKind::Spell { &self.source.spent } else { &self.item.ctx.spent }
     }
 
@@ -1166,6 +1228,7 @@ impl Spell {
             tag: Tag::Plain,
             exhaust: false,
             power_up: false,
+            bare: false,
             text: t.trigger.text.clone(),
         };
         Self::of(&item, source)
@@ -1230,6 +1293,7 @@ impl Game {
             tag: Tag::Plain,
             exhaust: false,
             power_up: false,
+            bare: false,
             text: String::new(),
         };
         let you = card.cast.map_or(card.controller, |c| c.by);
@@ -1255,8 +1319,10 @@ impl Game {
                         let wanted = self.defined(d, ctx, &[]);
                         s.targets.iter().any(|t| wanted.iter().any(|w| crate::chars::same(*w, *t)))
                     }
+                    SpellProp::AimedAt(f) => s.targets.iter().any(|t| self.target_matches(f, *t, ctx)),
                     SpellProp::Loyalty => s.item.loyalty,
                     SpellProp::ManaAbility => matches!(&s.item.ctx.root, Some(Root::Activated(a)) if a.is_mana),
+                    SpellProp::ManaSpentBy(f) => s.mana().iter().any(|m| self.player_matches(f, m.by, ctx)),
                     SpellProp::ManaSpent(cmp, n) => cmp.test(s.mana().len() as i32, self.amount(n, ctx, &[])),
                     SpellProp::ManaFrom(f, n) => {
                         let found = s.mana().iter().filter(|m| self.matches(f, &m.source, ctx)).count() as i32;
@@ -1280,6 +1346,9 @@ impl Game {
                         s.item.spell.is_some() || s.item.ctx.item == 0 || now != Some(s.item.ctx.item)
                     }
                     SpellProp::Tag(tag) => s.item.tag == *tag,
+                    SpellProp::Boast => matches!(&s.item.ctx.root, Some(Root::Activated(a)) if a.boast),
+                    SpellProp::Modal => s.item.steps.first().is_some_and(|s| matches!(s.effect.op, Op::Charm { .. })),
+                    SpellProp::SacrificedToPay => s.item.ctx.paid.iter().any(|(how, _)| *how == Paid::Sacrificed),
                     SpellProp::NumTargets(cmp, n) => cmp.test(distinct(&s.targets), *n),
                     SpellProp::Source(f) => self.matches(f, &s.source, ctx),
                 };
@@ -1405,6 +1474,13 @@ impl Game {
                     cause = cause.weighted(Key::Targets, targets);
                     !left.is_empty()
                 }
+                Test::CostsX => spell(&cause).is_some_and(|s| {
+                    let x = |m: &forge_cards::mana::ManaCost| m.symbols.contains(&forge_cards::mana::ManaSymbol::X);
+                    match &s.item.ctx.root {
+                        Some(Root::Activated(a)) => x(&a.cost.mana),
+                        _ => s.source.rules.mana_cost.as_ref().is_some_and(x),
+                    }
+                }),
                 // what the first part that has targets could target as well, as its controller sees it
                 Test::OtherTarget(f) => spell(&cause).is_some_and(|s| {
                     let part = s.item.steps.iter().position(|p| p.effect.target.is_some() && !p.targets.is_empty());

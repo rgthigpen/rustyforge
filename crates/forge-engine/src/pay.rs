@@ -14,10 +14,11 @@ use crate::mana::{ManaUse, Plan, Spend};
 use crate::quirks::Quirk;
 use crate::replace::{Attempt, Doing, What as About};
 use crate::rules::{
-    Amount, Cost, CounterKind, Filter, Kw, Owners, Part, Pay, Phase, Prop, Shared, Static, Tag, What, Zone,
+    Amount, Cost, CounterKind, Filter, Kw, Owners, Part, Pay, Phase, Prop, Shared, Static, Tag, Together, What, Zone,
 };
 use crate::state::{
-    AbilityKind, AbilityRef, CardId, Cause, Ctx, Game, Mana, Moved, Paid, PlayerId, Root, Snap, StackItem, Target,
+    AbilityKind, AbilityRef, CardId, Cause, Ctx, Game, Mana, Moved, Paid, PaidFor, PlayerId, Root, Snap, StackItem,
+    Target,
 };
 use crate::turn::Stop;
 use crate::watched::{Key, Spell, Thing};
@@ -34,6 +35,8 @@ pub(crate) struct Receipt {
     pub mana: Vec<Mana>,
     /// How many counters were removed.
     pub counters: i32,
+    /// What dice showed, under the name that the script has for it.
+    pub rolled: Vec<(String, i32)>,
     pub life: i32,
 }
 
@@ -65,6 +68,10 @@ fn asks_color(f: &Filter) -> bool {
     f.0.iter().any(|a| a.props.iter().any(|(_, p)| matches!(p, Prop::ChosenColor(_))))
 }
 
+fn asks_type(f: &Filter) -> bool {
+    f.0.iter().any(|a| a.props.iter().any(|(_, p)| *p == Prop::ChosenType))
+}
+
 impl Game {
     fn sick(&self, id: CardId) -> bool {
         let c = self.card(id);
@@ -90,10 +97,23 @@ impl Game {
     // --- whether it can be paid ---
 
     pub(crate) fn can_pay(&self, cost: &Cost, bill: &Bill<'_>) -> bool {
+        self.at_rest(|g| g.can_pay_now(cost, bill))
+    }
+
+    fn can_pay_now(&self, cost: &Cost, bill: &Bill<'_>) -> bool {
         let cost = self.raised(cost, bill);
         let steps = bill.steps.unwrap_or_default();
         if cost.mana_of.as_ref().is_some_and(|(of, _)| self.defined_cards(of, bill.ctx, steps).is_empty()) {
             return false;
+        }
+        // one of those that can be exiled has to be cheap enough
+        if cost.mana_of_exiled {
+            let exiled = cost.parts.iter().find(|p| matches!(p.pay, Pay::Exile { .. }));
+            let cards = exiled.map_or_else(Vec::new, |p| self.payable_with(p, bill));
+            let with = |mana: &ManaCost| Cost { mana: mana.clone(), mana_of_exiled: false, ..Cost::clone(&cost) };
+            return cards
+                .iter()
+                .any(|id| self.card(*id).rules.mana_cost.as_ref().is_some_and(|mana| self.can_pay(&with(mana), bill)));
         }
         cost.parts.iter().all(|p| self.can_pay_part(p, bill))
             && self.adds_up(&cost, bill)
@@ -161,7 +181,20 @@ impl Game {
             Pay::Reveal(_, What::LikeColored) => {
                 !self.alike(self.payable_with(part, bill), Shared::Color, count).is_empty()
             }
-            Pay::Exert(What::Source) | Pay::Flip | Pay::ChooseColor | Pay::Choose(_) | Pay::AddMana(_) => true,
+            Pay::Exert(What::Source)
+            | Pay::Flip
+            | Pay::Roll { .. }
+            | Pay::ChooseColor
+            | Pay::Choose(_)
+            | Pay::AddMana(_) => true,
+            // the type is chosen while paying. Java: `CostBehold.canPay`
+            Pay::Reveal(from, What::Cards(f)) if asks_type(f) => {
+                let own = || from.iter().flat_map(|z| self.payers_cards(*z, bill.payer));
+                let alike = |a: CardId| {
+                    own().filter(|b| crate::chars::same_creature_type(&self.snap(a), &self.snap(*b))).count()
+                };
+                own().any(|a| alike(a) >= count)
+            }
             Pay::PlayerCounters(_) | Pay::Exile { what: What::All, .. } => true,
             Pay::HalfLife => payer.life <= 0 || !self.cant_pay_life(bill.payer),
             // Java: `CostSacrifice.canPay` wants every one of them to go
@@ -188,6 +221,9 @@ impl Game {
                 self.payable_with(part, bill).iter().map(|id| self.counters_left(*id, kind)).sum::<i32>() >= n
             }
             Pay::PutCounters(..) => !self.payable_with(part, bill).is_empty(),
+            Pay::Discard(What::Set(_, how)) | Pay::Exile { what: What::Set(_, how), .. } => {
+                self.some_set(&self.payable_with(part, bill), &[], how, count, bill).is_some()
+            }
             Pay::Exile { what: What::OneType(_), .. } => {
                 let cards = self.payable_with(part, bill);
                 CoreType::ALL.iter().any(|t| cards.iter().filter(|id| self.snap(**id).types().is(*t)).count() >= count)
@@ -205,10 +241,9 @@ impl Game {
             | Pay::ToLibrary { what: What::Source, .. } => !self.payable_with(part, bill).is_empty(),
             // Java: `CostDiscard.canPay` and `CostSacrifice.canPay`
             Pay::Sacrifice(What::Named(_, false)) | Pay::Discard(What::Named(_, false)) => {
-                let mut names: Vec<_> = self.payable_with(part, bill).into_iter().map(|id| self.name(id)).collect();
-                names.sort_unstable();
-                names.dedup();
-                names.len() >= count
+                let cards = self.payable_with(part, bill);
+                crate::chars::different_names(&cards.iter().map(|id| &self.card(*id).rules).collect::<Vec<_>>())
+                    >= count
             }
             Pay::Sacrifice(What::Named(_, true)) | Pay::Discard(What::Named(_, true)) => {
                 !self.with_twins(self.payable_with(part, bill)).is_empty()
@@ -311,7 +346,7 @@ impl Game {
                     What::Cards(f) if asks_color(f) && self.card(source).chosen.colors.is_none() => {
                         hand.filter(|id| *id != source).collect()
                     }
-                    What::Cards(f) | What::OnTop(f) | What::Named(f, _) | What::OneType(f) => {
+                    What::Cards(f) | What::OnTop(f) | What::Named(f, _) | What::OneType(f) | What::Set(f, _) => {
                         fit(&mut hand.filter(|id| *id != source), f)
                     }
                 }
@@ -342,7 +377,9 @@ impl Game {
                         all.reverse();
                         all
                     }
-                    What::Cards(f) => fit(&mut all.filter(|id| from[..] != [Zone::Hand] || *id != source), f),
+                    What::Cards(f) | What::Set(f, _) => {
+                        fit(&mut all.filter(|id| from[..] != [Zone::Hand] || *id != source), f)
+                    }
                     _ => all.collect(),
                 }
             }
@@ -406,6 +443,10 @@ impl Game {
     }
 
     fn plan_mana(&self, cost: &Cost, owed: &Owed, bill: &Bill<'_>, all: bool) -> Option<Plan> {
+        self.at_rest(|g| g.plan_mana_now(cost, owed, bill, all))
+    }
+
+    fn plan_mana_now(&self, cost: &Cost, owed: &Owed, bill: &Bill<'_>, all: bool) -> Option<Plan> {
         let mut avoid = Vec::new();
         if cost.uses_up_source() || cost.has(&Pay::Tap) {
             avoid.push((bill.source(), true));
@@ -481,12 +522,27 @@ impl Game {
         bill: &Bill<'_>,
         spend: Option<&Spend>,
     ) -> Result<Option<Receipt>, Stop> {
-        let cost = self.raised(cost, bill).into_owned();
-        if !cost.parts.iter().all(|p| self.can_pay_part(p, bill)) || !self.adds_up(&cost, bill) {
+        let cycles = matches!(bill.of, Of::Ability(a) if a.tag == Tag::Cycling);
+        self.paying.push(PaidFor { card: bill.source(), spell: bill.is_spell(), teamwork: false, cycles });
+        let receipt = self.pay_all(io, cost, bill, spend);
+        self.paying.pop();
+        receipt
+    }
+
+    fn pay_all(
+        &mut self,
+        io: Io<'_, '_>,
+        cost: &Cost,
+        bill: &Bill<'_>,
+        spend: Option<&Spend>,
+    ) -> Result<Option<Receipt>, Stop> {
+        let cost = &self.raised(cost, bill).into_owned();
+        if !cost.parts.iter().all(|p| self.can_pay_part(p, bill)) || !self.adds_up(cost, bill) {
             return Ok(None);
         }
         let mut receipt = Receipt::default();
-        let split = cost.parts.partition_point(|p| p.pay.order() < 0);
+        let split =
+            if cost.mana_of_exiled { cost.parts.len() } else { cost.parts.partition_point(|p| p.pay.order() < 0) };
         let (first, rest) = cost.parts.split_at(split);
         for part in first {
             if !self.pay_part(io, part, bill, &mut receipt)? {
@@ -494,11 +550,21 @@ impl Game {
             }
             self.part_is_paid(bill);
         }
+        let mut cost = cost.clone();
+        if cost.mana_of_exiled {
+            let exiled = receipt.cards.iter().find(|(how, _)| *how == Paid::Exiled).map(|(_, card)| card);
+            let Some(mana) = exiled.and_then(|c| c.rules.mana_cost.clone()) else { return Ok(None) };
+            // the parts are paid, so nothing has to be left for them
+            (cost.mana, cost.parts) = (mana, Vec::new());
+        }
         if !self.pay_mana(io, &cost, bill, spend, &mut receipt)? {
             return Ok(None);
         }
         for part in rest {
             self.between_parts(bill);
+            if let Some(now) = self.paying.last_mut() {
+                now.teamwork = now.spell && matches!(part.pay, Pay::TapOthers { power: true, .. });
+            }
             if !self.pay_part(io, part, bill, &mut receipt)? {
                 return Ok(None);
             }
@@ -544,9 +610,7 @@ impl Game {
         if owed.is_nothing() && cost.mana.symbols.is_empty() && cost.mana.generic <= 0 {
             return Ok(true);
         }
-        if !self.assist(io, bill, &mut owed)? {
-            return Ok(false);
-        }
+        let Some(helped) = self.assist(io, bill, &mut owed)? else { return Ok(false) };
         let (spend, life) = if let Some(mut given) = io[self.who_decides(p)].payment(self, p, bill.source()) {
             self.help(io, bill.source(), &given.helpers, &mut owed)?;
             if let (None, Some(left)) = (&given.spent, given.left) {
@@ -583,8 +647,11 @@ impl Game {
             let Some(mana) = self.spend(bill, &spend) else { return Ok(false) };
             receipt.mana = mana;
         }
+        receipt.mana.extend(helped);
         if bill.is_spell() {
-            self.card_mut(bill.source()).compleated += 2 * life;
+            // life for black mana is not the same. Java: `setSpendPhyrexianMana`
+            let marked = owed.symbols.iter().filter(|s| s.is_phyrexian()).count() as i32;
+            self.card_mut(bill.source()).compleated += 2 * life.min(marked);
         }
         for _ in 0..life {
             self.lose_life(io, p, 2)?;
@@ -691,7 +758,8 @@ impl Game {
         ctx.tapped_for_mana = ability.cost.has(&Pay::Tap);
         self.count_use(u.card, AbilityRef::activated(&rules, u.ability));
         let source = self.snap(u.card);
-        self.annals.used.push(Used { ability: Arc::clone(ability), source, by: p });
+        let targets = steps.iter().flat_map(|s| &s.targets).copied().collect();
+        self.annals.used.push(Used { ability: Arc::clone(ability), source, by: p, targets });
         self.past_mut(p).tapped_land |= ctx.tapped_for_mana && ctx.source.types().is(CoreType::Land);
         // Java: `MagicStack.add`, which carries mana abilities out instead of putting them on the stack
         let item = StackItem {
@@ -704,6 +772,7 @@ impl Game {
             tag: ability.tag,
             exhaust: ability.exhaust,
             power_up: ability.power_up,
+            bare: false,
             text: ability.text.clone(),
         };
         self.activated_this(&item);
@@ -749,6 +818,10 @@ impl Game {
                 let half = (self.player(p).life + 1).div_euclid(2).max(0);
                 self.lose_life(io, p, half)?;
             }
+            Pay::Roll { sides, name } => {
+                let rolls = self.roll_for(io, p, (n, *sides, 0), 0, false, false)?;
+                receipt.rolled.push((name.clone(), rolls.iter().sum()));
+            }
             Pay::Flip => {
                 for _ in 0..n {
                     self.flips(io, p, id, false)?;
@@ -756,7 +829,7 @@ impl Game {
             }
             Pay::AddMana(kind) => {
                 let source = self.known(bill.ctx.source.obj).unwrap_or_else(|| Arc::clone(&bill.ctx.source));
-                let mana = Mana { kind: *kind, snow: false, source, spec: None };
+                let mana = Mana { kind: *kind, snow: false, source, spec: None, by: p };
                 self.player_mut(p).pool.extend(std::iter::repeat_n(mana, count));
             }
             Pay::PlayerCounters(kind) => self.add_player_counters(io, p, kind, n, p)?,
@@ -847,11 +920,8 @@ impl Game {
             // only people learn something from it
             Pay::RevealChosen { .. } => {}
             Pay::ChooseColor => {
-                let colors = ["white", "blue", "black", "red", "green"];
-                let choices = colors.iter().map(|c| Choice::Text((*c).to_owned())).collect();
-                let picked = self.ask(io, p, Question::Choose(Wanted::Colors), Some(id), choices, count, count)?;
-                let mask = picked.iter().fold(0, |mask, i| mask | 1 << i);
-                self.card_mut(id).chosen.colors = (mask != 0).then_some(Colors(mask));
+                let colors = self.ask_colors(io, p, id, count)?;
+                self.card_mut(id).chosen.colors = (colors != Colors::NONE).then_some(colors);
             }
             Pay::Choose(effect) => {
                 let ctx = Ctx { you: p, ..self.ctx(id) };
@@ -900,6 +970,7 @@ impl Game {
                     What::Cards(_) | What::OnTop(_) | What::OneType(_) => {
                         cards = self.pick(io, bill, Question::Discard, cards, n, None)?;
                     }
+                    What::Set(_, how) => cards = self.pick_set(io, bill, Question::Discard, cards, count, how)?,
                     What::Named(_, same) => {
                         cards = self.pick_names(io, bill, Question::Discard, cards, n, *same)?;
                     }
@@ -911,6 +982,8 @@ impl Game {
                 let mut cards = self.payable_with(part, bill);
                 if from[..] == [Zone::Library] || matches!(what, What::OnTop(_)) {
                     cards.truncate(count);
+                } else if let What::Set(_, how) = what {
+                    cards = self.pick_set(io, bill, Question::Pay(Paying::Exile), cards, count, how)?;
                 } else if let What::OneType(_) = what {
                     cards = self.pick_of_one_type(io, bill, cards, count)?;
                 } else if !matches!(what, What::Source | What::This(_) | What::All) {
@@ -1106,10 +1179,112 @@ impl Game {
         Ok(picked)
     }
 
+    /// Cards that are something together. Whoever chooses others gets the first ones that will do.
+    fn pick_set(
+        &self,
+        io: Io<'_, '_>,
+        bill: &Bill<'_>,
+        question: Question,
+        cards: Vec<CardId>,
+        count: usize,
+        how: &Together,
+    ) -> Result<Vec<CardId>, Stop> {
+        let choices = cards.iter().copied().map(Choice::Card).collect();
+        let (min, max) = if how.counts() { (count, count) } else { (1, cards.len()) };
+        let picked = self.ask_cards(io, bill.payer, question, Some(bill.source()), choices, min.min(max), max)?;
+        let fine = self.is_set(&picked, how, bill);
+        Ok(if fine { picked } else { self.some_set(&cards, &picked, how, count, bill).unwrap_or_default() })
+    }
+
+    fn is_set(&self, cards: &[CardId], how: &Together, bill: &Bill<'_>) -> bool {
+        let card = |id: &CardId| self.card(*id);
+        match how {
+            Together::Types(n) => {
+                let has = |t: &&CoreType| cards.iter().any(|id| card(id).rules.is(**t));
+                CoreType::ALL.iter().filter(has).count() >= *n
+            }
+            Together::Symbols(colors, n) => {
+                let of = |id: &CardId| {
+                    let mana = card(id).rules.mana_cost.as_ref();
+                    let symbols = mana.into_iter().flat_map(|m| &m.symbols);
+                    symbols.filter(|s| s.colors().intersects(*colors)).count() as i32
+                };
+                cards.iter().map(of).sum::<i32>() >= *n
+            }
+            Together::ManaValue(n) => {
+                let n = self.amount(n, bill.ctx, bill.steps.unwrap_or_default());
+                cards.iter().map(|id| self.value_of(*id)).sum::<i32>() == n
+            }
+        }
+    }
+
+    /// Some of these cards that will do, beginning with those that somebody wanted.
+    fn some_set(
+        &self,
+        cards: &[CardId],
+        wanted: &[CardId],
+        how: &Together,
+        count: usize,
+        bill: &Bill<'_>,
+    ) -> Option<Vec<CardId>> {
+        let mut all = wanted.to_vec();
+        all.extend(cards.iter().filter(|id| !wanted.contains(id)));
+        match how {
+            Together::Symbols(..) => (!all.is_empty() && self.is_set(&all, how, bill)).then_some(all),
+            Together::Types(_) => {
+                if all.len() < count || !self.is_set(&all, how, bill) {
+                    return None;
+                }
+                // each time the card with the most types that are still missing. Java does not look whether so few
+                // cards can have so many types between them
+                let types = |id: &CardId| {
+                    let rules = &self.card(*id).rules;
+                    CoreType::ALL.iter().filter(|t| rules.is(**t)).copied().collect::<Vec<_>>()
+                };
+                let (mut out, mut seen): (Vec<CardId>, Vec<CoreType>) = (Vec::new(), Vec::new());
+                while out.len() < count {
+                    let new = |id: &CardId| types(id).iter().filter(|t| !seen.contains(t)).count();
+                    let left = all.iter().filter(|id| !out.contains(id));
+                    let best = left.rev().max_by_key(|id| new(id)).copied()?;
+                    seen.extend(types(&best));
+                    out.push(best);
+                }
+                self.is_set(&out, how, bill).then_some(out)
+            }
+            Together::ManaValue(n) => {
+                let n = self.amount(n, bill.ctx, bill.steps.unwrap_or_default());
+                // the cards that make up each sum, with as few as possible looked at twice
+                let mut sums: Vec<(i32, Vec<CardId>)> = vec![(0, Vec::new())];
+                for id in all {
+                    let value = self.value_of(id);
+                    for (sum, with) in sums.clone() {
+                        let more: Vec<_> = with.iter().copied().chain([id]).collect();
+                        if sum + value == n {
+                            return Some(more);
+                        }
+                        if sum + value < n && !sums.iter().any(|(s, _)| *s == sum + value) {
+                            sums.push((sum + value, more));
+                        }
+                    }
+                }
+                None
+            }
+        }
+    }
+
     /// Those of which there is another one with the same name.
     fn with_twins(&self, cards: Vec<CardId>) -> Vec<CardId> {
-        let twin = |id: &CardId| cards.iter().any(|o| o != id && self.name(*o) == self.name(*id));
+        let twin =
+            |id: &CardId| cards.iter().any(|o| o != id && self.card(*o).rules.shares_name(&self.card(*id).rules));
         cards.iter().copied().filter(twin).collect()
+    }
+
+    /// This many different colors.
+    pub(crate) fn ask_colors(&self, io: Io<'_, '_>, p: PlayerId, id: CardId, n: usize) -> Result<Colors, Stop> {
+        let colors = ["white", "blue", "black", "red", "green"];
+        let choices = colors.iter().map(|c| Choice::Text((*c).to_owned())).collect();
+        let picked = self.ask(io, p, Question::Choose(Wanted::Colors), Some(id), choices, n, n)?;
+        Ok(Colors(picked.iter().fold(0, |mask, i| mask | 1 << i)))
     }
 
     /// One after another, so that enough others with one of the types that they share are left.
@@ -1150,7 +1325,7 @@ impl Game {
         for _ in 0..n {
             let Some(&id) = self.pick(io, bill, question.clone(), open.clone(), 1, None)?.first() else { break };
             picked.push(id);
-            open.retain(|o| *o != id && (self.name(*o) == self.name(id)) == same);
+            open.retain(|o| *o != id && self.card(*o).rules.shares_name(&self.card(id).rules) == same);
         }
         Ok(picked)
     }
@@ -1269,16 +1444,17 @@ impl Game {
         out
     }
 
-    /// CR 702.132: another player may pay for some of the generic mana.
-    fn assist(&mut self, io: Io<'_, '_>, bill: &Bill<'_>, owed: &mut Owed) -> Result<bool, Stop> {
+    /// CR 702.132: another player may pay for some of the generic mana. Returns that mana, or `None` if they could not
+    /// pay after all.
+    fn assist(&mut self, io: Io<'_, '_>, bill: &Bill<'_>, owed: &mut Owed) -> Result<Option<Vec<Mana>>, Stop> {
         if !bill.is_spell() || !self.card(bill.source()).rules.pays_with.assist || owed.generic == 0 {
-            return Ok(true);
+            return Ok(Some(Vec::new()));
         }
         let others = self.opponents(bill.payer);
         let choices = others.iter().copied().map(Choice::Player).collect();
         let source = Some(bill.source());
         let picked = self.ask(io, bill.payer, Question::Assist, source, choices, 0, 1)?;
-        let Some(helper) = picked.first().map(|i| others[*i]) else { return Ok(true) };
+        let Some(helper) = picked.first().map(|i| others[*i]) else { return Ok(Some(Vec::new())) };
         let theirs = Bill { payer: helper, of: Of::Effect, ..*bill };
         let only = |generic| Owed { generic, ..Owed::default() };
         let can = |n: &i32| self.plan(&Cost::default(), &only(*n), &theirs, &[]).is_some();
@@ -1286,12 +1462,11 @@ impl Game {
         let n = self.ask(io, helper, Question::Help, source, choices, 1, 1)?.first().map_or(0, |i| *i as i32);
         if n > 0 {
             let cost = Cost { mana: ManaCost { generic: n, symbols: Vec::new() }, ..Cost::default() };
-            if self.pay(io, &cost, &theirs, None)?.is_none() {
-                return Ok(false);
-            }
+            let Some(paid) = self.pay(io, &cost, &theirs, None)? else { return Ok(None) };
             owed.less_generic(n);
+            return Ok(Some(paid.mana.into_iter().map(|m| Mana { by: helper, ..m }).collect()));
         }
-        Ok(true)
+        Ok(Some(Vec::new()))
     }
 
     /// Mana that nothing keeps is lost at the end of each step (Java: `ManaPool.clearPool`).

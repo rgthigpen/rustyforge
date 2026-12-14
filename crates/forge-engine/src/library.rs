@@ -33,6 +33,7 @@ pub struct Shelf {
     lowered_tokens: Known<Result<Arc<CardRules>, Missing>>,
     /// What cards and tokens say with some words replaced.
     reworded: Known<Result<Arc<CardRules>, Missing>>,
+    creatures: std::sync::OnceLock<Arc<std::collections::BTreeSet<String>>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,6 +80,7 @@ impl Library {
             lowered: Known::default(),
             lowered_tokens: Known::default(),
             reworded: Known::default(),
+            creatures: std::sync::OnceLock::new(),
         }))
     }
 }
@@ -91,6 +93,16 @@ impl Shelf {
         faces.filter(|(_, f)| fits(f)).map(|(_, f)| f.name.as_str()).collect()
     }
 
+    /// Java: `CardDb.isNonLegendaryCreatureName`.
+    pub(crate) fn creature_names(&self) -> Arc<std::collections::BTreeSet<String>> {
+        let all = || {
+            let legend = |f: &Face| f.types.supertypes.contains(&forge_cards::Supertype::Legendary);
+            let names = self.names(|f| f.types.core.contains(&forge_cards::CoreType::Creature) && !legend(f));
+            Arc::new(names.into_iter().map(str::to_owned).collect())
+        };
+        Arc::clone(self.creatures.get_or_init(all))
+    }
+
     /// The names of all cards whose front fits.
     pub fn fronts(&self, fits: impl Fn(&Face) -> bool) -> Vec<&str> {
         let faces = self.cards.entries.iter().filter_map(|e| e.card.face(0));
@@ -99,7 +111,16 @@ impl Shelf {
 
     /// The rules of a card, or everything that is missing to play it.
     pub fn rules(&self, entry: &Entry) -> Result<CardRules, Vec<Missing>> {
-        lower(&entry.card, &self.types, &|name| self.token(name))
+        let mut rules = lower(&entry.card, &self.types, &|name| self.token(name))?;
+        for face in &mut rules.faces {
+            Arc::make_mut(face).printed = entry.printed.clone();
+        }
+        rules.printed = entry.printed.clone();
+        // `setARN` and the like only look at common cards, which these are not. Java: `CardRules.isVariant`
+        if rules.own_deck().is_some() {
+            rules.printed.first = None;
+        }
+        Ok(rules)
     }
 
     pub fn find(&self, name: &str) -> Result<Arc<CardRules>, DeckError> {
@@ -114,7 +135,8 @@ impl Shelf {
         rules
     }
 
-    fn token(&self, name: &str) -> Result<Arc<CardRules>, Missing> {
+    /// The rules of a token by the name of its script, or of a card that effects make.
+    pub fn token(&self, name: &str) -> Result<Arc<CardRules>, Missing> {
         if let Some(known) = self.lowered_tokens.read().ok().and_then(|l| l.get(name).cloned()) {
             return known;
         }
@@ -130,7 +152,7 @@ impl Shelf {
         let result = match entry {
             None => Err(format!("token {name}")),
             Some(entry) => {
-                let rules = lower(&entry.card, &self.types, &|name| self.token(name));
+                let rules = self.rules(entry);
                 let kind = if name.starts_with(CARD) { "made card" } else { "token" };
                 let script = if name.starts_with(CARD) { None } else { Some(Arc::from(name)) };
                 rules

@@ -5,11 +5,12 @@ use std::sync::Arc;
 
 use forge_cards::{ApiType, CoreType, TriggerType};
 
+use super::damage::excess;
 use super::dying::Dying;
 use super::{Act, Io};
 use crate::decide::Question;
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{Defined, Op};
+use crate::rules::{Defined, Filter, Op};
 use crate::state::{Cause, Ctx, Game, Obj, Step, Target};
 use crate::turn::Stop;
 
@@ -21,6 +22,8 @@ struct Fight {
     /// Whoever controls the card is asked first.
     optional: bool,
     dying: Option<Dying>,
+    /// Where it writes how much more damage it dealt than was needed, and to which creatures.
+    excess: Option<(String, Option<Filter>)>,
 }
 
 /// Java: `DamageResolveEffect`.
@@ -45,7 +48,13 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         (None, false) => return Err("param Fight without Defined and target".to_owned()),
     };
     aim.mark();
-    Ok(Some(Op::Act(Arc::new(Fight { a, b, optional: r.flag("Optional")?, dying: Dying::lower(l, r, aim.targets)? }))))
+    Ok(Some(Op::Act(Arc::new(Fight {
+        a,
+        b,
+        optional: r.flag("Optional")?,
+        dying: Dying::lower(l, r, aim.targets)?,
+        excess: excess(l, r)?,
+    }))))
 }
 
 impl Act for Fight {
@@ -72,6 +81,10 @@ impl Act for Fight {
             ];
             g.annals.fought.extend([a.obj, b.obj]);
             g.deal(io, ctx, hits)?;
+            if let Some((name, only)) = &self.excess {
+                let n = g.excess_of(only.as_ref(), ctx);
+                ctx.set(name, n);
+            }
             let fighters = [Thing::Card(a), Thing::Card(b)];
             for f in fighters.clone() {
                 g.happen_watched(TriggerType::Fight, Cause::default().with(Key::Fighter, [f]));

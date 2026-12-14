@@ -20,6 +20,8 @@ use crate::watched::{Key, Thing};
 struct Put {
     /// Makes them renowned.
     renown: bool,
+    /// Each counter goes on one of them at random.
+    at_random: bool,
     /// What happens because this is the ability of a keyword.
     keyword: Option<TriggerType>,
     to: To,
@@ -209,6 +211,8 @@ struct Multiply {
 #[derive(Debug)]
 struct Proliferate {
     times: Amount,
+    /// Remember what got counters.
+    remember: bool,
 }
 
 /// Parameters of PutCounter that the plain effect does not know.
@@ -222,6 +226,7 @@ const MORE: &[&str] = &[
     "DividedAsYouChoose",
     "UpTo",
     "Optional",
+    "DividedRandomly",
     "Placer",
     "Adapt",
     "Monstrosity",
@@ -398,7 +403,10 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             let kind = r.get("CounterType").map(counter_kind).transpose()?;
             Arc::new(Multiply { what: aim.who("Self")?, kind, times })
         }
-        ApiType::Proliferate => Arc::new(Proliferate { times: l.amount(r.get("Amount").unwrap_or("1"))? }),
+        ApiType::Proliferate => Arc::new(Proliferate {
+            times: l.amount(r.get("Amount").unwrap_or("1"))?,
+            remember: r.get("RememberPut").is_some(),
+        }),
         _ => return Ok(None),
     };
     Ok(Some(Op::Act(op)))
@@ -502,6 +510,7 @@ fn put(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Put> {
         divided,
         up_to: r.get("UpTo").map(|_| l.amount(least)).transpose()?,
         optional: r.get("Optional").is_some(),
+        at_random: r.get("DividedRandomly").is_some(),
         by: l.defined(r.get("Placer").unwrap_or("You"))?,
         once: once.map(|(_, once)| once),
         remember: Remember::read(r),
@@ -532,7 +541,11 @@ impl Game {
         let mut all: Vec<Target> = Vec::new();
         for t in self.defined(d, ctx, steps) {
             let gone = match t {
-                Target::Card(o) => !self.is_current(o) || *d == Defined::Source && o != ctx.source.obj,
+                // Java keeps the same object when a card moves to the battlefield
+                Target::Card(o) => {
+                    let another = *d == Defined::Source && o != ctx.source.obj;
+                    !self.is_current(o) || another && self.card(o.id).zone != Zone::Battlefield
+                }
                 Target::Player(p) => self.player(p).lost,
                 Target::Ability(_) => true,
             };
@@ -588,6 +601,13 @@ impl Act for Put {
             return Ok(());
         }
         let objects = g.counter_objects(io, &self.to, ctx, steps, |_| true)?;
+        if let (true, Kinds::All(kinds)) = (self.at_random, &self.kinds) {
+            let cards: Vec<_> = objects.iter().copied().filter(|t| matches!(t, Target::Card(_))).collect();
+            let on = (0..n).filter_map(|_| g.random_one("CountersPutEffect", &cards));
+            let puts: Puts = on.flat_map(|t| kinds.iter().map(move |k| (t, k.clone(), 1))).collect();
+            g.put_counters(io, puts, by)?;
+            return Ok(());
+        }
         let mut puts: Puts = Vec::new();
         let mut monstrous = Vec::new();
         let mut adapted = Vec::new();
@@ -1026,7 +1046,13 @@ impl Act for Proliferate {
             let open: Vec<_> = players.chain(cards).filter(|t| !g.counters_on(*t).is_empty()).collect();
             let chosen = g.choose_objects(io, ctx.you, ctx.source.obj.id, &open, (0, open.len()))?;
             let puts = chosen.iter().flat_map(|t| g.counters_on(*t).iter().map(|(k, _)| (*t, k.clone(), 1)));
+            let total = |g: &Game, t: Target| g.counters_on(t).iter().map(|(_, n)| n).sum::<i32>();
+            let before: Vec<_> = chosen.iter().map(|t| (*t, total(g, *t))).collect();
             g.put_counters(io, puts.collect(), ctx.you)?;
+            if self.remember {
+                let more: Vec<_> = before.into_iter().filter(|(t, n)| total(g, *t) > *n).map(|(t, _)| t).collect();
+                g.remember(ctx, more);
+            }
             g.player_event(TriggerType::Proliferate, ctx.you, 0, None);
         }
         Ok(())

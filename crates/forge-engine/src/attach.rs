@@ -92,8 +92,7 @@ impl Game {
         let creature = rules.is(CoreType::Creature);
         !creature
             && !self.player(p).lost
-            && !self.is_safe_from(p, you)
-            && !self.guarded_player(p, &self.snap(what))
+            && !self.player_guarded_from(p, &self.snap(what), you)
             && rules.enchant.as_ref().is_some_and(fits)
     }
 

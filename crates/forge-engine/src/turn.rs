@@ -2,16 +2,19 @@
 
 use crate::watched::{Key, Thing};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
+use forge_cards::mana::Colors;
 use forge_cards::{CoreType, Supertype, TriggerType};
 
-use crate::decide::{Agent, Choice, Decision, Question};
+use crate::decide::{Agent, Choice, Decision, Question, Wanted};
 use crate::effects::Sprocket;
 use crate::lasting::Until;
 use crate::poison::{DEADLY, poison};
+use crate::quirks::Quirk;
 use crate::replace::{Attempt, Loss, What};
 use crate::rules::{CounterKind, Kw, Phase, UntapLimit, Way, Zone};
-use crate::state::{CardId, Cause, Ctx, Game, PlayerId, Target, Winner};
+use crate::state::{Card, CardId, Cause, Ctx, Game, PlayerId, Target, Winner};
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
 
@@ -24,6 +27,10 @@ pub enum Stop {
     Broken(String),
     /// See [`Outcome::EndlessTurn`].
     Endless,
+    /// The game has begun again, which ends this turn. Nobody outside of the engine gets to see that.
+    Restarted,
+    /// Somebody has set [`Game::leave`].
+    Left,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,7 +38,7 @@ pub enum Outcome {
     /// `None` is a draw.
     Finished(Winner),
     TurnLimit,
-    /// One turn went on for [`LONGEST_TURN`] resolutions, or made [`MOST_PERMANENTS`].
+    /// One turn went on for [`LONGEST_TURN`] resolutions, or made [`MOST_PERMANENTS`]. Only if [`Game::guarded`].
     EndlessTurn,
 }
 
@@ -70,15 +77,27 @@ impl Game {
         self.resume(io, max_turns)
     }
 
+    /// Whether nobody has left. Asked before anything resolves, and each time that something repeats itself.
+    pub(crate) fn may_go_on(&self) -> Result<(), Stop> {
+        if self.leave.load(Ordering::Relaxed) { Err(Stop::Left) } else { Ok(()) }
+    }
+
     /// Plays on from a prepared position, beginning with the active player's next turn.
     pub fn resume(&mut self, io: Io<'_, '_>, max_turns: u32) -> Result<Outcome, Stop> {
         assert_eq!(io.len(), self.players.len(), "one agent per player");
         if self.turn == 0 {
             self.use_opening_hands(io)?;
         }
-        while self.turn < max_turns {
+        let mut before = 0;
+        while before + self.turn < max_turns {
+            let turn = self.turn + 1;
             match self.take_turn(io) {
                 Err(Stop::Endless) => return Ok(Outcome::EndlessTurn),
+                Err(Stop::Restarted) => {
+                    before += turn;
+                    self.restart(io)?;
+                    continue;
+                }
                 other => other?,
             }
             if let Some(winner) = self.winner {
@@ -99,13 +118,34 @@ impl Game {
     fn begin(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
         self.active = PlayerId(self.rng.below(self.players.len()) as u8);
         self.say(|g| format!("{} goes first", g.player(g.active).name));
+        self.mark_colors(io)?;
+        self.opening_hands(io, true)
+    }
+
+    /// Goes on after an effect has begun the game again. Java: the loop in `GameAction.startGame`.
+    fn restart(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
+        (self.restarted, self.resolving, self.resolving_item) = (false, None, None);
+        // what triggered since waits for the first upkeep
+        let waiting = std::mem::take(&mut self.waiting);
+        self.refresh();
+        self.opening_hands(io, false)?;
+        self.waiting = waiting;
+        self.use_opening_hands(io)?;
+        self.frozen = false;
+        Ok(())
+    }
+
+    /// Hands out opening hands. The libraries may have been shuffled already.
+    fn opening_hands(&mut self, io: Io<'_, '_>, shuffle: bool) -> Result<(), Stop> {
         for p in self.alive() {
             let mut mulligans = 0;
             let hand_size = usize::try_from(self.player(p).hand_size).unwrap_or(0);
             loop {
-                let hand = self.player(p).hand.clone();
-                self.move_cards(io, &hand, Zone::Library)?;
-                self.shuffle(io, p);
+                if shuffle || mulligans > 0 {
+                    let hand = self.player(p).hand.clone();
+                    self.move_cards(io, &hand, Zone::Library)?;
+                    self.shuffle(io, p);
+                }
                 let top: Vec<_> = self.player(p).library.iter().take(hand_size).copied().collect();
                 self.move_cards(io, &top, Zone::Hand)?;
                 if mulligans == hand_size || !self.ask_yes(io, p, Question::Mulligan, None)? {
@@ -119,6 +159,20 @@ impl Game {
             for id in bottom {
                 let how = crate::events::Arrival { position: -1, ..Default::default() };
                 self.move_cards_with(io, &[id], Zone::Library, &how)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Each player circles two colors on every Cryptic Spires, if that was not done as the deck was built. Java:
+    /// `GameAction.runPreOpeningHandActions`, which asks only computer players.
+    fn mark_colors(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
+        for p in self.alive() {
+            let open = |c: &Card| c.owner == p && c.marked == Colors::NONE && *c.whole.name == *"Cryptic Spires";
+            for id in (0..self.cards.len() as u32).map(CardId) {
+                if open(self.card(id)) {
+                    self.card_mut(id).marked = self.ask_colors(io, p, id, 2)?;
+                }
             }
         }
         Ok(())
@@ -180,6 +234,7 @@ impl Game {
         }
         self.hit_players.clear();
         self.cast_this_turn.clear();
+        self.aimed_this_turn.clear();
         self.attacked_this_turn.clear();
         self.combats = 0;
         self.blocked_this_turn.clear();
@@ -225,7 +280,8 @@ impl Game {
         self.player_event(forge_cards::TriggerType::TurnBegin, p, 0, None);
         // whether anything attacked in the current combat
         let mut attacked = false;
-        let mut phase = Phase::Untap;
+        // it goes on after the last cleanup step. Java: `PhaseHandler.advanceToNextPhase`
+        let mut phase = self.after(Phase::Cleanup);
         // Java: `PhaseHandler.endCombatPhaseByEffect`. What comes after it does not begin, but is just there
         let mut quiet = false;
         let mut triggers = Vec::new();
@@ -264,8 +320,26 @@ impl Game {
             let extra = self.extra_phases.iter().rposition(|(after, ..)| *after == phase);
             (phase, triggers) = match extra.map(|i| self.extra_phases.remove(i)) {
                 Some((_, next, triggers)) => (next, triggers),
-                None => (after(phase), Vec::new()),
+                None => (self.after(phase), Vec::new()),
             };
+        }
+    }
+
+    /// The phase that comes next in this turn. If they are reversed, the steps of each phase stay in their order, and
+    /// the cleanup step is still the last. Java: `PhaseType.getNext`.
+    pub(crate) fn after(&self, phase: Phase) -> Phase {
+        // Java: `StaticAbilityTurnPhaseReversed`, where two of them are as good as none
+        if self.odd_sum(Quirk::PhasesReversed, self.active).1 % 2 == 0 {
+            return after(phase);
+        }
+        match phase {
+            Phase::Cleanup => Phase::End,
+            Phase::End => Phase::Main2,
+            Phase::Main2 => Phase::BeginCombat,
+            Phase::EndCombat => Phase::Main1,
+            Phase::Main1 => Phase::Untap,
+            Phase::Draw => Phase::Cleanup,
+            _ => after(phase),
         }
     }
 
@@ -388,6 +462,17 @@ impl Game {
     /// Java: `Untap.doUntap`.
     fn untap_step(&mut self, io: Io<'_, '_>, p: PlayerId) -> Result<(), Stop> {
         let own: Vec<_> = self.battlefield.iter().copied().filter(|id| self.card(*id).controller == p).collect();
+        let (back, mut own): (Vec<_>, _) = own.into_iter().partition(|id| self.has(*id, Kw::ReturnsAsItUntaps));
+        if !back.is_empty() {
+            self.move_cards(io, &back, Zone::Hand)?;
+        }
+        for kinds in self.player(p).untap_kinds.clone() {
+            let choices = kinds.iter().map(|k| Choice::Text(k.clone())).collect();
+            let picked = self.ask(io, p, Question::Choose(Wanted::Type), None, choices, 1, 1)?;
+            if let Some(kind) = picked.first().map(|i| &kinds[*i]) {
+                own.retain(|id| self.snap(*id).types().has(kind));
+            }
+        }
         // decided for all of them before any untaps
         let able = |id: &CardId| !self.card(*id).exerted_by.contains(&p) && self.can_untap(*id, Some(p));
         let able: Vec<_> = own.iter().copied().filter(able).collect();
@@ -507,7 +592,8 @@ impl Game {
             Phase::End => self.end(|u| *u == Until::EndStepOf(active) || *u == Until::EndStep),
             Phase::Main1 | Phase::Main2 => {
                 self.mains += 1;
-                if self.mains == 1 {
+                // Java goes by the name of the phase, also if phases are reversed or there is another one
+                if phase == Phase::Main1 {
                     self.add_lore(io)?;
                     self.roll_to_visit(io, self.active)?;
                 }
@@ -563,9 +649,13 @@ impl Game {
         let (mut player, mut passes) = (self.active, 0);
         let mut failed: Vec<Choice> = Vec::new();
         loop {
+            self.may_go_on()?;
             self.settle(io)?;
             if self.winner.is_some() {
                 return Ok(());
+            }
+            if self.stack.is_empty() {
+                self.repeats.clear();
             }
             if self.player(player).lost {
                 player = self.next_player(player);
@@ -593,7 +683,7 @@ impl Game {
                         return Ok(());
                     }
                     self.resolved += 1;
-                    if self.resolved > LONGEST_TURN {
+                    if self.guarded && self.resolved > LONGEST_TURN {
                         return Err(Stop::Endless);
                     }
                     self.resolve_top(io)?;
@@ -660,7 +750,7 @@ impl Game {
             }
             self.state_triggers();
             self.effect_state_triggers(io)?;
-            if self.battlefield.len() > MOST_PERMANENTS {
+            if self.guarded && self.battlefield.len() > MOST_PERMANENTS {
                 return Err(Stop::Endless);
             }
             self.leave_combat();
@@ -734,7 +824,10 @@ impl Game {
                     destroyed.push(id);
                 }
             }
-            if c.rules.is(CoreType::Planeswalker) && self.snap(id).counters(&CounterKind::Loyalty) <= 0 {
+            if c.rules.is(CoreType::Planeswalker)
+                && self.snap(id).counters(&CounterKind::Loyalty) <= 0
+                && !self.is_odd(Quirk::NeedsNoLoyalty, Some(&self.snap(id)), None)
+            {
                 walkers.push(id);
             }
             if self.card(id).rules.is(CoreType::Battle) {
@@ -861,12 +954,23 @@ impl Game {
                 let card = self.card(*id);
                 let legendary = card.rules.types.supertypes.contains(&Supertype::Legendary);
                 // a face-down card has no name, and shares that with nothing
-                card.controller == p && legendary && !self.name(*id).is_empty() && !self.no_legend_rule(*id)
+                card.controller == p && legendary && !card.rules.is_nameless() && !self.no_legend_rule(*id)
             });
+            let many: Vec<_> = own.iter().copied().filter(|id| self.card(*id).rules.also_called.is_some()).collect();
+            let mut groups = Vec::new();
             while let Some(&first) = own.first() {
                 let name = self.name(first).to_owned();
-                let (same, others): (Vec<_>, Vec<_>) = own.into_iter().partition(|id| self.name(*id) == name);
+                let (mut same, others): (Vec<_>, Vec<_>) = own.into_iter().partition(|id| self.name(*id) == name);
                 own = others;
+                let also = many.iter().filter(|id| self.card(**id).rules.is_called(&name) && !same.contains(id));
+                let also: Vec<_> = also.copied().collect();
+                same.extend(also);
+                groups.extend((!name.is_empty()).then_some(same));
+            }
+            // then those that have many names, of which some are gone by now
+            for same in groups.into_iter().map(Some).chain([None]) {
+                let left = || many.iter().copied().filter(|id| !spare.contains(id)).collect();
+                let same: Vec<CardId> = same.unwrap_or_else(left);
                 if same.len() > 1 {
                     let choices = same.iter().copied().map(Choice::Card).collect();
                     let kept = self.ask_cards(io, p, Question::KeepLegend, None, choices, 1, 1)?;

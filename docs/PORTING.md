@@ -172,6 +172,10 @@ What is not yet as in Java, and what it would take to see it.
 | What happens here | What Java does |
 |---|---|
 | Replacement effects of permanents judge a move by the battlefield before the part of the effect that moves it, as collected in `Game::table` (`Game::replacers`) | So does Java if that part has a `CardZoneTable`. A move without one falls back on `Game.getLastStateBattlefield` (`GameAction.getLastState`), which is the battlefield before the whole spell or ability resolved (`MagicStack.resolveStack`). An earlier part that took away a permanent with a replacement effect would show it |
+| `setARN`, `setATQ` and `setHML` (City in a Bottle, Golgothian Sylex, Apocalypse Chime) ask for the editions of the printed card | `CardProperty` looks for the editions of the name that the card has at the moment. Something has to give it the name of a card of another edition |
+| Every token has a black border (Ass Whuppin', Border Guardian, Spatula of the Ages) | `TokenInfo.getProtoType` finds an edition for it, beginning with that of the card that made it, and takes its border |
+| A card has the border of its newest edition, whatever the deck list says | `Card.borderColor` takes the printing that is in the deck |
+| Karn Liberated's new game gives back Attractions and Contraptions as they were, in a new order | `Player.initVariantsZones` makes new ones |
 | A card is picked at random out of all cards (Rootha, Ardent Artisan; Change the Narrative), and the engine cannot play it yet: another one is picked. This shrinks with every card that becomes playable | `ChooseCardNameEffect` takes any face of any card, `CardDb.streamAllFaces` |
 | The text of a card stays as it is, and the log says so, if it cannot be translated with the changed words (Magical Hack and the like). That is so for 191 of 86,050 changes that were tried on all playable cards: colours, basic land types and the creature types of each card | `AbilityUtils.applyTextChangeEffects` writes whatever comes out into the parameters, see the next table |
 | A person who has no legal block at all can go on with any that breaks no restriction (`Game::allow_blocks`). It happens to a creature that has to block and cannot do so without two others, or that has to block what attacks another player | It refuses every declaration, also none at all, so nobody could go on there. This is on purpose, `tools/combats.sh` counts such boards |
@@ -197,10 +201,13 @@ enough: one entry that came from reading alone turned out to be wrong.
 | A card that is discovered and must not be cast, for example because of Drannith Magistrate, is offered anyway. Whoever says yes leaves it in exile instead of getting it into the hand | `DiscoverEffect` | In recordings |
 | What was exiled with a card still counts after its owner has lost and it has left the game, for example for River Song's Diary | `Game.onPlayerLost` takes such cards out of what others remember, but not out of `Card.exiledCards` | In a recording |
 | Triggers of a player who has lost, from an effect that goes on without them, wait for ever | `MagicStack.chooseOrderOfSimultaneousStackEntry` | Read in Java |
+| AWOL only exiles the creature and does not remove it from the game | `RemoveFromGameEffect` is given the target as it was on the battlefield. `GameAction.changeZone` has made another `Card` for exile, and that one stays there | Seed 8140000, game 328 |
+| A token that is a copy never finds what it has stored on itself. Bell Borca, Spectral Sergeant notes the greatest mana value that was exiled; a token copy of it has the number of the card that was copied, or 0 if that was no card in the game | The abilities of the copy keep the `CardState` of the original, as `CardState.resetOriginalHost` only changes it if they came from the prototype of the token. `CardTraitBase.getSVar` looks there first, and `StoreSVarEffect` writes to the token | Seed 6106700, game 140 |
 | Tokens that are made together end each other's effects. As soon as one of them leaves the battlefield, everything is over that should last until one of the others does: what an ability of the other token has exiled comes back, a copy of it ends (Zygon Infiltrator), and if it was the Ring-bearer, it is not any more | `CardCopyService.copyCard` passes on the list of `getLeavesPlayCommands` itself, not a copy of it, and all these tokens are copied from one card | Seed 6106300, games 156 and 168 |
 | Replacing the creature type Bat also changes "Battlefield" in the scripts. Wingnut, Bat on the Belfry gets triggers that work in the zone "Elftlefield", which is none | `AbilityUtils.getReplacedText` only asks that a word begins there, not that it ends | Shown by calling `Card.addChangedTextTypeWord` in Java |
 | A card that asks for one of several additional costs is cast without any of them if it is face down in exile. Disruption Protocol then costs only its mana | `PlaySpellAbility.playSpellAbility` turns the card up after `GameActionUtil.getAdditionalCostSpell` has asked it for its keywords | Seed 7400000, game 187: cast from exile with Gonti, Night Minister, with {U}{U} paid and nothing tapped |
 | Tempt with Mayhem copies nothing if every opponent declines, although it says that you copy the spell once anyway | `AbilityUtils.playerXCount` returns 0 if there are no players, before the `/Plus.1` of the script | Seed 7400000, game 56: the opponent says no, and the stack has only the first spell |
+| Lupine Harbingers gets a +1/+1 counter for every turn that its controller has begun, and not only for those since it was foretold | `BookkeepingEffect` notes the number under `Card.getName()`, which is empty by then because the card is face down in exile. `NotedNumber` asks for Lupine Harbingers and finds 0 | Seed 7420000, games 48, 72, 91 and 162 |
 
 ## Refused for a reason
 
@@ -218,6 +225,24 @@ Read this before you try these again.
   pay, so Java never gets any further with a player who does not want to, and `payCostDuringRoll` of Forge's
   AI always refuses. A die that was changed is also gone from the list that `SubsForEach`,
   `UseDifferenceBetweenRolls` and `StoreResults` use, which can leave it empty. There is nothing sound to compare with.
+- Enter the Dungeon, Shahrazad and The Countdown Is at One play a game within the game (`SubgameEffect`). It needs a
+  second `Game` with libraries of the first one, all its players asked in it, and the cards back afterwards, and the
+  recorder and the replayer know one game at a time. For three cards that is too much.
+- Everythingamajig, Garbage Elemental and Sly Spy have several versions with other abilities under one name
+  (`CardRules.getSupportedFunctionalVariants`). Which one is meant is only in the printing that a deck list names, and
+  decks have no printings here.
+- Booster Tutor opens a booster of any edition (`MakeCardEffect` with `Booster`), and Ersta, Friend to All can make a
+  Booster Tutor. `BoosterGenerator` needs the rarities, print sheets and slots of every edition, and draws by its own
+  rules.
+- False Dawn changes what mana every ability makes, also while somebody looks whether something can be paid for
+  (`ReplaceMana` with `ValidSA`). The planner in `mana.rs` would have to know that for each source.
+- North Star asks whether mana may be spent as if it were of any type each time Java looks whether something can be
+  paid, not once (`StaticAbilityManaConvert`, which calls `confirmStaticApplication`). How often that is depends on how
+  Java looks for payments, and the planner here looks in another way.
+- Piracy lets a player tap the lands of others for spells (`GameActionUtil.getAlternativeCosts`), and Shaman's Trance
+  lets one play cards from all graveyards as if they were the player's own (`SpellAbilityRestriction`, and two places in
+  `StaticAbilityContinuous`). Whose land or card it is counts in many places here: the planner in `mana.rs`,
+  `Game::ways`, and every permission to play something from a graveyard. That is much work for one card each.
 - Psychic Rebuttal and Ertai's Meddling copy a spell that is no longer on the stack (`CopySpellAbility` with
   `Defined$ Remembered`). From reading `AbilityUtils.getDefinedSpellAbilities`: for a remembered card, as with Psychic
   Rebuttal, Java takes every spell ability that the card has, not the one that was countered, so its targets and X

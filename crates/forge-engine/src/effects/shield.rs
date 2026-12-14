@@ -20,6 +20,8 @@ use crate::turn::Stop;
 struct Prevent {
     rules: Arc<CardRules>,
     whom: Defined,
+    /// One of these at random instead.
+    random: Option<(Option<Filter>, Option<Defined>)>,
     amount: Amount,
     divided: bool,
     /// Something that the shield's own effect refers to.
@@ -86,6 +88,12 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             Arc::new(Prevent {
                 rules: Arc::new(rules),
                 whom: aim.who("Self")?,
+                random: if r.get("Random").is_some() {
+                    let cards = r.get("CardChoices").map(|f| l.filter(f)).transpose()?;
+                    Some((cards, r.get("PlayerChoices").map(|d| l.defined(d)).transpose()?))
+                } else {
+                    None
+                },
                 amount: l.amount(r.need("Amount")?)?,
                 divided: r.get("DividedAsYouChoose").is_some(),
                 about: r.get("ShieldEffectTarget").map(|d| l.defined_with(d, aim.targets)).transpose()?,
@@ -192,6 +200,19 @@ impl Act for Prevent {
         let about = self.about.as_ref().and_then(|d| g.defined(d, ctx, steps).last().copied());
         let shares = steps.last().filter(|_| self.divided).map_or(&[][..], |s| &s.shares);
         let mut whom = g.defined(&self.whom, ctx, steps);
+        if let Some((cards, players)) = &self.random {
+            let mut open: Vec<Target> = Vec::new();
+            if let Some(f) = cards {
+                open.extend(g.find(Zone::Battlefield, f, ctx).into_iter().map(|id| Target::Card(g.obj(id))));
+            }
+            if let Some(d) = players {
+                let mut players = g.defined_players(d, ctx, steps);
+                players.sort_unstable_by_key(|p| p.0);
+                open.extend(players.into_iter().map(Target::Player));
+            }
+            whom = g.random_one("DamagePreventEffect", &open).into_iter().collect();
+            g.remember(ctx, whom.clone());
+        }
         // Java: `getDefinedEntities` has the players in the order they sit in, whoever's turn it is
         if !self.divided && whom.len() > 1 {
             let mut players: Vec<_> = whom.iter().copied().filter(|t| matches!(t, Target::Player(_))).collect();

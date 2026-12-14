@@ -71,6 +71,7 @@ impl Dying {
             not_to: None,
             fizzled: None,
             discarded: None,
+            cycled: None,
             found: false,
             by: None,
         };
@@ -103,6 +104,7 @@ impl Dying {
             not_to: Some(vec![Zone::Exile]),
             fizzled: None,
             discarded: None,
+            cycled: None,
             found: false,
             by: None,
         };

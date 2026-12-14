@@ -45,6 +45,10 @@ fn lines(keyword: Keyword, details: &str) -> Option<String> {
     };
     let with_counters = |kind: &str, rest: String| format!("K:etbCounter:{kind}:{n}\n{rest}");
     Some(match keyword {
+        K::Absorb => format!(
+            "R:Event$ DamageDone | ActiveZones$ Battlefield | ValidTarget$ Card.Self | PreventionEffect$ True \
+             | ReplaceWith$ KwAbsorb | Description$ Absorb {n}\nSVar:KwAbsorb:DB$ ReplaceDamage | Amount$ {n}"
+        ),
         K::Afflict => trigger(
             "Mode$ AttackerBlocked | ValidCard$ Card.Self | TriggerZones$ Battlefield | ValidBlocker$ Creature",
             &format!("DB$ LoseLife | Defined$ TriggeredDefendingPlayer | LifeAmount$ {n}"),
@@ -97,6 +101,10 @@ fn lines(keyword: Keyword, details: &str) -> Option<String> {
                  | Types$ Artifact,Creature | SpellDescription$ Crew{more}"
             )
         }
+        K::AuraSwap => format!(
+            "A:AB$ ExchangeZone | Cost$ {n} | Zone2$ Hand | Type$ Aura \
+             | SpellDescription$ ({n}: Exchange this Aura with an Aura card in your hand.)"
+        ),
         K::Dethrone => trigger(
             &format!("{ATTACKS} | Attacked$ Player.withMostLife | TriggerZones$ Battlefield"),
             "DB$ PutCounter | Defined$ Self | CounterType$ P1P1 | CounterNum$ 1",

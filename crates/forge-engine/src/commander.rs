@@ -91,6 +91,11 @@ impl Game {
     }
 
     /// CR 903.8: what casting it from the command zone costs on top.
+    pub(crate) fn commanders_of(&self, p: PlayerId) -> Vec<CardId> {
+        let own = self.cards.iter().enumerate().filter(|(_, c)| c.commander && c.owner == p);
+        own.map(|(i, _)| CardId(i as u32)).collect()
+    }
+
     pub(crate) fn commander_tax(&self, id: CardId) -> i32 {
         let c = self.card(id);
         if c.commander { 2 * c.commander_casts } else { 0 }

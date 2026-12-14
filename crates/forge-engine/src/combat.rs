@@ -183,6 +183,10 @@ impl Game {
 
     /// What can attack by itself, and whom.
     fn attack_options(&self, p: PlayerId) -> (Vec<CardId>, Vec<(CardId, Target)>) {
+        self.at_rest(|g| g.attack_options_now(p))
+    }
+
+    fn attack_options_now(&self, p: PlayerId) -> (Vec<CardId>, Vec<(CardId, Target)>) {
         let defenders = self.defenders(p);
         let able = |id: &CardId| self.card(*id).controller == p && self.can_attack(*id);
         let able: Vec<_> = self.battlefield.iter().copied().filter(able).collect();
@@ -217,6 +221,14 @@ impl Game {
     /// Java only says that it is wrong, and has an example of its own. What is needed is added to this one if that
     /// is enough, and else Java's is taken.
     pub fn allowed_attack(
+        &self,
+        p: PlayerId,
+        attacks: &[(CardId, Target)],
+    ) -> (Vec<(CardId, Target)>, Option<Refusal>) {
+        self.at_rest(|g| g.allowed_attack_now(p, attacks))
+    }
+
+    fn allowed_attack_now(
         &self,
         p: PlayerId,
         attacks: &[(CardId, Target)],
@@ -496,11 +508,22 @@ impl Game {
                 self.combat = Some(combat.clone());
             }
         }
-        for i in 0..combat.attacks.len() {
-            for b in combat.attacks[i].blockers.clone() {
-                if let Some(cost) = self.block_cost(b.id, combat.attacks[i].attacker.id)
-                    && !self.pay_in_combat(io, b.id, &cost)?
-                {
+        let of = |(i, a): (usize, &Attack)| a.blockers.iter().map(|b| (i, *b)).collect::<Vec<_>>();
+        let mut blocks: Vec<_> = combat.attacks.iter().enumerate().flat_map(of).collect();
+        for p in self.opponents(self.active) {
+            let own = |id: &CardId| self.card(*id).controller == p;
+            let own: Vec<_> = blocks.iter().map(|(_, b)| b.id).filter(own).collect();
+            let declares = self.player(p).blocks_by.unwrap_or(p);
+            if let Some(order) = io[self.who_decides(declares)].blockers_declared(self, &own) {
+                let place = |id: CardId| order.iter().position(|o| *o == id);
+                blocks.sort_by_key(|(_, b)| place(b.id));
+            }
+        }
+        for (i, b) in blocks {
+            if let Some(cost) = self.block_cost(b.id, combat.attacks[i].attacker.id) {
+                // what else blocks counts as blocking already
+                self.combat = Some(combat.clone());
+                if !self.pay_in_combat(io, b.id, &cost)? {
                     combat.attacks[i].blockers.retain(|o| *o != b);
                 }
             }
@@ -586,12 +609,12 @@ impl Game {
             if self.card(id).controller != p || others.len() >= limit {
                 continue;
             }
-            let open: Vec<_> = (0..combat.attacks.len())
-                .filter(|i| {
-                    let a = &combat.attacks[*i];
-                    self.defends(p, combat, a) && self.on_battlefield(a.attacker) && self.can_block(id, a.attacker.id)
-                })
-                .collect();
+            let open: Vec<_> = self.at_rest(|g| {
+                let can = |a: &Attack| {
+                    g.defends(p, combat, a) && g.on_battlefield(a.attacker) && g.can_block(id, a.attacker.id)
+                };
+                (0..combat.attacks.len()).filter(|i| can(&combat.attacks[*i])).collect()
+            });
             if open.is_empty() {
                 continue;
             }
@@ -778,14 +801,16 @@ impl Game {
         all.filter(|o| self.on_battlefield(*o))
     }
 
-    /// Deals combat damage. False if no creature had any to assign; the step is then skipped.
-    pub(crate) fn combat_damage(&mut self, io: Io<'_, '_>, first_strike: bool) -> Result<bool, Stop> {
-        let Some(combat) = self.combat.clone() else { return Ok(false) };
-        let deals = |g: &Self, o: Obj| {
-            let (first, double) = (g.has(o.id, Kw::FirstStrike), g.has(o.id, Kw::DoubleStrike));
-            let now = if first_strike { first || double } else { double || !combat.dealt_first_strike.contains(&o) };
-            g.on_battlefield(o) && now
-        };
+    /// Whether this creature deals its damage in this step.
+    fn deals_now(&self, combat: &Combat, o: Obj, first_strike: bool) -> bool {
+        let (first, double) = (self.has(o.id, Kw::FirstStrike), self.has(o.id, Kw::DoubleStrike));
+        let now = if first_strike { first || double } else { double || !combat.dealt_first_strike.contains(&o) };
+        self.on_battlefield(o) && now
+    }
+
+    /// All combat damage of this step, and whether any creature assigned some.
+    fn combat_hits(&self, io: Io<'_, '_>, combat: &Combat, first_strike: bool) -> Result<(Vec<Hit>, bool), Stop> {
+        let deals = |g: &Self, o: Obj| g.deals_now(combat, o, first_strike);
         // a blocked attacker without blockers left assigns its damage to nothing, but it does assign
         let (mut hits, mut assigned) = (Vec::new(), false);
         let attacks: Vec<_> = combat.attacks.iter().filter(|a| deals(self, a.attacker)).collect();
@@ -811,6 +836,15 @@ impl Game {
             assigned = true;
             hits.extend(self.divide_damage(io, &self.snap(b.id), &attackers, None, &[])?);
         }
+        Ok((hits, assigned))
+    }
+
+    /// Deals combat damage. False if no creature had any to assign; the step is then skipped.
+    pub(crate) fn combat_damage(&mut self, io: Io<'_, '_>, first_strike: bool) -> Result<bool, Stop> {
+        let Some(combat) = self.combat.clone() else { return Ok(false) };
+        // nothing changes before all of it is divided
+        let (hits, assigned) = self.at_rest(|g| g.combat_hits(io, &combat, first_strike))?;
+        let deals = |g: &Self, o: Obj| g.deals_now(&combat, o, first_strike);
         if first_strike {
             let dealt: Vec<_> = self.fighters().filter(|o| deals(self, *o)).collect();
             self.combat.iter_mut().for_each(|c| c.dealt_first_strike.clone_from(&dealt));
@@ -869,7 +903,13 @@ impl Game {
         }
         let ids: Vec<_> = blockers.iter().map(|b| b.id).collect();
         let band = blockers.first().filter(|_| self.is_band(&ids, 1));
-        let player = self.card(band.map_or(source.obj.id, |b| b.id)).controller;
+        let attacked =
+            self.combat.iter().flat_map(|c| &c.attacks).find(|a| a.attacker == source.obj).map(|a| a.defender);
+        let player = match attacked {
+            // not a planeswalker's controller. Java: `Combat.distributeAttackersDamage`
+            Some(Target::Player(p)) if self.player(p).kws.has(Kw::AssignsDamageOfAttackers) => p,
+            _ => self.card(band.map_or(source.obj.id, |b| b.id)).controller,
+        };
         let mut out = Vec::new();
         let mut all_lethal = true;
         for (i, b) in blockers.iter().enumerate() {

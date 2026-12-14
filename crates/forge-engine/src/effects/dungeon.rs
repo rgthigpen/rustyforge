@@ -191,7 +191,11 @@ impl Game {
             let Some(id) = self.dungeon_of(p).filter(|id| self.in_last_room(*id)) else { continue };
             let busy = self.stack.iter().any(|s| s.trigger.is_some() && s.ctx.source.obj.id == id)
                 || self.pending.iter().any(|t| t.ctx.source.obj.id == id)
-                || !self.waiting.is_empty();
+                // one of its rooms has just been entered
+                || self.waiting.iter().any(|w| {
+                    let mut cards = w.cause.under(Key::Card);
+                    cards.any(|t| matches!(t, Thing::Card(c) if c.obj.id == id))
+                });
             if !busy {
                 self.complete_dungeon(p, id);
                 changed = true;

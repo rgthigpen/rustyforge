@@ -30,10 +30,9 @@ pub(crate) fn lower(card: &Card, types: &TypeLists, tokens: Tokens<'_>) -> Resul
         Layout::Transform | Layout::Modal => Face::Backside,
         Layout::Split => Face::RightSplit,
         Layout::Flip => Face::Flipped,
-        Layout::Adventure | Layout::Omen => Face::Secondary,
+        Layout::Adventure | Layout::Omen | Layout::Vengeance => Face::Secondary,
         Layout::Prepare => Face::PreparedSpell,
         Layout::Specialize => return specialized(card, one(front), one),
-        layout => return Err(vec![format!("layout {layout:?}")]),
     };
     let Some(back) = card.face(1) else { return Err(vec!["layout with a missing face".to_owned()]) };
     let (mut front, mut back) = match (one(front), one(back)) {
@@ -394,6 +393,23 @@ impl Game {
         card.printed = Arc::clone(card.whole.face(card.face).unwrap_or(&card.whole));
         card.apply_changes();
         self.refresh();
+    }
+
+    /// Lets a copy have the same rules as an earlier one that says exactly the same, and not only equal ones. What is
+    /// worked out for one of hundreds of equal tokens then counts for all of them.
+    pub(crate) fn share_rules(&mut self, id: CardId) {
+        /// So many different copies are remembered.
+        const MOST: usize = 16;
+        let whole = Arc::clone(&self.card(id).whole);
+        let Some(at) = self.copied.iter().position(|r| Arc::ptr_eq(r, &whole) || **r == *whole) else {
+            self.copied.truncate(MOST - 1);
+            return self.copied.insert(0, whole);
+        };
+        let same = self.copied.remove(at);
+        self.copied.insert(0, Arc::clone(&same));
+        let card = self.card_mut(id);
+        card.printed = Arc::clone(same.face(card.face).unwrap_or(&same));
+        card.whole = same;
     }
 
     /// Java: `Card.canTransform`. `by_day` says whether it happens because of day and night.

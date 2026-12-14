@@ -13,6 +13,7 @@ use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader, simple};
 use crate::mechanics::Marks;
 use crate::poison::rad;
+use crate::quirks::Quirk;
 use crate::replace::Doing;
 use crate::rules::{
     AbilityChange, CardRules, CounterKind, Deed, Defined, Enters, Event, Filter, Gained, Op, Phase, Trigger, Use, Zone,
@@ -35,6 +36,9 @@ impl Act for Exploit {
         let gone = g.may_sacrifice(io, ctx.you, &self.creature, 1, ctx)?;
         let host = g.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
         for card in gone {
+            if g.is_current(ctx.source.obj) {
+                g.card_mut(ctx.source.obj.id).marks.exploited.push(card.obj.id);
+            }
             g.used_event(Use::Exploit, &host, &card);
         }
         Ok(())
@@ -222,7 +226,11 @@ impl Act for Irradiate {
         let n = usize::try_from(g.count_on(Target::Player(p), &rad())).unwrap_or(0);
         let milled = g.mill(io, p, n)?;
         let spells = milled.iter().filter(|c| !c.rules.is(CoreType::Land)).count() as i32;
-        g.lose_life(io, p, spells)?;
+        if g.is_odd(Quirk::LivesOnRadiation, None, Some(p)) {
+            g.gain_life(io, p, spells)?;
+        } else {
+            g.lose_life(io, p, spells)?;
+        }
         g.remove_player_counters(p, &rad(), spells);
         Ok(())
     }

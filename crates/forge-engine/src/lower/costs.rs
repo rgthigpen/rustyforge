@@ -14,9 +14,11 @@ use crate::cost::is_plain;
 use crate::rules::{
     ANY_COLOR, Activated, Alt, Amount, COLORLESS_MANA, Change, Cmp, Condition, Cost, Count, Defined, Duration, Effect,
     Event, Extra, Filter, Gained, Kinds, KwSet, Like, ManaSpec, More, Op, Owners, Part, Pay, PriceChange, Produced,
-    Prop, SaBase, SaFilter, SaProp, SpecialFor, Spent, Tag, Times, Valid, What, Zone,
+    Prop, SaBase, SaFilter, SaProp, SpecialFor, Spent, Tag, Times, Together, Valid, What, Zone,
 };
 use crate::tallies::Tally;
+
+const EXILES: &[CostKind] = &[CostKind::Exile, CostKind::ExileFromGrave];
 
 impl Lower<'_> {
     /// What an X in a mana cost is, if the script says how to work it out. Otherwise the player
@@ -25,7 +27,10 @@ impl Lower<'_> {
         match self.face.svars.get("X") {
             None => Ok(None),
             Some(SVar::Expr(e)) if e.source == "Count" && e.body == "xPaid" && e.operators.is_empty() => Ok(None),
-            Some(SVar::Expr(e)) => self.expr(e).map(Some).map_err(|e| format!("cost with X from {e}")),
+            Some(SVar::Expr(e)) => {
+                let x = self.expr(e).map_err(|e| format!("cost with X from {e}"))?;
+                Ok(Some(x).filter(|x| *x != Amount::Count(Box::new(Count::XPaid))))
+            }
             Some(_) => Err("cost with a calculated X".to_owned()),
         }
     }
@@ -47,6 +52,7 @@ impl Lower<'_> {
             }
             // and the mana cost of what this is attached to
             Some("EnchantedCost") => out.mana_of = Some((Defined::AttachedTo, 0)),
+            Some("Exiled") => out.mana_of_exiled = true,
             Some(_) => return Err("cost special mana".to_owned()),
         }
         if let Some(water) = &c.waterbend {
@@ -239,7 +245,13 @@ impl Lower<'_> {
                 }
                 Some(color) => color,
             };
-            return Err(r.bad("UnlessColor", symbol));
+            let kind = ManaSymbol::parse(crate::lower::color_letter(symbol));
+            return Ok(Cost {
+                mana: ManaCost { generic: 0, symbols: vec![ManaSymbol::X] },
+                x: Some(x),
+                x_kind: Some(kind.ok_or_else(|| r.bad("UnlessColor", symbol))?),
+                ..Cost::default()
+            });
         }
         match ScriptCost::parse(text) {
             Ok(c) => self.cost(&c),
@@ -253,6 +265,10 @@ impl Lower<'_> {
         let amount = || match part.amount() {
             ScriptAmount::Fixed(n) => Ok(Amount::Fixed(n)),
             // at least one, see below
+            // any number of cards that are something together
+            ScriptAmount::Named(name) if name == "1+" && part.args.iter().any(|a| a.contains("+withTotal")) => {
+                Ok(Amount::Fixed(1))
+            }
             ScriptAmount::Named(name) if name == "X1+" => Ok(Amount::Count(Box::new(Count::XPaid))),
             // Java writes the number into the cost of whatever is played
             ScriptAmount::Named(name) if name == "ConvertedManaCost" => {
@@ -302,7 +318,26 @@ impl Lower<'_> {
                         What::Cards(self.filter(&list(text))?)
                     }
                 }
-                _ => What::Cards(self.filter(&list(text))?),
+                _ => {
+                    for (mark, kinds) in
+                        [("+withTypesGE", EXILES), ("+withTotalManaSymbols_", EXILES), ("+withTotalCMCEQ", EXILES)]
+                    {
+                        let Some((of, n)) = text.split_once(mark).filter(|_| kinds.contains(&part.kind)) else {
+                            continue;
+                        };
+                        let together = match mark {
+                            "+withTypesGE" => Together::Types(n.parse().map_err(|_| missing())?),
+                            "+withTotalCMCEQ" => Together::ManaValue(self.amount(n)?),
+                            _ => {
+                                let (color, n) = n.split_once("_GE").ok_or_else(missing)?;
+                                let color = Colors::from_name(color).ok_or_else(missing)?;
+                                Together::Symbols(color, n.parse().map_err(|_| missing())?)
+                            }
+                        };
+                        return Ok(What::Set(self.filter(&list(of))?, together));
+                    }
+                    What::Cards(self.filter(&list(text))?)
+                }
             })
         };
         let exile = |from: Vec<Zone>, whose| Ok::<_, String>(Pay::Exile { from, whose, what: what()? });
@@ -378,7 +413,6 @@ impl Lower<'_> {
             CostKind::Reveal => {
                 Pay::Reveal(vec![Zone::Hand], if part.arg(1) == Some("Hand") { What::Hand } else { what()? })
             }
-            CostKind::Behold if part.arg(1).is_some_and(|t| t.contains("ChosenType")) => return Err(missing()),
             CostKind::Forage => Pay::Forage,
             CostKind::ChooseColor => Pay::ChooseColor,
             CostKind::RevealChosen => Pay::RevealChosen { player: part.arg(0) == Some("Player") },
@@ -432,6 +466,10 @@ impl Lower<'_> {
             }),
             CostKind::CollectEvidence => Pay::Evidence,
             CostKind::FlipCoin => Pay::Flip,
+            CostKind::RollDice => Pay::Roll {
+                sides: part.arg(1).and_then(|n| n.parse().ok()).ok_or_else(missing)?,
+                name: part.arg(2).ok_or_else(missing)?.to_owned(),
+            },
             CostKind::AddMana => {
                 let kind = Colors::from_name(&crate::lower::color_name(part.arg(1).unwrap_or_default()));
                 Pay::AddMana(kind.filter(|c| c.count() == 1).ok_or_else(missing)?.0.trailing_zeros() as usize)
@@ -488,7 +526,7 @@ impl Lower<'_> {
             None if forecast => Zone::Hand,
             None => Zone::Battlefield,
         };
-        let known = [Zone::Battlefield, Zone::Hand, Zone::Graveyard, Zone::Exile, Zone::Command];
+        let known = [Zone::Battlefield, Zone::Hand, Zone::Graveyard, Zone::Exile, Zone::Command, Zone::Stack];
         if from.is_some_and(|z| z != zone) || !known.contains(&zone) {
             return Err("param ActivationZone".to_owned());
         }
@@ -521,8 +559,15 @@ impl Lower<'_> {
                 (None, exhaust) => (exhaust || power_up).then_some(1),
                 (Some(n), _) => Some(n.parse().map_err(|_| r.bad("GameActivationLimit", n))?),
             },
-            activator: r.get("Activator").filter(|a| *a != "You").map(|a| self.filter(a)).transpose()?,
+            activator: match r.get("Activator") {
+                None | Some("You") => None,
+                // Java: `Player.isValid` only knows a few names, and nobody is anything else. So what Frogkin
+                // Kidnapper has taken never comes back
+                Some("RememberedOwner") => Some(Filter(Vec::new())),
+                Some(a) => Some(self.filter(a)?),
+            },
             not_while_paying: r.flag("InstantSpeed")?,
+            with_creatures: r.get("TapCreaturesForMana").is_some(),
             per_turn: match r.get("ActivationLimit") {
                 None => forecast.then_some(1),
                 Some(n) => n.parse().ok(),
@@ -635,9 +680,12 @@ impl Lower<'_> {
             "Color" => false,
             other => return Err(r.bad("ColorOrType", other)),
         };
-        if r.get("Produced").is_some() {
-            return Err("param ManaReflected Produced".to_owned());
-        }
+        let each = match r.get("Produced") {
+            None => false,
+            // Java: `AbilityManaPart.isComboMana`
+            Some("Combo") => true,
+            Some(_) => return Err("param ManaReflected Produced".to_owned()),
+        };
         let valid = || {
             let text = r.need("Valid")?;
             Ok::<_, String>(match text.strip_prefix("Defined.") {
@@ -648,12 +696,13 @@ impl Lower<'_> {
                 },
             })
         };
-        Ok(Kinds::Like(match property {
+        let like = match property {
             "Is" if !colorless => Like::ColorOf(valid()?),
             "Produce" => Like::MadeBy { cards: valid()?, colorless },
             "Produced" => Like::Made { colorless },
             other => return Err(r.bad("ReflectProperty", other)),
-        }))
+        };
+        Ok(if each { Kinds::LikeEach(like) } else { Kinds::Like(like) })
     }
 
     /// One alternative of `RestrictValid$` (Java: `AbilityManaPart.meetsManaRestrictions`).
@@ -728,16 +777,23 @@ impl Lower<'_> {
                 "Outlast" => SaProp::Tag(Tag::Outlast),
                 "Saddle" => SaProp::Tag(Tag::Saddle),
                 "Station" => SaProp::Tag(Tag::Station),
+                "Ninjutsu" => SaProp::Tag(Tag::Ninjutsu),
+                "Unearth" => SaProp::Tag(Tag::Unearth),
+                "ClassLevelUp" => SaProp::Tag(Tag::Class),
                 "Kicked" => SaProp::Kicked,
                 "Buyback" => SaProp::CastFor(Alt::Buyback),
                 "Flashback" => SaProp::CastFor(Alt::Flashback),
                 "Dash" => SaProp::CastFor(Alt::Dash),
+                "Blitz" => SaProp::CastFor(Alt::Blitz),
                 "Disturb" => SaProp::CastFor(Alt::Disturb),
                 "isCastFaceDown" => SaProp::CastFor(Alt::FaceDown),
                 "Bargain" => SaProp::Paid(Extra::Bargain),
                 "Teamwork" => SaProp::Paid(Extra::Teamwork),
                 "YouCtrl" => SaProp::YouControl,
                 "OppCtrl" => SaProp::OpponentControls,
+                _ if name.starts_with("IsTargeting ") => {
+                    SaProp::Targeting(self.defined(&name["IsTargeting ".len()..].replace('~', "+"))?)
+                }
                 "MayPlaySource" => {
                     let (not, prop) = self.prop("CastSa Spell.MayPlaySource")?;
                     return Ok((negated != not, SaProp::Card(prop)));
@@ -913,8 +969,9 @@ impl Lower<'_> {
             (_, Some("Any")) => Kinds::Each(ANY_COLOR),
             (_, Some("ColorIdentity")) => Kinds::Identity,
             (_, Some("AnyDifferent")) => Kinds::Different(ANY_COLOR),
-            // colors marked as the deck was built, or noted as the card was drafted: there are none without that
-            (_, Some("ColorID" | "NotedColors")) => Kinds::Each(0),
+            (_, Some("ColorID")) => Kinds::Marked,
+            // colors noted as the card was drafted: there are none without that
+            (_, Some("NotedColors")) => Kinds::Each(0),
             (_, Some(list)) => Kinds::Each(mana_kinds(list).ok_or_else(bad)?),
             _ => {
                 let kinds = text.split(' ').map(|k| mana_kinds(k).map(|set| set.trailing_zeros() as u8));

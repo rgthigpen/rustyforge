@@ -112,7 +112,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 Some("None") => vec![Zone::Nowhere],
                 Some(names) => crate::lower::zones(names)?,
             };
-            Cards::Valid(zones, l.filter(f)?)
+            Cards::Valid(zones, l.filter_by_type(f)?)
         }
         None => {
             r.get("ValidZone");
@@ -158,7 +158,8 @@ fn lower_play(l: Lower<'_>, r: &Reader<'_>, cards: Cards) -> Lowered<Op> {
     };
     let spell = match r.get("ValidSA") {
         None | Some("Spell") => r.get("ValidSA").map(|_| l.filter("Spell")).transpose()?,
-        Some(f) => Some(l.filter(f)?),
+        // a land that is played is an ability too
+        Some(f) => Some(l.filter(&f.replace("SpellAbility.", "Card."))?),
     };
     Ok(Op::Act(Arc::new(Play {
         cards,
@@ -360,7 +361,7 @@ impl Play {
             _ if self.transformed => &[Face::Backside],
             Layout::Split => &[Face::LeftSplit, Face::RightSplit, Face::Original],
             Layout::Modal => &[Face::Original, Face::Backside],
-            Layout::Adventure | Layout::Omen => &[Face::Original, Face::Secondary],
+            Layout::Adventure | Layout::Omen | Layout::Vengeance => &[Face::Original, Face::Secondary],
             _ => &[Face::Original],
         };
         let usual = self.terms.price == Price::Usual;

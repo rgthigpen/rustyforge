@@ -19,6 +19,20 @@ const UNCHANGED: [&str; 5] = ["TokenScript", "NewName", "DefinedName", "ChooseFr
 /// What kind of ability it is. Java has read these before any word changes, and "Red" is in `ReduceCost`.
 const KINDS: [&str; 6] = ["DB", "AB", "SP", "ST", "Mode", "Event"];
 
+/// Every color word. Java: `AbilityUtils.applyTextChangeEffects`.
+pub(crate) const ANY: &str = "Any";
+const COLORS: [&str; 5] = ["White", "Blue", "Black", "Red", "Green"];
+
+/// The word for the first of these colors.
+pub(crate) fn color_word(colors: Colors) -> Option<&'static str> {
+    COLORS.get(colors.0.trailing_zeros() as usize).copied()
+}
+
+/// The words that one stands for, without the one that they become.
+fn all_of<'a>(old: &'a str, new: &str) -> Vec<&'a str> {
+    if old == ANY { COLORS.into_iter().filter(|c| *c != new).collect() } else { vec![old] }
+}
+
 /// Which words became which others. Java: `CardChangedWords`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Words {
@@ -67,8 +81,10 @@ impl Words {
     fn text(&self, text: &str) -> String {
         let mut text = text.to_owned();
         for (old, new) in &self.colors {
-            text = replace(&text, &old.to_lowercase(), &new.to_lowercase());
-            text = replace(&text, old, new);
+            for old in all_of(old, new) {
+                text = replace(&text, &old.to_lowercase(), &new.to_lowercase());
+                text = replace(&text, old, new);
+            }
         }
         for (old, new) in &self.types {
             text = replace(&text, old, new);
@@ -144,9 +160,11 @@ impl Words {
     pub(crate) fn token(&self, token: &mut CardRules) {
         let letter = |name: &str| Colors::from_name(&name.to_lowercase()).unwrap_or(Colors::NONE);
         for (old, new) in &self.colors {
-            let (old, new) = (letter(old), letter(new));
-            if token.colors.0 & old.0 != 0 {
-                token.colors = Colors(token.colors.0 & !old.0 | new.0);
+            for old in all_of(old, new) {
+                let (old, new) = (letter(old), letter(new));
+                if token.colors.0 & old.0 != 0 {
+                    token.colors = Colors(token.colors.0 & !old.0 | new.0);
+                }
             }
         }
         let mut subtypes = token.types.subtypes.clone();
@@ -256,6 +274,18 @@ impl Game {
     /// The words that were changed on a card, for what it makes.
     pub(crate) fn words_of(&self, id: CardId) -> Option<&Words> {
         self.card(id).reworded.as_ref().map(|(_, words, _)| words)
+    }
+
+    /// What the cards say that something on the stack comes from, if any words are changed at all.
+    pub(crate) fn sayings(&self) -> Vec<(CardId, Arc<CardRules>)> {
+        let changes = |c: &crate::state::Card| {
+            let chosen = |s: &Arc<crate::rules::Static>| matches!(&**s, crate::rules::Static::Continuous { modifiers, .. } if modifiers.chosen_words);
+            c.reworded.is_some() || c.rules.statics.iter().any(chosen)
+        };
+        if self.stack.is_empty() || !self.cards.iter().any(changes) {
+            return Vec::new();
+        }
+        self.stack.iter().map(|i| i.ctx.source.obj.id).map(|id| (id, Arc::clone(&self.card(id).rules))).collect()
     }
 
     /// What a card has on the stack goes by what it says now. Java asks for the words of the card every time that it

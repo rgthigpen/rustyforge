@@ -11,7 +11,7 @@ use crate::decide::{Choice, Question, Wanted};
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{Amount, Condition, Defined, Effect, Filter, Op, Zone};
 use crate::state::{CardId, Cause, Ctx, Game, PlayerId, StackItem, Step, Target};
-use crate::turn::Stop;
+use crate::turn::{LONGEST_TURN, Stop};
 use crate::watched::Spell;
 
 /// Java: `BranchEffect`.
@@ -42,13 +42,20 @@ struct RepeatEach {
     /// Spells and abilities on the stack.
     spells: Option<crate::watched::SpellFilter>,
     /// Once for each card type that one of these has.
-    types: Option<Defined>,
+    types: Option<Typed>,
     /// Asked before anything happens.
     ask_first: Option<String>,
     /// The effect knows how many votes each of them got.
     votes: bool,
     /// For each player it waits until that player's next turn begins.
     next_turn: bool,
+}
+
+/// Whose card types something is done for.
+#[derive(Debug)]
+enum Typed {
+    These(Defined),
+    CastThisTurn(Filter),
 }
 
 /// What the repeated effects do at the same time.
@@ -84,6 +91,8 @@ struct Generic {
     choices: Vec<(Arc<Effect>, String, Vec<Condition>)>,
     fallback: Option<Arc<Effect>>,
     amount: Amount,
+    /// Some players choose more than once.
+    villainous: bool,
     remember_chooser: bool,
     /// Nobody chooses.
     at_random: bool,
@@ -127,7 +136,13 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             };
             let targets = r.get("RepeatTargeted").is_some();
             let spells = r.get("RepeatSpellAbilities").map(|f| l.spell_filter(f)).transpose()?;
-            let types = r.get("RepeatTypesFrom").map(|d| l.defined_with(d, aim.targets)).transpose()?;
+            let types = match r.get("RepeatTypesFrom") {
+                None => None,
+                Some(d) => Some(match d.strip_prefix("ThisTurnCast_") {
+                    Some(f) => Typed::CastThisTurn(l.filter(f)?),
+                    None => Typed::These(l.defined_with(d, aim.targets)?),
+                }),
+            };
             if cards.is_none() && players.is_none() && !targets && spells.is_none() && types.is_none() {
                 return Err("value RepeatEach of something else".to_owned());
             }
@@ -227,6 +242,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 choices: choices.collect::<Lowered<_>>()?,
                 fallback: nested("FallbackAbility")?,
                 amount: l.amount(r.get("ChoiceAmount").unwrap_or("1"))?,
+                villainous: api == ApiType::VillainousChoice,
                 remember_chooser: r.get("TempRemember").is_some() || api == ApiType::VillainousChoice,
                 at_random: match r.get("AtRandom") {
                     // "Urza" then looks for targets as well
@@ -241,6 +257,22 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         _ => return Ok(None),
     };
     Ok(Some(Op::Act(op)))
+}
+
+/// These players choose one of these effects, or get the last one if they can choose none.
+pub(crate) fn either(who: Defined, choices: Vec<(Arc<Effect>, String)>, fallback: Arc<Effect>) -> Arc<dyn Act> {
+    Arc::new(Generic {
+        offered: None,
+        sets_mode: false,
+        who,
+        choices: choices.into_iter().map(|(effect, text)| (effect, text, Vec::new())).collect(),
+        fallback: Some(fallback),
+        amount: Amount::Fixed(1),
+        villainous: false,
+        at_random: false,
+        remember_chooser: false,
+        together: Together::default(),
+    })
 }
 
 fn together(r: &Reader<'_>) -> Lowered<Together> {
@@ -366,7 +398,12 @@ impl Act for RepeatEach {
                     Some(d) => g.defined_players(d, ctx, steps).first().copied().unwrap_or(ctx.you),
                     None => ctx.you,
                 };
-                let of = g.as_they_were(d, ctx, steps);
+                let of = match d {
+                    Typed::These(d) => g.as_they_were(d, ctx, steps),
+                    Typed::CastThisTurn(f) => {
+                        g.cast_this_turn.iter().filter(|s| g.matches(f, s, ctx)).cloned().collect()
+                    }
+                };
                 let has = |t: &&CoreType| of.iter().any(|c| c.types().is(**t));
                 let mut types: Vec<_> = CoreType::ALL.iter().filter(has).map(|t| t.name().to_owned()).collect();
                 let before = g.chosen(ctx).types.clone();
@@ -461,7 +498,8 @@ impl Act for Repeat {
             if most.is_some_and(|n| n <= times) {
                 return Ok(());
             }
-            if times > 2000 {
+            g.may_go_on()?;
+            if g.guarded && times > LONGEST_TURN as i32 {
                 return Err(Stop::Endless);
             }
             if let Some((of, filter, cmp, n)) = &self.present {
@@ -508,11 +546,17 @@ impl Act for Generic {
                 // Java: `SpellAbilityRestriction.checkOtherRestrictions`
                 open.retain(|(e, _, c)| e.unless.as_ref().is_none_or(payable) && g.all_hold_in(c, ctx, steps));
                 let n = n.min(open.len());
-                let texts = open.iter().map(|(_, text, _)| Choice::Mode(text.clone())).collect();
+                let texts: Vec<_> = open.iter().map(|(_, text, _)| Choice::Mode(text.clone())).collect();
                 let picked = if self.at_random {
                     g.random_some("ChooseGenericEffect", &(0..open.len()).collect::<Vec<_>>(), n)
                 } else {
-                    g.ask(io, p, Question::Choose(Wanted::Ability), source, texts, n, n)?
+                    let times = if self.villainous { 1 + g.player(p).votes.villainous } else { 1 };
+                    let mut picked = Vec::new();
+                    for _ in 0..times {
+                        let texts = Vec::clone(&texts);
+                        picked.extend(g.ask(io, p, Question::Choose(Wanted::Ability), source, texts, n, n)?);
+                    }
+                    picked
                 };
                 let mode = picked.last().map(|i| open[*i].1.clone()).filter(|_| self.sets_mode);
                 if mode.is_some() {
@@ -536,8 +580,16 @@ impl Act for Generic {
 /// Java: `StoreSVarEffect`.
 #[derive(Debug)]
 struct Store {
+    /// `EachPlayer` is for the one that is remembered.
     name: String,
     value: Amount,
+    /// Add it to what is there.
+    more: bool,
+}
+
+/// The name of what is stored for a player. Java takes what the player is called.
+pub(crate) fn stored_for(p: PlayerId) -> String {
+    format!("player {}", p.0)
 }
 
 /// Java: `VoteEffect`.
@@ -599,7 +651,9 @@ pub(super) fn lower_more(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'
         ApiType::StoreSVar => {
             aim.mark();
             let (kind, text) = (r.need("Type")?, r.need("Expression")?);
+            let more = kind == "AdditiveForEach";
             let value = match kind {
+                "AdditiveForEach" => l.amount(text)?,
                 "Number" | "Calculate" => l.amount(text)?,
                 "Count" => l.amount(&format!("Count${text}"))?,
                 "CountSVar" => l.count_svar(text)?,
@@ -608,10 +662,7 @@ pub(super) fn lower_more(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'
                 _ => return Err(r.bad("Type", kind)),
             };
             let name = r.need("SVar")?.to_owned();
-            if name == "EachPlayer" {
-                return Err(r.bad("SVar", &name));
-            }
-            Arc::new(Store { name, value })
+            Arc::new(Store { name, value, more })
         }
         ApiType::Bookkeeping | ApiType::TargetOnly => {
             aim.mark();
@@ -650,7 +701,8 @@ pub(super) fn lower_more(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'
                 (None, None) => Pool::In(crate::lower::zone(r.need("Zone")?)?),
             };
             Arc::new(Piles {
-                who: aim.who("You")?,
+                // Java: `getTargetPlayers`, and only a separator and a chooser of their own keep it from mattering
+                who: aim.targets_first("You")?,
                 pool,
                 valid: r.get("ValidCards").map(|f| l.filter(f)).transpose()?,
                 separator: with("Separator")?,
@@ -703,11 +755,21 @@ pub(super) fn lower_more(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'
 
 impl Act for Store {
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
-        let n = g.amount(&self.value, ctx, steps);
-        ctx.set(&self.name, n);
+        let mut n = g.amount(&self.value, ctx, steps);
+        let name = if self.name == "EachPlayer" {
+            let players = g.defined_players(&Defined::Remembered, ctx, steps);
+            let Some(p) = players.first() else { return Ok(()) };
+            stored_for(*p)
+        } else {
+            self.name.clone()
+        };
+        if self.more {
+            n += g.chosen(ctx).vars.iter().find(|(k, _)| *k == name).map_or(0, |(_, n)| *n);
+        }
+        ctx.set(&name, n);
         let vars = &mut g.chosen_mut(ctx).vars;
-        vars.retain(|(k, _)| *k != self.name);
-        vars.push((self.name.clone(), n));
+        vars.retain(|(k, _)| *k != name);
+        vars.push((name, n));
         Ok(())
     }
 }

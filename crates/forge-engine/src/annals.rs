@@ -26,6 +26,7 @@ pub struct Used {
     pub ability: Arc<Activated>,
     pub source: Arc<Snap>,
     pub by: PlayerId,
+    pub targets: Vec<Target>,
 }
 
 /// Java: `Player.triggerElementalBend`.
@@ -84,6 +85,8 @@ pub struct Annals {
     /// Counters removed this turn.
     pub removed: Vec<(CounterKind, Target, Option<Arc<Snap>>, i32)>,
     pub used: Vec<Used>,
+    /// Who has investigated this turn, once for each time.
+    pub investigated: Vec<PlayerId>,
     /// Whether this is an extra turn.
     pub extra_turn: bool,
     pub upkeeps: i32,
@@ -428,6 +431,7 @@ impl Game {
         self.annals.regenerated.clear();
         self.annals.drawn.clear();
         self.annals.used.clear();
+        self.annals.investigated.clear();
         (self.annals.upkeeps, self.annals.ends, self.annals.most_sources) = (0, 0, 0);
         self.annals.moves.clone_from(&self.moves);
         let lands = self.battlefield.iter().map(|id| self.card(*id));
@@ -523,7 +527,7 @@ impl Game {
             }
             Past::Used(f) => {
                 let such = self.annals.used.iter().chain(ctx.paying.as_deref()).filter(|u| {
-                    let of = Ctx { you: u.by, ..self.ctx_of(Arc::clone(&u.source)) };
+                    let of = Ctx { you: u.by, targets: u.targets.clone(), ..self.ctx_of(Arc::clone(&u.source)) };
                     let bill = Bill { ctx: &of, payer: u.by, of: Of::Ability(&u.ability), steps: None };
                     self.sa_matches(f, &bill, ctx)
                 });

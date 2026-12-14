@@ -21,12 +21,6 @@ struct BidLife {
     then: Option<Arc<Effect>>,
 }
 
-/// Java: `DrainManaEffect`.
-#[derive(Debug)]
-struct DrainMana {
-    who: Defined,
-}
-
 /// Java: `ReverseTurnOrderEffect`.
 #[derive(Debug)]
 struct Reverse;
@@ -67,7 +61,6 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 then: r.get("BidSubAbility").map(|name| l.nested(name)).transpose()?,
             })
         }
-        ApiType::DrainMana => Arc::new(DrainMana { who: aim.targets_first("You")? }),
         ApiType::ReverseTurnOrder => Arc::new(Reverse),
         ApiType::ChooseDirection => Arc::new(ChooseDirection),
         ApiType::TapAll if r.peek("RememberTapped").is_some() || r.peek("TapperController").is_some() => {
@@ -78,11 +71,22 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 by_controller: r.get("TapperController").is_some(),
             })
         }
-        ApiType::UntapAll if r.peek("RememberUntapped").is_some() || r.peek("ControllerUntaps").is_some() => {
+        ApiType::UntapAll
+            if r.peek("RememberUntapped").is_some()
+                || r.peek("ControllerUntaps").is_some()
+                || aim.targets && r.peek("Defined").is_some() =>
+        {
             // only matters to abilities that ask who untapped something
             r.get("ControllerUntaps");
             Arc::new(UntapAll {
-                whose: aim.whose()?,
+                // Java asks for `Defined$` first here
+                whose: match r.get("Defined") {
+                    Some(d) if aim.targets => {
+                        aim.mark();
+                        Some(l.defined_with(d, true)?)
+                    }
+                    _ => aim.whose()?,
+                },
                 filter: l.filter_by_type(r.need("ValidCards")?)?,
                 remember: r.get("RememberUntapped").is_some(),
             })
@@ -142,19 +146,6 @@ impl Act for UntapAll {
             }
         }
         Ok(())
-    }
-}
-
-impl Act for DrainMana {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
-        for p in g.defined_players(&self.who, ctx, steps) {
-            g.player_mut(p).pool.clear();
-        }
-        Ok(())
-    }
-
-    fn is_harmful(&self) -> bool {
-        true
     }
 }
 

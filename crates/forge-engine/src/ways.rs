@@ -13,9 +13,9 @@ use crate::decide::Agent;
 use crate::effects::play::{Price, Terms};
 use crate::lower::{Lower, Lowered, Reader, activated, simple};
 use crate::rules::{
-    ALL_MODES, Activated, Alt, AltCast, Amount, Base, CardRules, Condition, Cost, Count, CounterKind, Defined, Effect,
-    Event, Face, Kw, MayPlay, Mummy, Op, Pay, Pays, Permit, Permitted, Phase, Prop, Special, SpendAs, Static, Tag,
-    TargetSpec, Trigger, Viewer, What, Zone,
+    ALL_MODES, Activated, Alt, AltCast, Amount, Base, CardRules, Cmp, Condition, Cost, Count, CounterKind, Defined,
+    Effect, Event, Face, Kw, MayPlay, Mummy, Op, Pay, Pays, Permit, Permitted, Phase, Prop, Special, SpendAs, Static,
+    Tag, TargetSpec, Trigger, Viewer, What, Zone,
 };
 use crate::state::{AbilityRef, CardId, Ctx, Game, Moved, PlayerId, Snap};
 use crate::statics::{Law, Rule};
@@ -23,7 +23,10 @@ use crate::turn::Stop;
 
 /// What filters ask for with `withFlashback` and the like.
 pub(crate) const KEYWORDS: &[&str] = &[
+    "Affinity",
+    "Augment",
     "Awaken",
+    "Blitz",
     "Cascade",
     "Cumulative upkeep",
     "Decayed",
@@ -36,6 +39,7 @@ pub(crate) const KEYWORDS: &[&str] = &[
     "Megamorph",
     "Morph",
     "Mutate",
+    "Rampage",
     "Suspend",
     "Unearth",
     "Warp",
@@ -45,7 +49,8 @@ pub(crate) const KEYWORDS: &[&str] = &[
 pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> Lowered<bool> {
     let Some(keyword) = k.keyword else { return Ok(false) };
     // "flashback" alone is for the mana cost
-    let own_cost = matches!(keyword, Keyword::Flashback | Keyword::Harmonize) && k.details.is_empty();
+    let own_cost =
+        matches!(keyword, Keyword::Flashback | Keyword::Harmonize | Keyword::BeamMeUp) && k.details.is_empty();
     let cost = || match (&k.args, k.details.split_once(':')) {
         _ if own_cost => Ok(Cost::default()),
         (KeywordArgs::Cost(KeywordCost::Paid(c)), None) => l.cost(c),
@@ -79,10 +84,9 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
             }
         }
         Keyword::BeamMeUp => {
-            // what can stop it are static abilities of a kind that is refused
-            let back = ScriptCost::parse("Return<1/Creature.YouCtrl/creature>");
-            let back = l.cost(&back.map_err(|_| "keyword Beam me up".to_owned())?)?;
-            way(Alt::BeamMeUp, cost()?.and(&back), Pays::WithExtras, Zone::Graveyard)
+            let back = Cost::default().with(Pay::Return(What::Cards(l.filter("Creature.YouCtrl+canBeBeamedUp")?)), 1);
+            let pays = if own_cost { Pays::Same } else { Pays::WithExtras };
+            way(Alt::BeamMeUp, cost()?.and(&back), pays, Zone::Graveyard)
         }
         Keyword::Escape => way(Alt::Escape, cost()?, Pays::WithExtras, Zone::Graveyard),
         Keyword::Evoke => {
@@ -150,7 +154,13 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
                 .cost(&paid(price.unwrap_or(&k.details), keyword)?)?
                 .with(Pay::Return(What::Cards(l.filter("Creature.attacking+unblocked")?)), 1);
             let effect = simple(Op::Act(Arc::new(crate::effects::play::Ninjutsu)));
-            let ninjutsu = activated(cost, effect, format!("Ninjutsu {}", k.details));
+            let cost_text =
+                format!("{} Return<1/Creature.attacking+unblocked/unblocked attacker>", price.unwrap_or(&k.details));
+            let ninjutsu = Activated {
+                tag: Tag::Ninjutsu,
+                cost_text,
+                ..activated(cost, effect, format!("Ninjutsu {}", k.details))
+            };
             if price.is_some() {
                 rules.activated.push(Arc::new(Activated { zone: Zone::Command, ..ninjutsu.clone() }));
             }
@@ -303,6 +313,14 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
         Keyword::Dash => way(Alt::Dash, cost()?, Pays::Only, Zone::Hand),
         Keyword::Warp => way(Alt::Warp, cost()?, Pays::Only, Zone::Hand),
         Keyword::Blitz => {
+            // only for a creature spell, which is what such a card is, or one that costs so much. Java looks at that
+            // once it is on the stack
+            let (price, only) = k.details.split_once(':').unwrap_or((&k.details, ""));
+            let least = only.strip_prefix("Spell.Creature").and_then(|rest| match rest {
+                "" => Some(0),
+                rest => rest.strip_prefix("+cmcGE")?.parse().ok(),
+            });
+            let cost = if least.is_some() { l.cost(&paid(price, keyword)?)? } else { cost()? };
             rules.triggers.push(Arc::new(Trigger::new(
                 Event::ZoneChange {
                     from: Some(vec![Zone::Battlefield]),
@@ -312,11 +330,17 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
                 simple(Op::Draw { who: Defined::You, amount: Amount::Fixed(1) }),
                 "When this creature dies, draw a card.".to_owned(),
             )));
-            way(Alt::Blitz, cost()?, Pays::WithExtras, Zone::Hand)
+            let dear = least.filter(|n| *n > 0).map(|n| Condition {
+                value: Amount::Count(Box::new(Count::SourceManaValue)),
+                cmp: Cmp::Ge,
+                to: Amount::Fixed(n),
+            });
+            AltCast { conditions: dear.into_iter().collect(), ..way(Alt::Blitz, cost, Pays::WithExtras, Zone::Hand) }
         }
         Keyword::Unearth => {
             let effect = simple(Op::Act(Arc::new(crate::effects::play::Unearth)));
-            let unearth = activated(cost()?, effect, format!("Unearth {}", k.details));
+            let unearth =
+                Activated { tag: Tag::Unearth, ..activated(cost()?, effect, format!("Unearth {}", k.details)) };
             rules.activated.push(Arc::new(Activated { zone: Zone::Graveyard, sorcery_speed: true, ..unearth }));
             return Ok(true);
         }
@@ -463,6 +487,16 @@ pub(crate) fn is_own_cost(s: &StaticAbility) -> bool {
 /// Another cost for spells of other cards, or for abilities.
 pub(crate) fn cost_for_others(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>) -> Lowered<Static> {
     let spells = r.need("ValidSA")?;
+    // Highway Reaver gives itself this while it is on the battlefield, and it only works in a graveyard. So it never
+    // does anything
+    if l.giving > 0 && spells == "Activated.Unearth" && r.get("EffectZone") == Some("Graveyard") {
+        r.get("AffectedZone");
+        r.get("ValidPlayer");
+        r.get("Cost");
+        let nothing = Some(crate::rules::Filter(Vec::new()));
+        let rule = Rule::CantPutCounter { card: nothing, player: None, kind: None };
+        return Ok(Static::Law(Law { rule, conditions, zones: None, ignore: None }));
+    }
     if spells.starts_with("Activated") {
         let text = r.need("Cost")?;
         let cost = l.cost(&ScriptCost::parse(text).map_err(|_| format!("value AlternativeCost Cost$ {text}"))?)?;
@@ -907,7 +941,9 @@ impl Game {
     pub(crate) fn permits(&self, p: PlayerId, card: &Arc<Snap>, allowed: bool) -> Vec<Permit> {
         let mut out = Vec::new();
         let own = (card.zone != Zone::Battlefield).then_some(card.obj.id);
-        for source in self.static_sources().chain(own) {
+        let permits = |id: &CardId| self.card(*id).rules.statics.iter().any(|s| matches!(&**s, Static::MayPlay(_)));
+        let sources = self.kept_sources(0, || self.static_sources().filter(permits).collect());
+        for source in sources.iter().copied().chain(own) {
             let s = self.card(source);
             for (i, static_) in s.rules.statics.iter().enumerate() {
                 let Static::MayPlay(m) = &**static_ else { continue };
@@ -981,7 +1017,7 @@ impl Game {
         }
     }
 
-    fn special_cost(&self, id: CardId, kind: Special) -> Option<Cost> {
+    fn special_cost(&self, p: PlayerId, id: CardId, kind: Special) -> Option<Cost> {
         let rules = &self.card(id).whole;
         match kind {
             // Java: `CardState.getNonManaAbilities` of the front, which can have lost them
@@ -1004,10 +1040,7 @@ impl Game {
                 half.mana_cost.clone().map(|mana| Cost { mana, ..Cost::default() })
             }
             Special::Suspend => self.card(id).rules.suspend.as_ref().map(|(_, cost)| cost.clone()),
-            Special::Ignore => self.card(id).attached_to.and_then(|host| {
-                let p = self.card(host).controller;
-                self.cost_to_ignore(id, p).cloned()
-            }),
+            Special::Ignore => self.cost_to_ignore(id, p).cloned(),
         }
     }
 
@@ -1062,7 +1095,7 @@ impl Game {
         let payable = |id: CardId, kind| {
             let ctx = Ctx { you: p, ..self.ctx(id) };
             let bill = Bill { ctx: &ctx, payer: p, of: Of::Special(kind), steps: None };
-            let cost = self.special_cost(id, kind);
+            let cost = self.special_cost(p, id, kind);
             let cost = cost.as_ref().and_then(|c| self.full_cost(id, c));
             cost.is_some_and(|cost| self.can_pay(&cost, &bill))
         };
@@ -1080,7 +1113,7 @@ impl Game {
         id: CardId,
         kind: Special,
     ) -> Result<bool, Stop> {
-        let cost = self.special_cost(id, kind);
+        let cost = self.special_cost(p, id, kind);
         let Some(cost) = cost.and_then(|c| self.full_cost(id, &c).map(|c| c.into_owned())) else { return Ok(false) };
         let mut ctx = Ctx { you: p, ..self.ctx(id) };
         ctx.x = self.choose_x(io, p, &cost, Of::Special(kind), &ctx)?;
@@ -1097,10 +1130,11 @@ impl Game {
                 self.turn_up(io, id, p, false)?;
             }
             Special::Ignore => {
-                if let Some(host) = self.card(id).attached_to {
-                    self.ignoring.push((self.obj(id), self.obj(host)));
-                    self.say(|g| format!("{} ignores {} this turn", g.player(p).name, g.name(id)));
+                match self.card(id).attached_to {
+                    Some(host) => self.ignoring.push((self.obj(id), self.obj(host))),
+                    None => self.ignoring_players.push((self.obj(id), p)),
                 }
+                self.say(|g| format!("{} ignores {} this turn", g.player(p).name, g.name(id)));
             }
             Special::UnlockLeft => self.unlock(id, p, Face::LeftSplit),
             Special::UnlockRight => self.unlock(id, p, Face::RightSplit),
@@ -1120,8 +1154,6 @@ impl Game {
                     format!("{} exiles {name} for later ({kind:?})", g.player(p).name)
                 });
                 self.move_cards(io, &[id], Zone::Exile)?;
-                // before it is turned face down
-                self.run_static_triggers(io)?;
                 let card = self.card_mut(id);
                 card.foretold = kind == Special::Foretell;
                 if kind == Special::Plot {

@@ -51,13 +51,17 @@ impl Game {
         let mut rich = self.clone();
         let source = self.snap(CardId(0));
         let spec = Arc::new(ManaSpec { from_anything: true, ..ManaSpec::default() });
-        let mana = |kind| Mana { kind, snow: true, source: Arc::clone(&source), spec: Some(Arc::clone(&spec)) };
+        let mana = |kind| Mana { kind, snow: true, source: Arc::clone(&source), spec: Some(Arc::clone(&spec)), by: p };
         rich.player_mut(p).pool.extend((0..6).flat_map(|kind| std::iter::repeat_n(mana(kind), 20)));
         rich.actions(p, false)
     }
 
     /// Everything `p` can do with priority, passing first. Mana abilities only if `offer_mana`.
     pub(crate) fn actions(&self, p: PlayerId, offer_mana: bool) -> Vec<Choice> {
+        self.at_rest(|g| g.actions_now(p, offer_mana))
+    }
+
+    fn actions_now(&self, p: PlayerId, offer_mana: bool) -> Vec<Choice> {
         let mut out = vec![Choice::Pass];
         let player = self.player(p);
         let split_second = self.split_second();
@@ -94,8 +98,14 @@ impl Game {
             }
         };
         out.extend(self.specials(p).into_iter().map(|(id, kind)| Choice::Special(id, kind)));
-        for zone in [Zone::Battlefield, Zone::Hand, Zone::Graveyard, Zone::Exile, Zone::Command] {
-            for &id in own(zone) {
+        // effects that somebody else can end
+        let others = self.players.iter().filter(|o| !std::ptr::eq(*o, player));
+        let others: Vec<_> = others.flat_map(|o| &o.command).copied().collect();
+        let spells: Vec<_> = self.stack.iter().filter_map(|s| s.spell).collect();
+        for zone in [Zone::Battlefield, Zone::Hand, Zone::Graveyard, Zone::Exile, Zone::Command, Zone::Stack] {
+            let others = if zone == Zone::Command { &others[..] } else { &[] };
+            let own = if zone == Zone::Stack { &spells[..] } else { own(zone) };
+            for &id in own.iter().chain(others) {
                 // some abilities are for anyone to use
                 let own = self.card(id).controller == p;
                 let usable = |a: &&Arc<Activated>| own || a.activator.is_some();
@@ -128,7 +138,7 @@ impl Game {
         match c.whole.layout {
             Layout::Split => faces.extend([Face::LeftSplit, Face::RightSplit]),
             Layout::Modal => faces.push(Face::Backside),
-            Layout::Adventure | Layout::Omen => faces.push(Face::Secondary),
+            Layout::Adventure | Layout::Omen | Layout::Vengeance => faces.push(Face::Secondary),
             _ => {}
         }
         let mut out = Vec::new();
@@ -278,7 +288,15 @@ impl Game {
         // CR 601.3e: it can be cast as what it will be. Java: the end of `GameActionUtil.getAlternativeCosts`.
         let cast = Cast { way: Way::default(), alt: None, from: card.zone, by: card.owner, copied: false };
         let mut spell = None;
-        for source in self.battlefield.iter().copied().chain(self.cards_in(Zone::Command)) {
+        let gives = |s: &Arc<Static>| {
+            matches!(&**s, Static::Continuous { affected: Affected::Filter(_), modifiers, affected_zones, .. }
+                if modifiers.abilities.is_some() && affected_zones.contains(&Zone::Stack))
+        };
+        let sources = self.kept_sources(1, || {
+            let all = self.battlefield.iter().copied().chain(self.cards_in(Zone::Command));
+            all.filter(|id| self.card(*id).rules.statics.iter().any(gives)).collect()
+        });
+        for source in sources.iter().copied() {
             for s in &self.card(source).rules.statics {
                 let Static::Continuous {
                     affected: Affected::Filter(f),
@@ -802,6 +820,23 @@ impl Game {
         for (.., more) in &spliced {
             cost.add(more, true);
         }
+        // Java: the end of `GameActionUtil.addExtraKeywordCost`
+        let mut bought = 0;
+        let sellers = |id: &&CardId| self.card(**id).controller == p && self.has(**id, Kw::BuysCounters);
+        let sellers = self.battlefield.iter().filter(sellers).count();
+        for _ in 0..if rules.is(CoreType::Creature) { sellers } else { 0 } {
+            let with = |n: i32| {
+                let mut more = cost.clone();
+                more.mana.generic += n;
+                more
+            };
+            let can = |n: &i32| self.can_start(p, &with(*n), Of::Spell, None, &ctx);
+            let choices: Vec<_> = std::iter::once(0).chain((1..=MOST_X).take_while(can)).map(Choice::Number).collect();
+            let question = Question::MoreMana { usual: cost.mana.mana_value() };
+            let n = self.ask(io, p, question, Some(id), choices, 1, 1)?.first().map_or(0, |i| *i as i32);
+            cost = with(n);
+            bought += n;
+        }
         ctx.x = self.choose_x(io, p, &cost, Of::Spell, &ctx)?;
         self.frozen = true;
         let how = Arrival { face: Some(face), ..Arrival::default() };
@@ -812,11 +847,17 @@ impl Game {
         (card.extras, card.x_paid, card.controller) = (ctx.extras, ctx.x, p);
         card.cast = Some(cast);
         card.marks.gift = gift;
+        if bought > 0 {
+            card.enters_with.push((crate::rules::CounterKind::P1P1, bought));
+        }
         // CR 400.7g: the keyword that something gave it to be cast with stays. Java: `GameAction.changeZone`
         if let Some(alt) = way.alt.map(|i| &listed.ways[i]) {
             let has = |n: &&crate::layers::Named| n.gain.casting.ways.iter().any(|w| Arc::ptr_eq(w, alt));
             let given = listed.named.iter().find(has);
-            let given = given.filter(|n| !self.card(id).printed.named.iter().any(|own| own.name == n.name));
+            // what it got for good is still there
+            let now = &self.card(id).rules.named;
+            let own = now.iter().chain(&self.card(id).printed.named);
+            let given = given.filter(|n| !own.clone().any(|own| own.name == n.name));
             if let Some(n) = given.cloned() {
                 let gain = crate::rules::Gained { named: vec![n], ..Default::default() };
                 let change = crate::rules::AbilityChange { gain, ..Default::default() };
@@ -835,7 +876,13 @@ impl Game {
             self.run_now(io, choose, ctx.clone())?;
             ctx.source = self.snap(id);
         }
-        let spell = spell_of(&listed, &rules, way);
+        // its words can be other ones from here on
+        let now = Arc::clone(&self.card(id).rules);
+        let spell = match way.alt {
+            _ if self.card(id).reworded.is_none() => spell_of(&listed, &rules, way),
+            Some(i) if listed.ways[i].instead.is_some() => now.ways.get(i).and_then(|w| w.instead.clone()),
+            _ => now.spell.clone(),
+        };
         let aimed = match (&spell, &hurry) {
             (Some(spell), Some(FlashIf::Targets(f))) => Some(aimed_at(spell, f)),
             _ => None,
@@ -885,7 +932,7 @@ impl Game {
         ctx.life_paid = receipt.life;
         let aimed = self.aimed(&steps);
         self.say(|g| format!("{} casts {}{aimed}", g.player(p).name, g.name(id)));
-        self.stack.push(StackItem {
+        let item = StackItem {
             spell: Some(id),
             lost_card: false,
             ctx,
@@ -895,8 +942,13 @@ impl Game {
             tag: Tag::Plain,
             exhaust: false,
             power_up: false,
+            bare: false,
             text: self.name(id).to_owned(),
-        });
+        };
+        if self.ends_in_a_draw(&item) {
+            return Ok(true);
+        }
+        self.stack.push(item);
         self.show_stacked(io, p);
         let brief = self.may_play(way.permit).is_some_and(|m| m.untimely);
         self.use_permit(way.permit);
@@ -944,6 +996,7 @@ impl Game {
             tag: Tag::Plain,
             exhaust: false,
             power_up: false,
+            bare: false,
             text: text.to_owned(),
         }))
     }
@@ -978,24 +1031,28 @@ impl Game {
         ctx.spent = Arc::new(receipt.mana);
         ctx.paid = receipt.cards;
         ctx.counters_paid = receipt.counters;
+        receipt.rolled.iter().for_each(|(name, n)| ctx.set(name, *n));
         ctx.life_paid = receipt.life;
         let riders = ctx.paid.iter().filter(|(how, _)| *how == Paid::Tapped).map(|(_, c)| Arc::clone(c));
         let riders: Vec<_> = riders.collect();
         self.count_use(id, used);
         if ability.immediate {
             self.say(|g| format!("{}: {}", g.player(p).name, ability.text));
-            self.run(io, &ability.effect.op, &mut ctx, &[])?;
+            self.run_steps(io, &mut ctx, &steps, 0, &ability.text)?;
+            self.refresh();
+            self.unfreeze(io)?;
             self.paying_item = outer;
             return Ok(true);
         }
         // Java keeps a copy of the card as it is once the cost is paid, so one that was sacrificed is
         // in a graveyard
         let source = self.snap(id);
-        self.annals.used.push(Used { ability: Arc::clone(&ability), source, by: p });
+        let targets = steps.iter().flat_map(|s| &s.targets).copied().collect();
+        self.annals.used.push(Used { ability: Arc::clone(&ability), source, by: p, targets });
         let aimed = self.aimed(&steps);
         self.say(|g| format!("{} activates {}{aimed}", g.player(p).name, g.name(id)));
         let x = ctx.x;
-        self.stack.push(StackItem {
+        let item = StackItem {
             spell: None,
             lost_card: false,
             ctx,
@@ -1005,8 +1062,13 @@ impl Game {
             tag: ability.tag,
             exhaust: ability.exhaust,
             power_up: ability.power_up,
+            bare: false,
             text: ability.text.clone(),
-        });
+        };
+        if self.ends_in_a_draw(&item) {
+            return Ok(true);
+        }
+        self.stack.push(item);
         self.number_top();
         self.rode_event(id, &ability, &riders);
         self.show_stacked(io, p);
@@ -1291,7 +1353,7 @@ impl Game {
             TargetLimit::DifferentControllers => others.iter().all(|c| c.controller != card.controller),
             TargetLimit::EachPlayer => others.iter().all(|c| c.controller != card.controller),
             TargetLimit::DifferentManaValue => others.iter().all(|c| mana_value(c) != mana_value(&card)),
-            TargetLimit::DifferentNames => others.iter().all(|c| c.rules.name != card.rules.name),
+            TargetLimit::DifferentNames => others.iter().all(|c| !c.rules.shares_name(&card.rules)),
             TargetLimit::SameCardType => others.iter().all(|c| shares(Shared::CardType, c, &card)),
             TargetLimit::TypeOf(d, kinds) => self.defined_cards(d, ctx, steps).iter().all(|o| {
                 let other = self.snap(o.id);
@@ -1353,8 +1415,7 @@ impl Game {
                     kws.has(Kw::Shroud) || kws.has(Kw::Hexproof) && p != ctx.you && !self.ignores_hexproof(ctx.you, t);
                 !self.player(p).lost
                     && !protected
-                    && !self.is_safe_from(p, ctx.source.controller)
-                    && !self.guarded_player(p, &ctx.source)
+                    && !self.player_guarded_from(p, &ctx.source, ctx.source.controller)
                     && self.player_matches(&spec.filter, p, ctx)
                     && !self.cant_target(t, None, ctx)
             }
@@ -1677,6 +1738,7 @@ pub(crate) fn may_be_declined(rules: &CardRules, way: Way, terms: &Terms) -> boo
             *f != Filter::any_card()
         }
         What::LikeColored => true,
+        What::Set(..) => true,
         What::Random => false,
         What::Source | What::This(_) | What::Hand | What::LastDrawn | What::All => true,
     };

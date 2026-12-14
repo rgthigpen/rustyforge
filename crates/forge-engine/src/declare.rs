@@ -332,14 +332,46 @@ impl Game {
         (!fine).then_some(best)
     }
 
+    /// Whether a creature that does not attack could do so together with those that do.
+    ///
+    /// Java: `CardProperty` and `CombatUtil.couldAttackButNotAttacking`.
+    pub(crate) fn could_attack_too(&self, id: CardId) -> bool {
+        let p = self.card(id).controller;
+        let mut attacks: Attacks = self
+            .combat
+            .iter()
+            .flat_map(|c| &c.attacks)
+            .filter(|a| self.is_current(a.attacker))
+            .map(|a| (a.attacker.id, a.defender))
+            .collect();
+        if p != self.active || attacks.iter().any(|(a, _)| *a == id) {
+            return false;
+        }
+        let options = self.may_attack(p);
+        // those that attack could do so before they were tapped for it. Java: `Combat.initConstraints`
+        let all: Vec<_> = attacks.iter().chain(&options).copied().collect();
+        let rules = Constraints::new(self, p, &all);
+        let (_, least) = rules.best();
+        options.iter().filter(|(a, _)| *a == id).any(|(_, whom)| {
+            attacks.push((id, *whom));
+            let mine = rules.violations(&attacks);
+            attacks.pop();
+            self.attack_cost(id, *whom).is_none() && mine.is_some_and(|mine| least.is_some_and(|least| mine <= least))
+        })
+    }
+
     /// Java: `CombatUtil.canBlock(Card)`.
+    ///
+    /// `card` has to be the card as it is now.
     pub(crate) fn blocks_at_all(&self, card: &Snap) -> bool {
-        card.types().is(CoreType::Creature)
-            && !card.types().is(CoreType::Battle)
-            && (!card.tapped || self.is_odd(Quirk::BlocksTapped, Some(card), None))
-            && !self.cant_block(card)
-            && (!card.now.kws.has(Kw::NotBlockingAlone) || self.creatures_of(card.controller) > 1)
-            && self.card(card.obj.id).detained.is_empty()
+        self.kept_blocks(card.obj.id, || {
+            card.types().is(CoreType::Creature)
+                && !card.types().is(CoreType::Battle)
+                && (!card.tapped || self.is_odd(Quirk::BlocksTapped, Some(card), None))
+                && !self.cant_block(card)
+                && (!card.now.kws.has(Kw::NotBlockingAlone) || self.creatures_of(card.controller) > 1)
+                && self.card(card.obj.id).detained.is_empty()
+        })
     }
 
     fn blocks<'a>(&'a self, p: PlayerId, combat: &'a Combat) -> Blocks<'a> {
@@ -348,7 +380,7 @@ impl Game {
 
     /// Why a person could not declare these blocks. Java: `CombatUtil.validateBlocks`.
     pub(crate) fn refuse_blocks(&self, p: PlayerId, combat: &Combat) -> Option<Refusal> {
-        self.blocks(p, combat).refuse()
+        self.at_rest(|g| g.blocks(p, combat).refuse())
     }
 
     /// Changes the blocks of this player's creatures until the rules allow them, and says what was wrong.
@@ -360,6 +392,10 @@ impl Game {
     /// cannot do so without two others, or has to block what attacks another player. Then anything goes that breaks no
     /// restriction.
     pub(crate) fn allow_blocks(&self, p: PlayerId, combat: &mut Combat) -> Option<Refusal> {
+        self.at_rest(|g| g.allow_blocks_now(p, combat))
+    }
+
+    fn allow_blocks_now(&self, p: PlayerId, combat: &mut Combat) -> Option<Refusal> {
         let why = self.refuse_blocks(p, combat)?;
         let mut kept = combat.clone();
         self.keep_blockers_with_company(p, &mut kept);
@@ -497,13 +533,14 @@ impl Blocks<'_> {
     }
 
     /// Java: `attackerLureSatisfied`, for the keywords that cards here can have.
-    fn is_satisfied(&self, attacker: CardId, blocker: CardId, blockers: usize) -> bool {
+    fn is_satisfied(&self, attacker: CardId, blocker: CardId, blocking: &[CardId]) -> bool {
+        let blockers = blocking.len();
         let has = |k| self.g.has(attacker, k);
         !(has(Kw::Lure)
             || has(Kw::MustBeBlocked) && blockers == 0
             || has(Kw::MustBeBlockedByOne) && blockers != 1
             || has(Kw::MustBeBlockedByTwo) && blockers < 2
-            || self.g.is_lured(&self.g.snap(blocker), attacker))
+            || self.g.is_lured(&self.g.snap(blocker), attacker, blocking))
     }
 
     fn army(&self) -> Vec<CardId> {
@@ -528,7 +565,7 @@ impl Blocks<'_> {
         let mut required: Vec<CardId> = Vec::new();
         for a in self.attacks() {
             let attacker = a.attacker.id;
-            if self.is_satisfied(attacker, id, a.blockers.len()) || g.block_cost(id, attacker).is_some() {
+            if self.is_satisfied(attacker, id, &ids(a)) || g.block_cost(id, attacker).is_some() {
                 continue;
             }
             if self.can_be_blocked(a)
@@ -561,9 +598,11 @@ impl Blocks<'_> {
             }
             // it blocks as much as it can, but perhaps that is what another requirement is about
             let needed = |a: &Attack| {
-                let mine = a.blockers.iter().any(|b| b.id == id);
-                mine && self.is_satisfied(a.attacker.id, id, a.blockers.len())
-                    && !self.is_satisfied(a.attacker.id, id, a.blockers.len() - 1)
+                let all = ids(a);
+                let others: Vec<_> = all.iter().copied().filter(|b| *b != id).collect();
+                others.len() < all.len()
+                    && self.is_satisfied(a.attacker.id, id, &all)
+                    && !self.is_satisfied(a.attacker.id, id, &others)
             };
             if self.combat.attacks.iter().any(needed) {
                 return None;
@@ -641,7 +680,7 @@ impl Blocks<'_> {
         self.blocks_another(id)
             && self.can_be_blocked(a)
             && !a.blockers.iter().any(|b| b.id == id)
-            && (!self.is_satisfied(attacker, id, a.blockers.len())
+            && (!self.is_satisfied(attacker, id, &ids(a))
                 || self.ordered(id).contains(&attacker)
                 || self.owes(id, None).is_none())
             && self.g.can_block(id, attacker)
@@ -673,4 +712,8 @@ impl Blocks<'_> {
         let a = self.combat.attacks.iter().find(wrong)?;
         Some(Refusal::MayNotBlock { blocker: a.blockers[0].id, attacker: a.attacker.id })
     }
+}
+
+fn ids(a: &Attack) -> Vec<CardId> {
+    a.blockers.iter().map(|b| b.id).collect()
 }

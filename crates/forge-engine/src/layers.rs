@@ -21,6 +21,7 @@ use crate::rules::{
     Kw, KwSet, Mummy, Op, PaysWith, Produced, Prop, SaFilter, SpendAs, Static, Trigger, Zone,
 };
 use crate::state::{Card, CardId, Chars, Ctx, Game, Obj, PlayerId, Snap, Target};
+use crate::words::{ANY, Reworded};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ColorChange {
@@ -241,12 +242,18 @@ pub struct Modifiers {
     pub chosen_type: Option<bool>,
     /// The name that the source has chosen.
     pub chosen_name: bool,
+    /// All color words in its text become the color that the source has chosen.
+    pub chosen_words: bool,
+    /// The names of all creature cards that are not legendary, in addition to its own.
+    pub creature_names: bool,
     /// Also the creature types of the card that was imprinted last.
     pub imprinted_types: bool,
     pub colors: Option<ColorChange>,
     pub abilities: Option<Arc<AbilityChange>>,
     pub copies: Option<CopiedAbilities>,
     pub shared: Option<SharedKeywords>,
+    /// Instead one of these, by a number that is worked out each time. Java: `CalcKeywordN`.
+    pub by_number: Option<(Amount, Vec<Arc<AbilityChange>>)>,
     pub set_power: Option<Amount>,
     pub set_toughness: Option<Amount>,
     pub power: Option<Amount>,
@@ -259,6 +266,7 @@ pub struct Modifiers {
     /// More lands that affected players can play each turn.
     pub land_plays: Option<LandPlays>,
     pub untap_limit: Option<UntapLimit>,
+    pub untap_kinds: Vec<String>,
     pub votes: Votes,
     /// Who declares attacks and blocks for the affected players.
     pub declares_attackers: Option<Defined>,
@@ -273,6 +281,8 @@ pub struct Votes {
     pub more: i32,
     pub optional: i32,
     pub controls: bool,
+    /// How many more times they face a villainous choice.
+    pub villainous: i32,
 }
 
 /// Affected players untap only so many permanents of a kind in their untap step.
@@ -298,6 +308,8 @@ pub struct SharedKeywords {
     pub kws: KwSet,
     /// How the names of other keywords begin, whatever they go on with.
     pub named: Vec<String>,
+    /// Protection from each colour that one of them has it from, however that is written. Java: `ProtectionColor`.
+    pub colors: Vec<Named>,
     pub by: Filter,
     pub zones: Vec<Zone>,
 }
@@ -383,10 +395,12 @@ impl Modifiers {
         match layer {
             Layer::Copy => false,
             Layer::Control => self.control.is_some(),
-            Layer::Names => self.name.is_some() || self.chosen_name,
+            Layer::Names => self.name.is_some() || self.chosen_name || self.creature_names || self.chosen_words,
             Layer::Types => self.types.is_some(),
             Layer::Colors => self.colors.is_some(),
-            Layer::Abilities => self.abilities.is_some() || self.copies.is_some() || self.shared.is_some(),
+            Layer::Abilities => {
+                self.abilities.is_some() || self.copies.is_some() || self.shared.is_some() || self.by_number.is_some()
+            }
             Layer::Characteristic => cda && (self.set_power.is_some() || self.set_toughness.is_some()),
             Layer::SetSize => !cda && (self.set_power.is_some() || self.set_toughness.is_some()),
             Layer::ChangeSize => self.power.is_some() || self.toughness.is_some(),
@@ -397,6 +411,7 @@ impl Modifiers {
                     || self.max_hand.is_some()
                     || self.land_plays.is_some()
                     || self.untap_limit.is_some()
+                    || !self.untap_kinds.is_empty()
                     || self.votes != Votes::default()
                     || self.declares_attackers.is_some()
                     || self.declares_blockers.is_some()
@@ -413,6 +428,41 @@ pub struct Memory {
     pub imprinted: Vec<Target>,
 }
 
+/// What some cards became, for others that are the same and are changed in the same way: hundreds of tokens, for example.
+#[derive(Default)]
+struct Twins(Vec<Twin>);
+
+/// What it was, the changes to it and whether each defines the card itself, and what that makes of it.
+type Twin = (Arc<CardRules>, Vec<(bool, What)>, Arc<CardRules>);
+
+/// How many different ones are kept. There is nothing to gain if all are different.
+const MOST_TWINS: usize = 8;
+
+impl Twins {
+    /// The same as [`Card::changed_rules`].
+    fn rules_of(&mut self, card: &Card) -> Arc<CardRules> {
+        // these are not among the changes
+        if card.marks.ring_bearer || !card.stickers.is_empty() {
+            return card.changed_rules();
+        }
+        let base = card.worded();
+        let changes = || card.in_order().filter(|a| a.what.is_about_rules());
+        let like = |(of, then, _): &&Twin| {
+            let same = |(a, (cda, what)): (&Applied, &(bool, What))| a.cda == *cda && a.what.is_same(what);
+            Arc::ptr_eq(of, base) && changes().count() == then.len() && changes().zip(then).all(same)
+        };
+        if let Some((.., rules)) = self.0.iter().find(like) {
+            return Arc::clone(rules);
+        }
+        let rules = card.changed_rules();
+        if self.0.len() < MOST_TWINS {
+            let changes = changes().map(|a| (a.cda, a.what.clone())).collect();
+            self.0.push((Arc::clone(base), changes, Arc::clone(&rules)));
+        }
+        rules
+    }
+}
+
 /// One change to one card.
 #[derive(Clone, Debug)]
 pub enum What {
@@ -420,6 +470,8 @@ pub enum What {
     Copy(Arc<CardRules>, Memory),
     Control(PlayerId),
     Name(Arc<str>),
+    /// More names.
+    Names(Arc<std::collections::BTreeSet<String>>),
     /// A word in its text became another one.
     Words(Arc<crate::words::Reworded>),
     /// Another mana cost, or with `true` this in addition, which also adds its colors. Java: `PerpetualManaCost`
@@ -439,6 +491,25 @@ pub enum What {
     Blocks(i32),
     BlocksAny,
     Goad(PlayerId),
+}
+
+impl What {
+    /// Whether `Card::changed_rules` looks at it.
+    fn is_about_rules(&self) -> bool {
+        matches!(self, Self::Name(_) | Self::Mana(..) | Self::Types(_) | Self::Colors(_) | Self::Abilities(_))
+    }
+
+    /// Whether it surely does the same. Only for what is about rules, and whatever is shared is not looked into.
+    fn is_same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Name(a), Self::Name(b)) => a == b,
+            (Self::Mana(a, more), Self::Mana(b, others)) => more == others && Arc::ptr_eq(a, b),
+            (Self::Types(a), Self::Types(b)) => Arc::ptr_eq(a, b),
+            (Self::Colors(a), Self::Colors(b)) => a == b,
+            (Self::Abilities(a), Self::Abilities(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
 }
 
 /// A change together with its place in the order of changes.
@@ -507,6 +578,10 @@ impl Live {
 }
 
 /// CR 305.6: basic land types come with a mana ability.
+pub(crate) fn is_land_mana(a: &Arc<Activated>) -> bool {
+    LAND_MANA.iter().any(|(_, mana)| Arc::ptr_eq(a, mana))
+}
+
 static LAND_MANA: LazyLock<[(&str, Arc<Activated>); 5]> = LazyLock::new(|| {
     [
         ("Plains", Colors::WHITE),
@@ -693,7 +768,11 @@ impl Card {
     }
 
     pub(crate) fn apply_changes(&mut self) {
-        self.rules = self.changed_rules();
+        self.apply_changes_like(&mut Twins::default());
+    }
+
+    fn apply_changes_like(&mut self, twins: &mut Twins) {
+        self.rules = twins.rules_of(self);
         self.apply_keywords();
         self.apply_size();
     }
@@ -709,7 +788,7 @@ impl Card {
         let base = self.worded();
         let named = renamed(&base.name, &self.stickers);
         let matters = |w: &What| match w {
-            What::Name(_) | What::Mana(..) | What::Types(_) | What::Colors(_) => true,
+            What::Name(_) | What::Names(_) | What::Mana(..) | What::Types(_) | What::Colors(_) => true,
             What::Abilities(a) => a.changes_rules(),
             _ => false,
         };
@@ -729,7 +808,9 @@ impl Card {
                     // CR 305.7
                     lost_land_types |= change.clear.lands && !a.cda;
                 }
-                What::Name(name) => rules.name = name.to_string(),
+                // Java: `Card.hasNonLegendaryCreatureNames`, which ends with a new name
+                What::Name(name) => (rules.name, rules.also_called) = (name.to_string(), None),
+                What::Names(all) => rules.also_called = Some(Arc::clone(all)),
                 What::Mana(mana, false) => rules.mana_cost = Some(ManaCost::clone(mana)),
                 What::Mana(more, true) => {
                     if let Some(mana) = &mut rules.mana_cost {
@@ -859,6 +940,7 @@ impl Game {
     /// Works out again what every card is.
     pub fn refresh(&mut self) {
         self.end_stale();
+        let before = self.sayings();
         // again if something changed sides, which can end other changes
         for _ in 0..10 {
             self.start_over();
@@ -868,6 +950,10 @@ impl Game {
                 break;
             }
         }
+        for (id, rules) in before {
+            self.reword_stack(id, &rules);
+        }
+        self.twisted = self.odd_sum(crate::quirks::Quirk::TurnsReversed, self.active).1 % 2 == 1;
         self.part_pairs();
         self.follow_the_sun();
     }
@@ -909,9 +995,9 @@ impl Game {
         }
         for p in &mut self.players {
             (p.kws, p.max_hand, p.land_plays) = (KwSet::EMPTY, Some(p.hand_size), Some(1));
-            p.safe_from = None;
             p.guards.clear();
             p.untap_limits.clear();
+            p.untap_kinds.clear();
             p.votes = Votes::default();
             (p.attacks_by, p.blocks_by, p.searches_by) = (None, None, None);
         }
@@ -919,9 +1005,7 @@ impl Game {
             for (p, what) in l.players.iter().flat_map(|p| l.what.iter().map(move |w| (*p, w))) {
                 if let What::Abilities(change) = what {
                     self.player_mut(p).kws = self.player(p).kws.union(change.gain.kws);
-                    let safe = crate::continuous::safe_from(change);
-                    self.player_mut(p).safe_from = self.player(p).safe_from.max(safe);
-                    self.player_mut(p).guards.extend(crate::protection::guards_of(&change.gain));
+                    self.player_mut(p).guards.extend(change.gain.protections().cloned());
                 }
             }
         }
@@ -933,10 +1017,11 @@ impl Game {
             }
         }
         self.apply_counters();
+        let mut twins = Twins::default();
         for c in &mut self.cards {
             if c.zone == Zone::Battlefield {
                 c.apply_control();
-                c.apply_changes();
+                c.apply_changes_like(&mut twins);
             } else if c.altered || !c.changes.is_empty() || !c.counters.is_empty() {
                 // counters change the size of a card wherever it is. Java: `Card.getNetPower`
                 c.altered = !c.changes.is_empty() || !c.counters.is_empty();
@@ -971,7 +1056,20 @@ impl Game {
                     crate::seen::worked(&*live[next].ability);
                 }
                 self.apply_to_players(&live[next], layer);
+                let words = layer == Layer::Names && live[next].modifiers().chosen_words;
+                let said = |id: &CardId| (*id, Arc::clone(&self.card(*id).rules));
+                let before: Vec<_> = affects.iter().filter(|_| words).map(said).collect();
                 self.apply_static(&live[next], layer, &affects);
+                // they are still the same abilities, that say something else now
+                for (id, old) in before {
+                    let now = Arc::clone(&self.card(id).rules);
+                    let place = |l: &Live| old.statics.iter().position(|s| Arc::ptr_eq(s, &l.ability));
+                    for l in live.iter_mut().filter(|l| l.host == id) {
+                        if let Some(new) = place(l).and_then(|i| now.statics.get(i)) {
+                            l.ability = Arc::clone(new);
+                        }
+                    }
+                }
                 let gives = |l: &Live| l.modifiers().abilities.as_ref().is_some_and(|a| gives_statics(&a.gain));
                 if layer != Layer::Abilities || added.is_empty() && !gives(&live[next]) {
                     continue;
@@ -1068,7 +1166,7 @@ impl Game {
                     Zone::Stack => on_stack().filter(|id| self.card(*id).zone == Zone::Stack).collect(),
                     z => self.cards_in(*z),
                 });
-                all.filter(|id| self.matches(f, &self.look(*id), &ctx)).collect()
+                all.filter(|id| !self.is_ruled_out(*id, f, &ctx) && self.matches(f, &self.look(*id), &ctx)).collect()
             }
         }
     }
@@ -1089,17 +1187,16 @@ impl Game {
             if layer == Layer::Abilities {
                 let kws = m.abilities.as_ref().map_or(KwSet::EMPTY, |a| a.gain.kws);
                 self.player_mut(p).kws = self.player(p).kws.union(kws);
-                let safe = m.abilities.as_ref().and_then(|a| crate::continuous::safe_from(a));
-                self.player_mut(p).safe_from = self.player(p).safe_from.max(safe);
                 if let Some(change) = &m.abilities {
                     let own = self.given_by(change, self.obj(l.host));
-                    self.player_mut(p).guards.extend(crate::protection::guards_of(&own.gain));
+                    self.player_mut(p).guards.extend(own.gain.protections().cloned());
                 }
                 continue;
             }
             let votes = &mut self.player_mut(p).votes;
             votes.more += m.votes.more;
             votes.optional += m.votes.optional;
+            votes.villainous += m.votes.villainous;
             // the newest one counts, and they come in that order
             if m.votes.controls {
                 self.players.iter_mut().for_each(|q| q.votes.controls = false);
@@ -1113,6 +1210,9 @@ impl Game {
             }
             if let Some(by) = who(self, &m.declares_blockers) {
                 self.player_mut(p).blocks_by = Some(by);
+            }
+            if !m.untap_kinds.is_empty() {
+                self.player_mut(p).untap_kinds.push(m.untap_kinds.clone());
             }
             if let Some(by) = who(self, &m.searches) {
                 self.player_mut(p).searches_by = Some(by);
@@ -1159,11 +1259,28 @@ impl Game {
                 }
             }
             Layer::Names => {
+                if m.creature_names {
+                    let names = self.library.creature_names();
+                    for &id in affects {
+                        self.card_mut(id).put(new(What::Names(Arc::clone(&names))));
+                        self.card_mut(id).apply_changes();
+                    }
+                }
+                let color = self.chosen(&self.ctx(l.host)).colors.filter(|_| m.chosen_words);
+                if let Some(color) = color.and_then(crate::words::color_word) {
+                    let word = Arc::new(Reworded { color: true, old: ANY.to_owned(), new: color.to_owned() });
+                    for &id in affects {
+                        self.card_mut(id).put(new(What::Words(Arc::clone(&word))));
+                        self.reword(id);
+                        self.card_mut(id).apply_changes();
+                    }
+                }
                 let chosen = || self.chosen(&self.ctx(l.host)).names.last().map(|n| Arc::from(n.as_str()));
                 let Some(name) = m.name.clone().or_else(|| if m.chosen_name { chosen() } else { None }) else { return };
+                let mut twins = Twins::default();
                 for &id in affects {
                     self.card_mut(id).put(new(What::Name(Arc::clone(&name))));
-                    self.card_mut(id).apply_changes();
+                    self.card_mut(id).apply_changes_like(&mut twins);
                 }
             }
             Layer::Types => {
@@ -1185,18 +1302,20 @@ impl Game {
                 if (m.chosen_type.is_some() || m.imprinted_types) && change.add == TypeLine::default() {
                     Arc::make_mut(&mut change).clear = Default::default();
                 }
+                let mut twins = Twins::default();
                 for &id in affects {
                     self.card_mut(id).put(new(What::Types(Arc::clone(&change))));
-                    self.card_mut(id).apply_changes();
+                    self.card_mut(id).apply_changes_like(&mut twins);
                 }
             }
             Layer::Colors => {
                 let Some(change) = m.colors else { return };
                 // before one is chosen this does nothing
                 let Some(change) = self.with_chosen_color(change, &self.ctx(l.host)) else { return };
+                let mut twins = Twins::default();
                 for &id in affects {
                     self.card_mut(id).put(new(What::Colors(change)));
-                    self.card_mut(id).rules = self.card(id).changed_rules();
+                    self.card_mut(id).rules = twins.rules_of(self.card(id));
                 }
             }
             Layer::Abilities => {
@@ -1208,9 +1327,16 @@ impl Game {
                     }
                     None => match &m.abilities {
                         Some(change) => self.given_by(change, self.obj(l.host)),
-                        None if m.shared.is_some() => Arc::default(),
+                        None if m.shared.is_some() || m.by_number.is_some() => Arc::default(),
                         None => return,
                     },
+                };
+                let change = match &m.by_number {
+                    Some((n, each)) => {
+                        let n = usize::try_from(self.amount(n, &self.ctx(l.host), &[])).unwrap_or(0);
+                        Arc::clone(&each[n.min(each.len() - 1)])
+                    }
+                    None => change,
                 };
                 let change = match &m.shared {
                     Some(shared) => {
@@ -1220,11 +1346,12 @@ impl Game {
                     }
                     None => change,
                 };
+                let mut twins = Twins::default();
                 for &id in affects {
                     let c = self.card_mut(id);
                     c.put(new(What::Abilities(Arc::clone(&change))));
                     if change.changes_rules() {
-                        c.rules = c.changed_rules();
+                        c.rules = twins.rules_of(c);
                     }
                     c.apply_keywords();
                 }
@@ -1285,6 +1412,14 @@ impl Game {
                     gain.named.push(n.clone());
                 }
             }
+            for (color, word) in shared.colors.iter().zip(crate::effects::protect::COLORS) {
+                let long = format!("{}{}:{word}", word[..1].to_uppercase(), &word[1..]);
+                let has =
+                    |n: &Named| n.name == color.name || n.name.starts_with("Protection") && n.name.contains(&long);
+                if card.rules.named.iter().any(has) && !gain.named.iter().any(|have| have.name == color.name) {
+                    gain.named.push(color.clone());
+                }
+            }
         }
         gain
     }
@@ -1324,10 +1459,11 @@ impl Game {
 
     /// Takes the changes in this layer back.
     fn unapply(&mut self, l: &Live, layer: Layer, affects: &[CardId]) {
+        let mut twins = Twins::default();
         for &id in affects {
             let c = self.card_mut(id);
             c.changes.retain(|a| a.order != l.order || a.what.layer(a.cda) != layer);
-            c.apply_changes();
+            c.apply_changes_like(&mut twins);
             c.apply_control();
         }
     }
@@ -1639,7 +1775,7 @@ impl What {
         match self {
             Self::Copy(..) => Layer::Copy,
             Self::Control(_) => Layer::Control,
-            Self::Name(_) | Self::Words(_) | Self::Mana(..) => Layer::Names,
+            Self::Name(_) | Self::Names(_) | Self::Words(_) | Self::Mana(..) => Layer::Names,
             Self::Types(_) => Layer::Types,
             Self::Colors(_) => Layer::Colors,
             Self::Abilities(_) => Layer::Abilities,

@@ -1152,9 +1152,9 @@ fn what_was_spliced_onto_a_countered_spell_is_known() {
     p.field(ME, &["Mountain"; 6]);
     p.field(YOU, &["Island"]);
     let hand = p.hand(ME, &["Glacial Ray", "Glacial Ray", "Shock"]);
-    p.hand(YOU, &["Meddle"]);
+    p.hand(YOU, &["Unsplice"]);
     p.moves(ME, &["cast Glacial Ray", "Glacial Ray", "you", "you"]);
-    p.moves(YOU, &["respond", "cast Meddle"]);
+    p.moves(YOU, &["respond", "cast Unsplice"]);
     p.run(1);
     let there: Vec<_> = hand.iter().map(|id| p.zone(*id)).collect();
     assert_eq!((p.life(YOU), there), (20, vec![Zone::Graveyard, Zone::Graveyard, Zone::Hand]), "{}", p.log());
@@ -1299,5 +1299,35 @@ fn a_card_is_no_longer_encoded_on_what_phased_out() {
         let secret = *p.game.player(ME).exile.first().expect("it is exiled");
         let on = p.game.card(secret).encoded_on.map(|o| o.id);
         assert_eq!(on, encoded.then_some(giant), "{}", p.log());
+    }
+}
+
+/// Java: `MagicStack.isRepeatingTrigger`. CR 104.4b. Seed 6106700, game 168.
+#[test]
+fn an_endless_chain_of_triggers_is_a_draw() {
+    let play = |field: &str, moves: &[&str]| {
+        let mut p = watched("Fights", &[field], &["Small Secret"], &[&["cast Small Secret"], moves].concat());
+        let outcome = p.run(1);
+        (outcome, p.life(ME))
+    };
+    // 50 times are allowed
+    assert_eq!(play("Endless Life", &[]), (forge_engine::Outcome::Finished(None), 71));
+    // and as often as somebody wants it
+    let wants = ["then yes"; 60];
+    assert_eq!(play("Optional Life", &[&wants[..], &["then no"]].concat()).1, 81);
+}
+
+/// Java: `CardTraitBase.getSVar` for the abilities of a token that is a copy. Seed 6106700, game 140.
+#[test]
+fn a_copy_has_the_number_that_the_original_noted() {
+    let make = ["cast Two Giants", "Exile Noter", "main2", "use Exile Noter"];
+    // the original sees the Giant go, and does not see itself go
+    for (target, seen) in [("Hill Giant", vec![4, 4, 4]), ("Exile Noter", vec![0, 0])] {
+        let mut p =
+            watched("Fights", &["Exile Noter", "Hill Giant"], &["Two Giants"], &[&make[..], &[target]].concat());
+        p.run(1);
+        let all = p.game.battlefield.iter().filter(|id| p.game.name(**id) == "Exile Noter");
+        let power: Vec<_> = all.map(|id| p.game.card(*id).now.power).collect();
+        assert_eq!(power, seen, "{}", p.log());
     }
 }

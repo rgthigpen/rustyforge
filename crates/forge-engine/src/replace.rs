@@ -3,6 +3,8 @@
 //! Before something happens it is an [`Attempt`]. Every replacement effect that applies to it gets
 //! one chance to change it, or to do something else instead ([`Game::replace`]).
 
+use std::cell::OnceCell;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock};
 
 use forge_cards::ability::Replacement as Script;
@@ -15,7 +17,7 @@ use crate::effects::Io;
 use crate::events::{Arrival, By};
 use crate::lower::{Lower, Lowered, Reader, any_counter_kind, any_zones, phases};
 use crate::rules::{Amount, CardRules, Cmp, Condition, CounterKind, Defined, Effect, Filter, Phase, Prop, Zone};
-use crate::state::{Card, CardId, Chars, Ctx, Game, Moved, PlayerId, Snap, Target};
+use crate::state::{Card, CardId, Chars, Ctx, Game, Moved, Obj, PlayerId, Snap, Target};
 use crate::turn::Stop;
 
 /// In the order they are applied.
@@ -45,6 +47,8 @@ pub enum Occasion {
         not_to: Option<Vec<Zone>>,
         fizzled: Option<bool>,
         discarded: Option<bool>,
+        /// Whether it was discarded to pay for cycling.
+        cycled: Option<bool>,
         /// Only what somebody found by searching a library.
         found: bool,
         /// Who can be behind it in which way. Nobody means that the source allowed it.
@@ -285,6 +289,7 @@ impl Replacement {
             not_to: None,
             fizzled: None,
             discarded: None,
+            cycled: None,
             found: false,
             by: None,
         };
@@ -506,8 +511,7 @@ impl Game {
         };
         let about = |c: &Card| c.rules.replacements.iter().any(|r| r.on.is_about(what));
         let leaves = matches!(what, What::Move { from: Zone::Stack, .. }) && !self.exits.is_empty();
-        let safe = matches!(what, What::Damage(_))
-            && self.players.iter().any(|p| p.safe_from.is_some() || !p.guards.is_empty());
+        let safe = matches!(what, What::Damage(_)) && self.players.iter().any(|p| !p.guards.is_empty());
         let moves = matches!(what, What::Move { .. }) && self.cards.iter().any(|c| self.minds_moving(c));
         leaves || safe || moves || self.cards.iter().any(|c| about(c) || shielded(c) || counters(c))
     }
@@ -608,20 +612,30 @@ impl Game {
         let batch = self.open_batch.as_ref().filter(|_| matches!(event.what, What::Move { .. }));
         // what enters can be given some by what is there already
         let new = event.card.as_ref().filter(|c| !c.rules.replacements.is_empty()).map(|c| c.obj.id);
-        for (i, c) in self.cards.iter().enumerate() {
+        // Hundreds of cards can move together, and few of them have anything to do with it. Only for those that do is
+        // it looked up what was there, and as what
+        let field = || batch.iter().flat_map(|b| b.field.iter());
+        let able: HashSet<CardId> = field().filter(|s| !s.rules.replacements.is_empty()).map(|s| s.obj.id).collect();
+        let before: OnceCell<HashMap<CardId, &Arc<Snap>>> = OnceCell::new();
+        let before = || before.get_or_init(|| field().map(|s| (s.obj.id, s)).collect());
+        // Java: `LastStateBattlefield`, which is what one effect started with
+        let started = batch.map(|b| if self.table.moves.is_empty() { &b.there } else { &self.table.there });
+        let there: OnceCell<HashSet<Obj>> = OnceCell::new();
+        let there = || there.get_or_init(|| started.into_iter().flatten().copied().collect());
+        // Java: `Game.forEachCardInGame`, which leaves cards out that are no part of the game
+        let outside = matches!(event.affected, Target::Card(o) if self.card(o.id).zone == Zone::Sideboard);
+        for (i, c) in self.cards.iter().enumerate().filter(|(_, c)| outside || c.zone != Zone::Sideboard) {
             let id = CardId(i as u32);
-            let none = c.rules.replacements.is_empty() && new != Some(id);
-            if none && c.counters.is_empty() && batch.is_none_or(|b| b.field.is_empty()) {
+            let now = !c.rules.replacements.is_empty() || !c.counters.is_empty() || new == Some(id);
+            if !now && !able.contains(&id) {
                 continue;
             }
-            if let Some(batch) = batch {
-                if let Some(then) = batch.field.iter().find(|s| s.obj.id == id) {
+            if batch.is_some() {
+                if let Some(then) = before().get(&id) {
                     look(&|| Arc::clone(then), &then.rules.replacements, Zone::Battlefield);
                     continue;
                 }
-                // Java: `LastStateBattlefield`, which is what one effect started with
-                let there = if self.table.moves.is_empty() { &batch.there } else { &self.table.there };
-                if c.zone == Zone::Battlefield && !there.contains(&self.obj(id)) {
+                if c.zone == Zone::Battlefield && !there().contains(&self.obj(id)) {
                     continue;
                 }
             }
@@ -642,7 +656,9 @@ impl Game {
         if let What::Move { was, .. } = &event.what {
             // what the same effect has taken away before still counts
             let gone = self.table.moves.iter().filter(|(from, _, old, _)| {
-                *from == Zone::Battlefield && batch.is_none_or(|b| b.field.iter().all(|s| s.obj != old.obj))
+                *from == Zone::Battlefield
+                    && !old.rules.replacements.is_empty()
+                    && batch.is_none_or(|_| before().get(&old.obj.id).is_none_or(|s| s.obj != old.obj))
             });
             for (.., then, _) in gone {
                 look(&|| Arc::clone(then), &then.rules.replacements, Zone::Battlefield);
@@ -667,7 +683,7 @@ impl Game {
         let source = &d.sources[0];
         // a player has no card for that, so the source stands for it
         if let Target::Player(p) = event.affected
-            && (self.is_safe_from(p, source.controller) || self.guarded_player(p, source))
+            && self.player_guarded_from(p, source, source.controller)
             && !self.applying.iter().any(|(_, a)| Arc::ptr_eq(a, &UNTOUCHABLE))
         {
             out.push((Arc::clone(source), Arc::clone(&UNTOUCHABLE)));
@@ -706,7 +722,7 @@ impl Game {
         let has = |zones: &Option<Vec<Zone>>, z: &Zone| zones.as_ref().is_none_or(|l| l.contains(z));
         match (&r.on, &event.what) {
             (
-                Occasion::Moved { card: f, was: w, from, to, not_to, fizzled, discarded, found, by },
+                Occasion::Moved { card: f, was: w, from, to, not_to, fizzled, discarded, cycled, found, by },
                 What::Move { was, from: here, to: there, how },
             ) => {
                 // nothing that affects others applies while its own card enters
@@ -717,6 +733,7 @@ impl Game {
                     && card(f)
                     && w.as_ref().is_none_or(|f| self.matches(f, was, ctx))
                     && fizzled.is_none_or(|f| how.fizzled == Some(f))
+                    && cycled.is_none_or(|c| self.paying.last().is_some_and(|p| p.cycles) == c)
                     && discarded.is_none_or(|d| (how.how == Some(Moved::Discarded)) == d)
                     && (!found || matches!(event.affected, Target::Card(o) if how.found.contains(&o.id)))
                     && by.as_ref().is_none_or(|l| {
@@ -772,7 +789,9 @@ impl Game {
                     _ => false,
                 };
                 d.amount > 0
-                    && (to.is_none() || !self.no_redirection)
+                    && (to.is_none()
+                        || !self.no_redirection
+                            && event.card.as_ref().is_none_or(|c| !c.now.kws.has(crate::rules::Kw::NotRedirected)))
                     && cause.as_ref().is_none_or(|(f, is_source)| {
                         let by = if d.combat { None } else { self.cause_now() };
                         by.is_some_and(|by| {
@@ -975,7 +994,10 @@ impl Lower<'_> {
         if effect.chain().any(|e| e.target.is_some()) {
             return Err("replacement Moved with targets".to_owned());
         }
-        let text = format!("{}: as it enters", self.face.name);
+        let text = match self.description(name) {
+            said if said == name => format!("{}: as it enters", self.face.name),
+            said => said,
+        };
         Ok(Replacement {
             optional: how.is_some_and(|h| h.contains("Optional")).then_some(Defined::Players),
             zones: zone.filter(|z| !z.is_empty()).map(any_zones).transpose()?,
@@ -1024,6 +1046,7 @@ impl Lower<'_> {
                 not_to: zones("ExcludeDestination")?,
                 fizzled: only("Fizzle"),
                 discarded: only("Discard"),
+                cycled: only("Cycling"),
                 found: r.flag("FoundSearchingLibrary")?,
                 by: r.get("ValidCause").map(|f| cx.moved_by(f, &r)).transpose()?,
             },

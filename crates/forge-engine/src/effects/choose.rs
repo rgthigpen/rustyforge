@@ -35,6 +35,8 @@ struct ChooseCard {
     /// `None` is a random number of them.
     amount: Option<Amount>,
     at_random: bool,
+    /// Also what is on the stack, whatever it is like.
+    spells_too: bool,
     min: Option<Amount>,
     each: Vec<String>,
     /// As many of their own as of others.
@@ -210,6 +212,11 @@ fn faces(l: Lower<'_>, text: &str) -> Lowered<Vec<FaceFilter>> {
     text.split(',').map(one).collect()
 }
 
+/// Whether something gets the name that is chosen, so that it matters which one that is.
+fn becomes_name(l: Lower<'_>) -> bool {
+    l.script().statics.iter().any(|s| s.params.get("SetName") == Some("ChosenName"))
+}
+
 /// Java: `CardType.hasStringType`.
 fn has_type(types: &forge_cards::types::TypeLine, name: &str) -> bool {
     types.core.iter().any(|t| format!("{t:?}") == name)
@@ -239,6 +246,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     let nested = |key: &str| r.get(key).map(|name| l.nested(name)).transpose();
     let op: Arc<dyn Act> = match api {
         ApiType::ChooseCard => {
+            // only what the window says
+            r.get("ChoiceTitleAppend");
             let who = match r.get("Defined") {
                 Some(d) => {
                     aim.mark();
@@ -291,6 +300,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                     n => Some(l.amount(n)?),
                 },
                 at_random: r.get("AtRandom").is_some(),
+                spells_too: r.get("IncludeSpellsOnStack").is_some(),
                 min: r.get("MinAmount").map(|n| l.amount(n)).transpose()?,
                 each,
                 own_and_others: r.get("ControlAndNot").is_some(),
@@ -316,11 +326,14 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             Arc::new(Name {
                 who: aim.who("You")?,
                 valid: r.get("ValidCards").map(|f| l.filter(f)).transpose()?,
-                new: list.is_some() && r.get("ExcludeChosen").is_some(),
+                new: (list.is_some() || r.peek("ValidCards").is_some() && r.peek("AtRandom").is_some())
+                    && r.get("ExcludeChosen").is_some(),
                 at_random: r.get("AtRandom").is_some(),
                 // the card with that name is made, so it can be any card that there is
                 all: match r.get("ValidCards") {
-                    Some(text) if list.is_none() && super::make_card::makes_chosen_name(l) => Some(faces(l, text)?),
+                    Some(text) if list.is_none() && (super::make_card::makes_chosen_name(l) || becomes_name(l)) => {
+                        Some(faces(l, text)?)
+                    }
                     None if list.is_none() && r.get("AtRandom").is_some() => {
                         return Err("param NameCard AtRandom of all cards".to_owned());
                     }
@@ -596,16 +609,20 @@ impl Act for ChooseCard {
         let source = ctx.source.obj.id;
         let first = self.first.as_ref().and_then(|d| g.defined_players(d, ctx, steps).first().copied());
         let choosers = g.in_turn_order(g.defined_players(&self.who, ctx, steps), first);
-        let all: Vec<Target> = match &self.defined {
+        let mut all: Vec<Target> = match &self.defined {
             Some(d) => g.defined(d, ctx, steps).into_iter().filter(|t| matches!(t, Target::Card(_))).collect(),
             None => {
                 let found =
                     if self.of_all { g.all_cards() } else { self.from.iter().flat_map(|z| g.cards_in(*z)).collect() };
-                let found = found.into_iter();
                 let fits = |id: &CardId| self.filter.as_ref().is_none_or(|f| g.matches(f, &g.snap(*id), ctx));
-                found.filter(fits).map(|id| Target::Card(g.obj(id))).collect()
+                found.into_iter().filter(fits).map(|id| Target::Card(g.obj(id))).collect()
             }
         };
+        if self.spells_too {
+            let spells = g.cards_in(Zone::Stack).into_iter().map(|id| Target::Card(g.obj(id)));
+            let spells: Vec<_> = spells.filter(|t| !all.contains(t)).collect();
+            all.splice(0..0, spells);
+        }
         let most = match &self.amount {
             Some(n) => g.amount(n, ctx, steps),
             None => g.roll("ChooseCardEffect", all.len() + 1) as i32,
@@ -783,7 +800,10 @@ impl Act for Name {
                 })
             };
             let library = g.library.clone();
-            names = library.names(fits).into_iter().map(str::to_owned).collect();
+            // those of cards in this game are there as well, even if they are not from the library
+            names.retain(|n| !n.is_empty());
+            names.extend(library.names(fits).into_iter().map(str::to_owned));
+            names.retain(|n| !self.new || !g.chosen(ctx).names.contains(n));
             names.sort_unstable();
             names.dedup();
         }
@@ -842,6 +862,14 @@ impl Act for Name {
                 "" => Choice::Text("another card".to_owned()),
                 n => Choice::Text(n.to_owned()),
             });
+            if self.at_random {
+                let all: Vec<_> = (0..names.len()).collect();
+                if let Some(i) = g.random_one("ChooseCardNameEffect", &all) {
+                    g.say(|g| format!("{} names {}", g.player(p).name, names[i]));
+                    g.chosen_mut(ctx).names.push(names[i].clone());
+                }
+                continue;
+            }
             let question = Question::Choose(Wanted::Name);
             let picked = g.ask(io, p, question, Some(ctx.source.obj.id), choices.collect(), 1, 1)?;
             if let Some(i) = picked.first() {

@@ -10,6 +10,7 @@ pub mod ability;
 pub mod compile;
 pub mod cost;
 pub mod db;
+pub mod editions;
 pub mod expr;
 pub mod filter;
 mod generated;

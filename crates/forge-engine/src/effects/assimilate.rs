@@ -3,13 +3,12 @@
 use std::sync::Arc;
 
 use forge_cards::ApiType;
-use forge_cards::ability::SVar;
 use forge_cards::compile::line;
 use forge_cards::params::Params;
 
 use super::{Act, Io};
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::Op;
+use crate::rules::{Defined, Op, Zone};
 use crate::state::{Ctx, Game, Step};
 use crate::turn::Stop;
 
@@ -17,9 +16,16 @@ use crate::turn::Stop;
 const BORG: &str =
     "Mode$ Continuous | Affected$ Card.IsRemembered | AddType$ Artifact & Creature & Borg | RemoveCreatureTypes$ True";
 
-/// What happens to a permanent, and then to cards that are elsewhere. Each leaves the others alone.
 #[derive(Debug)]
-struct Assimilate([Op; 4]);
+struct Assimilate {
+    what: Defined,
+    /// What happens to permanents.
+    here: Vec<Op>,
+    /// What happens to cards in a graveyard or exile.
+    there: Vec<Op>,
+    /// What happens to what something has found in a library.
+    found: Vec<Op>,
+}
 
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
     if api != ApiType::Assimilate {
@@ -31,11 +37,6 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     } else {
         format!(" | Defined$ {}", r.get("Defined").unwrap_or("Self"))
     };
-    // what was found in a library is still there, and this would leave it there
-    let looks = |a: &forge_cards::ability::Ability| a.params.iter().any(|(_, v)| v.contains("Library"));
-    if !aim.targets && l.script().svars.iter().any(|(_, v)| matches!(v, SVar::Ability(a) if looks(a))) {
-        return Err("effect Assimilate from a library".to_owned());
-    }
     let mut face = l.script().clone();
     face.svars.insert("AssimilateAnimate", line(BORG));
     let own = l.with_face(&face);
@@ -50,16 +51,31 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     let enters = "Origin$ Graveyard,Exile | Destination$ Battlefield | GainControl$ True \
                   | WithCountersType$ P1P1 | WithCountersAmount$ 1 | StaticEffect$ AssimilateAnimate";
     let borg = "Types$ Artifact,Creature,Borg | RemoveCreatureTypes$ True | Duration$ Permanent";
-    Ok(Some(Op::Act(Arc::new(Assimilate([
-        part(ApiType::GainControl, "NewController$ You")?,
-        part(ApiType::PutCounter, "CounterType$ P1P1 | CounterNum$ 1")?,
-        part(ApiType::Animate, borg)?,
-        part(ApiType::ChangeZone, enters)?,
-    ])))))
+    let found = "Origin$ Library | Destination$ Battlefield | GainControl$ True | WithCountersType$ P1P1 \
+                 | WithCountersAmount$ 1 | StaticEffect$ AssimilateAnimate";
+    let what = if aim.targets { Defined::Targets } else { l.defined(r.get("Defined").unwrap_or("Self"))? };
+    Ok(Some(Op::Act(Arc::new(Assimilate {
+        what,
+        here: vec![
+            part(ApiType::GainControl, "NewController$ You")?,
+            part(ApiType::PutCounter, "CounterType$ P1P1 | CounterNum$ 1")?,
+            part(ApiType::Animate, borg)?,
+        ],
+        there: vec![part(ApiType::ChangeZone, enters)?],
+        // that is no target
+        found: if aim.targets { Vec::new() } else { vec![part(ApiType::ChangeZone, found)?] },
+    }))))
 }
 
 impl Act for Assimilate {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
-        self.0.iter().try_for_each(|op| g.run(io, op, ctx, steps))
+        // no script has both kinds at once
+        let cards = g.defined_cards(&self.what, ctx, steps);
+        let parts = match cards.first().map(|o| g.card(o.id).zone) {
+            Some(Zone::Battlefield) => &self.here,
+            Some(Zone::Library) => &self.found,
+            _ => &self.there,
+        };
+        parts.iter().try_for_each(|op| g.run(io, op, ctx, steps))
     }
 }

@@ -37,6 +37,8 @@ pub(super) struct Except {
     power: Option<Amount>,
     toughness: Option<Amount>,
     gain: Gained,
+    /// Only keywords that the card does not have in any form.
+    if_new: bool,
     lose_kws: KwSet,
     lose_named: Vec<String>,
     lists: TypeLists,
@@ -51,7 +53,9 @@ impl Except {
             }
             types.add(name);
         }
-        let mut gain = l.granted(r.get("AddKeywords").unwrap_or_default())?;
+        let keywords = r.get("AddKeywords").unwrap_or_default();
+        let if_new = keywords.strip_prefix("IfNew ");
+        let mut gain = l.granted(if_new.unwrap_or(keywords))?;
         if gain.hidden != KwSet::EMPTY || gain.switches > 0 {
             return Err("value Clone AddKeywords$ HIDDEN".to_owned());
         }
@@ -87,6 +91,7 @@ impl Except {
             power: r.get("SetPower").map(|n| l.amount(n)).transpose()?,
             toughness: r.get("SetToughness").map(|n| l.amount(n)).transpose()?,
             gain: gain.gain,
+            if_new: if_new.is_some(),
             lose_kws,
             lose_named,
             lists: l.types.clone(),
@@ -177,7 +182,14 @@ impl Except {
             }
             _ => true,
         });
-        rules.gain(&self.gain);
+        let mut gain = self.gain.clone();
+        if self.if_new {
+            fn kind(name: &str) -> &str {
+                name.split(':').next().unwrap_or_default()
+            }
+            gain.named.retain(|n| !rules.named.iter().any(|own| kind(&own.name) == kind(&n.name)));
+        }
+        rules.gain(&gain);
         rules.complete();
         rules
     }
@@ -191,7 +203,7 @@ pub(super) fn copied(g: &Game, s: &Snap, token: bool) -> (CardRules, Face) {
     let shown = s.base.face;
     let all = match s.original.layout {
         _ if shown.is_down() => false,
-        Layout::Flip | Layout::Adventure | Layout::Omen | Layout::Prepare | Layout::Split => true,
+        Layout::Flip | Layout::Adventure | Layout::Omen | Layout::Vengeance | Layout::Prepare | Layout::Split => true,
         Layout::Transform | Layout::Modal => token,
         _ => false,
     };
@@ -490,6 +502,9 @@ impl Original {
     }
 }
 
+/// A copy to make: what it is, the side that it shows, whom it is made for, and what it copies.
+type ToMake = (Arc<CardRules>, Face, Option<PlayerId>, Option<Obj>);
+
 /// Gives an ability to the side that a token shows. Java: `Card.addTrigger`, which is about the current state.
 fn give(rules: &mut CardRules, face: Face, trigger: &Arc<Trigger>) {
     let side = rules.faces.iter_mut().find(|f| f.face == face && face != Face::Original);
@@ -509,8 +524,8 @@ impl Act for CopyTokens {
         }
         let mut tokens = Vec::new();
         for p in who {
-            let mut copies: Vec<(Arc<CardRules>, Face, Option<PlayerId>)> = Vec::new();
-            for (_, rules, face) in self.of.find(g, io, ctx, steps, true)? {
+            let mut copies: Vec<ToMake> = Vec::new();
+            for (of, rules, face) in self.of.find(g, io, ctx, steps, true)? {
                 if rules.is(CoreType::Instant) || rules.is(CoreType::Sorcery) {
                     continue;
                 }
@@ -532,7 +547,7 @@ impl Act for CopyTokens {
                     give(&mut rules, face, end);
                 }
                 // every one is an original of its own, so that the tokens made of it can be told apart
-                copies.extend(others.into_iter().map(|other| (Arc::new(rules.clone()), face, other)));
+                copies.extend(others.into_iter().map(|other| (Arc::new(rules.clone()), face, other, of)));
             }
             let mut made =
                 g.make_tokens(io, p, copies.iter().map(|(rules, ..)| (Arc::clone(rules), p, n)).collect())?;
@@ -554,8 +569,11 @@ impl Act for CopyTokens {
             let mut made_for = Vec::new();
             for id in &made {
                 let original = copies.iter().find(|(rules, ..)| Arc::ptr_eq(rules, &g.card(*id).whole));
-                let (added, (face, other)) =
-                    (original.is_none(), original.map_or((Face::default(), None), |(_, face, other)| (*face, *other)));
+                let (added, (face, other)) = (
+                    original.is_none(),
+                    original.map_or((Face::default(), None), |(_, face, other, _)| (*face, *other)),
+                );
+                g.card_mut(*id).copy_of = original.map(|(.., of)| *of);
                 g.show_face(*id, face);
                 // what something else adds to them ends with them. Java: `TokenEffectBase.makeTokenTable`
                 if let Some(end) = self.end.as_ref().filter(|_| added) {
@@ -568,6 +586,13 @@ impl Act for CopyTokens {
                 made_for.push(other);
             }
             let moved = g.arrive(io, &made, Zone::Battlefield, how)?;
+            moved
+                .iter()
+                .filter(|o| g.is_current(**o))
+                .map(|o| o.id)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .for_each(|id| g.share_rules(id));
             if *self.pump != AbilityChange::default()
                 && let Some(until) = g.until(self.pump_until, ctx)
             {

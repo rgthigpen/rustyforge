@@ -543,7 +543,10 @@ impl Act for Investigate {
                     continue;
                 }
                 g.enter_tokens(io, &self.clue, p, 1)?;
-                g.player_event(forge_cards::TriggerType::Investigated, p, 0, None);
+                g.annals.investigated.push(p);
+                let first = g.annals.investigated.iter().filter(|q| **q == p).count() == 1;
+                let first = first.then_some(crate::watched::Flag::FirstTime);
+                g.player_event(forge_cards::TriggerType::Investigated, p, 0, first);
                 if self.remember {
                     g.remember(ctx, [Target::Player(p)]);
                 }

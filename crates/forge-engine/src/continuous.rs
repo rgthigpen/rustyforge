@@ -13,7 +13,6 @@ use crate::rules::{
     CopiedAbilities, CopiedFrom, Count, Defined, Duration, GIVER, Gained, Kw, KwSet, LandPlays, Losing, MaxHand,
     Modifiers, Named, Pays, Prop, SharedKeywords, SpendAs, Static, UntapLimit, Votes, Zone,
 };
-use crate::state::Safe;
 
 /// How scripts say "its mana cost" in a keyword for other cards.
 const OWN_MANA: &str = "CardManaCost";
@@ -67,6 +66,10 @@ impl<'a> Lower<'a> {
         // such amounts are worked out for each affected card, not for the source
         let amount = |key: &str| {
             let Some(text) = r.get(key) else { return Ok(None) };
+            // put in for each card that gets this ability. Java: `StaticAbilityContinuous`
+            if text == "ConvertedManaCost" && self.giving > 0 {
+                return Ok(Some(Amount::Count(Box::new(Count::SourceManaValue))));
+            }
             let amount = if key.starts_with("Add") { self.change(text)? } else { self.amount(text)? };
             let each = text.contains("Affected");
             Ok::<_, Missing>(Some(if each { Amount::Count(Box::new(Count::ForAffected(amount))) } else { amount }))
@@ -110,6 +113,16 @@ impl<'a> Lower<'a> {
                 name => name.map(Arc::from),
             },
             chosen_name: r.get("SetName") == Some("ChosenName"),
+            chosen_words: match r.get("ChangeColorWordsTo") {
+                None => false,
+                Some("ChosenColor") => true,
+                Some(color) => return Err(r.bad("ChangeColorWordsTo", color)),
+            },
+            creature_names: match r.get("AddNames") {
+                None => false,
+                Some("AllNonLegendaryCreatureNames") => true,
+                Some(names) => return Err(r.bad("AddNames", names)),
+            },
             control: r.get("GainControl").map(|who| self.defined(who)).transpose()?,
             types: self.type_change(r, "AddType", "RemoveType", " & ")?,
             chosen_type: adds_chosen_type(r, "AddType", " & "),
@@ -122,6 +135,18 @@ impl<'a> Lower<'a> {
             abilities,
             copies,
             shared: self.shared_keywords(r, "AddKeyword")?,
+            by_number: match (r.get("CalcKeywordN"), r.peek("AddKeyword")) {
+                (None, _) => None,
+                // nothing that soulshift can find costs more than that
+                (Some(n), Some("Soulshift:N")) => {
+                    let each = (0..=20).map(|n| {
+                        let gain = self.granted(&format!("Soulshift:{n}"))?.gain;
+                        Ok(Arc::new(AbilityChange { gain, ..AbilityChange::default() }))
+                    });
+                    Some((self.amount(n)?, each.collect::<Lowered<_>>()?))
+                }
+                (Some(n), _) => return Err(r.bad("CalcKeywordN", n)),
+            },
             set_power: amount("SetPower")?,
             set_toughness: amount("SetToughness")?,
             power: amount("AddPower")?,
@@ -141,6 +166,10 @@ impl<'a> Lower<'a> {
                 Some("Unlimited") => Some(LandPlays::Any),
                 Some(n) => Some(LandPlays::More(self.amount(n)?)),
             },
+            untap_kinds: match r.get("AddKeyword").and_then(|k| k.strip_prefix("OnlyUntapChosen:")) {
+                None => Vec::new(),
+                Some(kinds) => kinds.split(',').map(str::to_owned).collect(),
+            },
             untap_limit: match r.get("AddKeyword").and_then(|k| k.strip_prefix("UntapAdjust:")) {
                 None => None,
                 Some(text) => {
@@ -153,6 +182,7 @@ impl<'a> Lower<'a> {
                 more: votes_of(r, "AdditionalVote")?,
                 optional: votes_of(r, "AdditionalOptionalVote")?,
                 controls: r.flag("ControlVote")?,
+                villainous: votes_of(r, "AdditionalVillainousChoice")?,
             },
             declares_attackers: declarer(self, r, "DeclaresAttackers")?,
             declares_blockers: declarer(self, r, "DeclaresBlockers")?,
@@ -171,6 +201,16 @@ impl<'a> Lower<'a> {
             return Err("param Continuous size of cards in other zones".to_owned());
         }
         check_players(&affected, &modifiers)?;
+        // A way to cast it has to be known before it is on the stack. Java: `GameActionUtil.getAlternativeCosts` puts a
+        // copy there to look
+        let ways = modifiers.abilities.iter().any(|a| a.gain.named.iter().any(|n| !n.gain.casting.ways.is_empty()));
+        let (mut affected, mut affected_zones) = (affected, affected_zones);
+        if ways && affected_zones == [Zone::Stack] {
+            affected_zones.extend([Zone::Hand, Zone::Graveyard, Zone::Exile, Zone::Command, Zone::Library]);
+            if let Affected::Filter(f) = &mut affected {
+                f.0.iter_mut().for_each(|a| a.props.retain(|p| *p != (false, Prop::WasCast)));
+            }
+        }
         Ok(Static::Continuous { affected, modifiers: Box::new(modifiers), conditions, zones, affected_zones, cda })
     }
 
@@ -178,11 +218,17 @@ impl<'a> Lower<'a> {
     pub(crate) fn shared_keywords(self, r: &Reader<'_>, key: &str) -> Lowered<Option<SharedKeywords>> {
         let Some(zones) = r.get("SharedKeywordsZone") else { return Ok(None) };
         let by = self.filter(r.get("SharedRestrictions").unwrap_or("Card"))?;
-        let mut out = SharedKeywords { kws: KwSet::EMPTY, named: Vec::new(), by, zones: zone_list(zones)? };
+        let mut out =
+            SharedKeywords { kws: KwSet::EMPTY, named: Vec::new(), colors: Vec::new(), by, zones: zone_list(zones)? };
         for name in r.need(key)?.split(" & ") {
             match evergreen(name) {
                 Some(k) => out.kws = out.kws.with(k),
                 None if matches!(name, "Protection" | "Landwalk") => {}
+                None if name == "ProtectionColor" => {
+                    for color in crate::effects::protect::COLORS {
+                        out.colors.extend(self.granted(&format!("Protection from {color}"))?.gain.named);
+                    }
+                }
                 None => return Err(format!("granted keyword {name} shared")),
             }
             // these come in many forms
@@ -196,7 +242,13 @@ impl<'a> Lower<'a> {
     fn static_abilities(self, r: &Reader<'_>) -> Lowered<Option<Arc<AbilityChange>>> {
         // limits for players are no keywords here
         let shared = r.get("SharedKeywordsZone").is_some();
-        let keywords = r.get("AddKeyword").filter(|k| !shared && !k.starts_with("UntapAdjust:"));
+        let by_number = r.peek("CalcKeywordN").is_some();
+        // nobody has noted anything while drafting here, so it is nothing that they give
+        let drafted = r.get("FromDraftNotes").is_some();
+        let keywords = r
+            .get("AddKeyword")
+            .filter(|_| !drafted)
+            .filter(|k| !shared && !by_number && !k.starts_with("UntapAdjust:") && !k.starts_with("OnlyUntapChosen:"));
         // Java gives one for each mana value among those cards
         let each_value = "Protection from EachCMCAmongDefined";
         let values = r.get("KeywordDefined").map(|d| format!("Protection:Card.SharesCMCWith Valid {d}"));
@@ -236,11 +288,8 @@ impl<'a> Lower<'a> {
             self.gain_replacement(name, &mut change.gain)?;
         }
         // whatever uses them has been translated together with them
-        for name in names("AddSVar").flat_map(|names| names.split(',')) {
-            if self.svar(name).is_none() {
-                return Err(format!("sub-ability {name}"));
-            }
-        }
+        // and nothing happens if there is no such thing. Java: `StaticAbilityContinuous`
+        r.get("AddSVar");
         Ok((change != AbilityChange::default()).then(|| Arc::new(change)))
     }
 
@@ -303,6 +352,15 @@ impl<'a> Lower<'a> {
                 }
                 continue;
             }
+            // Bludgeon Brawl: X is the mana value of whatever gets it
+            if name == "Equip:X:::XAlternative$ Number$ConvertedManaCost" {
+                let mut equip = self.granted("Equip:X")?.gain;
+                for a in equip.named.iter_mut().flat_map(|n| &mut n.gain.activated) {
+                    Arc::make_mut(a).cost.x = Some(Amount::Count(Box::new(Count::SourceManaValue)));
+                }
+                out.gain.add(equip);
+                continue;
+            }
             // "its mana cost" is a different one for every card that gets it
             let own_mana = name.contains(OWN_MANA);
             let plain = name.replace(&format!("{OWN_MANA} "), "").replace(OWN_MANA, "0");
@@ -317,9 +375,10 @@ impl<'a> Lower<'a> {
     }
 
     pub(crate) fn gain_ability(self, name: &str, gain: &mut Gained) -> Lowered<()> {
+        let here = self.svar(name).map_or(0, |s| std::ptr::from_ref(s).addr());
         match self.svar(name) {
             Some(SVar::Ability(a)) if a.kind == AbilityKind::Activated => {
-                let mut gained = self.gained(|l, rules| l.ability(a, rules))?;
+                let mut gained = self.gained(|l, rules| Self { inside: here, ..l }.ability(a, rules))?;
                 for a in gained.activated.iter_mut().filter(asks_for_giver) {
                     Arc::make_mut(a).giver = Some(GIVER);
                 }
@@ -331,9 +390,10 @@ impl<'a> Lower<'a> {
     }
 
     pub(crate) fn gain_trigger(self, name: &str, gain: &mut Gained) -> Lowered<()> {
+        let here = self.svar(name).map_or(0, |s| std::ptr::from_ref(s).addr());
         match self.svar(name) {
             Some(SVar::Trigger(t)) => {
-                let mut trigger = self.giving()?.trigger(t)?;
+                let mut trigger = Self { inside: here, ..self.giving()? }.trigger(t)?;
                 trigger.giver = asks_for_giver(&trigger).then_some(GIVER);
                 gain.triggers.push(Arc::new(trigger));
                 Ok(())
@@ -498,36 +558,22 @@ impl Gained {
 
 /// Whether these are all keywords that mean something for a player.
 pub(crate) fn fits_player(a: &AbilityChange) -> bool {
-    let known = KwSet::EMPTY.with(Kw::Hexproof).with(Kw::Shroud);
+    // a player can have flying in Java, and nothing ever asks for it
+    let known = KwSet::EMPTY
+        .with(Kw::Hexproof)
+        .with(Kw::Shroud)
+        .with(Kw::Flying)
+        .with(Kw::AssignsDamageOfAttackers)
+        .with(Kw::PaysLifeForBlack);
     let safe =
         AbilityChange { gain: Gained { named: a.gain.named.clone(), ..Gained::default() }, ..Default::default() };
     a.gain.kws.without(known) == KwSet::EMPTY
-        && (*a == AbilityChange::keywords(a.gain.kws) || *a == safe && (safe_from(a).is_some() || from_some(a)))
+        && (*a == AbilityChange::keywords(a.gain.kws) || *a == safe && only_protects(a))
 }
 
 /// Whether it gives protection from something, and nothing but that with a name.
-fn from_some(a: &AbilityChange) -> bool {
-    !a.gain.named.is_empty() && crate::protection::guards_of(&a.gain).len() == a.gain.named.len()
-}
-
-/// What a player is safe from with this, if it is protection from everything or from opponents, and nothing but
-/// that with a name.
-pub(crate) fn safe_from(a: &AbilityChange) -> Option<Safe> {
-    let guard = |s: &Arc<Static>| match &**s {
-        Static::Guard(crate::protection::Guard::Protection { from: None, .. }) => Some(Safe::Everything),
-        Static::Guard(crate::protection::Guard::Protection { from: Some(f), .. }) => match &f.0[..] {
-            [a] if !a.negated && a.base == Base::Card && a.props == [(false, Prop::YouDontControl)] => {
-                Some(Safe::Opponents)
-            }
-            _ => None,
-        },
-        _ => None,
-    };
-    let mut all = Vec::new();
-    for n in &a.gain.named {
-        all.push(n.gain.statics.iter().find_map(guard)?);
-    }
-    all.into_iter().max()
+fn only_protects(a: &AbilityChange) -> bool {
+    !a.gain.named.is_empty() && a.gain.protections().count() == a.gain.named.len()
 }
 
 fn votes_of(r: &Reader<'_>, key: &str) -> Lowered<i32> {
@@ -549,6 +595,7 @@ fn check_players(affected: &Affected, m: &Modifiers) -> Lowered<()> {
         let for_player = m.max_hand.is_some()
             || m.land_plays.is_some()
             || m.untap_limit.is_some()
+            || !m.untap_kinds.is_empty()
             || m.votes != Votes::default()
             || m.declares_attackers.is_some()
             || m.declares_blockers.is_some()
@@ -563,6 +610,7 @@ fn check_players(affected: &Affected, m: &Modifiers) -> Lowered<()> {
         max_hand: None,
         land_plays: None,
         untap_limit: None,
+        untap_kinds: Vec::new(),
         votes: Votes::default(),
         declares_attackers: None,
         declares_blockers: None,

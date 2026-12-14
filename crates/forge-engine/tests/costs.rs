@@ -231,7 +231,7 @@ fn unspent_mana_can_stay() {
         let mut p = Position::new();
         let forest = p.field(ME, &["Forest"])[0];
         p.field(ME, enchantment.as_slice());
-        let mana = Mana { kind: 4, snow: false, source: p.game.snap(forest), spec: None };
+        let mana = Mana { kind: 4, snow: false, source: p.game.snap(forest), spec: None, by: ME };
         p.game.player_mut(ME).pool.push(mana);
         p.run(1);
         assert_eq!(p.game.player(ME).mana(), [0, 0, 0, 0, left, 0]);

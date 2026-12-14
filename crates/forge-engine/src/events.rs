@@ -15,8 +15,8 @@ use crate::rules::{
     Use, Zone,
 };
 use crate::state::{
-    CardId, Cause, Chars, Chosen, Ctx, Game, MoveNote, Moved, Obj, PendingTrigger, PlayerId, Snap, StackItem, Target,
-    UntilLeft,
+    CardId, Cause, Chars, Chosen, Ctx, Game, MoveNote, Moved, Obj, PendingTrigger, PlayerId, Snap, StackItem, Step,
+    Target, UntilLeft,
 };
 use crate::turn::Stop;
 use crate::watched::{Flag, Key, Spell, Thing};
@@ -899,7 +899,10 @@ impl Game {
             for trigger in rules.triggers.iter().filter(|t| t.event == Event::State) {
                 let same = |ctx: &Ctx, t: &Arc<Trigger>| ctx.source.obj.id == id && Arc::ptr_eq(t, trigger);
                 let waiting = self.pending.iter().any(|p| same(&p.ctx, &p.trigger))
-                    || self.stack.iter().any(|s| s.trigger.as_ref().is_some_and(|t| same(&s.ctx, t)));
+                    // what is resolving is still on the stack. Java: `MagicStack.hasStateTrigger`
+                    || self.stack.iter().chain(self.resolving_item.as_deref()).any(|s| {
+                        s.trigger.as_ref().is_some_and(|t| same(&s.ctx, t))
+                    });
                 let ctx = self.ctx(id);
                 if !waiting
                     && self.passes(&trigger.tests, &Cause::default(), &ctx).is_some()
@@ -1098,6 +1101,11 @@ impl Game {
         }
         let card = self.snap(id);
         self.cast_this_turn.push(Arc::clone(&card));
+        let targets = self.stack.last().into_iter().flat_map(|i| &i.steps).flat_map(|s| &s.targets);
+        let targets: Vec<_> = targets.copied().collect();
+        if !targets.is_empty() {
+            self.aimed_this_turn.push((card.obj, targets));
+        }
         let spell = self.stack.last().map(|item| Thing::Spell(Arc::new(Spell::of(item, Arc::clone(&card)))));
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(player), ..Cause::default() };
         // how many spells that makes this turn, for storm
@@ -1235,7 +1243,10 @@ impl Game {
                 seen.push(*t);
             }
         }
-        self.became_targets(self.stack.len() - 1, &seen);
+        let cause = self.stack.last().map(|i| self.known(i.ctx.source.obj).unwrap_or(Arc::clone(&i.ctx.source)));
+        if let Some(cause) = cause {
+            self.became_targets(self.stack.len() - 1, &seen, &cause);
+        }
         if seen.iter().any(|t| self.is_crime(you, *t)) {
             self.player_mut(you).crimes += 1;
             self.player_event(TriggerType::CommitCrime, you, 0, None);
@@ -1243,7 +1254,7 @@ impl Game {
     }
 
     /// These are targeted now by what is at this place on the stack, and were not before.
-    pub(crate) fn became_targets(&mut self, at: usize, targets: &[Target]) {
+    pub(crate) fn became_targets(&mut self, at: usize, targets: &[Target], cause: &Arc<Snap>) {
         let item = &self.stack[at];
         let spell = Arc::new(Spell::of(item, self.known(item.ctx.source.obj).unwrap_or(Arc::clone(&item.ctx.source))));
         for &t in targets {
@@ -1265,7 +1276,10 @@ impl Game {
             let cause = Cause { player: Some(spell.you), ..Cause::default() }
                 .with(Key::SourceSA, [Thing::Spell(Arc::clone(&spell))])
                 .with(Key::Source, [Thing::Card(Arc::clone(&spell.source))])
-                .with(Key::Targets, targets.iter().filter_map(|t| self.as_thing(*t)));
+                .with(Key::Targets, targets.iter().filter_map(|t| self.as_thing(*t)))
+                .with(Key::Cause, [Thing::Card(Arc::clone(cause))]);
+            let by_chance = |s: &Step| s.effect.target.as_ref().is_some_and(|t| t.at_random) && !s.targets.is_empty();
+            let cause = cause.flag(Flag::Random, spell.item.steps.iter().any(by_chance));
             self.happen_watched(TriggerType::BecomesTargetOnce, cause);
         }
     }
@@ -1277,8 +1291,12 @@ impl Game {
         let chose = matches!(&item.steps[..], [charm, _, ..] if matches!(charm.effect.op, Op::Charm { .. }));
         if chose {
             let you = item.steps[0].chooser.unwrap_or(item.ctx.you);
+            let random = match &item.steps[0].effect.op {
+                Op::Charm { random: Some(conditions), .. } => self.all_hold(conditions, &item.ctx),
+                _ => false,
+            };
             self.past_mut(you).dilemmas += 1;
-            self.player_event(TriggerType::FacesDilemma, you, 0, None);
+            self.player_event(TriggerType::FacesDilemma, you, 0, random.then_some(Flag::Random));
         }
     }
 
@@ -1300,8 +1318,9 @@ impl Game {
         *taps += 1;
         let first = *taps == 1;
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(card.controller), ..Cause::default() };
-        let cause =
-            cause.flag(Flag::FirstTime, first).flag(Flag::Attacks, attacks).with(Key::Player, by.map(Thing::Player));
+        let helps = self.paying.last().is_some_and(|p| p.teamwork);
+        let cause = cause.flag(Flag::Helping, helps).flag(Flag::FirstTime, first).flag(Flag::Attacks, attacks);
+        let cause = cause.with(Key::Player, by.map(Thing::Player));
         self.happen(Happened::Tapped { card }, cause);
     }
 
@@ -1651,6 +1670,38 @@ impl Game {
         self.happen_watched(mode, cause);
     }
 
+    /// Whether the game ends in a draw instead of putting this on the stack, because an ability that nobody can stop
+    /// comes back again and again (CR 104.4b). Java: `MagicStack.add` and `isRepeatingTrigger`.
+    pub(crate) fn ends_in_a_draw(&mut self, item: &StackItem) -> bool {
+        /// Java: `MAX_TRIGGER_REPEATS`.
+        const REPEATS: u32 = 50;
+        /// More than that on the stack is a draw whatever it is.
+        const DEPTH: usize = 999;
+        let mut repeats = false;
+        if let Some(t) = &item.trigger {
+            let key = |i: &StackItem| Some((i.ctx.source.obj.id, i.trigger.as_ref()?.text.clone()));
+            let this = key(item);
+            let aimed = item.steps.first().is_some_and(|s| s.effect.target.is_some());
+            if t.optional.is_none() && !aimed && !self.stack.iter().any(|i| key(i) == this) {
+                let n = this.map_or(0, |k| {
+                    let n = self.repeats.entry(k).or_default();
+                    *n += 1;
+                    *n
+                });
+                repeats = n > REPEATS;
+            }
+        } else {
+            // somebody did something
+            self.repeats.clear();
+        }
+        if repeats || self.stack.len() > DEPTH {
+            self.say(|_| "the game is a draw, as this would never end".to_owned());
+            self.winner = Some(None);
+            return true;
+        }
+        false
+    }
+
     /// A player has bent one of the elements.
     pub(crate) fn bent(&mut self, p: PlayerId, how: crate::annals::Bend) {
         let bends = &mut self.past_mut(p).bends;
@@ -1801,6 +1852,8 @@ impl Game {
             let player = self.player_mut(p);
             let first = player.life_lost == 0;
             (player.life, player.life_lost) = (player.life.saturating_sub(n), player.life_lost.saturating_add(n));
+            // Java: what costs life ends by itself
+            self.repeats.clear();
             self.say(|g| format!("{} loses {n} life ({})", g.player(p).name, g.player(p).life));
             self.player_event(TriggerType::LifeLost, p, n, first.then_some(Flag::FirstTime));
             self.deed_event(Deed::LoseLife, p, Vec::new(), n);
@@ -1882,6 +1935,9 @@ impl Game {
             let player = s.controller;
             self.player_mut(player).sacrificed_this_turn.push(Arc::clone(&s));
             let cause = Cause { card: Some(Arc::clone(&s)), player: Some(player), ..Cause::default() };
+            let emerges = |id: CardId| self.card(id).rules.ways.iter().any(|w| w.alt == crate::rules::Alt::Emerge);
+            let helps = self.paying.iter().any(|p| p.spell && emerges(p.card));
+            let cause = cause.flag(Flag::Helping, helps);
             self.happen(Happened::Sacrificed { card: s, player }, cause);
         }
         for p in self.alive() {
@@ -1906,6 +1962,17 @@ impl Game {
         regenerate: bool,
         by: Option<PlayerId>,
     ) -> Result<(), Stop> {
+        self.destroy_each(io, ids, &|_, _| regenerate, by)
+    }
+
+    /// `regenerate` is asked for each of them when it is its turn.
+    pub(crate) fn destroy_each(
+        &mut self,
+        io: Io<'_, '_>,
+        ids: &[CardId],
+        regenerate: &dyn Fn(&Self, CardId) -> bool,
+        by: Option<PlayerId>,
+    ) -> Result<(), Stop> {
         let ids: Vec<_> = ids.iter().copied().filter(|id| !self.has(*id, Kw::Indestructible)).collect();
         let (opened, n) = (self.open_batch(&ids), ids.len());
         let there: Vec<_> = ids.iter().map(|id| self.obj(*id)).collect();
@@ -1915,7 +1982,7 @@ impl Game {
                 continue;
             }
             let mut event = Attempt {
-                what: What::Destroy { regenerate },
+                what: What::Destroy { regenerate: regenerate(self, id) },
                 affected: Target::Card(self.obj(id)),
                 card: Some(self.snap(id)),
                 outcome: None,
@@ -1971,6 +2038,7 @@ impl Game {
                     .with(Key::Player, [Thing::Player(p)])
                     .with(Key::Cause, self.doing())
                     .with(Key::Cards, own);
+                let cause = cause.flag(Flag::Random, self.discards_at_random);
                 self.happen_watched(TriggerType::DiscardedAll, cause);
             }
         }
@@ -2026,19 +2094,35 @@ impl Game {
                 self.adjust_aura(&mut t);
                 if let Some(steps) = self.choose_steps(io, p, &t.trigger.effect, &t.ctx)? {
                     self.say(|_| format!("{} triggers: {}", t.ctx.source.rules.name, t.trigger.text));
-                    let text = t.trigger.text.clone();
-                    self.stack.push(StackItem {
+                    // Java: `Card.setSplitStateToPlayAbility`, which does nothing on the battlefield. Its AI does not
+                    // get there: `ComputerUtil.playStack`
+                    let card = self.card(t.ctx.source.obj.id);
+                    let people = io[self.who_decides(p)].settles_triggers(self, p);
+                    if people
+                        && card.zone == Zone::Exile
+                        && card.face == Face::FaceDown
+                        && self.is_current(t.ctx.source.obj)
+                    {
+                        self.show_face(t.ctx.source.obj.id, Face::Original);
+                    }
+                    let (text, tag) = (t.trigger.text.clone(), t.trigger.tag);
+                    let item = StackItem {
                         spell: None,
                         lost_card: false,
                         ctx: t.ctx,
                         steps,
                         trigger: Some(t.trigger),
                         loyalty: false,
-                        tag: crate::rules::Tag::Plain,
+                        tag,
                         exhaust: false,
                         power_up: false,
+                        bare: false,
                         text,
-                    });
+                    };
+                    if self.ends_in_a_draw(&item) {
+                        return Ok(true);
+                    }
+                    self.stack.push(item);
                     self.show_stacked(io, p);
                     // Java: `MagicStack.add` does not leave out triggered abilities
                     if self.stack.last().is_some_and(|top| !self.lined_up.contains(&top.ctx.item)) {

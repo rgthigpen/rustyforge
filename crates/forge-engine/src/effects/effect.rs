@@ -82,7 +82,7 @@ fn remembered(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<Vec<Define
 }
 
 fn make_effect(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<MakeEffect> {
-    let inside = Lower { in_effect: true, trigger: None, replacing: None, replaces_self: false, ..l };
+    let inside = Lower { in_effect: true, trigger: None, replacing: None, replaces_self: false, inside: 0, ..l };
     let names = |key: &str| r.get(key).into_iter().flat_map(|list| list.split(',')).map(str::trim);
     // a boon is over once it has triggered
     let boon = r.get("Boon").is_some();
@@ -197,7 +197,7 @@ fn in_command_zone(mut s: Static) -> Lowered<Static> {
 /// `StaticEffect$` of something that moves cards to the battlefield. Java: `GameAction.setupStaticEffect`.
 pub(super) fn for_what_enters(l: Lower<'_>, name: &str) -> Lowered<Arc<CardRules>> {
     let Some(SVar::Static(s)) = l.face.svars.get(name) else { return Err(format!("static {name}")) };
-    let inside = Lower { in_effect: true, trigger: None, replacing: None, replaces_self: false, ..l };
+    let inside = Lower { in_effect: true, trigger: None, replacing: None, replaces_self: false, inside: 0, ..l };
     let mut rules = effect_rules("Static Effect".to_owned());
     rules.colors = l.face.colors;
     for s in inside.static_ability(s)? {
@@ -221,7 +221,7 @@ fn later(l: Lower<'_>, r: &Reader<'_>, api: ApiType, targets: bool) -> Lowered<L
     let trigger = if api == ApiType::DelayedTrigger {
         l.delayed_trigger(r)?
     } else {
-        let inside = Lower { reflexive: true, ..l.recalling() };
+        let inside = Lower { reflexive: true, inside: 0, ..l.recalling() };
         // nothing looks at that without `IsPresent$`
         if r.peek("IsPresent").is_none() {
             r.get("PresentZone");

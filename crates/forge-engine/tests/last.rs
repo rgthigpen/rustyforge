@@ -1280,6 +1280,22 @@ fn charismatic_conqueror_asks_whoever_had_the_creature() {
     }
 }
 
+/// Java: `ChangeZoneAllEffect` calls `setController` before the card moves.
+#[test]
+fn charismatic_conqueror_asks_who_has_the_creature_now() {
+    for (answer, taps) in [("then yes", true), ("then no", false)] {
+        let mut p = with_lands();
+        p.field(ME, &["Charismatic Conqueror"]);
+        p.field(YOU, &["Swamp"; 5]);
+        let bears = p.put(ME, Zone::Graveyard, &["Grizzly Bears"])[0];
+        p.hand(YOU, &["Rise from the Grave"]);
+        p.run(1);
+        p.moves(YOU, &["cast Rise from the Grave", answer]);
+        p.run(1);
+        assert_eq!(p.game.card(bears).tapped, taps, "{}", p.log());
+    }
+}
+
 #[test]
 fn codespell_cleric_is_the_second_spell() {
     for (first, n) in [(&["cast Shock", "you"][..], 1), (&[], 0)] {

@@ -106,16 +106,19 @@ impl Game {
     }
 
     /// Takes a card out of the game. Only what leaves the battlefield is noticed.
-    fn cease(&mut self, id: CardId, p: PlayerId, field: &Arc<Vec<Arc<Snap>>>) {
-        let old = self.snap(id);
-        let emblem = old.rules.name.starts_with("Emblem");
-        if old.zone == Zone::Command && self.card(id).effect_of.is_some() && !emblem {
-            // an effect goes on without the player
-            let next = self.next_player(p);
-            self.player_mut(p).command.retain(|c| *c != id);
-            self.player_mut(next).command.push(id);
+    /// Takes a card out of the game without anything noticing. Java: `GameAction.ceaseToExist` without triggers.
+    pub(crate) fn vanish(&mut self, id: CardId) {
+        if self.card(id).zone == Zone::Nowhere {
             return;
         }
+        let old = self.take_out(id);
+        if old.zone == Zone::Battlefield {
+            self.host_left(old.obj);
+        }
+    }
+
+    fn take_out(&mut self, id: CardId) -> Arc<Snap> {
+        let old = self.snap(id);
         self.stack.retain(|s| s.spell != Some(id));
         self.battlefield.retain(|c| *c != id);
         self.phased.retain(|c| c.card != id);
@@ -140,6 +143,20 @@ impl Game {
         card.stay += 1;
         card.last = Some(Arc::clone(&old));
         card.attached_to = None;
+        old
+    }
+
+    fn cease(&mut self, id: CardId, p: PlayerId, field: &Arc<Vec<Arc<Snap>>>) {
+        let old = self.snap(id);
+        let emblem = old.rules.name.starts_with("Emblem");
+        if old.zone == Zone::Command && self.card(id).effect_of.is_some() && !emblem {
+            // an effect goes on without the player
+            let next = self.next_player(p);
+            self.player_mut(p).command.retain(|c| *c != id);
+            self.player_mut(next).command.push(id);
+            return;
+        }
+        let old = self.take_out(id);
         if old.zone != Zone::Battlefield {
             return;
         }

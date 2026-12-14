@@ -3,6 +3,7 @@
 //! The whole state is plain data: cloning a [`Game`] gives an independent copy to search from.
 
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use forge_cards::mana::Colors;
 use forge_cards::types::TypeLine;
@@ -96,6 +97,8 @@ pub struct Card {
     pub rules: Arc<CardRules>,
     /// The changes that make it what it is now, worked out by [`Game::refresh`].
     pub changes: Vec<Applied>,
+    /// The colors that its player circled on it before the game.
+    pub marked: Colors,
     /// What it would say, the words that were changed, and what it says with them.
     pub reworded: Option<(Arc<CardRules>, crate::words::Words, Arc<CardRules>)>,
     /// Whether it is changed although it is not on the battlefield.
@@ -261,6 +264,8 @@ pub struct Card {
     pub made_during: Option<u64>,
     /// A number that tokens have in common which were made at the same time from the same thing.
     pub batch: Option<u64>,
+    /// A token that is a copy: of what, if that was a card in the game.
+    pub copy_of: Option<Option<Obj>>,
     /// How much damage it can still take care of.
     pub shield: Option<i32>,
     /// An effect is over for cards that no longer have one of these counters.
@@ -487,6 +492,8 @@ pub struct Mana {
     pub source: Arc<Snap>,
     /// What is special about it.
     pub spec: Option<Arc<ManaSpec>>,
+    /// Whose it is. Java: `Mana.getPlayer`.
+    pub by: PlayerId,
 }
 
 impl PartialEq for Mana {
@@ -494,14 +501,6 @@ impl PartialEq for Mana {
         let spec = |m: &Self| (m.kind, m.snow, m.source.obj, m.spec.as_ref().map(Arc::as_ptr));
         spec(self) == spec(other)
     }
-}
-
-/// What a player has protection from. The last one says most.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Safe {
-    /// What opponents control.
-    Opponents,
-    Everything,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -575,11 +574,9 @@ pub struct Player {
     pub turns: i32,
     /// Crimes committed this turn.
     pub crimes: i32,
-    /// Protection from something.
-    pub safe_from: Option<Safe>,
-    /// Keywords that the player has.
-    /// Protection from only some sources.
+    /// What they have protection from.
     pub guards: Vec<crate::protection::Guard>,
+    /// Keywords that the player has.
     pub kws: KwSet,
     /// How many cards they start with, which is also how many they can keep unless something changes that.
     pub hand_size: i32,
@@ -588,6 +585,8 @@ pub struct Player {
     /// Lands the player can play each turn. `None` if any number.
     pub land_plays: Option<i32>,
     pub untap_limits: Vec<UntapLimit>,
+    /// They untap only one of these kinds, which they choose, once for each list. Java: `OnlyUntapChosen`.
+    pub untap_kinds: Vec<Vec<String>>,
     pub votes: Votes,
     /// Somebody else who declares this player's attacks or blocks.
     pub attacks_by: Option<PlayerId>,
@@ -780,6 +779,8 @@ pub struct StackItem {
     pub tag: crate::rules::Tag,
     pub exhaust: bool,
     pub power_up: bool,
+    /// A copy of the ability alone, without what its trigger asks, pays and checks.
+    pub bare: bool,
     pub text: String,
 }
 
@@ -842,7 +843,8 @@ impl Ctx {
 impl PendingTrigger {
     pub(crate) fn as_choice(&self, g: &Game) -> crate::Choice {
         let (source, about) = (self.ctx.source.obj.id, self.ctx.about(g));
-        crate::Choice::Trigger { source, about, text: self.trigger.text.clone() }
+        let amount = self.ctx.cause.as_ref().map_or(0, |c| c.amount);
+        crate::Choice::Trigger { source, about, amount, text: self.trigger.text.clone() }
     }
 }
 
@@ -940,6 +942,15 @@ impl Combat {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PaidFor {
+    pub card: CardId,
+    pub spell: bool,
+    /// Creatures are being tapped for teamwork.
+    pub teamwork: bool,
+    pub cycles: bool,
+}
+
 /// How a game ended. `None` is a draw.
 pub type Winner = Option<PlayerId>;
 
@@ -947,6 +958,15 @@ pub type Winner = Option<PlayerId>;
 pub struct Game {
     /// All cards that there are, for effects that make any of them.
     pub library: crate::library::Library,
+    /// Whether a turn that looks as if it would never end is ended: [`crate::Outcome::EndlessTurn`]. For games that
+    /// nobody watches. The rules know no such limit, and a person may want to go on.
+    pub guarded: bool,
+    /// Ends the game with [`crate::Stop::Left`] once this is set, which can be done from another thread while the game
+    /// goes on. Copies of the game, such as those that a player thinks with, look at the same one.
+    pub leave: Arc<AtomicBool>,
+    pub(crate) still: crate::still::Still,
+    /// What the copies that were made last say. See [`Game::share_rules`].
+    pub(crate) copied: Vec<Arc<CardRules>>,
     pub players: Vec<Player>,
     pub cards: Vec<Card>,
     /// In the order the permanents entered.
@@ -959,12 +979,17 @@ pub struct Game {
     pub just_attached: Vec<(Obj, Obj)>,
     /// Whether turns go around to the right.
     pub reversed: bool,
+    /// Whether static abilities turn that around. Set by [`Game::refresh`].
+    pub twisted: bool,
     /// Who comes first in Java's list of players (`Game.ingamePlayers`).
     pub first_seat: PlayerId,
     /// What is resolving right now.
     pub resolving_item: Option<Arc<StackItem>>,
     /// Piles that were chosen, and guesses, in this turn. Java: `Game.getNumPiledGuessedSA`.
     pub piles_this_turn: i32,
+    /// How often each ability that nobody can stop has triggered since the stack was empty. Java:
+    /// `MagicStack.triggerRepeats`.
+    pub repeats: std::collections::BTreeMap<(CardId, String), u32>,
     /// What has been countered since something began to resolve.
     pub countered: Vec<Arc<StackItem>>,
     /// What is being paid for.
@@ -1041,6 +1066,12 @@ pub struct Game {
     pub abilities_resolved: Vec<(Obj, usize, PlayerId)>,
     /// Spells as they were when they were cast this turn.
     pub cast_this_turn: Vec<Arc<Snap>>,
+    /// Whether the cards that are being discarded were chosen at random.
+    pub discards_at_random: bool,
+    /// What is being paid for right now. Java: `Game.costPaymentStack`.
+    pub paying: Vec<PaidFor>,
+    /// What these spells targeted.
+    pub aimed_this_turn: Vec<(Obj, Vec<Target>)>,
     /// Creatures as they were when they attacked this turn, and what they attacked.
     pub attacked_this_turn: Vec<(Arc<Snap>, Target)>,
     /// Damage dealt this turn: by what, to what, and how much.
@@ -1084,6 +1115,8 @@ pub struct Game {
     pub until_left: Vec<UntilLeft>,
     /// Auras whose rules are ignored this turn, with the creature that is enchanted.
     pub ignoring: Vec<(Obj, Obj)>,
+    /// Permanents whose rules a player ignores this turn. Java: `StaticAbility.getIgnoreEffectPlayers`.
+    pub ignoring_players: Vec<(Obj, PlayerId)>,
     /// State-based actions are being applied, and nothing looks at how things are until all have been.
     pub settling: bool,
     /// Those of them that are about to.
@@ -1096,6 +1129,8 @@ pub struct Game {
     pub drawn: Given,
     pub timestamp: u64,
     pub winner: Option<Winner>,
+    /// An effect has begun the game again, and it goes on with opening hands.
+    pub restarted: bool,
     /// What happened, for people. Off in automatic games.
     pub log: Option<Vec<String>>,
 }
@@ -1110,6 +1145,10 @@ impl Game {
     ) -> Self {
         let mut game = Self {
             library,
+            guarded: false,
+            leave: Arc::default(),
+            still: crate::still::Still::default(),
+            copied: Vec::new(),
             players: Vec::new(),
             cards: Vec::new(),
             battlefield: Vec::new(),
@@ -1118,10 +1157,12 @@ impl Game {
             exits: Vec::new(),
             just_attached: Vec::new(),
             reversed: false,
+            twisted: false,
             first_seat: PlayerId(0),
             resolving_item: None,
             countered: Vec::new(),
             piles_this_turn: 0,
+            repeats: std::collections::BTreeMap::new(),
             paying_item: None,
             turn: 0,
             active: PlayerId(0),
@@ -1165,6 +1206,9 @@ impl Game {
             abilities_resolved: Vec::new(),
             combats_over: 0,
             cast_this_turn: Vec::new(),
+            discards_at_random: false,
+            paying: Vec::new(),
+            aimed_this_turn: Vec::new(),
             attacked_this_turn: Vec::new(),
             damage_this_turn: Vec::new(),
             combat_damage_this_turn: Vec::new(),
@@ -1185,6 +1229,7 @@ impl Game {
             moves: Vec::new(),
             until_left: Vec::new(),
             ignoring: Vec::new(),
+            ignoring_players: Vec::new(),
             settling: false,
             returning: Vec::new(),
             resolved: 0,
@@ -1193,6 +1238,7 @@ impl Game {
             drawn: Given::default(),
             timestamp: 0,
             winner: None,
+            restarted: false,
             log: keep_log.then(Vec::new),
         };
         for (i, (name, deck)) in decks.into_iter().enumerate() {
@@ -1257,6 +1303,7 @@ impl Game {
             rules,
             changes: Vec::new(),
             reworded: None,
+            marked: Colors::NONE,
             altered: false,
             stickers: Vec::new(),
             owner,
@@ -1350,6 +1397,7 @@ impl Game {
             until: Vec::new(),
             made_during: None,
             batch: None,
+            copy_of: None,
             shield: None,
             needs_counter: None,
             about_entered: false,
@@ -1393,10 +1441,15 @@ impl Game {
         (0..self.players.len()).map(|i| PlayerId(i as u8))
     }
 
+    /// The direction of the turns. Java: `Game.getTurnOrder`.
+    fn goes_right(&self) -> bool {
+        self.reversed != self.twisted
+    }
+
     /// Players still in the game, the active player first.
     pub fn alive(&self) -> Vec<PlayerId> {
         let n = self.players.len();
-        let step = if self.reversed { n - 1 } else { 1 };
+        let step = if self.goes_right() { n - 1 } else { 1 };
         let order = (0..n).map(|i| PlayerId(((usize::from(self.active.0) + i * step) % n) as u8));
         order.filter(|p| !self.player(*p).lost).collect()
     }
@@ -1406,22 +1459,13 @@ impl Game {
     pub(crate) fn place_of(&self, p: PlayerId) -> usize {
         let n = self.players.len();
         let seat = (usize::from(p.0) + n - usize::from(self.first_seat.0)) % n;
-        if self.reversed { n - 1 - seat } else { seat }
+        if self.goes_right() { n - 1 - seat } else { seat }
     }
 
     /// Who decides for a player.
     pub fn who_decides(&self, p: PlayerId) -> usize {
         let now = self.player(p).reigns.iter().rev().find(|r| r.begun && !self.player(r.by).lost);
         usize::from(now.map_or(p, |r| r.by).0)
-    }
-
-    /// Whether a player has protection from what `by` controls.
-    pub(crate) fn is_safe_from(&self, p: PlayerId, by: PlayerId) -> bool {
-        match self.player(p).safe_from {
-            None => false,
-            Some(Safe::Opponents) => p != by,
-            Some(Safe::Everything) => true,
-        }
     }
 
     /// Whether somebody else decides for this player, who then cannot take anything from outside the game.
@@ -1434,7 +1478,7 @@ impl Game {
     }
 
     pub fn next_player(&self, after: PlayerId) -> PlayerId {
-        self.next_to(after, !self.reversed)
+        self.next_to(after, !self.goes_right())
     }
 
     /// The player next to one, to the left or to the right. Java: `Game.getNextPlayerAfter`.
@@ -1479,20 +1523,34 @@ impl Game {
     }
 
     pub fn snap(&self, id: CardId) -> Arc<Snap> {
-        let mut snap = self.look(id);
-        if let Some(snap) = Arc::get_mut(&mut snap) {
-            snap.attachments = Some((self.has_attached(id, "Aura"), self.has_attached(id, "Equipment")));
-            snap.attached = self.attached_to(id);
-        }
-        snap
+        self.kept_snap(id, || {
+            let mut snap = self.fresh_look(id);
+            let attached = self.kept_attached(id).unwrap_or_else(|| self.attached_to(id));
+            let there = self.card(id).zone == Zone::Battlefield;
+            let has = |kind: &str| there && attached.iter().any(|a| self.card(*a).rules.types.has_subtype(kind));
+            let attachments = Some((has("Aura"), has("Equipment")));
+            if let Some(snap) = Arc::get_mut(&mut snap) {
+                (snap.attachments, snap.attached) = (attachments, attached);
+            }
+            snap
+        })
     }
 
     /// Like [`Game::snap`], for a look at the card that does not outlive the current state. Faster
     /// because it does not search for attachments.
     pub(crate) fn look(&self, id: CardId) -> Arc<Snap> {
+        self.kept_look(id).unwrap_or_else(|| self.fresh_look(id))
+    }
+
+    fn fresh_look(&self, id: CardId) -> Arc<Snap> {
         let c = self.card(id);
         let obj = self.obj(id);
-        let attacks = || self.combat.iter().flat_map(|c| &c.attacks);
+        let (attack, blocks, blocked_once) = self.places_in_combat(obj);
+        // one creature attacks once
+        let attack = attack.iter().filter_map(|i| self.combat.as_ref()?.attacks.get(*i));
+        let attack: Vec<&Attack> = attack.collect();
+        let blocks = blocks.iter().filter_map(|i| self.combat.as_ref()?.attacks.get(*i));
+        let blocks: Vec<Obj> = blocks.map(|a| a.attacker).collect();
         Arc::new(Snap {
             obj,
             rules: Arc::clone(&c.rules),
@@ -1510,27 +1568,27 @@ impl Game {
             attached_to: c.attached_to,
             attachments: None,
             attached: Vec::new(),
-            attacking: attacks().any(|a| a.attacker == obj),
-            unblocked: attacks().any(|a| a.attacker == obj && !a.blocked)
+            attacking: !attack.is_empty(),
+            unblocked: attack.iter().any(|a| !a.blocked)
                 && (matches!(self.phase, Phase::DeclareBlockers | Phase::CombatDamage | Phase::EndCombat)
                     // what enters attacking counts as unblocked at once. Java: `AttackingBand.setBlocked`, where the
                     // rules only know that after blockers have been declared
                     || self.combat.as_ref().is_some_and(|c| !c.declared.contains(&obj))),
             // also what had its attacker taken out of combat
-            blocking: attacks().chain(self.combat.iter().flat_map(|c| &c.removed)).any(|a| a.blockers.contains(&obj)),
+            blocking: !blocks.is_empty() || blocked_once,
             commander: c.commander,
             intensity: c.intensity,
             new: !c.settled,
             monstrous: c.monstrous,
             renowned: c.renowned,
             fight: Fight {
-                defender: attacks().find(|a| a.attacker == obj).map(|a| a.defender),
-                blocked: attacks()
-                    .find(|a| a.attacker == obj)
+                defender: attack.first().map(|a| a.defender),
+                blocked: attack
+                    .first()
                     .filter(|_| self.combat.as_ref().is_some_and(|c| c.blocks_declared))
                     .map(|a| a.blocked),
-                blocks: attacks().filter(|a| a.blockers.contains(&obj)).map(|a| a.attacker).collect(),
-                blocked_by: attacks().filter(|a| a.attacker == obj).flat_map(|a| &a.blockers).copied().collect(),
+                blocks,
+                blocked_by: attack.iter().flat_map(|a| &a.blockers).copied().collect(),
             },
             damaged_by: c.damaged_by.clone(),
             attacks_this_turn: c.attacks_this_turn,
@@ -1554,6 +1612,20 @@ impl Game {
             marks: c.marks.clone(),
             stickers: c.stickers.clone(),
         })
+    }
+
+    /// The numbers of the attacks that this makes and of those that it blocks, and whether it blocked one that is
+    /// not there any more.
+    fn places_in_combat(&self, o: Obj) -> (Vec<usize>, Vec<usize>, bool) {
+        let Some(combat) = &self.combat else { return Default::default() };
+        if let Some(kept) = self.kept_places(combat, o) {
+            return kept;
+        }
+        let of = |fits: &dyn Fn(&Attack) -> bool| {
+            combat.attacks.iter().enumerate().filter(|(_, a)| fits(a)).map(|(i, _)| i).collect()
+        };
+        let blocks = |a: &Attack| a.blockers.contains(&o);
+        (of(&|a| a.attacker == o), of(&blocks), combat.removed.iter().any(blocks))
     }
 
     /// The object now, or as it last was if it has moved since.

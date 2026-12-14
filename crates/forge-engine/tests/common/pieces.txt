@@ -2219,3 +2219,30 @@ ManaCost:B
 Types:Creature Vampire Wizard
 PT:1/1
 A:AB$ Scry | Cost$ Sac<1/Creature> | ScryNum$ 1 | SpellDescription$ Scry 1. (Look at the top card of your library. You may put that card on the bottom.)
+
+Name:Lightning Greaves
+ManaCost:2
+Types:Artifact Equipment
+K:Equip:0
+S:Mode$ Continuous | AffectedDefined$ Equipped | Affected$ Creature | AddKeyword$ Haste & Shroud | Description$ Equipped creature has haste and shroud.
+
+Name:Puca's Mischief
+ManaCost:3 U
+Types:Enchantment
+T:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | TriggerZones$ Battlefield | OptionalDecider$ You | Execute$ TrigExchange | TriggerDescription$ At the beginning of your upkeep, you may exchange control of target nonland permanent you control and target nonland permanent an opponent controls with an equal or lesser mana value.
+SVar:TrigExchange:DB$ TargetOnly | ValidTgts$ Permanent.YouCtrl+nonLand | TgtPrompt$ Select target nonland permanent you control | SubAbility$ DBExchange
+SVar:DBExchange:DB$ ExchangeControl | Defined$ ParentTarget | ValidTgts$ Permanent.OppCtrl+nonLand | TgtPrompt$ Select target nonland permanent an opponent controls with less or equal mana value | TargetsWithRelatedProperty$ LECMC
+
+Name:New Master of Arms
+ManaCost:2 W
+Types:Creature Human Soldier
+PT:2/2
+K:First Strike
+R:Event$ DamageDone | Prevent$ True | IsCombat$ True | ValidSource$ Creature.blocking+tapped | Description$ Prevent all combat damage that would be dealt by blocking creatures that are tapped.
+A:AB$ Tap | Cost$ 1 W | ValidTgts$ Creature.blockingSource | TgtPrompt$ Select target creature blocking CARDNAME | SpellDescription$ Tap target creature blocking CARDNAME.
+
+Name:Rise from the Grave
+ManaCost:4 B
+Types:Sorcery
+A:SP$ ChangeZone | Origin$ Graveyard | Destination$ Battlefield | GainControl$ True | TgtPrompt$ Choose target creature card in a graveyard | ValidTgts$ Creature | StaticEffect$ Animate | SpellDescription$ Put target creature card from a graveyard onto the battlefield under your control. That creature is a black Zombie in addition to its other colors and types.
+SVar:Animate:Mode$ Continuous | Affected$ Card.IsRemembered | AddType$ Zombie | AddColor$ Black

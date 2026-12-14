@@ -5,6 +5,7 @@ use std::sync::Arc;
 use forge_cards::ApiType;
 use forge_cards::ability::SVar;
 
+use super::change_zone::Host;
 use super::{Act, Io};
 use crate::decide::{Choice, Question};
 use crate::events::Arrival;
@@ -21,6 +22,8 @@ struct MakeCard {
     what: What,
     amount: Amount,
     to: Zone,
+    /// There is one for each of these, attached to it.
+    hosts: Option<Host>,
     /// Where in a library. Without it, the library is shuffled.
     position: Option<Amount>,
     tapped: bool,
@@ -32,6 +35,8 @@ struct MakeCard {
     conjures: bool,
     /// Whoever makes it can also leave it.
     optional: bool,
+    /// Turned face down where they arrive.
+    face_down: bool,
 }
 
 #[derive(Debug)]
@@ -86,7 +91,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         What::ChosenBy
     } else if let Some(d) = r.get("DefinedName") {
         aim.mark();
-        What::Same(l.defined(d)?)
+        What::Same(l.defined_with(d, aim.targets)?)
     } else if let Some(names) = r.get("Spellbook").or_else(|| r.get("Choices")) {
         let amount = l.amount(r.get("SpellbookAmount").unwrap_or("1"))?;
         What::Pick {
@@ -106,10 +111,12 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         what,
         amount: l.amount(r.get("Amount").unwrap_or("1"))?,
         to: match r.get("Zone").unwrap_or("Library") {
+            _ if r.peek("AttachedTo").is_some() => Zone::Battlefield,
             // only there to be copied
             "None" => Zone::Nowhere,
             name => zone(name)?,
         },
+        hosts: Host::lower(l, r)?,
         position: r.get("LibraryPosition").map(|p| l.amount(p)).transpose()?,
         tapped: r.flag("Tapped")?,
         token_card: r.get("TokenCard").is_some(),
@@ -122,6 +129,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         conjures: r.flag("Conjure")?,
         // Java only asks if there is a question
         optional: r.get("Optional").is_some() && r.get("OptionPrompt").is_some(),
+        face_down: r.get("FaceDown").is_some(),
     }))))
 }
 
@@ -240,6 +248,19 @@ impl Act for MakeCard {
             }
             let how = Arrival { tapped: self.tapped, counters: counters.into_iter().collect(), ..Arrival::default() };
             let made = match &self.position {
+                _ if self.hosts.is_some() => {
+                    let hosts = self.hosts.as_ref().map_or_else(Vec::new, |h| h.find(g, ctx, steps));
+                    let mut all = Vec::new();
+                    for id in made {
+                        for (i, host) in hosts.iter().enumerate() {
+                            let rules = Arc::clone(&g.card(id).printed);
+                            let copy = if i == 0 { id } else { g.create(rules, p, Zone::Nowhere, false) };
+                            let how = Arrival { attach_to: Some(*host), ..how.clone() };
+                            all.extend(g.arrive(io, &[copy], self.to, how)?);
+                        }
+                    }
+                    all
+                }
                 _ if self.to == Zone::Nowhere => made.iter().map(|id| g.obj(*id)).collect(),
                 None => g.arrive(io, &made, self.to, how)?,
                 // each of them can go to another place
@@ -252,6 +273,11 @@ impl Act for MakeCard {
                     all
                 }
             };
+            if self.face_down {
+                for o in &made {
+                    g.show_face(o.id, crate::rules::Face::FaceDown);
+                }
+            }
             if self.remember {
                 g.remember(ctx, made.iter().copied().map(Target::Card).collect::<Vec<_>>());
             }

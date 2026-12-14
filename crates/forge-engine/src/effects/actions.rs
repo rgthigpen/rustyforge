@@ -142,8 +142,10 @@ impl Act for Connive {
         for p in g.in_turn_order(g.alive(), Some(g.active)) {
             let mut left: Vec<_> = all.iter().filter(|(c, _)| *c == p).map(|(_, o)| Target::Card(*o)).collect();
             while !left.is_empty() {
-                let chosen = g.choose_objects(io, p, source, &left, (1, 1))?;
-                let Some(&Target::Card(o)) = chosen.first() else { break };
+                // Java: `ConniveEffect` asks nobody if there is only one
+                let chosen =
+                    if let [one] = left[..] { one } else { g.choose_objects(io, p, source, &left, (1, 1))?[0] };
+                let Target::Card(o) = chosen else { break };
                 left.retain(|t| *t != Target::Card(o));
                 if g.does(io, Target::Card(o), Doing::Connive, 1)?.is_none() {
                     continue;

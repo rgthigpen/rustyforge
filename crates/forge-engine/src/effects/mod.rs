@@ -11,7 +11,9 @@ use crate::events::{Arrival, By, Joins};
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::replace::{self, Attempt, Outcome};
-use crate::rules::{AbilityChange, Alt, Amount, CardRules, Deed, Defined, Effect, Face, Op, Tag, Trigger, Zone};
+use crate::rules::{
+    AbilityChange, Alt, Amount, CardRules, Deed, Defined, Effect, Face, Op, Produced, Tag, Trigger, Zone,
+};
 use crate::state::{CardId, Cause, Ctx, Game, Moved, Obj, PlayerId, Root, StackItem, Step, Target};
 use crate::turn::Stop;
 
@@ -29,7 +31,7 @@ mod change_zone;
 mod choose;
 pub(crate) mod cipher;
 mod contraptions;
-mod control;
+pub(crate) mod control;
 mod copy;
 pub(crate) mod counters;
 mod damage;
@@ -40,6 +42,8 @@ mod dying;
 mod earthbend;
 mod effect;
 mod entering;
+mod exchange_text;
+mod exchange_zone;
 mod fight;
 mod flip_onto;
 mod gain_control;
@@ -59,11 +63,12 @@ mod phasing;
 mod plain;
 pub(crate) mod play;
 mod poison;
-mod protect;
+pub(crate) mod protect;
 mod pump;
 mod put_kinds;
 mod reorder;
 mod replacing;
+mod restart;
 mod retarget;
 mod reveal;
 mod rooms;
@@ -78,10 +83,25 @@ mod turns;
 pub(crate) mod upkeep;
 
 pub(crate) use contraptions::Sprocket;
+pub(crate) use control::stored_for;
 pub(crate) use dying::then_dying;
 pub(crate) use effect::effect_rules;
 pub(crate) use entering::{enters_tapped, enters_with, riot};
 pub(crate) use named::Unattach;
+
+/// `DB$ Mana` that its controller can do without. Java: `ManaEffect`.
+#[derive(Debug)]
+pub(crate) struct MayMakeMana(pub Produced);
+
+impl Act for MayMakeMana {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        if g.ask_yes(io, ctx.you, Question::May("add that mana".to_owned()), Some(ctx.source.obj.id))? {
+            g.make(io, &self.0, ctx, steps)?;
+        }
+        Ok(())
+    }
+}
+
 pub(crate) use replacing::shield_of;
 
 pub(crate) type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
@@ -173,7 +193,10 @@ const FAMILIES: &[Family] = &[
     merge::lower,
     play::lower,
     pump::lower,
+    exchange_text::lower,
+    exchange_zone::lower,
     fight::lower,
+    restart::lower,
     effect::lower,
     shield::lower,
     turns::lower,
@@ -239,6 +262,9 @@ impl Game {
         let this = self.tick();
         let before = self.resolving.replace(this);
         let fizzled = self.resolve_item(io, &mut item)?;
+        if self.restarted {
+            return Err(Stop::Restarted);
+        }
         self.resolving = before;
         self.refresh();
         // Java: `resolveStack` ends with `checkStaticAbilities`, which runs `TriggerType.Always`
@@ -270,10 +296,11 @@ impl Game {
     fn resolve_item(&mut self, io: Io<'_, '_>, item: &mut StackItem) -> Result<bool, Stop> {
         // CR 608.2b: without a single legal target left, nothing happens
         let mut aimed = false;
-        for i in 0..item.steps.len() {
-            let (before, rest) = item.steps.split_at_mut(i);
-            let step = &mut rest[0];
-            if let Some(spec) = step.effect.target.clone() {
+        // they are all judged while the others are still there. Java: `MagicStack.hasFizzled`
+        let mut legal = vec![Vec::new(); item.steps.len()];
+        for (i, step) in item.steps.iter().enumerate() {
+            let before = &item.steps[..i];
+            if let Some(spec) = &step.effect.target {
                 // Java: `isZeroTargets`. A copy can be without targets that it has to have
                 aimed |= !step.targets.is_empty() || self.amount(&spec.min, &item.ctx, before) > 0;
                 let still = |t: &Target| {
@@ -281,15 +308,17 @@ impl Game {
                     let itself = item.trigger.is_some()
                         && matches!(t, Target::Ability(a) if a.item != 0 && a.item == item.ctx.item);
                     itself
-                        || self.is_legal(*t, &spec, &item.ctx, before, &step.targets)
-                            && self.kept_controller(*t, &spec, step)
+                        || self.is_legal(*t, spec, &item.ctx, before, &step.targets)
+                            && self.kept_controller(*t, spec, step)
                 };
-                let legal: Vec<_> = step.targets.iter().map(still).collect();
-                let mut keep = legal.iter();
-                step.targets.retain(|_| *keep.next().unwrap_or(&false));
-                let mut keep = legal.iter();
-                step.shares.retain(|_| *keep.next().unwrap_or(&false));
+                legal[i] = step.targets.iter().map(still).collect();
             }
+        }
+        for (step, legal) in item.steps.iter_mut().zip(legal).filter(|(step, _)| step.effect.target.is_some()) {
+            let mut keep = legal.iter();
+            step.targets.retain(|_| *keep.next().unwrap_or(&false));
+            let mut keep = legal.iter();
+            step.shares.retain(|_| *keep.next().unwrap_or(&false));
         }
         aimed &= !item.steps.iter().any(|s| matches!(&s.effect.op, Op::Act(a) if a.never_fizzles()));
         let lost = aimed && item.steps.iter().all(|s| s.targets.is_empty());
@@ -305,7 +334,7 @@ impl Game {
             return Ok(true);
         }
 
-        if let Some(t) = item.trigger.clone() {
+        if let Some(t) = item.trigger.clone().filter(|_| !item.bare) {
             let checked = self.all_hold(&t.resolving, &item.ctx);
             if !checked
                 || t.recheck && !self.all_hold(&t.conditions, &item.ctx)
@@ -769,22 +798,25 @@ impl Game {
                     self.reconfigured(ctx.source.obj.id, ctx.you);
                 }
             }
-            Op::Mana(made) => {
-                let mut kinds = 0;
-                for p in self.defined_players(&made.who, ctx, steps) {
-                    let these = self.add_mana(io, made, p, ctx, steps)?;
-                    kinds |= these;
-                    if these != 0 {
-                        self.mana_added(io, ctx, p, these)?;
-                    }
-                }
-                if ctx.tapped_for_mana && kinds != 0 {
-                    self.tapped_for_mana(io, ctx, kinds)?;
-                }
-                if made.firebends {
-                    self.bent(ctx.you, crate::annals::Bend::Fire);
-                }
+            Op::Mana(made) => self.make(io, made, ctx, steps)?,
+        }
+        Ok(())
+    }
+
+    fn make(&mut self, io: Io<'_, '_>, made: &Produced, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let mut kinds = 0;
+        for p in self.defined_players(&made.who, ctx, steps) {
+            let these = self.add_mana(io, made, p, ctx, steps)?;
+            kinds |= these;
+            if these != 0 {
+                self.mana_added(io, ctx, p, these)?;
             }
+        }
+        if ctx.tapped_for_mana && kinds != 0 {
+            self.tapped_for_mana(io, ctx, kinds)?;
+        }
+        if made.firebends {
+            self.bent(ctx.you, crate::annals::Bend::Fire);
         }
         Ok(())
     }
@@ -934,8 +966,7 @@ impl Game {
         let players: Vec<_> = self
             .alive()
             .into_iter()
-            .filter(|p| !self.is_safe_from(*p, you) && !self.guarded_player(*p, &self.snap(id)))
-            .filter(|p| self.player_matches(enchant, *p, &ctx))
+            .filter(|p| !self.player_guarded_from(*p, &self.snap(id), you) && self.player_matches(enchant, *p, &ctx))
             .collect();
         if !players.is_empty() {
             let choices = players.iter().copied().map(Choice::Player).collect();

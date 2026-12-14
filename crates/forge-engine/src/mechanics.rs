@@ -15,7 +15,9 @@ use crate::crew::Riders;
 use crate::effects::named;
 use crate::lower::{Lower, Lowered, Reader, activated, simple};
 use crate::replace::Replacement;
-use crate::rules::{Activated, Amount, CardRules, Cmp, Condition, Count, CounterKind, Enters, Gained, Op, Trigger};
+use crate::rules::{
+    Activated, Amount, CardRules, Cmp, Condition, Count, CounterKind, Enters, Gained, Op, Tag, Trigger,
+};
 use crate::state::{CardId, Game, Obj, PlayerId};
 
 /// What named mechanics note on a card. Gone once it changes zones.
@@ -50,6 +52,8 @@ pub struct Marks {
     pub enchants: Option<PlayerId>,
     /// What was sacrificed for it as it entered.
     pub devoured: Vec<Obj>,
+    /// What it has exploited.
+    pub exploited: Vec<CardId>,
     /// Attackers it has to block if able, and whether only in this combat.
     pub must_block: Vec<(Obj, bool)>,
 }
@@ -134,7 +138,7 @@ impl Lower<'_> {
                     number()?,
                     same.join(" | ")
                 );
-                self.scripted(ENTERS, &effect)?
+                Trigger { tag: Tag::Backup, ..self.scripted(ENTERS, &effect)? }
             }
             Keyword::Extort => self.overridden(
                 "Mode$ SpellCast | ValidActivatingPlayer$ You | TriggerZones$ Battlefield",
@@ -238,7 +242,12 @@ impl Lower<'_> {
         let up = activated(self.cost(&cost)?, effect, format!("Level {level}"));
         let reached = Amount::Count(Box::new(Count::LevelsGained));
         let before = Condition { value: reached, cmp: Cmp::Eq, to: Amount::Fixed(level - 2) };
-        rules.activated.push(Arc::new(Activated { sorcery_speed: true, conditions: vec![before], ..up }));
+        rules.activated.push(Arc::new(Activated {
+            sorcery_speed: true,
+            tag: Tag::Class,
+            conditions: vec![before],
+            ..up
+        }));
         Ok(())
     }
 }

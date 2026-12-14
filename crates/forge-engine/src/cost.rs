@@ -12,7 +12,7 @@ use crate::rules::{
     Activated, Amount, Change, Cost, Count, Defined, Extra, Face, Filter, Group, More, Op, Pay, Pip, PriceChange, Prop,
     SaBase, SaFilter, SaProp, Special, SpecialFor, SpendAs, Static, Tag, Times, Zone,
 };
-use crate::state::{CardId, Ctx, Game, PlayerId, Root, Snap, Step};
+use crate::state::{CardId, Ctx, Game, PlayerId, Root, Snap, Step, Target};
 use crate::statics::Rule;
 
 /// What is being paid for.
@@ -44,6 +44,12 @@ impl<'a> Bill<'a> {
         self.ctx.source.obj.id
     }
 
+    /// What the spell or ability targets, as far as that has been chosen.
+    pub(crate) fn targets(&self) -> Vec<Target> {
+        let steps = self.steps.map(|s| s.iter().flat_map(|s| &s.targets).copied().collect());
+        steps.unwrap_or_else(|| self.ctx.targets.clone())
+    }
+
     pub fn is_spell(&self) -> bool {
         matches!(self.of, Of::Spell)
     }
@@ -60,6 +66,8 @@ impl<'a> Bill<'a> {
 /// Mana that still has to be paid. Symbols keep Forge's order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Owed {
+    /// Two life can be paid instead of each black mana.
+    pub life_for_black: bool,
     pub generic: i32,
     pub symbols: Vec<ManaSymbol>,
     pub spend_as: SpendAs,
@@ -71,7 +79,14 @@ impl Owed {
         let mut symbols: Vec<_> = mana.symbols.iter().copied().filter(|s| *s != ManaSymbol::X).collect();
         symbols.sort_by_key(|s| s.rank());
         let generic = mana.generic.max(0) + x * i32::try_from(xs).unwrap_or(0);
-        Self { generic, symbols, spend_as: SpendAs::default() }
+        Self { life_for_black: false, generic, symbols, spend_as: SpendAs::default() }
+    }
+
+    /// Whether two life pay for it. Java: `payPhyrexian`, and `PayLifeInsteadOf:B` where mana is paid.
+    pub fn takes_life(&self, s: ManaSymbol) -> bool {
+        let black = s.mana_value() == 1 && s.kinds() & forge_cards::mana::Colors::BLACK.0 != 0;
+        // "2 or black" stays as it is, although Java could take life for it too
+        s.is_phyrexian() || self.life_for_black && black
     }
 
     pub fn mana_value(&self) -> i32 {
@@ -232,6 +247,7 @@ impl Game {
             owed.symbols.sort_by_key(|s| s.rank());
         }
         owed.spend_as = self.spend_as(cost, bill);
+        owed.life_for_black = self.player(bill.payer).kws.has(crate::rules::Kw::PaysLifeForBlack);
         if let Some((of, less)) = &cost.mana_of {
             let card = self.defined_cards(of, bill.ctx, bill.steps.unwrap_or_default()).first().copied();
             let card = card.and_then(|o| self.known(o));
@@ -276,7 +292,20 @@ impl Game {
             if !self.price_applies(*id, p, bill, true) {
                 continue;
             }
-            let n = self.times(*id, by, cost, bill);
+            let n = match by {
+                // before there are targets, hope for the best
+                Times::Relative(a) if bill.steps.is_none() && about_targets(a) => {
+                    let rules = &self.card_of(bill).rules;
+                    let aims = |e: &std::sync::Arc<crate::rules::Effect>| e.chain().any(|e| e.target.is_some());
+                    let aims = match bill.of {
+                        Of::Ability(a) => aims(&a.effect),
+                        _ => rules.enchant.is_some() || rules.spell.as_ref().is_some_and(aims),
+                    };
+                    let modes = |e: &std::sync::Arc<crate::rules::Effect>| matches!(e.op, Op::Charm { .. });
+                    if aims || rules.spell.as_ref().is_some_and(modes) { 20 } else { 0 }
+                }
+                _ => self.times(*id, by, cost, bill),
+            };
             crate::seen::worked(p);
             match mana {
                 Some(mana) => {
@@ -339,7 +368,7 @@ impl Game {
                 out = out.and(*how);
             }
         };
-        self.each_law(|rule| matches!(rule, Rule::SpendAs { .. }), &mut apply);
+        self.each_law(|rule| matches!(rule, Rule::SpendAs { .. }), |rule, ctx| apply(rule, ctx));
         let source = self.card(bill.source());
         if bill.is_spell() && source.zone != Zone::Stack {
             // the card's own ability works once it is there
@@ -420,11 +449,17 @@ impl Game {
             && !p.conditions.is_empty()
         {
             let (ability, source) = (std::sync::Arc::new(a.clone()), std::sync::Arc::clone(&card));
-            ctx.paying = Some(std::sync::Arc::new(crate::annals::Used { ability, source, by: bill.payer }));
+            let targets = bill.targets();
+            ctx.paying = Some(std::sync::Arc::new(crate::annals::Used { ability, source, by: bill.payer, targets }));
         }
+        // nobody knows yet what it will target
+        if !hopeful && bill.steps.is_none() && p.sa.iter().any(SaFilter::asks_targets) {
+            return false;
+        }
+        let wish = hopeful && bill.steps.is_none();
         let holds = p.card.as_ref().is_none_or(|f| self.matches(f, &card, &ctx))
             && p.activator.as_ref().is_none_or(|f| self.player_matches(f, bill.payer, &ctx))
-            && (p.sa.is_empty() || p.sa.iter().any(|f| self.sa_matches(f, bill, &ctx)))
+            && (p.sa.is_empty() || p.sa.iter().any(|f| wish && f.asks_targets() || self.sa_matches(f, bill, &ctx)))
             && p.from.as_ref().is_none_or(|zones| zones.contains(&self.cast_from(bill)))
             && self.all_hold(&p.conditions, &ctx);
         let not_first = || match p.base {
@@ -443,7 +478,9 @@ impl Game {
     /// Whether the player already cast a spell this turn that the change is about.
     fn cast_one_before(&self, p: &PriceChange, player: PlayerId, ctx: &Ctx) -> bool {
         self.cast_this_turn.iter().filter(|s| s.controller == player).any(|s| {
-            let as_cast = self.ctx_of(std::sync::Arc::clone(s));
+            let aimed = self.aimed_this_turn.iter().find(|(o, _)| *o == s.obj);
+            let targets = aimed.map(|(_, targets)| targets.clone()).unwrap_or_default();
+            let as_cast = Ctx { targets, ..self.ctx_of(std::sync::Arc::clone(s)) };
             let bill = Bill { ctx: &as_cast, payer: player, of: Of::Spell, steps: None };
             p.card.as_ref().is_none_or(|f| self.matches(f, s, ctx))
                 && (p.sa.is_empty() || p.sa.iter().any(|f| self.sa_matches(f, &bill, ctx)))
@@ -526,6 +563,10 @@ impl Game {
                 }
             }
             SaProp::Card(p) => self.prop_holds(p, &self.card_of(bill), ctx),
+            SaProp::Targeting(d) => {
+                let wanted = self.defined(d, ctx, &[]);
+                bill.targets().iter().any(|t| wanted.iter().any(|w| crate::chars::same(*w, *t)))
+            }
         };
         (base && f.props.iter().all(|(negated, p)| holds(p) != *negated)) != f.negated
     }
@@ -546,10 +587,13 @@ impl Game {
             own.truncate(most);
             out.water = own;
         }
-        if !bill.is_spell() {
+        // Java: `CostAdjustment.adjust`, for `TapCreaturesForMana$`
+        let helped = matches!(bill.of, Of::Ability(a) if a.with_creatures);
+        if !bill.is_spell() && !helped {
             return out;
         }
         let pays = self.card_of(bill).rules.pays_with;
+        let pays = if helped { crate::rules::PaysWith { convoke: true, ..Default::default() } } else { pays };
         let untapped = |t: CoreType| {
             let own = self.battlefield.iter().copied();
             own.filter(move |id| {
@@ -596,6 +640,7 @@ fn about_targets(a: &Amount) -> bool {
         Amount::Count(c) => match &**c {
             Count::Of(group, _) => targets_in(group),
             Count::Measured(Measured::Cards(amounts::Group::Of(d), _) | Measured::Players(d, ..)) => is_target(d),
+            Count::Measured(Measured::Tally(crate::tallies::Tally::Targets { .. })) => true,
             Count::Compare { a, .. } => about_targets(a),
             _ => false,
         },

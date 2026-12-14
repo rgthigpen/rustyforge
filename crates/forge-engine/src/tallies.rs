@@ -24,6 +24,8 @@ pub enum Tally {
     CounterKinds(Filter),
     /// Card types that the source has in common with any of these.
     TypesShared(Defined),
+    /// Those of the things that were attached to what triggered it that are like this. Java: `Count$AttachedTo`.
+    WasAttached(Filter),
     /// The chosen colors that each of these has, put together.
     ChosenColors(Defined),
     /// Players with the highest life total.
@@ -201,6 +203,15 @@ impl Game {
                     }
                 }
                 count(kinds.len())
+            }
+            Tally::WasAttached(f) => {
+                let was = ctx.cause.iter().filter_map(|c| c.card.as_ref()).flat_map(|c| &c.attached);
+                // as they were there
+                let then = |id: &CardId| match &self.card(*id).last {
+                    Some(last) if self.card(*id).zone != Zone::Battlefield => Arc::clone(last),
+                    _ => self.snap(*id),
+                };
+                was.filter(|id| self.matches(f, &then(id), ctx)).count() as i32
             }
             Tally::TypesShared(d) => {
                 let others = self.as_they_were(d, ctx, steps);
