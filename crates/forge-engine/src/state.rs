@@ -256,6 +256,8 @@ pub struct Card {
     pub made_during: Option<u64>,
     /// A number that tokens have in common which were made at the same time from the same thing.
     pub batch: Option<u64>,
+    /// A token that is a copy: of what, if that was a card in the game.
+    pub copy_of: Option<Option<Obj>>,
     /// How much damage it can still take care of.
     pub shield: Option<i32>,
     /// An effect is over for cards that no longer have one of these counters.
@@ -769,6 +771,8 @@ pub struct StackItem {
     pub tag: crate::rules::Tag,
     pub exhaust: bool,
     pub power_up: bool,
+    /// A copy of the ability alone, without what its trigger asks, pays and checks.
+    pub bare: bool,
     pub text: String,
 }
 
@@ -827,7 +831,8 @@ impl Ctx {
 impl PendingTrigger {
     pub(crate) fn as_choice(&self, g: &Game) -> crate::Choice {
         let (source, about) = (self.ctx.source.obj.id, self.ctx.about(g));
-        crate::Choice::Trigger { source, about, text: self.trigger.text.clone() }
+        let amount = self.ctx.cause.as_ref().map_or(0, |c| c.amount);
+        crate::Choice::Trigger { source, about, amount, text: self.trigger.text.clone() }
     }
 }
 
@@ -968,6 +973,9 @@ pub struct Game {
     pub resolving_item: Option<Arc<StackItem>>,
     /// Piles that were chosen, and guesses, in this turn. Java: `Game.getNumPiledGuessedSA`.
     pub piles_this_turn: i32,
+    /// How often each ability that nobody can stop has triggered since the stack was empty. Java:
+    /// `MagicStack.triggerRepeats`.
+    pub repeats: std::collections::BTreeMap<(CardId, String), u32>,
     /// What has been countered since something began to resolve.
     pub countered: Vec<Arc<StackItem>>,
     /// What is being paid for.
@@ -1140,6 +1148,7 @@ impl Game {
             resolving_item: None,
             countered: Vec::new(),
             piles_this_turn: 0,
+            repeats: std::collections::BTreeMap::new(),
             paying_item: None,
             turn: 0,
             active: PlayerId(0),
@@ -1370,6 +1379,7 @@ impl Game {
             until: Vec::new(),
             made_during: None,
             batch: None,
+            copy_of: None,
             shield: None,
             needs_counter: None,
             about_entered: false,

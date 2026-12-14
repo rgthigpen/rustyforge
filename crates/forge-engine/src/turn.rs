@@ -650,6 +650,9 @@ impl Game {
             if self.winner.is_some() {
                 return Ok(());
             }
+            if self.stack.is_empty() {
+                self.repeats.clear();
+            }
             if self.player(player).lost {
                 player = self.next_player(player);
                 continue;

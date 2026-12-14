@@ -203,7 +203,9 @@ impl Game {
         // Java counts from how many there were to be at first
         let before = self.player(p).rolls + rolling.dice - n;
         self.player_mut(p).rolls += rolling.dice.max(0);
-        let by = self.resolving_item.as_ref().map(|i| Arc::new(Spell::of(i, Arc::clone(&i.ctx.source))));
+        // Java knows the ability without what its trigger asks, pays and checks, so a copy of it does none of that
+        let by = self.resolving_item.as_ref().map(|i| crate::state::StackItem { bare: true, ..(**i).clone() });
+        let by = by.map(|i| Arc::new(Spell::of(&i, Arc::clone(&i.ctx.source))));
         let mut happen = |mode, amount, die| {
             let flags = visits.then_some(Flag::Visiting).into_iter().collect();
             let cause = Cause { player: Some(p), amount, flags, die: Some(die), ..Cause::default() };

@@ -359,7 +359,11 @@ impl Game {
             }
         }
         self.say(|g| format!("{} copies {}", g.player(you).name, ctx.source.rules.name));
-        self.stack.push(StackItem { spell, ctx, steps, ..item.clone() });
+        let item = StackItem { spell, ctx, steps, ..item.clone() };
+        if self.ends_in_a_draw(&item) {
+            return Ok(());
+        }
+        self.stack.push(item);
         self.number_top();
         self.note_stack();
         io[self.who_decides(you)].stacked(self, you);

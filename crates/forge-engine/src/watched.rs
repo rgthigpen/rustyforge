@@ -1213,6 +1213,7 @@ impl Spell {
             tag: Tag::Plain,
             exhaust: false,
             power_up: false,
+            bare: false,
             text: t.trigger.text.clone(),
         };
         Self::of(&item, source)
@@ -1277,6 +1278,7 @@ impl Game {
             tag: Tag::Plain,
             exhaust: false,
             power_up: false,
+            bare: false,
             text: String::new(),
         };
         let you = card.cast.map_or(card.controller, |c| c.by);

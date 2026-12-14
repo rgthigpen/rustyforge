@@ -994,7 +994,10 @@ impl Lower<'_> {
         if effect.chain().any(|e| e.target.is_some()) {
             return Err("replacement Moved with targets".to_owned());
         }
-        let text = format!("{}: as it enters", self.face.name);
+        let text = match self.description(name) {
+            said if said == name => format!("{}: as it enters", self.face.name),
+            said => said,
+        };
         Ok(Replacement {
             optional: how.is_some_and(|h| h.contains("Optional")).then_some(Defined::Players),
             zones: zone.filter(|z| !z.is_empty()).map(any_zones).transpose()?,

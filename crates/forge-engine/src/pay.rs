@@ -741,6 +741,7 @@ impl Game {
             tag: ability.tag,
             exhaust: ability.exhaust,
             power_up: ability.power_up,
+            bare: false,
             text: ability.text.clone(),
         };
         self.activated_this(&item);

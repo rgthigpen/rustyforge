@@ -334,7 +334,7 @@ impl Game {
             return Ok(true);
         }
 
-        if let Some(t) = item.trigger.clone() {
+        if let Some(t) = item.trigger.clone().filter(|_| !item.bare) {
             let checked = self.all_hold(&t.resolving, &item.ctx);
             if !checked
                 || t.recheck && !self.all_hold(&t.conditions, &item.ctx)

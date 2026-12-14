@@ -988,3 +988,15 @@ ManaCost:1
 Types:Sorcery
 K:Cipher
 A:SP$ GainLife | LifeAmount$ 1 | SpellDescription$ You gain 1 life.
+
+Name:Endless Life
+ManaCost:1
+Types:Enchantment
+T:Mode$ LifeGained | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Whenever you gain life, you gain 1 life.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 1
+
+Name:Optional Life
+ManaCost:1
+Types:Enchantment
+T:Mode$ LifeGained | ValidPlayer$ You | TriggerZones$ Battlefield | OptionalDecider$ You | Execute$ TrigGain | TriggerDescription$ Whenever you gain life, you may gain 1 life.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 1

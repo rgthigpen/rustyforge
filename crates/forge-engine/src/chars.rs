@@ -657,11 +657,19 @@ impl Game {
             Count::Replaced => ctx.attempt.as_ref().map_or(0, |e| e.counting.unwrap_or_else(|| e.amount())),
             Count::ForAffected(a) => self.amount(a, ctx, steps),
             Count::TimesMutated => self.card(ctx.source.obj.id).times_mutated,
-            Count::Var(name, otherwise) => match ctx.vars.iter().chain(&self.chosen(ctx).vars).find(|(k, _)| k == name)
-            {
-                Some((_, n)) => *n,
-                None => otherwise.as_ref().map_or(0, |a| self.amount(a, ctx, steps)),
-            },
+            Count::Var(name, otherwise) => {
+                // Java: the abilities of a copy keep the `CardState` of what was copied, and look there for what was
+                // stored, while the copy stores it on itself
+                let stored = match self.card(ctx.source.obj.id).copy_of {
+                    None => &self.chosen(ctx).vars[..],
+                    Some(Some(o)) if self.is_current(o) => &self.card(o.id).chosen.vars,
+                    Some(_) => &[],
+                };
+                match ctx.vars.iter().chain(stored).find(|(k, _)| k == name) {
+                    Some((_, n)) => *n,
+                    None => otherwise.as_ref().map_or(0, |a| self.amount(a, ctx, steps)),
+                }
+            }
             Count::Compare { a, cmp, b, yes, no } => {
                 let holds = cmp.test(self.amount(a, ctx, steps), self.amount(b, ctx, steps));
                 self.amount(if holds { yes } else { no }, ctx, steps)

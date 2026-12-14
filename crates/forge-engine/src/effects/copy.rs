@@ -492,6 +492,9 @@ impl Original {
     }
 }
 
+/// A copy to make: what it is, the side that it shows, whom it is made for, and what it copies.
+type ToMake = (Arc<CardRules>, Face, Option<PlayerId>, Option<Obj>);
+
 /// Gives an ability to the side that a token shows. Java: `Card.addTrigger`, which is about the current state.
 fn give(rules: &mut CardRules, face: Face, trigger: &Arc<Trigger>) {
     let side = rules.faces.iter_mut().find(|f| f.face == face && face != Face::Original);
@@ -511,8 +514,8 @@ impl Act for CopyTokens {
         }
         let mut tokens = Vec::new();
         for p in who {
-            let mut copies: Vec<(Arc<CardRules>, Face, Option<PlayerId>)> = Vec::new();
-            for (_, rules, face) in self.of.find(g, io, ctx, steps, true)? {
+            let mut copies: Vec<ToMake> = Vec::new();
+            for (of, rules, face) in self.of.find(g, io, ctx, steps, true)? {
                 if rules.is(CoreType::Instant) || rules.is(CoreType::Sorcery) {
                     continue;
                 }
@@ -534,7 +537,7 @@ impl Act for CopyTokens {
                     give(&mut rules, face, end);
                 }
                 // every one is an original of its own, so that the tokens made of it can be told apart
-                copies.extend(others.into_iter().map(|other| (Arc::new(rules.clone()), face, other)));
+                copies.extend(others.into_iter().map(|other| (Arc::new(rules.clone()), face, other, of)));
             }
             let mut made =
                 g.make_tokens(io, p, copies.iter().map(|(rules, ..)| (Arc::clone(rules), p, n)).collect())?;
@@ -556,8 +559,11 @@ impl Act for CopyTokens {
             let mut made_for = Vec::new();
             for id in &made {
                 let original = copies.iter().find(|(rules, ..)| Arc::ptr_eq(rules, &g.card(*id).whole));
-                let (added, (face, other)) =
-                    (original.is_none(), original.map_or((Face::default(), None), |(_, face, other)| (*face, *other)));
+                let (added, (face, other)) = (
+                    original.is_none(),
+                    original.map_or((Face::default(), None), |(_, face, other, _)| (*face, *other)),
+                );
+                g.card_mut(*id).copy_of = original.map(|(.., of)| *of);
                 g.show_face(*id, face);
                 // what something else adds to them ends with them. Java: `TokenEffectBase.makeTokenTable`
                 if let Some(end) = self.end.as_ref().filter(|_| added) {

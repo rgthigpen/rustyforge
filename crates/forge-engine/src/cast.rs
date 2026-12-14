@@ -868,7 +868,7 @@ impl Game {
         ctx.life_paid = receipt.life;
         let aimed = self.aimed(&steps);
         self.say(|g| format!("{} casts {}{aimed}", g.player(p).name, g.name(id)));
-        self.stack.push(StackItem {
+        let item = StackItem {
             spell: Some(id),
             lost_card: false,
             ctx,
@@ -878,8 +878,13 @@ impl Game {
             tag: Tag::Plain,
             exhaust: false,
             power_up: false,
+            bare: false,
             text: self.name(id).to_owned(),
-        });
+        };
+        if self.ends_in_a_draw(&item) {
+            return Ok(true);
+        }
+        self.stack.push(item);
         self.show_stacked(io, p);
         let brief = self.may_play(way.permit).is_some_and(|m| m.untimely);
         self.use_permit(way.permit);
@@ -927,6 +932,7 @@ impl Game {
             tag: Tag::Plain,
             exhaust: false,
             power_up: false,
+            bare: false,
             text: text.to_owned(),
         }))
     }
@@ -982,7 +988,7 @@ impl Game {
         let aimed = self.aimed(&steps);
         self.say(|g| format!("{} activates {}{aimed}", g.player(p).name, g.name(id)));
         let x = ctx.x;
-        self.stack.push(StackItem {
+        let item = StackItem {
             spell: None,
             lost_card: false,
             ctx,
@@ -992,8 +998,13 @@ impl Game {
             tag: ability.tag,
             exhaust: ability.exhaust,
             power_up: ability.power_up,
+            bare: false,
             text: ability.text.clone(),
-        });
+        };
+        if self.ends_in_a_draw(&item) {
+            return Ok(true);
+        }
+        self.stack.push(item);
         self.number_top();
         self.rode_event(id, &ability, &riders);
         self.show_stacked(io, p);

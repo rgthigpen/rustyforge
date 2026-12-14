@@ -221,6 +221,8 @@ pub enum Choice {
         source: CardId,
         /// What the event was about.
         about: Vec<Target>,
+        /// How much the event was about, such as life that was gained.
+        amount: i32,
         text: String,
     },
     /// An ability on the stack.
