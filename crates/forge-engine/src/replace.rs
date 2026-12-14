@@ -547,7 +547,9 @@ impl Game {
                 other => outcome = other,
             }
         }
-        self.applying.retain(|(id, a)| !(*id == host.obj.id && Arc::ptr_eq(a, &r)));
+        if let Some(i) = self.applying.iter().rposition(|(id, a)| *id == host.obj.id && Arc::ptr_eq(a, &r)) {
+            self.applying.remove(i);
+        }
         Ok(outcome)
     }
 
@@ -574,9 +576,12 @@ impl Game {
         let mut out = Vec::new();
         let wanted = |r: &Replacement| r.layer == layer && r.on.is_about(&event.what);
         let mut look = |host: &dyn Fn() -> Arc<Snap>, list: &[Arc<Replacement>], zone: Zone| {
-            for r in list.iter().filter(|r| wanted(r)) {
-                let applying =
-                    |host: &Snap| self.applying.iter().any(|(id, a)| *id == host.obj.id && Arc::ptr_eq(a, r));
+            for (i, r) in list.iter().enumerate().filter(|(_, r)| wanted(r)) {
+                // a card can have the same one several times, from several things that give it
+                let nth = list[..i].iter().filter(|a| Arc::ptr_eq(a, r)).count();
+                let applying = |host: &Snap| {
+                    self.applying.iter().filter(|(id, a)| *id == host.obj.id && Arc::ptr_eq(a, r)).count() > nth
+                };
                 if r.zones.as_ref().is_some_and(|z| !z.contains(&zone)) {
                     continue;
                 }

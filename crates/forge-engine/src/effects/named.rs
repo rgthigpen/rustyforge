@@ -468,22 +468,6 @@ impl Game {
                         self.set_night(false);
                     }
                 }
-                Enters::Riot => {
-                    // a counter is the price for not getting haste
-                    if self.ask_yes(
-                        io,
-                        you,
-                        Question::PayUnless {
-                            text: "Riot: haste unless you put a +1/+1 counter on it".to_owned(),
-                            paid: false,
-                        },
-                        Some(id),
-                    )? {
-                        counters(CounterKind::P1P1, 1);
-                    } else {
-                        how.haste.push(id);
-                    }
-                }
                 Enters::Protector(opponent) => {
                     marks.protector = self.choose_protector(io, you, id, *opponent)?;
                 }

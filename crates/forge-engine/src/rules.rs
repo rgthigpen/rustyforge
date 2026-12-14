@@ -16,8 +16,8 @@ use crate::effects::Act;
 use crate::effects::dungeon::Room;
 use crate::filters::Fact;
 pub use crate::layers::{
-    AbilityChange, Blocks, Casting, ColorChange, CopiedAbilities, CopiedKind, Gained, LandPlays, Losing, MaxHand,
-    Modifiers, Named, SharedKeywords, UntapLimit, Votes,
+    AbilityChange, Blocks, Borrowed, Casting, ColorChange, CopiedAbilities, CopiedFrom, Gained, LandPlays, Losing,
+    MaxHand, Modifiers, Named, SharedKeywords, UntapLimit, Votes,
 };
 use crate::protection::Guard;
 use crate::replace::Replacement;
@@ -923,6 +923,8 @@ pub enum Defined {
     Source,
     You,
     Opponents,
+    /// The player next to you, to the left if this is true.
+    NextTo(bool),
     Players,
     /// The nearest targets: this effect's, or else those of an effect before it.
     Targets,
@@ -1032,6 +1034,7 @@ impl Defined {
         match self {
             Self::You
             | Self::Opponents
+            | Self::NextTo(_)
             | Self::Players
             | Self::TriggerPlayer
             | Self::DefendingPlayer
@@ -1272,6 +1275,8 @@ pub enum SaProp {
     /// Its cost has {T}.
     Taps,
     Boasts,
+    /// It is not the one that asks.
+    Other,
     Exhausts,
     PowersUp,
     Tag(Tag),
@@ -2553,8 +2558,6 @@ impl Way {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Enters {
     Prepared,
-    /// A counter or haste.
-    Riot,
     /// It becomes day if it is neither day nor night.
     Day,
     /// So many counters for each card in hand with one of its creature types that is revealed.
@@ -2601,6 +2604,8 @@ pub struct CardRules {
     pub ways: Vec<Arc<AltCast>>,
     /// Cast from the graveyard instead of the hand, and then exiled.
     pub aftermath: bool,
+    /// More about activated abilities that it has from other cards.
+    pub borrowed: Vec<Borrowed>,
     /// What it costs to turn it face up, and whether it then gets a +1/+1 counter.
     pub turn_up: Option<(Cost, bool)>,
     pub foretell: bool,

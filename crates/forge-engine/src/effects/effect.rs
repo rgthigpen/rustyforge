@@ -20,6 +20,8 @@ struct MakeEffect {
     rules: Arc<CardRules>,
     owner: Defined,
     remember: Vec<Defined>,
+    /// Also how they are now, whatever happens to them later. Java: `RememberLKI$`.
+    as_they_are: bool,
     /// Without anything to remember it would do nothing.
     needs_memory: bool,
     /// Only cards with one of these counters, and only as long as they have it.
@@ -120,7 +122,10 @@ fn make_effect(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<MakeEffec
     }
     let phased_in = r.get("ForgetOnPhasedIn").is_some();
     let needs_counter = r.get("ForgetCounter").map(counter_kind).transpose()?;
-    let remember = remembered(l, r, targets)?;
+    let copied = r.get("RememberLKI").into_iter().flat_map(|list| list.split(','));
+    let copied: Vec<_> = copied.map(|d| l.defined_with(d, targets)).collect::<Lowered<_>>()?;
+    let as_they_are = !copied.is_empty();
+    let remember = if as_they_are { copied } else { remembered(l, r, targets)? };
     let (forget, exile) = (r.get("ForgetOnMoved"), r.get("ExileOnMoved"));
     let on_cast = r.get("ForgetOnCast");
     // Java only looks at these if there can be something to remember
@@ -152,6 +157,7 @@ fn make_effect(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<MakeEffec
         rules: Arc::new(rules),
         owner: r.get("EffectOwner").map_or(Ok(Defined::You), |d| l.defined(d))?,
         remember,
+        as_they_are,
         needs_memory: forget.is_some() || exile.is_some() || needs_counter.is_some() || phased_in && known,
         needs_counter,
         duration: l.duration(r)?,
@@ -258,6 +264,11 @@ impl Act for MakeEffect {
         if memory.is_empty() && self.needs_memory {
             return Ok(());
         }
+        let copies: Vec<_> = if self.as_they_are {
+            memory.iter().filter_map(|t| if let Target::Card(o) = t { Some(g.snap(o.id)) } else { None }).collect()
+        } else {
+            Vec::new()
+        };
         let number = self.number.as_ref().map(|n| g.amount(n, ctx, steps));
         let chosen = g.chosen(ctx).clone();
         let prevented = g.card(ctx.source.obj.id).prevented;
@@ -271,6 +282,7 @@ impl Act for MakeEffect {
             let id = g.add_effect(Arc::clone(&self.rules), p, &source, until);
             let card = g.card_mut(id);
             card.remembered.clone_from(&memory);
+            card.remembered_as.clone_from(&copies);
             card.prevented = prevented;
             card.needs_counter.clone_from(&self.needs_counter);
             card.chosen = chosen.clone();

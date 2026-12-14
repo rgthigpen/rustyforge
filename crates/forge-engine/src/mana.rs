@@ -14,7 +14,7 @@ use crate::rules::{
     ANY_COLOR, Activated, Alt, Amount, COLORLESS_MANA, Cost, Defined, Effect, Event, Extras, Kinds, Like, ManaSpec, Op,
     Part, Pay, Produced, Static, Valid, What, Zone,
 };
-use crate::state::{AbilityKind, AbilityRef, CardId, Ctx, Game, Mana, PlayerId, Snap, Step};
+use crate::state::{AbilityKind, AbilityRef, CardId, Ctx, Game, Mana, PlayerId, Root, Snap, Step};
 use crate::statics::{Law, Rule};
 use crate::turn::Stop;
 use forge_cards::mana::{Colors, ManaSymbol};
@@ -454,6 +454,7 @@ impl Game {
             || a.opponents_turn && self.active == p
             || a.first_combat && self.combats_over > 0
             || a.per_turn.is_some_and(|n| used >= n)
+            || self.card(id).rules.borrowed.iter().any(|b| b.is(a) && b.limit.is_some_and(|n| used >= n))
             || a.boast && used >= self.activation_limit(p, &self.snap(id), a, 1)
             || a.per_game.is_some_and(|n| used_ever >= if a.exhaust || a.power_up { limit(n) } else { n })
             || a.loyalty && self.used_loyalty(id) > i32::from(self.twice_loyal(id))
@@ -469,8 +470,10 @@ impl Game {
         if self.cant_activate(p, id, a) {
             return false;
         }
-        a.conditions.is_empty()
-            || self.all_hold(&a.conditions, &Ctx { you: p, kind: AbilityKind::Activated, ..self.ctx(id) })
+        a.conditions.is_empty() || {
+            let root = self.card(id).rules.activated.get(index).cloned().map(Root::Activated);
+            self.all_hold(&a.conditions, &Ctx { you: p, kind: AbilityKind::Activated, root, ..self.ctx(id) })
+        }
     }
 
     /// How often its loyalty abilities were activated this turn.

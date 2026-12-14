@@ -1816,8 +1816,9 @@ impl<'a> Lower<'a> {
             }
             "Registered" => Defined::Players,
             "SourceController" => controller(Defined::Source),
-            // there is only one other player
-            "NextPlayerToYourRight" | "NextOpponentToYourLeft" | "NextPlayerToYourLeft" => Defined::Opponents,
+            // everybody else is an opponent
+            "NextPlayerToYourLeft" | "NextOpponentToYourLeft" => Defined::NextTo(true),
+            "NextPlayerToYourRight" | "NextOpponentToYourRight" => Defined::NextTo(false),
             _ if text.starts_with("Opponent.HasCardsIn") => {
                 Defined::Where(Box::new(Defined::Opponents), self.filter(text)?)
             }
@@ -3237,6 +3238,10 @@ impl<'a> Lower<'a> {
                 rules.kws = rules.kws.with(Kw::Trample).with(Kw::TramplesOver);
             }
             (Keyword::Enchant, _) => rules.set_enchant(self.filter(k.details.split(':').next().unwrap_or_default())?),
+            (Keyword::Riot, KeywordArgs::None) => {
+                let (itself, act) = (self.filter("Card.Self")?, simple(Op::Act(crate::effects::riot())));
+                rules.replacements.push(Arc::new(Replacement::entering(itself, act, Vec::new(), "Riot".to_owned())));
+            }
             // Java: CardFactoryUtil.addReplacementEffect
             (Keyword::Unleash, KeywordArgs::None) => {
                 let put = simple(Op::Act(crate::effects::enters_with(vec![CounterKind::P1P1], Amount::Fixed(1))));
