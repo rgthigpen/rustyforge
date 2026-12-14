@@ -348,7 +348,7 @@ impl Game {
         let rules = &source.rules;
         let permit = self.may_play(way.permit);
         let instant = self.has_flash(p, &listed.rules, &source, way);
-        if !self.can_be_cast_now(p, &source) {
+        if !self.can_be_cast_now(p, &source, true) {
             return false;
         }
         let terms = self.permit_terms(p, way.permit);
@@ -440,11 +440,14 @@ impl Game {
 
     /// Whether some X allows both paying the cost and choosing targets.
     /// "Cast this spell only if ..."
-    pub(crate) fn can_be_cast_now(&self, p: PlayerId, spell: &Arc<Snap>) -> bool {
+    ///
+    /// With `asks_x` what depends on X is left to [`Game::payable_x`]. Java: `PlaySpellAbility` asks
+    /// `checkRestrictions` once X is chosen.
+    pub(crate) fn can_be_cast_now(&self, p: PlayerId, spell: &Arc<Snap>, asks_x: bool) -> bool {
         // CR 205.4e
         let legendary = !spell.rules.is_permanent() && spell.rules.types.supertypes.contains(&Supertype::Legendary);
         if legendary && !self.battlefield.iter().any(|id| self.is_legend(p, *id))
-            || self.cant_cast(p, spell, self.sorcery_time(p))
+            || !(asks_x && costs_x(spell)) && self.cant_cast(p, spell, self.sorcery_time(p))
         {
             return false;
         }
@@ -464,8 +467,14 @@ impl Game {
     /// Costs without one are tried once.
     fn payable_x(&self, p: PlayerId, cost: &Cost, of: Of<'_>, ctx: &Ctx, found: &mut dyn FnMut(i32) -> bool) -> bool {
         let bill = Bill { ctx, payer: p, of, steps: None };
+        // a spell can be forbidden because of its mana value
+        let allowed = |x: i32| {
+            let asks = matches!(of, Of::Spell) && costs_x(&ctx.source);
+            let with_x = || Arc::new(Snap { x_paid: x, ..Snap::clone(&ctx.source) });
+            !asks || !self.cant_cast(p, &with_x(), self.sorcery_time(p))
+        };
         if !cost.asks_x() {
-            return self.can_pay(cost, &bill) && found(ctx.x);
+            return self.can_pay(cost, &bill) && allowed(ctx.x) && found(ctx.x);
         }
         let in_mana = cost.x.is_none() && cost.mana.symbols.contains(&ManaSymbol::X);
         let most = cost.x_max.as_ref().map_or(MOST_X, |n| self.amount(n, ctx, &[]).min(MOST_X));
@@ -473,7 +482,7 @@ impl Game {
             let ctx = Ctx { x, ..ctx.clone() };
             let bill = bill.with(&ctx);
             if self.can_pay(cost, &bill) {
-                if found(x) {
+                if allowed(x) && found(x) {
                     return true;
                 }
             } else if cost.announces {
@@ -1638,6 +1647,11 @@ pub(crate) fn may_be_declined(rules: &CardRules, way: Way, terms: &Terms) -> boo
     };
     let parts = plain_cost(rules, way, Some(terms)).parts;
     parts.iter().any(|p| matches!(&p.pay, Pay::Discard(what) | Pay::Reveal(_, what) if certain(what)))
+}
+
+/// Whether its mana value depends on an X.
+fn costs_x(spell: &Snap) -> bool {
+    spell.rules.mana_cost.as_ref().is_some_and(|m| m.symbols.contains(&ManaSymbol::X))
 }
 
 /// The same spell with only such targets.

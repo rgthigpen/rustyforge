@@ -380,6 +380,8 @@ impl Follower {
             self.fail(format!("{AI_ODDITY}it paid fewer counters than a cost asks for"));
         } else if (self.at..start).any(|i| self.free_of_extra(g, i)) {
             self.fail(format!("{AI_ODDITY}{NO_EXTRA}"));
+        } else if let Some(odd) = (self.at..start).find_map(|i| self.paid_wrongly(g, i)) {
+            self.fail(format!("{AI_ODDITY}{odd}"));
         } else if (self.at..start).any(|i| self.lost_target(g, i)) {
             self.fail(format!("{AI_ODDITY}it cast a spell with a target that the spell cannot have"));
         } else if let Some(odd) = self.paid_too_much(g, start, &differences) {
@@ -587,6 +589,26 @@ impl Follower {
     fn forgot_extra(&self, g: &Game, d: &Decision) -> bool {
         let costs = self.find("costs", |r| Some(r.id(1)) == d.source.and_then(|id| self.java(id)));
         costs.is_some_and(|i| self.free_of_extra(g, i))
+    }
+
+    /// Costs for which `AiCostDecision` chooses something that does not pay them.
+    fn paid_wrongly(&self, g: &Game, i: usize) -> Option<&'static str> {
+        let r = &self.records[i];
+        match r.kind() {
+            "act" if r.get(6).contains("SubCounter<All/") && r.get(6).contains("/OriginalHost") => {
+                Some("it removed as many counters from an Equipment as there are on the creature")
+            }
+            "act" if r.get(6).contains("withTotalCMCGE") => {
+                Some("it exiled cards from any graveyard to pay for something")
+            }
+            "costs" if !r.get(2).contains("Revealed=") => {
+                let card = self.ids.get(&r.id(1)).map(|id| g.name(*id));
+                let wants =
+                    card == Some("Close Encounter") && self.records[self.at..i].iter().any(|p| p.kind() == "act");
+                wants.then_some("it chose no creature for a cost that asks for one")
+            }
+            _ => None,
+        }
     }
 
     /// `ComputerUtilMana.calculateManaCost` pays a trigger as often as there is mana, up to nine times, and never

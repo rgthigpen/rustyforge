@@ -18,8 +18,8 @@ use crate::mechanics::Marks;
 use crate::replace::{Attempt, Replacement};
 use crate::rng::{Given, JavaRandom};
 use crate::rules::{
-    Activated, Alt, CardRules, CounterKind, Effect, Extras, Face, KwSet, ManaSpec, Phase, Trigger, UntapLimit, Votes,
-    Way, Zone,
+    Activated, Alt, CardRules, CounterKind, Effect, Event, Extras, Face, KwSet, ManaSpec, Phase, Trigger, UntapLimit,
+    Votes, Way, Zone,
 };
 use crate::triggers::{Delayed, ExtraTurn, Waiting};
 use crate::watched::{Flag, Key, Thing};
@@ -777,6 +777,10 @@ impl StackItem {
 impl StackItem {
     /// What triggered it, to tell it from others of the same kind.
     pub fn about(&self) -> Vec<Target> {
+        // what led to a reflexive trigger is not what it is about. Java: `ImmediateTriggerEffect`
+        if self.trigger.as_ref().is_some_and(|t| matches!(t.event, Event::Reflexive)) && !self.ctx.recalled.is_empty() {
+            return self.ctx.recalled.clone();
+        }
         self.ctx.about()
     }
 }

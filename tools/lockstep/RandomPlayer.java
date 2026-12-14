@@ -875,6 +875,8 @@ class RandomPlayer extends PlayerControllerAi {
             for (CostPart part : ability.getPayCosts().getCostParts()) {
                 // the whole hand is always there, and asking would put it in order twice
                 boolean chosen = part instanceof CostSacrifice || part instanceof CostReturn || part instanceof CostTapType
+                        || part instanceof CostReveal || part instanceof CostRemoveCounter && "OriginalHost".equals(part.getType())
+                        || part instanceof CostExile && part.getType().contains("+withTotalCMCGE")
                         || part instanceof CostExileFromStack || part instanceof CostDiscard && !part.getType().equals("Hand");
                 if (chosen && part.accept(trial) == null) {
                     return false;
@@ -890,6 +892,53 @@ class RandomPlayer extends PlayerControllerAi {
             }
             CardCollectionView own = CardLists.getValidCards(player.getCardsIn(ZoneType.Battlefield), cost.getType().split(";"), player, source, ability);
             return of(CardLists.filter(own, CardPredicates.canBeSacrificedBy(ability, isEffect())), cost.getAbilityAmount(ability));
+        }
+
+        /** The AI only looks at its hand for these, also if something on the battlefield or in exile is meant. */
+        @Override
+        public PaymentDecision visit(CostReveal cost) {
+            if (cost.payCostFromSource() || cost.getRevealFrom().size() < 3) {
+                return super.visit(cost);
+            }
+            CardCollectionView open = CardLists.getValidCards(player.getCardsIn(cost.getRevealFrom()), cost.getType().split(";"), player, source, ability);
+            return of(CardLists.filter(open, c -> c != source), cost.getAbilityAmount(ability));
+        }
+
+        /** The AI counts the counters on the source instead of those on the card that gives the ability. */
+        @Override
+        public PaymentDecision visit(CostRemoveCounter cost) {
+            if (!cost.getType().equals("OriginalHost") || !cost.getAmount().equals("All")) {
+                return super.visit(cost);
+            }
+            Card host = ability.getOriginalHost();
+            if (host == null || host.getCounters(cost.counter) == 0) {
+                return null;
+            }
+            forge.game.GameEntityCounterTable table = new forge.game.GameEntityCounterTable();
+            table.put(null, host, cost.counter, host.getCounters(cost.counter));
+            return PaymentDecision.counters(table);
+        }
+
+        /** The AI takes cards from every graveyard for these. */
+        @Override
+        public PaymentDecision visit(CostExile cost) {
+            if (!cost.getType().contains("+withTotalCMCGE")) {
+                return super.visit(cost);
+            }
+            String[] parts = cost.getType().split("\\+withTotalCMCGE");
+            List<Card> left = new ArrayList<>(CardLists.getValidCards(player.getCardsIn(cost.getFrom()), parts[0].split(";"), player, source, ability));
+            CardCollection chosen = new CardCollection();
+            int total = 0;
+            while (total < Integer.parseInt(parts[1])) {
+                if (left.isEmpty()) {
+                    return null;
+                }
+                Card next = any(left);
+                left.remove(next);
+                chosen.add(next);
+                total += next.getCMC();
+            }
+            return PaymentDecision.card(chosen);
         }
 
         @Override

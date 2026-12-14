@@ -1021,3 +1021,37 @@ fn the_copy_has_as_much_loyalty_as_was_named() {
     assert_eq!(loyalty, [3, 3], "{}", p.log());
     assert!(!p.board(ME).contains(&"Hill Giant"), "{}", p.log());
 }
+
+// --- what the recording of these cards showed ---
+
+/// Java: `PlaySpellAbility` asks `checkRestrictions` once X is chosen.
+#[test]
+fn another_x_can_make_a_spell_legal() {
+    let mut p = with(&["Mountain", "Mountain", "Mountain"]);
+    // as many turns as I have begun is one, and as many as X and the red mana make
+    p.field(YOU, &["Angel of Eternal Dawn"]);
+    p.hand(ME, &["Blaze"]);
+    p.run(1);
+    let offered = |what: &str| p.offered.borrow().contains(&(ME, what.to_owned()));
+    assert!(offered("cast Blaze"), "{}", p.log());
+    p.moves(ME, &["cast Blaze", "1", "you"]);
+    p.run(2);
+    // in my second turn X is at most one, so two is not among the answers
+    assert_eq!(p.life(YOU), 19, "{}", p.log());
+}
+
+/// Java: `PumpEffect` with an amount that is worked out never takes less than zero.
+#[test]
+fn a_weak_creature_that_is_enlisted_takes_nothing_away() {
+    let mut p = with(&["Aradesh, the Founder", "Grizzly Bears"]);
+    let (knight, bears) = (p.game.battlefield[0], p.game.battlefield[1]);
+    p.game.card_mut(bears).counters.push((CounterKind::M1M1, 1));
+    let aura = p.field(ME, &["Quantum Reduction"])[0];
+    p.game.card_mut(aura).attached_to = Some(bears);
+    p.game.refresh();
+    assert!(p.game.card(bears).now.power < 0);
+    let power = p.game.card(knight).now.power;
+    p.moves(ME, &["attack Aradesh, the Founder", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 20 - 2 * power, "{}", p.log());
+}
