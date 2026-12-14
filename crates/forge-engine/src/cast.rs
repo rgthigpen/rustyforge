@@ -670,7 +670,15 @@ impl Game {
                     costs(extras).iter().any(|c| self.can_start(p, c, Of::Spell, None, &ctx))
                 })
             };
-            let n = if extra.repeats() {
+            let n = if *extra == Extra::CasualtyX {
+                // a number is as good as another if the same creatures can be sacrificed
+                let choices: Vec<_> = (0..=MOST_X).filter(|n| *n == 0 || can(*n)).map(Choice::Number).collect();
+                let picked = self.ask(io, p, Question::Times(*extra), id, choices.clone(), 1, 1)?;
+                match picked.first().map(|i| &choices[*i]) {
+                    Some(Choice::Number(n)) => *n,
+                    _ => 0,
+                }
+            } else if extra.repeats() {
                 let choices: Vec<_> =
                     std::iter::once(0).chain((1..=MOST_X).take_while(|n| can(*n))).map(Choice::Number).collect();
                 self.ask(io, p, Question::Times(*extra), id, choices, 1, 1)?.first().map_or(0, |i| *i as i32)
@@ -1684,7 +1692,9 @@ fn spell_costs(listed: &CardRules, rules: &CardRules, way: Way, extras: Extras, 
         if rules.optional[..i].iter().any(|(e, _)| e == extra) {
             continue;
         }
-        for _ in 0..extras.get(*extra) {
+        let times = extras.get(*extra);
+        // what is named there is not how often it is paid
+        for _ in 0..if *extra == Extra::CasualtyX { times.min(1) } else { times } {
             let own_mana = cost.own_mana;
             cost.add(more, true);
             // replicate for the mana cost of the card

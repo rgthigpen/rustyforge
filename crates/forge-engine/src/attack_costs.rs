@@ -70,7 +70,7 @@ impl Game {
     /// Everything that has to be paid for this attack, if anything.
     pub(crate) fn attack_cost(&self, id: CardId, defender: Target) -> Option<Cost> {
         let attacker = self.snap(id);
-        self.total_cost(|s, ctx| match s {
+        self.total_cost(id, |s, ctx| match s {
             Static::AttackCost { attacker: f, defender: d, cost, conditions }
                 if self.matches(f, &attacker, ctx)
                     && d.as_ref().is_none_or(|d| self.target_matches(d, defender, ctx))
@@ -84,8 +84,9 @@ impl Game {
 
     /// The same for a block.
     pub(crate) fn block_cost(&self, blocker: CardId, attacker: CardId) -> Option<Cost> {
+        let id = blocker;
         let (blocker, attacker) = (self.snap(blocker), self.snap(attacker));
-        self.total_cost(|s, ctx| match s {
+        self.total_cost(id, |s, ctx| match s {
             Static::BlockCost { blocker: f, attacker: a, cost, conditions }
                 if self.matches(f, &blocker, ctx)
                     && a.as_ref().is_none_or(|a| self.matches(a, &attacker, ctx))
@@ -97,7 +98,7 @@ impl Game {
         })
     }
 
-    fn total_cost(&self, of: impl Fn(&Static, &Ctx) -> Option<Price>) -> Option<Cost> {
+    fn total_cost(&self, payer: CardId, of: impl Fn(&Static, &Ctx) -> Option<Price>) -> Option<Cost> {
         let mut total: Option<Cost> = None;
         for source in self.static_sources() {
             for s in &self.card(source).rules.statics {
@@ -110,6 +111,9 @@ impl Game {
                 let total = total.get_or_insert_with(Cost::default);
                 match price {
                     Price::Mana(n) => total.mana.generic += self.amount(&n, &ctx, &[]).max(0),
+                    Price::OfAttacker(n) => {
+                        total.mana.generic += self.amount(&n, &self.ctx(payer), &[]).max(0);
+                    }
                     Price::Cost(cost) => total.add(&cost, true),
                 }
             }

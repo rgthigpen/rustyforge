@@ -3284,14 +3284,14 @@ impl<'a> Lower<'a> {
                 Static::AttackCost {
                     attacker: self.filter(r.need("ValidCard")?)?,
                     defender: r.get("Target").map(|t| self.filter(t)).transpose()?,
-                    cost: self.price(r.need("Cost")?)?,
+                    cost: self.price(r.need("Cost")?, r.flag("RememberingAttacker")?)?,
                     conditions,
                 }
             }
             StaticMode::CantBlockUnless => Static::BlockCost {
                 blocker: r.get("ValidCard").map_or_else(|| self.filter("Creature"), |f| self.filter(f))?,
                 attacker: r.get("Attacker").map(|f| self.filter(f)).transpose()?,
-                cost: self.price(r.need("Cost")?)?,
+                cost: self.price(r.need("Cost")?, r.flag("RememberingAttacker")?)?,
                 conditions,
             },
             StaticMode::ReduceCost | StaticMode::RaiseCost | StaticMode::SetCost => {
@@ -3330,9 +3330,16 @@ impl<'a> Lower<'a> {
     }
 
     /// A cost to attack or block. Java: `StaticAbilityCantAttackBlock.getAttackCost`.
-    fn price(self, text: &str) -> Lowered<Price> {
-        if self.face.svars.get(text).is_some() {
-            return Ok(Price::Mana(self.amount(text)?));
+    fn price(self, text: &str, remembers: bool) -> Lowered<Price> {
+        match self.face.svars.get(text) {
+            // what the attacker has, which Java remembers while it looks
+            Some(SVar::Expr(e)) if e.source == "Remembered" && remembers => {
+                let own = Expr { source: "Count".to_owned(), ..e.clone() };
+                return Ok(Price::OfAttacker(self.expr(&own)?));
+            }
+            Some(_) if !remembers => return Ok(Price::Mana(self.amount(text)?)),
+            _ if remembers => return Err("param CantAttackUnless RememberingAttacker".to_owned()),
+            _ => {}
         }
         let cost = self.cost(&ScriptCost::parse(text).map_err(|_| "cost to attack".to_owned())?)?;
         let simple = Cost { mana: cost.mana.clone(), parts: cost.parts.clone(), ..Cost::default() };
@@ -3819,7 +3826,7 @@ fn mentions(f: &Face, text: &str) -> bool {
 fn paid_times(body: &str) -> Option<Extra> {
     use Extra as E;
     let name = body.strip_prefix("Paid")?;
-    [E::Replicate, E::Squad, E::Offspring, E::Conspire, E::Casualty].into_iter().find(|e| e.name() == name)
+    [E::Replicate, E::Squad, E::Offspring, E::Conspire, E::Casualty, E::CasualtyX].into_iter().find(|e| e.name() == name)
 }
 
 /// What Forge calls the cards a cost was paid with. With `Cards` at the end they are the cards as

@@ -1173,6 +1173,9 @@ impl Follower {
                 let n = match self.find("costs", |r| Some(r.id(1)) == source) {
                     Some(i) => self.records[i].get(3).split(',').find_map(|o| {
                         let (name, n) = o.split_once('=').unwrap_or((o, "1"));
+                        if *extra == Extra::CasualtyX && name == Extra::Casualty.name() {
+                            return n.parse::<i32>().ok().map(|n| n + 1);
+                        }
                         (name == extra.name()).then(|| n.parse().ok())?
                     }),
                     None => match self.find("stack", |r| Some(r.id(2)) == source) {

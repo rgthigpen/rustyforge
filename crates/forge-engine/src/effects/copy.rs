@@ -28,6 +28,8 @@ pub(super) struct Except {
     name: Option<String>,
     colors: Option<ColorChange>,
     non_legendary: bool,
+    /// How many loyalty counters it enters with.
+    loyalty: Option<Amount>,
     lose_core: bool,
     lose_unfit_subtypes: bool,
     types: TypeLine,
@@ -77,6 +79,7 @@ impl Except {
             name: r.get("NewName").map(str::to_owned),
             colors,
             non_legendary: r.flag("NonLegendary")?,
+            loyalty: r.get("SetLoyalty").map(|n| l.amount(n)).transpose()?,
             lose_core: r.flag("RemoveCardTypes")?,
             lose_unfit_subtypes: r.flag("RemoveSubTypes")?,
             types,
@@ -92,7 +95,7 @@ impl Except {
 
     /// The amounts that its size can depend on.
     pub(super) fn sizes(&self) -> impl Iterator<Item = &Amount> {
-        self.power.iter().chain(&self.toughness)
+        self.power.iter().chain(&self.toughness).chain(&self.loyalty)
     }
 
     /// The same for every face.
@@ -156,6 +159,13 @@ impl Except {
         if rules.sized || rules.is(CoreType::Creature) {
             rules.power = self.power.as_ref().map_or(rules.power, &amount);
             rules.toughness = self.toughness.as_ref().map_or(rules.toughness, &amount);
+        }
+        if let Some(n) = &self.loyalty {
+            let text = format!("CARDNAME enters with {} counters.", CounterKind::Loyalty.name());
+            for r in rules.replacements.iter_mut().filter(|r| r.text == text) {
+                let put = crate::effects::enters_with(vec![CounterKind::Loyalty], Amount::Fixed(amount(n)));
+                Arc::make_mut(r).effect = Some(crate::lower::simple(Op::Act(put)));
+            }
         }
         // what it defined about itself no longer counts
         rules.statics.retain(|s| match &**s {

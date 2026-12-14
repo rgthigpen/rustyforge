@@ -816,6 +816,8 @@ pub enum Extra {
     Offspring,
     Conspire,
     Casualty,
+    /// Casualty with a number that its player names: one more than that number, or nothing.
+    CasualtyX,
     Teamwork,
     /// The cost of another card, to pay one mana of this color less.
     Reduce(Pip),
@@ -846,6 +848,7 @@ impl Extra {
             Self::Offspring => "OFFSPRING",
             Self::Conspire => "CONSPIRE",
             Self::Casualty => "CASUALTY",
+            Self::CasualtyX => "CASUALTYX",
             Self::Teamwork => "Teamwork",
             Self::Reduce(Pip::W) => "ReduceW",
             Self::Reduce(Pip::U) => "ReduceU",
@@ -871,18 +874,19 @@ impl Extra {
             Self::Teamwork => 10,
             Self::Reduce(pip) => 11 + pip as usize,
             Self::Announced(n) => 16 + n as usize,
+            Self::CasualtyX => 18,
         }
     }
 
     /// Whether it can be paid any number of times.
     pub const fn repeats(self) -> bool {
-        matches!(self, Self::Multikicker | Self::Replicate | Self::Squad)
+        matches!(self, Self::Multikicker | Self::Replicate | Self::Squad | Self::CasualtyX)
     }
 }
 
 /// How often each [`Extra`] was paid.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Extras([u8; 18]);
+pub struct Extras([u8; 19]);
 
 impl Extras {
     pub fn get(self, e: Extra) -> i32 {
@@ -1514,6 +1518,8 @@ impl PartialEq for dyn Act {
 pub enum Price {
     Cost(Box<Cost>),
     Mana(Amount),
+    /// As much mana as something about the creature itself says.
+    OfAttacker(Amount),
 }
 
 /// What something costs. Mana is paid after the parts whose [`Pay::order`] is negative and before
