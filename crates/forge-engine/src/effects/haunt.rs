@@ -37,20 +37,22 @@ impl Act for Haunt {
 }
 
 pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> Lowered<()> {
-    if !l.script().types.is(CoreType::Creature) {
-        // Java makes no spell of an instant or sorcery that only has this, so nobody can cast it
-        return Err("keyword Haunt of a spell".to_owned());
-    }
     let effect = l.sub(&k.details)?;
+    let creature = l.script().types.is(CoreType::Creature);
     let moves = "Mode$ ChangesZone | ValidCard$";
     // as Java has it, with a word that should have been replaced
     let text = "TriggerDescription$ When CARDNAME enters or the creature it haunts dies, ABILITY";
     let dies = "Origin$ Battlefield | Destination$ Graveyard";
     let haunted = format!("{moves} Creature.HauntedBy | {dies} | TriggerZones$ Exile | {text}");
     rules.triggers.push(Arc::new(l.overridden(&haunted, Arc::clone(&effect))?));
-    rules
-        .triggers
-        .push(Arc::new(l.overridden(&format!("{moves} Card.Self | Destination$ Battlefield | {text}"), effect)?));
+    if creature {
+        rules
+            .triggers
+            .push(Arc::new(l.overridden(&format!("{moves} Card.Self | Destination$ Battlefield | {text}"), effect)?));
+    } else {
+        // an instant or sorcery does the same as a spell
+        rules.spell = Some(effect);
+    }
     let target = TargetSpec {
         filter: l.filter("Creature")?,
         zones: vec![Zone::Battlefield],
@@ -69,8 +71,9 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
         limits: Vec::new(),
     };
     let haunt = Arc::new(Effect { target: Some(target), ..Effect::clone(&simple(Op::Act(Arc::new(Haunt)))) });
+    let gone = if creature { dies } else { "Origin$ Stack | Fizzle$ False | Destination$ Graveyard" };
     rules
         .triggers
-        .push(Arc::new(l.overridden(&format!("{moves} Card.Self | {dies} | TriggerDescription$ Haunt"), haunt)?));
+        .push(Arc::new(l.overridden(&format!("{moves} Card.Self | {gone} | TriggerDescription$ Haunt"), haunt)?));
     Ok(())
 }

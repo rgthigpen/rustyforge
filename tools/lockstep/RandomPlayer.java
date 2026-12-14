@@ -237,6 +237,8 @@ class RandomPlayer extends PlayerControllerAi {
      */
     protected final Map<SpellAbility, Boolean> allowed() {
         CardCollection cards = new CardCollection(ComputerUtilAbility.getAvailableCards(getGame(), player));
+        // the AI looks at no effects in the command zone and at nothing outside the game, but people can use both
+        cards.addAll(player.getCardsActivatableInExternalZones(true));
         for (Player other : getGame().getPlayers()) {
             if (other != player) {
                 // a permission can be about these
@@ -1562,7 +1564,16 @@ class RandomPlayer extends PlayerControllerAi {
 
     @Override
     public String chooseSomeType(String kind, SpellAbility sa, Collection<String> valid, boolean isOptional) {
-        return isRandom() && !valid.isEmpty() ? any(new ArrayList<>(valid)) : super.chooseSomeType(kind, sa, valid, isOptional);
+        if (!isRandom() || valid.isEmpty()) {
+            return super.chooseSomeType(kind, sa, valid, isOptional);
+        }
+        // mostly one that some card has, as there are hundreds
+        List<String> there = new ArrayList<>();
+        for (Card c : getGame().getCardsIn(List.of(ZoneType.Battlefield, ZoneType.Graveyard))) {
+            there.addAll(c.getType().getSubtypes());
+        }
+        there.retainAll(valid);
+        return any(there.isEmpty() || dice.nextInt(4) == 0 ? new ArrayList<>(valid) : there);
     }
 
     @Override

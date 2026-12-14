@@ -22,8 +22,10 @@ impl Game {
             self.player_mut(p).gone = true;
             // nothing leaves with the last one. Java: `Game.onPlayerLost` asks whether there are more than two
             if inside <= 2 {
-                self.replace_lost_monarch();
-                self.replace_lost_initiative();
+                if !self.alive().is_empty() {
+                    self.replace_lost_monarch();
+                    self.replace_lost_initiative();
+                }
                 self.stack.retain(|s| s.ctx.you != p);
                 continue;
             }

@@ -64,6 +64,9 @@ impl Lower<'_> {
             let from = match raw.strip_prefix("Protection from ") {
                 Some("everything") => None,
                 Some("each color") => Some(self.filter("Card.nonColorless")?),
+                // the colors that it has itself. Java gives one for each when it applies the ability
+                Some("cardColors") => Some(self.filter("Card.SharesColorWith")?),
+                Some("colorsYouCtrl") => Some(self.filter("Card.SharesColorWith Valid Permanent.YouCtrl")?),
                 Some("colorless") => Some(self.filter("Card.Colorless")?),
                 Some(color) if Colors::from_name(color).is_some_and(|c| c.count() == 1) => Some(self.of_color(color)?),
                 _ => return Err(format!("keyword {raw}")),

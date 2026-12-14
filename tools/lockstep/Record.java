@@ -1033,7 +1033,11 @@ public final class Record {
         @Override
         public Integer announceRequirements(SpellAbility sa, int min, int max, String title) {
             if (sa.getApi() != ApiType.ChooseNumber && sa.getApi() != ApiType.BidLife) {
-                return super.announceRequirements(sa, min, max, title);
+                Integer n = super.announceRequirements(sa, min, max, title);
+                if (!"X".equals(title)) {
+                    out.line("announce", Recorder.who(player), sa.getHostCard().getId(), title, n);
+                }
+                return n;
             }
             return chose(sa, "number", new int[] { max - min + 1, 1, 1 }, () -> super.announceRequirements(sa, min, max, title), n -> n == null ? 0 : n);
         }

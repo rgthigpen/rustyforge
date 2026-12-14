@@ -19,8 +19,16 @@ pub enum Rare {
     IdentityColors,
     /// What the spell or ability in the event targets, all its parts together.
     EventTargets,
+    /// The X of the spell or ability in the event.
+    EventX,
     /// How often this triggered ability has triggered, without this time if it does not use the stack.
     TimesTriggered,
+    /// Creature types that were noted for one of these.
+    Noted(Defined),
+    /// How much mana of these colors was spent on X, which could only be these others. Java: `xColorPaid`.
+    SpentOnX { counted: Colors, allowed: Colors },
+    /// The number that you noted for cards of this name.
+    NotedNumber,
     /// Piles that were chosen, and guesses, in this turn.
     Piles,
     /// Whether this is a game with commanders.
@@ -59,12 +67,20 @@ impl Lower<'_> {
                         let all = colors.try_fold(Colors::NONE, |all, c| Some(all.union(c?)));
                         Rare::PaidUpkeep(all.ok_or_else(missing)?)
                     }
+                    "NotedNumber" => Rare::NotedNumber,
+                    _ if body.starts_with("xColorPaid ") => {
+                        let letters = |text: &str, by: &str| crate::continuous::colors(text, by);
+                        let x = self.face.abilities.iter().find_map(|a| a.params.get("XColor"));
+                        let allowed = letters(x.ok_or_else(|| format!("count Count${body}"))?, ",")?;
+                        Rare::SpentOnX { counted: letters(&body["xColorPaid ".len()..], " ")?, allowed }
+                    }
                     "NumPiledGuessedSA" => Rare::Piles,
                     "ColorsColorIdentity" => Rare::IdentityColors,
                     "ActivatedThisGame" if self.in_trigger() => Rare::TimesTriggered,
                     _ => return Ok(None),
                 })
             }
+            "Targeted" if body == "CardNumNotedTypes" => Measured::Rare(Rare::Noted(Defined::TargetedCards)),
             // either of them is nothing if the target is of the other kind
             "Targeted" | "SpellTargeted" if body == "CardManaCostLKI" => {
                 let kind = if e.source == "SpellTargeted" { "Card.inZoneStack" } else { "Card.!inZoneStack" };
@@ -104,6 +120,14 @@ impl Lower<'_> {
                 }
                 Some(rare(Rare::EventTargets))
             }
+            Some("TriggeredSpellAbility") if e.source == "Count" && e.body.trim() == "xPaid" => {
+                let x = rare(Rare::EventX);
+                match &e.operators[..] {
+                    [] => Some(x),
+                    [op] => Some(Amount::Math(Box::new(x), vec![self.math(op)?])),
+                    _ => return Err(format!("count {}", e.head())),
+                }
+            }
             // of the spell itself, whatever is triggered
             Some("CastSA") if e.source == "Count" && e.body == "xPaid" => {
                 Some(Lower { trigger: None, ..self }.expr(&own())?)
@@ -122,6 +146,31 @@ impl Game {
                 let spent = cause.into_iter().flat_map(|c| &c.spent);
                 count(spent.filter(|kind| **kind < 5 && colors.0 & (1 << **kind) != 0).count())
             }
+            Rare::Noted(d) => {
+                let cards = self.defined_cards(d, ctx, steps);
+                count(cards.iter().map(|o| self.card(o.id).chosen.noted.len()).sum())
+            }
+            Rare::SpentOnX { counted, allowed } => {
+                // Java: `ManaCostBeingPaid.getPayPriority`. Colored symbols come first, then X, then the rest
+                let cost = ctx.source.rules.mana_cost.clone().unwrap_or_default();
+                let mut symbols = cost.symbols;
+                let (mut x, mut n) = (ctx.x, 0);
+                for mana in ctx.spent.iter() {
+                    let kind = 1 << mana.kind;
+                    if let Some(i) = symbols.iter().position(|s| s.colors().count() > 0 && s.kinds() & kind != 0) {
+                        symbols.remove(i);
+                    } else if x > 0 && allowed.0 & kind != 0 {
+                        x -= 1;
+                        n += i32::from(counted.0 & kind != 0);
+                    }
+                }
+                n
+            }
+            Rare::NotedNumber => {
+                let name = &ctx.source.rules.name;
+                let noted = self.player(ctx.you).noted_numbers.iter().find(|(n, _)| n == name);
+                noted.map_or(0, |(_, n)| *n)
+            }
             Rare::Piles => self.piles_this_turn,
             Rare::Commanders => i32::from(self.players.iter().any(|p| !p.commanders.is_empty())),
             Rare::IdentityColors => self.commander_identity(ctx.you).map_or(0, |c| c.count() as i32),
@@ -138,6 +187,10 @@ impl Game {
                     item.steps.iter().map(|s| s.targets.len()).sum()
                 };
                 count(things.map(targets).sum())
+            }
+            Rare::EventX => {
+                let mut things = cause.into_iter().flat_map(|c| c.under(Key::SpellAbility));
+                things.find_map(|t| if let Thing::Spell(s) = t { Some(s.item.ctx.x) } else { None }).unwrap_or(0)
             }
             Rare::TimesTriggered => {
                 let source = ctx.source.obj;
