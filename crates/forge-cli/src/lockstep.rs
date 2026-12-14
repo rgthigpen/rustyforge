@@ -1332,6 +1332,8 @@ impl Follower {
             }
             // `PlayerControllerAi.divideShield` gives nobody anything, and random players leave it at that
             Question::Shield { .. } => number(0),
+            // `PlayerControllerAi.payCostDuringRoll` never pays, and random players leave it at that
+            Question::ChangeRoll => Some(Vec::new()),
             // they go on the stack next
             Question::OrderCopies => {
                 let window = self.records[self.at..self.until].iter().filter(|r| !r.used && r.kind() == "stack");
@@ -1863,6 +1865,7 @@ impl Follower {
             Wanted::Vote => "vote",
             Wanted::Sticker => "sticker",
             Wanted::Either => "binary",
+            Wanted::Sector => "sector",
         };
         // a token that enters as a copy has not been seen yet
         let unseen = |s: CardId| self.java(s).is_none() && !self.ids.contains_key(&r.id(2));
@@ -1923,6 +1926,7 @@ impl Follower {
                 parts().map(|i| i.parse().ok().filter(|i| *i < d.choices.len())).collect()
             }
             Wanted::Either => Some(vec![usize::from(text != "yes")]),
+            Wanted::Sector => find(&|c| *c == Choice::Text(text.to_owned())).map(|i| vec![i]),
         }
     }
 

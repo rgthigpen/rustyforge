@@ -40,6 +40,11 @@ pub struct Marks {
     pub protector: Option<PlayerId>,
     /// The sprocket a Contraption is on, or -1 if it needs a new one.
     pub sprocket: i32,
+    /// The sector it is in, and the one that was chosen for what it does. Both begin with 1.
+    pub sector: u8,
+    pub chosen_sector: u8,
+    /// The turn in which it last changed the result of a die.
+    pub changed_roll: u32,
     /// An Attraction that was visited this turn.
     pub visited: bool,
     /// It was turned face up this turn.
@@ -67,6 +72,10 @@ impl Lower<'_> {
         let trigger = match keyword {
             Keyword::Riot => {
                 rules.enters.push(Enters::Riot);
+                return Ok(true);
+            }
+            Keyword::SpaceSculptor => {
+                rules.sculptor = true;
                 return Ok(true);
             }
             Keyword::Compleated => {

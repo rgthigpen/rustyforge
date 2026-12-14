@@ -484,6 +484,14 @@ impl Act for PlaySuspended {
     }
 }
 
+/// Casts a card out of a library that is being searched, if the player wants to.
+pub(super) fn while_searching(g: &mut Game, io: Io<'_, '_>, ctx: &Ctx, p: PlayerId, id: CardId) -> Result<bool, Stop> {
+    let terms =
+        Terms { price: Price::Usual, alt: None, exile: false, by: None, raise: None, spend_as: None, less: None };
+    let play = Play { optional: true, ..Play::one(terms) };
+    Ok(!play.play(g, io, ctx, p, vec![id], Some(1))?.is_empty())
+}
+
 impl Play {
     /// The player may cast one particular card for free, if it is one of these spells.
     pub(super) fn free(spell: Filter) -> Self {

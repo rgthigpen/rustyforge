@@ -1365,6 +1365,8 @@ impl<'a> Lower<'a> {
             "hasNonManaActivatedAbility" => return yes(Prop::ActivatedForMana(false)),
             "TriggeredCrew" => return yes(Prop::In(Defined::TriggerTarget)),
             "IsSaddled" => return yes(Prop::Saddled),
+            "DifferentSector" => return yes(Prop::Look(Box::new(Look::OtherSector))),
+            "ChosenSector" => return yes(Prop::Look(Box::new(Look::ChosenSector))),
             "IsSuspected" => return yes(Prop::Suspected),
             "IsSolved" => return yes(Prop::Solved),
             "harnessed" => return yes(Prop::Harnessed),
@@ -1814,6 +1816,12 @@ impl<'a> Lower<'a> {
             _ if text.starts_with("Top_") && text.ends_with("OfLibrary") => {
                 let n = text.split('_').nth(1).unwrap_or_default();
                 Defined::TopOfLibrary(Box::new(self.amount(n)?))
+            }
+            _ if text.starts_with("TriggeredLastStateBattlefieldLKICopy.") && self.trigger == Some(T::LosesGame) => {
+                // Java puts "Card." before each of them
+                let valids = text["TriggeredLastStateBattlefieldLKICopy.".len()..].split(',');
+                let valids: Vec<_> = valids.map(|v| format!("Card.{v}")).collect();
+                Defined::LastField(self.filter(&valids.join(","))?)
             }
             _ if text.starts_with("ValidAll ") => {
                 let filter = self.filter(&text["ValidAll ".len()..])?;
@@ -3576,6 +3584,17 @@ impl<'a> Lower<'a> {
              creatures they control." => rules.divides_damage = true,
             "If CARDNAME is unblocked, you may have it assign its combat damage to a creature defending player \
              controls." => rules.hits_creatures = true,
+            "Spend only colored mana on X. No more than one mana of each color may be spent this way." => {
+                rules.colors_of_x = true;
+            }
+            "While you're searching your library, you may cast CARDNAME from your library." => {
+                rules.cast_when_searching = true;
+            }
+            // Java: `RollDiceEffect.getIncrementCards`
+            "After you roll a die, you may pay 1 life. If you do, increase or decrease the result by 1. Do this only \
+             once each turn." => rules.changes_rolls = Some((self.extra("PayLife<1>")?, true)),
+            "After you roll a die, you may remove a +1/+1 counter from Xenosquirrels. If you do, increase or decrease \
+             the result by 1." => rules.changes_rolls = Some((self.extra("SubCounter<1/P1P1>")?, false)),
             "The number of loyalty counters on CARDNAME is equal to the number of Beebles you control." => {
                 rules.loyalty_is = Some(self.filter("Beeble.YouCtrl")?);
             }

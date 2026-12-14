@@ -15,7 +15,7 @@ use crate::rules::{
     Spent, Static, Trait, Trigger, Whose, Zone,
 };
 use crate::state::{AbilityKind, CardId, Chosen, Ctx, Game, Mana, Moved, Obj, PlayerId, Root, Snap, Step, Target};
-use crate::watched::{SpellKind, Thing};
+use crate::watched::{Key, SpellKind, Thing};
 
 impl Game {
     /// A context for rules text printed on a card, outside any spell or ability.
@@ -1107,6 +1107,9 @@ impl Game {
         };
         let d_kind = d;
         match d {
+            Defined::LastField(_) => {
+                self.as_they_were(d, ctx, steps).into_iter().map(|s| Target::Card(s.obj)).collect()
+            }
             Defined::Source => {
                 let o = ctx.source.obj;
                 // CR 400.7: an ability can find its source after one move to a public zone
@@ -1459,6 +1462,11 @@ impl Game {
                 let then = |o: &Obj| ctx.recalled_then.iter().find(|s| s.obj.id == o.id).cloned();
                 let card = |t: &Target| if let Target::Card(o) = t { then(o).or_else(|| self.known(*o)) } else { None };
                 ctx.recalled.iter().filter_map(card).collect()
+            }
+            Defined::LastField(f) => {
+                let there = cause.into_iter().flat_map(|c| c.under(Key::LastField));
+                let cards = there.filter_map(|t| if let Thing::Card(s) = t { Some(Arc::clone(s)) } else { None });
+                cards.filter(|s| self.matches(f, s, ctx)).collect()
             }
             Defined::Source => vec![self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source))],
             Defined::TargetedCards => {

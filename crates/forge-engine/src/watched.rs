@@ -18,6 +18,8 @@ use crate::state::{Cause, Ctx, Game, PendingTrigger, PlayerId, Root, Snap, Stack
 /// What an object is to an event. Java: `AbilityKey`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
+    /// The battlefield before a player lost. Java: `AbilityKey.LastStateBattlefield`.
+    LastField,
     /// The card that gave life. Java asks about it, but the ability does not know it.
     LifeFrom,
     Activator,
@@ -83,6 +85,7 @@ impl Key {
         matches!(
             self,
             Self::Cards
+                | Self::LastField
                 | Self::Sources
                 | Self::Targets
                 | Self::Attackers

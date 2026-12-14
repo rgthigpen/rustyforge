@@ -922,6 +922,8 @@ pub enum MathOp {
 /// Players or cards an effect refers to without targeting them.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Defined {
+    /// Of what was on the battlefield before the player lost who triggered this.
+    LastField(Filter),
     Source,
     You,
     Opponents,
@@ -1245,6 +1247,8 @@ pub enum Valid {
 pub struct ManaSpec {
     /// It can only be spent on one of these, if there are any.
     pub only: Vec<SaFilter>,
+    /// It cannot be spent on generic mana.
+    pub colored_only: bool,
     /// It stays in the pool until the end of the turn.
     pub persistent: bool,
     /// It stays in the pool until the end of combat.
@@ -2664,6 +2668,15 @@ pub struct CardRules {
     pub divides_damage: bool,
     /// Unblocked it may deal its combat damage to a creature of the defending player.
     pub hits_creatures: bool,
+    /// Only colored mana is spent on X, and one of each color.
+    pub colors_of_x: bool,
+    /// After its controller rolls a die, this can be paid to change the result by one, and whether that is done only
+    /// once each turn.
+    pub changes_rolls: Option<(Cost, bool)>,
+    /// Its controller can cast it while searching a library that it is in.
+    pub cast_when_searching: bool,
+    /// It divides the battlefield into sectors.
+    pub sculptor: bool,
     /// It has as many loyalty counters as there are of these.
     pub loyalty_is: Option<Filter>,
     pub opening: Vec<(Arc<Effect>, bool)>,

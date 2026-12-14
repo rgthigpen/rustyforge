@@ -2100,3 +2100,163 @@ fn alaundo_casts_what_he_has_exiled() {
     p.run(1);
     assert_eq!(p.zone(goblin), Zone::Battlefield, "{}", p.log());
 }
+
+/// The mana of The Rebellious Intelligence pays for colored symbols and for nothing else.
+#[test]
+fn some_mana_never_pays_for_generic_costs() {
+    let mut p = Position::new();
+    p.field(ME, &["The Rebellious Intelligence", "Forest", "Forest"]);
+    let bears = p.hand(ME, &["Grizzly Bears"])[0];
+    p.moves(ME, &["cast Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.zone(bears), Zone::Battlefield, "{}", p.log());
+    // both Forests pay for the generic part, so there is one mana too few with only one of them
+    let mut p = Position::new();
+    p.field(ME, &["Jegantha, the Wellspring"]);
+    let cards = p.hand(ME, &["Grizzly Bears", "Shock"]);
+    p.moves(ME, &["cast Shock", "you"]);
+    p.run(1);
+    assert_eq!([p.zone(cards[0]), p.zone(cards[1])], [Zone::Hand, Zone::Graveyard], "{}", p.log());
+}
+
+#[test]
+#[should_panic(expected = "never happened: [\"cast Grizzly Bears\"]")]
+fn one_green_mana_is_not_enough_for_bears() {
+    let mut p = Position::new();
+    p.field(ME, &["Jegantha, the Wellspring"]);
+    p.hand(ME, &["Grizzly Bears"]);
+    p.moves(ME, &["cast Grizzly Bears"]);
+    p.run(1);
+}
+
+/// One mana of each color, so X is at most as high as there are colors.
+#[test]
+fn emblazoned_golem_wants_different_colors() {
+    let mut p = with_lands();
+    let golem = p.hand(ME, &["Emblazoned Golem"])[0];
+    p.moves(ME, &["cast Emblazoned Golem", "then yes", "then 5"]);
+    p.run(1);
+    assert_eq!((p.zone(golem), counters(&p, golem)), (Zone::Battlefield, 5), "{}", p.log());
+    let spent = p.game.battlefield.iter().filter(|id| p.game.card(**id).tapped).count();
+    assert_eq!(spent, 7, "{}", p.log());
+}
+
+#[test]
+#[should_panic(expected = "never happened: [\"then 6\"]")]
+fn emblazoned_golem_has_no_sixth_color() {
+    let mut p = with_lands();
+    p.hand(ME, &["Emblazoned Golem"]);
+    p.moves(ME, &["cast Emblazoned Golem", "then yes", "then 6"]);
+    p.run(1);
+}
+
+fn sectors(theirs: &str) -> Position {
+    let mut p = with_lands();
+    let walker = p.field(ME, &["Space Beleren"])[0];
+    p.game.card_mut(walker).counters.push((forge_engine::rules::CounterKind::Loyalty, 3));
+    p.field(ME, &["Grizzly Bears"]);
+    p.field(YOU, &["Hill Giant"]);
+    p.moves(ME, &["then Alpha", "use Space Beleren", "attack Grizzly Bears"]);
+    p.moves(YOU, &[theirs, "Hill Giant blocks Grizzly Bears"]);
+    p.run(1);
+    p
+}
+
+#[test]
+fn creatures_in_the_same_sector_can_block() {
+    let p = sectors("then Alpha");
+    assert_eq!(p.life(YOU), 20, "{}", p.log());
+}
+
+#[test]
+#[should_panic(expected = "never happened: [\"Hill Giant blocks Grizzly Bears\"]")]
+fn creatures_in_different_sectors_cannot_block_each_other() {
+    sectors("then Beta");
+}
+
+#[test]
+fn space_beleren_strengthens_one_sector() {
+    let mut p = with_lands();
+    let walker = p.field(ME, &["Space Beleren"])[0];
+    p.game.card_mut(walker).counters.push((forge_engine::rules::CounterKind::Loyalty, 3));
+    let two = p.field(ME, &["Grizzly Bears", "Hill Giant"]);
+    p.moves(ME, &["then Alpha", "then Gamma", "use Space Beleren #1", "then Gamma"]);
+    p.run(1);
+    assert_eq!([counters(&p, two[0]), counters(&p, two[1])], [0, 1], "{}", p.log());
+}
+
+#[test]
+fn panglacial_wurm_is_cast_while_searching() {
+    let mut p = with_lands();
+    let wurm = p.put(ME, Zone::Library, &["Panglacial Wurm"])[0];
+    p.hand(ME, &["Rampant Growth"]);
+    p.moves(ME, &["cast Rampant Growth", "then cast Panglacial Wurm", "then Forest"]);
+    p.run(1);
+    assert_eq!(p.zone(wurm), Zone::Battlefield, "{}", p.log());
+    assert_eq!(p.game.battlefield.len(), 32, "{}", p.log());
+}
+
+/// The same die is rolled in all of these games. Paying for it changes it once, and a six makes a Zombie.
+#[test]
+fn night_shift_changes_a_die() {
+    let game = |answers: &[&str]| {
+        let mut p = with_lands();
+        p.field(ME, &["Night Shift of the Living Dead", "Chicken à la King", "Storm Crow"]);
+        p.moves(ME, &[&["use Chicken à la King"], answers].concat());
+        p.run(1);
+        (p.life(ME), p)
+    };
+    let (life, p) = game(&[]);
+    let log = p.log();
+    let at = log.find("rolls [").expect("a die is rolled") + "rolls [".len();
+    let n: i32 = log[at..=at].parse().expect("one die");
+    assert_eq!(life, 20, "{log}");
+    for (way, then) in [("increase", n + 1), ("decrease", n - 1)] {
+        let (life, p) = game(&[&format!("then {n}"), &format!("then {way}")]);
+        assert_eq!(life, 19, "{}", p.log());
+        assert!(p.log().contains(&format!("{n} is now {then}")), "{}", p.log());
+        let zombies = p.game.battlefield.iter().filter(|id| p.game.name(**id).contains("zombie")).count();
+        assert_eq!(zombies, usize::from(then == 6), "{}", p.log());
+    }
+}
+
+/// For a counter, as long as there are any.
+#[test]
+fn xenosquirrels_change_a_die_for_a_counter() {
+    let mut p = with_lands();
+    let squirrels = p.hand(ME, &["Xenosquirrels"])[0];
+    p.field(ME, &["Chicken à la King", "Storm Crow"]);
+    p.moves(ME, &["cast Xenosquirrels"]);
+    p.run(1);
+    assert_eq!(counters(&p, squirrels), 2, "{}", p.log());
+}
+
+#[test]
+fn miss_highwater_gets_what_the_loser_had() {
+    let mut p = Position::with_players(3);
+    p.field(ME, &["Miss Highwater"]);
+    p.field(YOU, &["Grizzly Bears", "Forest", "Millstone"]);
+    p.hand(YOU, &["Shock"]);
+    p.moves(ME, &["attack Miss Highwater"]);
+    p.moves(YOU, &["then yes"]);
+    p.run(1);
+    assert_eq!(p.game.player(YOU).hand.len(), 7, "{:?} {}", p.game.player(YOU).counters, p.log());
+    assert_eq!(p.game.player(YOU).counters.len(), 1, "{}", p.log());
+    p.game.player_mut(YOU).life = 0;
+    p.run(1);
+    let mut mine: Vec<_> = p.game.battlefield.iter().map(|id| p.game.name(*id).to_owned()).collect();
+    mine.sort_unstable();
+    assert_eq!(mine, ["Grizzly Bears", "Millstone", "Miss Highwater"], "{}", p.log());
+}
+
+#[test]
+fn obscura_confluence_returns_from_that_players_graveyard() {
+    let mut p = with_lands();
+    let theirs = p.put(YOU, Zone::Graveyard, &["Grizzly Bears"])[0];
+    let mine = p.put(ME, Zone::Graveyard, &["Hill Giant"])[0];
+    p.hand(ME, &["Obscura Confluence"]);
+    let give = "Target player returns a creature card from their graveyard to their hand.";
+    p.moves(ME, &["cast Obscura Confluence", give, give, give, "you", "me", "you"]);
+    p.run(1);
+    assert_eq!([p.zone(theirs), p.zone(mine)], [Zone::Hand; 2], "{}", p.log());
+}

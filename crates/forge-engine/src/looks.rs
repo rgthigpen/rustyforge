@@ -50,6 +50,9 @@ pub enum Look {
     /// You have cast a spell with that name this turn.
     NamedLikeCast,
     Never,
+    /// Not in the sector that the source is in, and in the one chosen for the source.
+    OtherSector,
+    ChosenSector,
     /// Untapped as the turn began.
     BeganUntapped,
     /// The player that the source enchants is not enchanted by anything with that name.
@@ -390,6 +393,8 @@ impl Game {
                 names.any(|name| *name == card.rules.name)
             }
             Look::Never => false,
+            Look::OtherSector => card.marks.sector != ctx.source.marks.sector,
+            Look::ChosenSector => card.marks.sector == self.card(ctx.source.obj.id).marks.chosen_sector,
             Look::BeganUntapped => self.card(card.obj.id).marks.began_untapped,
             Look::NewCurse => self.card(ctx.source.obj.id).marks.enchants.is_some_and(|p| {
                 let same = |id: &crate::state::CardId| {

@@ -64,6 +64,7 @@ mod replacing;
 mod retarget;
 mod reveal;
 mod rooms;
+mod sectors;
 pub(crate) mod set_state;
 mod shield;
 mod small;
@@ -154,6 +155,7 @@ const FAMILIES: &[Family] = &[
     change_zone::lower,
     choose::lower,
     contraptions::lower,
+    sectors::lower,
     control::lower,
     control::lower_more,
     copy::lower,
@@ -657,10 +659,7 @@ impl Game {
                 // Java: `getDefinedEntities`. With several names the same card can be there twice
                 let objects: Vec<_> = match what {
                     Defined::All(list) => list.iter().flat_map(|d| self.with_counters(d, ctx, steps)).collect(),
-                    what => {
-                        let objects = self.with_counters(what, ctx, steps).into_iter();
-                        objects.filter(|t| matches!(t, Target::Card(_))).collect()
-                    }
+                    what => self.with_counters(what, ctx, steps),
                 };
                 let puts = objects.into_iter().map(|t| (t, kind.clone(), n));
                 self.put_counters(io, puts.collect(), ctx.you)?;

@@ -746,6 +746,9 @@ fn search(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<Op> {
         return Err("param ChangeZone search with targets that are cards".to_owned());
     }
     let kinds = r.get("ChangeType").unwrap_or_default();
+    // only that player's zones are looked at
+    let own = if targets && who.is_none() { kinds.strip_suffix(".OwnedBy ThisTargetedPlayer") } else { None };
+    let kinds = own.unwrap_or(kinds);
     // nothing is filtered if the script names the cards
     let (each, kinds) = match (kinds.strip_prefix("EACH "), &what) {
         (_, Some(_)) | (None, None) if kinds.is_empty() || what.is_some() => (false, Vec::new()),
@@ -787,7 +790,7 @@ fn search(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<Op> {
         landing,
         who,
         targeted: targets,
-        chooser: r.get("Chooser").map(|d| l.defined(d)).transpose()?,
+        chooser: r.get("Chooser").map(|d| l.defined_with(d, targets)).transpose()?,
         optional: r.get("Optional").is_some(),
         mandatory: r.flag("Mandatory")?,
         shuffle: match (r.get("Shuffle"), r.get("NoShuffle")) {
@@ -1090,6 +1093,13 @@ impl Search {
         if looks && top.is_some() {
             // only searches of one's own library count
             g.past_mut(p).searches += i32::from(decider == p);
+            // Java: `ChangeZoneEffect.handleCastWhileSearching`. What was cast cannot be found
+            let castable = |id: &CardId| decider == p && g.card(*id).rules.cast_when_searching;
+            for id in open.iter().copied().filter(castable).collect::<Vec<_>>() {
+                if super::play::while_searching(g, io, ctx, decider, id)? {
+                    open.retain(|o| *o != id);
+                }
+            }
             if self.remember_searcher {
                 g.remember(ctx, [Target::Player(p)]);
             }

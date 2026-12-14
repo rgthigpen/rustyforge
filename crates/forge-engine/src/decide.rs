@@ -30,6 +30,8 @@ pub enum Question {
     Help,
     /// Which one of several costs to pay in addition.
     OneCost,
+    /// Which result of a die to change by one, if any.
+    ChangeRoll,
     /// What to get protection from.
     Protection,
     /// Which of these doors to lock or unlock.
@@ -168,6 +170,8 @@ pub enum Wanted {
     Vote,
     /// One of the player's stickers, as `Sheet STK1: text`.
     Sticker,
+    /// A sector of the battlefield.
+    Sector,
     /// Between two things, the first of them as "yes".
     Either,
 }

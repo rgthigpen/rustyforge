@@ -170,6 +170,12 @@ What is not yet as in Java, and what it would take to see it.
 | "With the same name as the targeted creature" is about the name it had when it left, also if it was a copy only for as long as something was attached to it: Eradicate on a creature with Dinosaur Headdress (seed 3111000, game 60) | What is attached comes off as the creature leaves, which ends the copy, and then the name counts that is printed on it |
 | A static triggered ability of a spell belongs to whoever cast it, even if the spell has left the stack before the ability runs: Approach of the Second Sun, cast with Talent of the Telepath and put into the graveyard with the other revealed cards (seed 3110000, game 168) | `TriggerHandler.runWaitingTrigger` asks who controls the card by then, and in a graveyard that is its owner |
 
+Night Shift of the Living Dead and Xenosquirrels, which change a die after it was rolled, are played as their text
+says, and not as `RollDiceEffect.rollDiceForPlayer` does it. Two things there are different, both from reading only:
+whoever picked a die is asked again until they pay, so a game with Forge's AI never goes on, and a die that was changed
+is gone from the list that `SubsForEach`, `UseDifferenceBetweenRolls` and `StoreResults` use. Here a player is asked
+once for each of the cards, and the die stays. No recorded game can have these two cards.
+
 ## Cards that wait
 
 Cards from the list of single pieces that are still refused, because each needs something of its own that no other
@@ -193,6 +199,7 @@ card here asks for. None of them is impossible.
 | A-Baba Lysaga, Night Witch | `AnnounceType$` as a spell is cast |
 | Backdraft | The damage that a spell, kept as a copy, dealt this turn |
 | Thoughtsteal Sprites | Only Vendillion Clique, which is in its spellbook |
+| Illusionary Mask | `CanPayManaCost`, which compares a mana cost with the mana that was spent on the ability, and an effect that turns the creature up before it assigns or deals damage (`AssignDealDamage`, which Java asks about at four places), is dealt damage or becomes tapped |
 
 ## Suspected bugs in Java
 
@@ -225,11 +232,8 @@ Read this before you try these again.
   ability is there several times, and triggers several times, until `resetActiveTriggers` starts over. How
   often depends on how many of these calls happened in between. To play it as Java does means to copy each
   place that calls either of them.
-- Night Shift of the Living Dead, Xenosquirrels and Monitor Monitor change a die after it was rolled. From
-  reading `RollDiceEffect.rollDiceForPlayer`: who picked a die to change for the first two is asked again until they
-  pay, so Java never gets any further with a player who does not want to, and `payCostDuringRoll` of Forge's
-  AI always refuses. A die that was changed is also gone from the list that `SubsForEach`,
-  `UseDifferenceBetweenRolls` and `StoreResults` use, which can leave it empty. There is nothing sound to compare with.
+- Monitor Monitor rolls dice again after they were rolled (`RollDiceEffect.rollDiceForPlayer`). Forge's AI always
+  refuses to pay for that (`payCostDuringRoll`), so no recording would show it.
 
 ## Done
 

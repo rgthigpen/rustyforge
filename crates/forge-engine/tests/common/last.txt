@@ -1617,3 +1617,102 @@ ManaCost:no cost
 Colors:blue
 Types:Creature Beeble
 PT:1/1
+
+Name:The Rebellious Intelligence
+ManaCost:5
+Types:Legendary Artifact Creature Rebel
+PT:5/5
+T:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | Execute$ TrigWish | TriggerZones$ Battlefield | TriggerDescription$ At the beginning of your upkeep, put a random card from outside the game into your hand.
+SVar:TrigWish:DB$ ChangeZone | Origin$ Sideboard | Destination$ Hand | ChangeType$ Card.YouOwn | Hidden$ True | AtRandom$ True
+A:AB$ Mana | Cost$ T | Produced$ W U B R G | RestrictValid$ CantPayGenericCosts | SpellDescription$ Add {W}{U}{B}{R}{G}. This mana can't be spent to pay generic mana costs.
+
+Name:Jegantha, the Wellspring
+ManaCost:4 RG
+Types:Legendary Creature Elemental Elk
+PT:5/5
+K:Companion:Special:UniqueManaSymbols:No card in your starting deck has more than one of the same mana symbol in its mana cost.
+A:AB$ Mana | Cost$ T | Produced$ W U B R G | RestrictValid$ CantPayGenericCosts | SpellDescription$ Add {W}{U}{B}{R}{G}. This mana can't be spent to pay generic mana costs.
+
+Name:Emblazoned Golem
+ManaCost:2
+Types:Artifact Creature Golem
+PT:1/2
+K:Kicker:X
+K:Spend only colored mana on X. No more than one mana of each color may be spent this way.
+K:etbCounter:P1P1:X:CheckSVar$ WasKicked:If CARDNAME was kicked, it enters with X +1/+1 counters on it.
+SVar:X:Count$xPaid
+SVar:WasKicked:Count$Kicked.1.0
+
+Name:Space Beleren
+ManaCost:2 W U
+Types:Legendary Planeswalker Jace
+Loyalty:3
+K:Space sculptor
+A:AB$ Effect | Cost$ AddCounter<1/LOYALTY> | Planeswalker$ True | StaticAbilities$ SectorBlock | SpellDescription$ Creatures in each sector can be blocked this turn only by creatures in the same sector.
+SVar:SectorBlock:Mode$ CantBlockBy | ValidAttacker$ Creature | ValidBlockerRelative$ Creature.DifferentSector | Description$ Creatures in each sector can be blocked this turn only by creatures in the same sector.
+A:AB$ ChooseSector | Cost$ SubCounter<1/LOYALTY> | Planeswalker$ True | SubAbility$ DBPutCounterAll | AILogic$ Pump | SpellDescription$ Put a +1/+1 counter on each creature in the sector of your choice.
+SVar:DBPutCounterAll:DB$ PutCounterAll | ValidCards$ Creature.ChosenSector | CounterType$ P1P1 | StackDescription$ None
+A:AB$ ChooseSector | Cost$ SubCounter<5/LOYALTY> | Planeswalker$ True | Ultimate$ True | SubAbility$ DBDestroyAll | AILogic$ Destroy | SpellDescription$ Destroy all creatures in the sector of your choice.
+SVar:DBDestroyAll:DB$ DestroyAll | ValidCards$ Creature.ChosenSector | StackDescription$ None
+
+Name:Panglacial Wurm
+ManaCost:5 G G
+Types:Creature Wurm
+PT:9/5
+K:Trample
+K:While you're searching your library, you may cast CARDNAME from your library.
+
+Name:Rampant Growth
+ManaCost:1 G
+Types:Sorcery
+A:SP$ ChangeZone | Origin$ Library | Destination$ Battlefield | ChangeType$ Land.Basic | ChangeTypeDesc$ basic land | Tapped$ True | ChangeNum$ 1 | StackDescription$ Search your library for a basic land card, put that card onto the battlefield tapped, then shuffle. | SpellDescription$ Search your library for a basic land card, put that card onto the battlefield tapped, then shuffle.
+
+Name:Night Shift of the Living Dead
+ManaCost:3 B
+Types:Enchantment
+K:After you roll a die, you may pay 1 life. If you do, increase or decrease the result by 1. Do this only once each turn.
+T:Mode$ TurnBegin | Execute$ ResetTurnCount | Static$ True
+SVar:ResetTurnCount:DB$ StoreSVar | SVar$ ModsThisTurn | Type$ Number | Expression$ 0
+T:Mode$ RolledDie | TriggerZones$ Battlefield | Execute$ TrigToken | ValidPlayer$ You | ValidResult$ EQ6 | TriggerDescription$ Whenever you roll a 6, create a 2/2 black Zombie Employee creature token.
+SVar:TrigToken:DB$ Token | TokenScript$ b_2_2_zombie_employee
+SVar:RollModificationsLimit:1
+SVar:ModsThisTurn:Number$0
+SVar:RollModifyCost:PayLife<1>
+
+Name:Xenosquirrels
+ManaCost:1 B
+Types:Creature Alien Squirrel
+PT:0/0
+K:etbCounter:P1P1:2
+K:After you roll a die, you may remove a +1/+1 counter from Xenosquirrels. If you do, increase or decrease the result by 1.
+SVar:RollModifyCost:SubCounter<1/P1P1>
+SVar:RollModificationsLimit:None
+SVar:ModsThisTurn:Number$0
+
+Name:Miss Highwater
+ManaCost:2 B B
+Types:Legendary Creature Demon Advisor
+PT:5/3
+K:Menace
+T:Mode$ DamageDone | ValidSource$ Card.Self | ValidTarget$ Player.counters_EQ0_Contract | CombatDamage$ True | Execute$ TrigDraw | TriggerDescription$ Whenever CARDNAME deals combat damage to a player who doesn't have a contract counter, they may discard their hand. If they do, they draw seven cards and get a contract counter. For as long as they have a contract counter, when they lose the game, for each artifact and creature they controlled, create a token that's a copy of it.
+SVar:TrigDraw:DB$ Draw | Defined$ TriggeredTarget | NumCards$ 7 | UnlessCost$ Discard<1/Hand> | UnlessPayer$ TriggeredTarget | UnlessSwitched$ True | UnlessResolveSubs$ WhenPaid | SubAbility$ DBPutCounter
+SVar:DBPutCounter:DB$ PutCounter | Defined$ TriggeredTarget | CounterType$ Contract | CounterNum$ 1 | SubAbility$ DBEffect
+SVar:DBEffect:DB$ Effect | RememberObjects$ TriggeredTarget | Triggers$ LoseGameTrigger,ExileEffect | Duration$ Permanent
+SVar:LoseGameTrigger:Mode$ LosesGame | ValidPlayer$ Player.IsRemembered | Execute$ TrigCopy | TriggerDescription$ When that player loses the game, for each artifact and creature they controlled, create a token that's a copy of it.
+SVar:TrigCopy:DB$ CopyPermanent | Defined$ TriggeredLastStateBattlefieldLKICopy.Creature+ControlledBy TriggeredPlayer,Artifact+ControlledBy TriggeredPlayer
+SVar:ExileEffect:Mode$ Always | TriggerZones$ Battlefield | CheckDefinedPlayer$ Player.IsRemembered+counters_EQ0_Contract | Execute$ RemoveEffect | Static$ True
+SVar:RemoveEffect:DB$ ChangeZone | Origin$ Command | Destination$ Exile | Defined$ Self
+
+Name:Obscura Confluence
+ManaCost:1 W U B
+Types:Instant
+A:SP$ Charm | Choices$ Animate,Connive,Return | CharmNum$ 3 | CanRepeatModes$ True
+SVar:Animate:DB$ Animate | ValidTgts$ Creature | RemoveAllAbilities$ True | Power$ 1 | Toughness$ 1 | SpellDescription$ Until end of turn, target creature loses all abilities and has base power and toughness 1/1.
+SVar:Connive:DB$ Connive | ValidTgts$ Creature | SpellDescription$ Target creature connives. (Draw a card, then discard a card. If you discarded a nonland card, put a +1/+1 counter on that creature.)
+SVar:Return:DB$ ChangeZone | ValidTgts$ Player | Hidden$ True | Mandatory$ True | ChangeType$ Creature.OwnedBy ThisTargetedPlayer | ChangeTypeDesc$ creature | Chooser$ ThisTargetedPlayer | ChangeNum$ 1 | Origin$ Graveyard | Destination$ Hand | SpellDescription$ Target player returns a creature card from their graveyard to their hand.
+
+Name:b_2_2_zombie_employee
+ManaCost:no cost
+Colors:black
+Types:Creature Zombie Employee
+PT:2/2

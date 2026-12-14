@@ -50,6 +50,8 @@ pub enum Rule {
         attacker: Option<Filter>,
         blocker: Option<Filter>,
         defender: Option<Filter>,
+        /// What the blocker is for the attacker.
+        relative: Option<Filter>,
     },
     /// Creatures can be blocked as though they didn't have landwalk.
     IgnoreLandwalk {
@@ -375,6 +377,7 @@ impl Lower<'_> {
                         attacker: filter("ValidAttacker")?,
                         blocker: filter("ValidBlocker")?,
                         defender: filter("ValidDefender")?,
+                        relative: filter("ValidBlockerRelative")?,
                     }]
                 }
                 M::IgnoreLandwalk => vec![Rule::IgnoreLandwalk {
@@ -803,8 +806,10 @@ impl Game {
         attacker.now.kws.has(Kw::Unblockable)
             || self.guarded_from_blocks(attacker, blocker)
             || self.any_law(None, |rule, ctx| match rule {
-                Rule::CantBlockBy { attacker: a, blocker: b, defender } => {
+                Rule::CantBlockBy { attacker: a, blocker: b, defender, relative } => {
+                    let to = || self.ctx_of(Arc::new(attacker.clone()));
                     self.fits(a, attacker, ctx)
+                        && relative.as_ref().is_none_or(|f| self.matches(f, blocker, &to()))
                         && self.fits(b, blocker, ctx)
                         && self.fits_player(defender, blocker.controller, ctx)
                 }

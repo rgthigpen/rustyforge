@@ -10,7 +10,8 @@ use crate::lasting::Until;
 use crate::poison::{DEADLY, poison};
 use crate::replace::{Attempt, Loss, What};
 use crate::rules::{CounterKind, Kw, Phase, UntapLimit, Way, Zone};
-use crate::state::{CardId, Ctx, Game, PlayerId, Target, Winner};
+use crate::state::{CardId, Cause, Ctx, Game, PlayerId, Target, Winner};
+use crate::watched::{Key, Thing};
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
 
@@ -742,6 +743,7 @@ impl Game {
         fallen.extend(
             roles.iter().filter(|r| !fallen.contains(r) && roles.iter().any(|o| newer(o, r))).collect::<Vec<_>>(),
         );
+        changed |= self.assign_sectors(io)?;
         self.bless();
         changed |= self.start_engines();
         // all of these are there until the last of them has been found. Java: `noRegCreats`
@@ -862,7 +864,10 @@ impl Game {
         }
         self.say(|g| format!("{} loses the game", g.player(p).name));
         self.player_mut(p).lost = true;
-        self.player_event(forge_cards::TriggerType::LosesGame, p, 0, None);
+        // what was there is known to what triggers, although the cards of that player leave at once
+        let field: Vec<_> = self.battlefield.iter().map(|id| Thing::Card(self.snap(*id))).collect();
+        let cause = Cause { player: Some(p), ..Cause::default() }.with(Key::Player, [Thing::Player(p)]);
+        self.happen_watched(forge_cards::TriggerType::LosesGame, cause.with(Key::LastField, field));
         Ok(true)
     }
 

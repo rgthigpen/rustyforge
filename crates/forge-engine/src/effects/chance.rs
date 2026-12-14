@@ -6,6 +6,7 @@ use forge_cards::ability::Ability;
 use forge_cards::{ApiType, TriggerType};
 
 use super::{Act, Io};
+use crate::cost::{Bill, Of};
 use crate::decide::{Choice, Question, Wanted};
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::quirks::Quirk;
@@ -187,6 +188,8 @@ impl Game {
         if highest_only && rolls.len() > 1 {
             rolls.drain(..rolls.len() - 1);
         }
+        let naturals = rolls.clone();
+        self.change_rolls(io, p, &mut rolls)?;
         self.past_mut(p).rolls.extend(&rolls);
         // Java counts from how many there were to be at first
         let before = self.player(p).rolls + rolling.dice - n;
@@ -196,15 +199,63 @@ impl Game {
             let cause = Cause { player: Some(p), amount, flags, die: Some(die), ..Cause::default() };
             self.happen_watched(mode, cause.with(Key::Player, [Thing::Player(p)]));
         };
-        for (natural, number) in rolls.iter().copied().zip(before + 1..) {
+        for ((natural, result), number) in naturals.into_iter().zip(&rolls).zip(before + 1..) {
             let die = Die { sides, natural, number, ..Die::default() };
-            happen(TriggerType::RolledDie, natural + modifier, die);
+            happen(TriggerType::RolledDie, result + modifier, die);
         }
         if let Some(highest) = rolls.iter().max() {
             let die = Die { sides, highest: highest + modifier, ..Die::default() };
             happen(TriggerType::RolledDieOnce, rolls.iter().map(|r| r + modifier).sum(), die);
         }
         Ok(rolls)
+    }
+
+    /// Pays to change results by one. Java: the modification phase of `RollDiceEffect.rollDiceForPlayer`, which never
+    /// ends if somebody does not pay after all, so that is only asked once here.
+    fn change_rolls(&mut self, io: Io<'_, '_>, p: PlayerId, rolls: &mut [i32]) -> Result<(), Stop> {
+        let mut changed = vec![false; rolls.len()];
+        loop {
+            let mut able = Vec::new();
+            for id in self.battlefield.clone().into_iter().filter(|id| self.card(*id).controller == p) {
+                let Some((cost, once)) = self.card(id).rules.changes_rolls.clone() else { continue };
+                let ctx = self.ctx(id);
+                let bill = Bill { ctx: &ctx, payer: p, of: Of::Effect, steps: None };
+                let open = !once || self.card(id).marks.changed_roll != self.turn;
+                if open && self.can_pay(&cost, &bill) {
+                    able.push((id, cost));
+                }
+            }
+            // a result is only changed by each of them once, one after the other
+            let mut any = false;
+            for (id, cost) in able {
+                let (mut open, mut places): (Vec<i32>, Vec<usize>) = (Vec::new(), Vec::new());
+                for (i, r) in rolls.iter().enumerate().filter(|(i, _)| !changed[*i]) {
+                    if !open.contains(r) {
+                        open.push(*r);
+                        places.push(i);
+                    }
+                }
+                let choices = open.iter().copied().map(Choice::Number).collect();
+                let Some(&at) = self.ask(io, p, Question::ChangeRoll, Some(id), choices, 0, 1)?.first() else {
+                    continue;
+                };
+                let ctx = self.ctx(id);
+                let bill = Bill { ctx: &ctx, payer: p, of: Of::Effect, steps: None };
+                if self.pay(io, &cost, &bill, None)?.is_none() {
+                    continue;
+                }
+                self.card_mut(id).marks.changed_roll = self.turn;
+                let choices = vec![Choice::Text("increase".to_owned()), Choice::Text("decrease".to_owned())];
+                let up = self.ask(io, p, Question::Choose(Wanted::Either), Some(id), choices, 1, 1)? == [0];
+                rolls[places[at]] += if up { 1 } else { -1 };
+                self.say(|g| format!("{}: {} is now {}", g.name(id), open[at], rolls[places[at]]));
+                changed[places[at]] = true;
+                any = true;
+            }
+            if !any || changed.iter().all(|c| *c) {
+                return Ok(());
+            }
+        }
     }
 
     /// Whether `p` wins a flip, or gets heads if nobody calls it. Java: `FlipCoinEffect.flipCoin`.

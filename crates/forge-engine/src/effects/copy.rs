@@ -388,7 +388,7 @@ impl Original {
                 // as it was when it had the ability, even if it has died since
                 return g.known(ctx.source.obj).into_iter().collect();
             }
-            if *d == Defined::TriggerCard {
+            if matches!(d, Defined::TriggerCard | Defined::LastField(_)) {
                 // a copy of the card as it was when this triggered, face down if it was
                 return g.as_they_were(d, ctx, steps);
             }
