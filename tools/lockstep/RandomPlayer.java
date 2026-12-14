@@ -335,10 +335,57 @@ class RandomPlayer extends PlayerControllerAi {
             // some rules only look at these, which are set once it is there
             seen.setCastSA(sa);
             seen.setCastFrom(host.getZone());
-            return sa.checkRestrictions(player) && sa.isLegalAfterStack() && hasOffering(sa) ? aimed(sa) : null;
+            if (seen != host) {
+                // a copy keeps the mana value that it had before it became a prototype or was turned face down
+                seen.setLKICMC(-1);
+                seen.setLKICMC(seen.getCMC());
+            }
+            if (sa.checkRestrictions(player)) {
+                return sa.isLegalAfterStack() && hasOffering(sa) ? aimed(sa) : null;
+            }
+            int x = enoughX(sa, seen);
+            if (x < 0 || !hasOffering(sa)) {
+                return null;
+            }
+            Boolean paid = aimed(sa);
+            return paid == null ? null : paid && ComputerUtilCost.setMaxXValue(sa, player, false) >= x;
         } finally {
             seen.setCastSA(castBefore);
             seen.setCastFrom(fromBefore);
+            sa.setHostCard(host);
+        }
+    }
+
+    /**
+     * The smallest X with which it may be cast, or -1. {@link PlaySpellAbility} asks about that only after X was
+     * announced, and X counts for the mana value of what is on the stack.
+     */
+    private int enoughX(SpellAbility sa, Card seen) {
+        Cost cost = sa.getPayCosts();
+        int xs = cost == null || !cost.hasManaCost() || seen.getManaCost() == null ? 0 : Math.min(cost.getCostMana().getAmountOfX(), seen.getManaCost().countX());
+        if (xs == 0) {
+            return -1;
+        }
+        Card there = forge.game.card.CardCopyService.getLKICopy(seen);
+        there.setController(player, 0);
+        there.setCastSA(sa);
+        there.setCastFrom(seen.getCastFrom());
+        int without = seen.getCMC();
+        Integer before = sa.getXManaCostPaid();
+        Card host = sa.getHostCard();
+        try {
+            sa.setHostCard(there);
+            var bounds = forge.game.ability.AbilityUtils.getAnnouncementBounds(sa, "X");
+            for (int x = bounds.getMinimum(); x <= Math.min(20, bounds.getMaximum()); x++) {
+                sa.setXManaCostPaid(x);
+                there.setLKICMC(without + x * xs);
+                if (sa.checkRestrictions(player) && sa.isLegalAfterStack()) {
+                    return x;
+                }
+            }
+            return -1;
+        } finally {
+            sa.setXManaCostPaid(before);
             sa.setHostCard(host);
         }
     }

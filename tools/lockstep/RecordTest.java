@@ -35,6 +35,11 @@ public final class RecordTest {
         return new ArrayList<>(recorder.lines.subList(from, recorder.lines.size())).stream().filter(l -> l.startsWith("is\t")).toList();
     }
 
+    /** The spells that the recorder says could be cast. */
+    private static List<String> offered(RandomPlayer p) {
+        return p.allowed().keySet().stream().filter(forge.game.spellability.SpellAbility::isSpell).map(sa -> sa.getHostCard().getName()).sorted().toList();
+    }
+
     private static void expect(String what, boolean right, Object said) {
         System.out.println((right ? "right: " : "WRONG: ") + what + " " + said);
         if (!right) {
@@ -105,6 +110,19 @@ public final class RecordTest {
         expect("the random player does not", !random.affordable(life), "");
         p.getZone(ZoneType.Battlefield).add(Card.fromPaperCard(StaticData.instance().getCommonCards().getCard("Forest"), p));
         expect("it does with two lands", random.affordable(life), "");
+
+        // what may be cast depends on the mana value that it will have
+        for (String name : List.of("Blaze", "Shock", "Iron-Craw Crusher")) {
+            p.getZone(ZoneType.Hand).add(Card.fromPaperCard(StaticData.instance().getCommonCards().getCard(name), p));
+        }
+        Card law = Card.fromPaperCard(StaticData.instance().getCommonCards().getCard("Plains"), game.getPlayers().get(1));
+        game.getPlayers().get(1).getZone(ZoneType.Battlefield).add(law);
+        expect("three cards in four ways", offered(random).equals(List.of("Blaze", "Iron-Craw Crusher", "Iron-Craw Crusher", "Shock")), offered(random));
+        var small = law.addStaticAbility("Mode$ CantBeCast | ValidCard$ Card.cmcLE3 | Caster$ Opponent | Description$ Nothing small.");
+        expect("X can be large enough", offered(random).equals(List.of("Blaze", "Iron-Craw Crusher", "Iron-Craw Crusher")), offered(random));
+        law.getCurrentState().removeStaticAbility(small);
+        law.addStaticAbility("Mode$ CantBeCast | ValidCard$ Card.cmcGE5 | Caster$ Opponent | Description$ Nothing large.");
+        expect("a prototype is smaller", offered(random).equals(List.of("Blaze", "Iron-Craw Crusher", "Shock")), offered(random));
         System.out.println("the recorder forgets what it takes back");
         System.exit(0);
     }
