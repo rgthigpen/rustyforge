@@ -904,6 +904,7 @@ impl Game {
                     && self.passes(&trigger.tests, &Cause::default(), &ctx).is_some()
                     && self.all_hold(&trigger.conditions, &ctx)
                 {
+                    crate::seen::fired(&ctx.source.rules.name, trigger);
                     self.pending.push(PendingTrigger {
                         trigger: Arc::clone(trigger),
                         ctx,
