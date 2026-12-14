@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use forge_cards::CoreType;
 use forge_cards::types::TypeLine;
 use forge_engine::Game;
-use forge_engine::rules::{CardRules, Zone};
+use forge_engine::rules::{CardRules, Face, Zone};
 use forge_engine::state::{Card, StackItem, Target};
 
 use super::{Follower, Record, lies_with_loser, plain};
@@ -136,7 +136,8 @@ impl Follower {
             }
             let there = matches!(c.zone, Zone::Battlefield | Zone::PhasedOut);
             // a line says what has changed, elsewhere only if it is not what the card says
-            let front = c.original();
+            // Java writes what a card is as a prototype over its front: `Card.setSplitStateToPlayAbility`
+            let front = if c.face == Face::Prototype { c.base() } else { c.original() };
             let usual = (!there).then(|| types(&front.types, front));
             let java_types = self.types_of.get(&java).cloned().or(usual).unwrap_or_else(|| "unknown".to_owned());
             let here = types(&c.rules.types, &c.rules);
