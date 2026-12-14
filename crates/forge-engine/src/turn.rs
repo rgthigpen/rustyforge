@@ -881,6 +881,8 @@ impl Game {
                 self.replace_lost_monarch();
                 self.replace_lost_initiative();
             }
+            let lost: Vec<_> = self.player_ids().filter(|p| self.player(*p).lost).collect();
+            self.stack.retain(|s| !lost.contains(&s.ctx.you));
         } else if alive.len() < self.players.len() && self.winner.is_none() {
             self.remove_losers(io)?;
         }

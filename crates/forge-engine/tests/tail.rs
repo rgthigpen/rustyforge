@@ -1055,6 +1055,17 @@ fn another_x_can_make_a_spell_legal() {
     assert_eq!(p.life(YOU), 19, "{}", p.log());
 }
 
+/// Java: `Game.onPlayerLost` takes away what the loser has on the stack, also if that ends the game.
+#[test]
+fn nothing_of_a_loser_stays_on_the_stack() {
+    let mut p = with(&["Mountain", "Mountain"]);
+    p.game.player_mut(ME).life = 2;
+    p.hand(ME, &["Shock", "Shock"]);
+    p.moves(ME, &["cast Shock", "you", "cast Shock", "me"]);
+    p.run(1);
+    assert_eq!((p.game.winner, p.game.stack.len()), (Some(Some(YOU)), 0), "{}", p.log());
+}
+
 /// Java: `PumpEffect` with an amount that is worked out never takes less than zero.
 #[test]
 fn a_weak_creature_that_is_enlisted_takes_nothing_away() {
