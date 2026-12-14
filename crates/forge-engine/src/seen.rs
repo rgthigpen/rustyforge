@@ -36,6 +36,10 @@ pub fn start() {
     ON.store(true, Ordering::Relaxed);
 }
 
+pub fn is_on() -> bool {
+    ON.load(Ordering::Relaxed)
+}
+
 /// The blocks that did something so far, as [`blocks`] names them.
 pub fn all() -> BTreeSet<String> {
     SEEN.lock().map(|seen| seen.clone()).unwrap_or_default()

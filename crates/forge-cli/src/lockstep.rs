@@ -4090,6 +4090,9 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
         let end = records.len() - 1;
         records.drain(state..end);
     }
+    if forge_engine::seen::is_on() {
+        crate::silent::note_java(records.iter().map(|r| &r.fields[..]));
+    }
     let version = records.iter().find(|r| r.kind() == "version").and_then(|r| r.get(1).parse().ok()).unwrap_or(1);
     // the state after somebody has won is for the end
     let mut last_state = Vec::new();
