@@ -3835,6 +3835,10 @@ impl<'a> Lower<'a> {
             "While you're searching your library, you may cast CARDNAME from your library." => {
                 rules.cast_when_searching = true;
             }
+            // Java: `RollDiceEffect.getRerollCards`
+            "Once each turn, you may pay {1} to reroll one or more dice you rolled." => {
+                rules.rolls_again = Some(self.extra("1")?);
+            }
             // Java: `RollDiceEffect.getIncrementCards`
             "After you roll a die, you may pay 1 life. If you do, increase or decrease the result by 1. Do this only \
              once each turn." => rules.changes_rolls = Some((self.extra("PayLife<1>")?, true)),

@@ -2389,3 +2389,27 @@ fn mysterious_confluence_casts_another_one() {
     let cast = p.log().lines().filter(|l| l.contains("casts") && l.contains("Confluence")).count();
     assert_eq!(cast, 2, "{}", p.log());
 }
+
+#[test]
+fn monitor_monitor_rolls_again() {
+    let game = |answers: &[&str]| {
+        let mut p = with_lands();
+        p.field(ME, &["Monitor Monitor", "Chicken à la King", "Storm Crow", "Storm Crow"]);
+        p.moves(ME, &[&["use Chicken à la King"], answers].concat());
+        p.run(1);
+        p
+    };
+    let rolled = |p: &Position| {
+        let log = p.log();
+        let at = log.find("rolls [").expect("a die is rolled") + "rolls [".len();
+        log[at..=at].to_owned()
+    };
+    let p = game(&[]);
+    assert!(!p.log().contains("Monitor Monitor:"), "{}", p.log());
+    let n = rolled(&p);
+    // once each turn, so the second die stays
+    let p = game(&[&format!("then {n}"), "use Chicken à la King"]);
+    assert_eq!(p.log().matches("Monitor Monitor: me has [").count(), 1, "{}", p.log());
+    let tapped = p.game.battlefield.iter().filter(|id| p.game.card(**id).tapped).count();
+    assert_eq!(tapped, 3, "{}", p.log());
+}

@@ -30,6 +30,8 @@ pub enum Question {
     Help,
     /// Which one of several costs to pay in addition.
     OneCost,
+    /// Which dice to roll again, if any.
+    RollAgain,
     /// Which result of a die to change by one, if any.
     ChangeRoll,
     /// What to get protection from.

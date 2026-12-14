@@ -1481,7 +1481,7 @@ impl Follower {
             // `PlayerControllerAi.divideShield` gives nobody anything, and random players leave it at that
             Question::Shield { .. } => number(0),
             // `PlayerControllerAi.payCostDuringRoll` never pays, and random players leave it at that
-            Question::ChangeRoll => Some(Vec::new()),
+            Question::ChangeRoll | Question::RollAgain => Some(Vec::new()),
             // they go on the stack next
             Question::OrderCopies => {
                 let window = self.records[self.at..self.until].iter().filter(|r| !r.used && r.kind() == "stack");

@@ -170,6 +170,7 @@ fn question(game: &Game, d: &Decision) -> String {
         Question::KeepTargets { .. } => "Keep its targets, which are not legal any more?".to_owned(),
         Question::Gift => "Promise a gift?".to_owned(),
         Question::Target { what, .. } => format!("Target {what}:"),
+        Question::RollAgain => "Roll these dice again:".to_owned(),
         Question::ChangeRoll => "Change a result by one:".to_owned(),
         Question::Shield { name, .. } => format!("How much of the shield for {name}?"),
         Question::Share { name, .. } => format!("How much to {name}?"),

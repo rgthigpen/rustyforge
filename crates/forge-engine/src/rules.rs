@@ -2760,6 +2760,8 @@ pub struct CardRules {
     /// After its controller rolls a die, this can be paid to change the result by one, and whether that is done only
     /// once each turn.
     pub changes_rolls: Option<(Cost, bool)>,
+    /// What its controller can pay once each turn to roll dice again.
+    pub rolls_again: Option<Cost>,
     /// Its controller can cast it while searching a library that it is in.
     pub cast_when_searching: bool,
     /// It divides the battlefield into sectors.

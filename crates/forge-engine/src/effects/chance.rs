@@ -200,6 +200,7 @@ impl Game {
         if highest_only && rolls.len() > 1 {
             rolls.drain(..rolls.len() - 1);
         }
+        self.roll_again(io, p, sides, &mut rolls)?;
         let naturals = rolls.clone();
         self.change_rolls(io, p, &mut rolls)?;
         self.past_mut(p).rolls.extend(&rolls);
@@ -222,6 +223,31 @@ impl Game {
             happen(TriggerType::RolledDieOnce, rolls.iter().map(|r| r + modifier).sum(), die);
         }
         Ok(rolls)
+    }
+
+    /// Pays to roll some of the dice again. Java: the reroll phase of `RollDiceEffect.rollDiceForPlayer`.
+    fn roll_again(&mut self, io: Io<'_, '_>, p: PlayerId, sides: i32, rolls: &mut Vec<i32>) -> Result<(), Stop> {
+        for id in self.battlefield.clone() {
+            let card = self.card(id);
+            let Some(cost) = card.rules.rolls_again.clone().filter(|_| card.controller == p) else { continue };
+            let ctx = self.ctx(id);
+            let bill = Bill { ctx: &ctx, payer: p, of: Of::Effect, steps: None };
+            if self.card(id).marks.changed_roll == self.turn || !self.can_pay(&cost, &bill) {
+                continue;
+            }
+            let choices: Vec<_> = rolls.iter().copied().map(Choice::Number).collect();
+            let picked = self.ask(io, p, Question::RollAgain, Some(id), choices, 0, rolls.len())?;
+            if picked.is_empty() || self.pay(io, &cost, &bill, None)?.is_none() {
+                continue;
+            }
+            self.card_mut(id).marks.changed_roll = self.turn;
+            for i in picked {
+                rolls[i] = self.roll_die(io, p, sides);
+            }
+            rolls.sort_unstable();
+            self.say(|g| format!("{}: {} has {rolls:?} now", g.name(id), g.player(p).name));
+        }
+        Ok(())
     }
 
     /// Pays to change results by one. Java: the modification phase of `RollDiceEffect.rollDiceForPlayer`, which never

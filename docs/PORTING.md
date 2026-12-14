@@ -183,6 +183,7 @@ says, and not as `RollDiceEffect.rollDiceForPlayer` does it. Two things there ar
 whoever picked a die is asked again until they pay, so a game with Forge's AI never goes on, and a die that was changed
 is gone from the list that `SubsForEach`, `UseDifferenceBetweenRolls` and `StoreResults` use. Here a player is asked
 once for each of the cards, and the die stays. No recorded game can have these two cards.
+Monitor Monitor, which rolls dice again, has neither problem, but Forge's AI and random players never pay for it.
 
 ## Cards that wait
 
@@ -243,8 +244,6 @@ Read this before you try these again.
   ability is there several times, and triggers several times, until `resetActiveTriggers` starts over. How
   often depends on how many of these calls happened in between. To play it as Java does means to copy each
   place that calls either of them.
-- Monitor Monitor rolls dice again after they were rolled (`RollDiceEffect.rollDiceForPlayer`). Forge's AI always
-  refuses to pay for that (`payCostDuringRoll`), so no recording would show it.
 - Psychic Rebuttal and Ertai's Meddling copy a spell that is no longer on the stack (`CopySpellAbility` with
   `Defined$ Remembered`). From reading `AbilityUtils.getDefinedSpellAbilities`: for a remembered card, as with Psychic
   Rebuttal, Java takes every spell ability that the card has, not the one that was countered, so its targets and X
