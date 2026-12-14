@@ -1275,3 +1275,29 @@ fn a_card_that_was_only_made_is_copied_and_cast() {
     let token = p.game.battlefield.iter().find(|id| p.game.card(**id).token).map(|id| p.game.name(*id));
     assert_eq!(token, Some("Grizzly Bears"), "{}", p.log());
 }
+
+/// Java: `SpellAbilityEffect.addSelfTrigger` adds it to the side that the token shows. Seed 6106300, game 134.
+#[test]
+fn a_copy_of_a_back_side_is_sacrificed_as_well() {
+    let mut p = watched("Fights", &["Notorious Copier"], &[], &["use Notorious Auntie"]);
+    let copier = find(&p, "Notorious Copier");
+    p.game.show_face(copier, forge_engine::rules::Face::Backside);
+    p.run(1);
+    assert!(p.log().contains("creates 1"), "{}", p.log());
+    assert_eq!(p.board(ME).iter().filter(|n| **n == "Notorious Auntie").count(), 1, "{}", p.log());
+}
+
+/// Java: `Card.switchPhaseState` forgets which cards are encoded on it. Seed 6106300, game 292.
+#[test]
+fn a_card_is_no_longer_encoded_on_what_phased_out() {
+    let first = ["cast Small Secret", "then yes"];
+    for (moves, encoded) in [(&[][..], true), (&["main2", "cast Slip Out the Back", "Hill Giant"], false)] {
+        let hand = ["Small Secret", "Slip Out the Back"];
+        let mut p = watched("Fights", &["Hill Giant"], &hand, &[&first, moves].concat());
+        let giant = find(&p, "Hill Giant");
+        p.run(1);
+        let secret = *p.game.player(ME).exile.first().expect("it is exiled");
+        let on = p.game.card(secret).encoded_on.map(|o| o.id);
+        assert_eq!(on, encoded.then_some(giant), "{}", p.log());
+    }
+}

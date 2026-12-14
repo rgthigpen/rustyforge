@@ -968,3 +968,23 @@ Types:Sorcery
 A:SP$ MakeCard | Name$ Grizzly Bears | Zone$ None | RememberMade$ True | SubAbility$ DBCopy | SpellDescription$ Create a copy of Grizzly Bears. You may cast the copy without paying its mana cost.
 SVar:DBCopy:DB$ Play | Valid$ Card.IsRemembered | ValidZone$ None | WithoutManaCost$ True | Amount$ All | CopyCard$ True | SubAbility$ DBCleanup
 SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+
+Name:Notorious Copier
+ManaCost:1
+Types:Creature Goblin
+PT:1/1
+AlternateMode:DoubleFaced
+T:Mode$ Attacks | ValidCard$ Card.Self | Execute$ TrigCopy | TriggerZones$ Battlefield | TriggerDescription$ Never mind.
+SVar:TrigCopy:DB$ GainLife | LifeAmount$ 0
+ALTERNATE
+Name:Notorious Auntie
+ManaCost:no cost
+Types:Creature Goblin
+PT:2/1
+A:AB$ CopyPermanent | Cost$ 0 | Defined$ Self | AtEOTTrig$ Sacrifice | SpellDescription$ Create a token that's a copy of this creature, except it has "At the beginning of the end step, sacrifice this token."
+
+Name:Small Secret
+ManaCost:1
+Types:Sorcery
+K:Cipher
+A:SP$ GainLife | LifeAmount$ 1 | SpellDescription$ You gain 1 life.
