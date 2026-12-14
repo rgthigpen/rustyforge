@@ -144,6 +144,10 @@ counters outside the battlefield, phased-out cards, what is attached to a player
 what each trigger is about, and out of how many something was chosen. Older ones match without any of that. What
 cards remember is written down (`keeps`) but not compared yet.
 
+A unit test shows that the code does what you meant, not that Java does. Paradox Haze was written down as a card
+that never triggers, with a test for it, because the counter in `PhaseHandler` was read without the order in which
+things happen. Five recorded games had the trigger. Record what you only know from reading.
+
 The replayer counts lines that it does not know instead of stopping, so a new line in the recorder needs no new
 version. `tools/lockstep/RecordTest.java` checks that the recorder writes down again what it has taken back.
 
