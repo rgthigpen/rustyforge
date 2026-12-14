@@ -54,6 +54,13 @@ enum What {
     Valid(SpellFilter),
 }
 
+/// Java: `ChangeXEffect`.
+#[derive(Debug)]
+struct ChangeX {
+    what: What,
+    value: Amount,
+}
+
 /// Java: `CounterEffect`, for what the plain one does not know.
 #[derive(Debug)]
 struct Counter {
@@ -112,6 +119,14 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 optional: r.get("Optional").is_some(),
                 remember: r.get("RememberNewCard").is_some() || r.get("RememberCopies").is_some(),
             })
+        }
+        ApiType::ChangeX => {
+            let Some("TriggeredSpellAbility") = r.get("Defined") else {
+                return Err("param ChangeX Defined".to_owned());
+            };
+            aim.mark();
+            let what = What::Spells(l.defined_with("TriggeredSpellAbility", false)?);
+            Arc::new(ChangeX { what, value: l.amount(r.need("Value")?)? })
         }
         ApiType::Counter => {
             let what = match r.get("Defined") {
@@ -412,6 +427,29 @@ impl Act for Copy {
 
     fn cant_be_copied(&self) -> bool {
         self.cant_be_copied
+    }
+}
+
+impl Act for ChangeX {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let x = g.amount(&self.value, ctx, steps);
+        for item in g.spells(&self.what, ctx, steps) {
+            // Java changes it for the card as well, which knows it when it enters
+            if let Some(id) = item.spell {
+                g.card_mut(id).x_paid = x;
+            }
+            let same = |s: &&mut StackItem| match item.spell {
+                Some(id) => s.spell == Some(id),
+                None => s.ctx.item != 0 && s.ctx.item == item.ctx.item,
+            };
+            if let Some(there) = g.stack.iter_mut().find(same) {
+                there.ctx.x = x;
+                if item.spell.is_some() {
+                    Arc::make_mut(&mut there.ctx.source).x_paid = x;
+                }
+            }
+        }
+        Ok(())
     }
 }
 

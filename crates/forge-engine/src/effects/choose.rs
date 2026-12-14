@@ -7,6 +7,7 @@ use forge_cards::mana::Colors;
 use forge_cards::script::Layout;
 
 use super::{Act, Io};
+use crate::chars::creature_types;
 use crate::decide::{Choice, Question, Wanted};
 use crate::lower::{Aim, Lower, Lowered, Reader, zone};
 use crate::rules::{Amount, Defined, Effect, Face, Filter, Op, Zone};
@@ -85,11 +86,19 @@ struct ChooseType {
     types: Vec<String>,
     /// Those of certain cards instead.
     from: Option<TypesOf>,
+    /// Only types that these have, or that most of these cards of a player have.
+    among: Option<Among>,
     at_random: bool,
     /// Next to the one that was chosen first.
     second: bool,
     /// Nothing that was noted before, and what is chosen is noted. Maybe it counts as chosen as well.
     note: Option<bool>,
+}
+
+#[derive(Debug)]
+enum Among {
+    These(Defined),
+    MostOf(Defined, Zone),
 }
 
 #[derive(Debug)]
@@ -343,8 +352,9 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         }
         ApiType::ChoosePlayer => Arc::new(ChoosePlayer {
             who: {
-                // a secret is only one for people, until a cost reveals it
+                // a secret is only one for people, until a cost reveals it, and the rest is only whether others are told
                 r.get("Secretly");
+                r.get("DontNotify");
                 aim.targets_first("You")?
             },
             choices: l.defined_with(r.get("Choices").unwrap_or("Player"), aim.targets)?,
@@ -391,10 +401,24 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             if let Some(list) = r.get("InvalidTypes") {
                 types.retain(|t| !list.split(',').any(|i| i == t));
             }
+            let among = match (r.get("TypesFromDefined"), r.get("MostPrevalentInDefinedZone")) {
+                _ if from.is_some() => None,
+                (None, None) => None,
+                (Some(d), _) => Some(Among::These(l.defined_with(d, aim.targets)?)),
+                (None, Some(text)) => {
+                    let (who, from) = text.split_once('_').unwrap_or((text, "Battlefield"));
+                    let who = if who == "RememberedPlayer" { "Remembered" } else { who };
+                    Some(Among::MostOf(l.defined(who)?, crate::lower::zone(from)?))
+                }
+            };
+            if among.is_some() && r.peek("Type") != Some("Creature") {
+                return Err("param ChooseType TypesFromDefined".to_owned());
+            }
             Arc::new(ChooseType {
                 who: aim.who("You")?,
                 types,
                 from,
+                among,
                 at_random,
                 second: r.get("ChooseType2").is_some(),
                 note: r.get("Note").map(|_| r.get("ChooseNoted").is_some()),
@@ -908,9 +932,72 @@ impl Act for ChoosePlayer {
     }
 }
 
+impl ChooseType {
+    /// The same for types that only certain cards have, which can be other ones for each player.
+    fn choose_among(
+        &self,
+        g: &mut Game,
+        io: Io<'_, '_>,
+        ctx: &mut Ctx,
+        steps: &[Step],
+        who: Vec<PlayerId>,
+    ) -> Result<(), Stop> {
+        for p in who {
+            let mut types = match &self.among {
+                None => self.types.clone(),
+                Some(Among::These(d)) => {
+                    let mut types: Vec<String> = Vec::new();
+                    for t in g.as_they_were(d, ctx, steps).iter().flat_map(|c| creature_types(c)) {
+                        if !types.iter().any(|have| have == t) {
+                            types.push(t.to_owned());
+                        }
+                    }
+                    types
+                }
+                Some(Among::MostOf(d, zone)) => {
+                    let whose = g.defined_players(d, ctx, steps).first().copied();
+                    let cards = whose.map(|p| g.cards_of_player(p, *zone)).unwrap_or_default();
+                    let mut counts: Vec<(String, usize)> = Vec::new();
+                    for id in cards {
+                        for t in creature_types(&g.snap(id)) {
+                            match counts.iter_mut().find(|(have, _)| have == t) {
+                                Some((_, n)) => *n += 1,
+                                None => counts.push((t.to_owned(), 1)),
+                            }
+                        }
+                    }
+                    let most = counts.iter().map(|(_, n)| *n).max();
+                    counts.into_iter().filter(|(_, n)| Some(*n) == most).map(|(t, _)| t).collect()
+                }
+            };
+            if self.note.is_some() {
+                let noted = g.chosen(ctx).noted_types.clone();
+                types.retain(|t| !noted.contains(t));
+            }
+            if types.is_empty() {
+                continue;
+            }
+            let choices = types.iter().cloned().map(Choice::Text).collect();
+            let question = Question::Choose(Wanted::Type);
+            let picked = g.ask(io, p, question, Some(ctx.source.obj.id), choices, 1, 1)?;
+            let picked = picked.first().map(|i| types[*i].clone());
+            if self.note.is_some() {
+                g.chosen_mut(ctx).noted_types.extend(picked.clone());
+            }
+            if self.note != Some(false) {
+                g.chosen_mut(ctx).types = picked;
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Act for ChooseType {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let who = g.in_turn_order(g.defined_players(&self.who, ctx, steps), None);
+        if self.among.is_some() {
+            return self.choose_among(g, io, ctx, steps, who);
+        }
         let mut types = self.types.clone();
         match &self.from {
             None => {}

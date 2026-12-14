@@ -12,7 +12,7 @@ use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::replace::{self, Attempt, Outcome};
 use crate::rules::{AbilityChange, Alt, Amount, CardRules, Deed, Defined, Effect, Face, Op, Tag, Trigger, Zone};
-use crate::state::{CardId, Cause, Ctx, Game, Obj, PlayerId, Root, StackItem, Step, Target};
+use crate::state::{CardId, Cause, Ctx, Game, Moved, Obj, PlayerId, Root, StackItem, Step, Target};
 use crate::turn::Stop;
 
 mod actions;
@@ -195,7 +195,7 @@ const FAMILIES: &[Family] = &[
     plain::lower,
     lessen::lower,
     retarget::lower,
-    |_, api, r, aim| rooms::lower(api, r, aim),
+    rooms::lower,
     protect::lower,
     earthbend::lower,
     crate::at_end::effect,
@@ -247,7 +247,8 @@ impl Game {
         if let Some(id) = item.spell
             && self.card(id).zone == Zone::Stack
         {
-            let how = Arrival { fizzled: Some(fizzled), ..Arrival::default() };
+            let reached = if fizzled { Moved::Fizzled } else { Moved::Resolved };
+            let how = Arrival { fizzled: Some(fizzled), how: Some(reached), ..Arrival::default() };
             if self.card(id).token {
                 self.end_spell_copy(id);
             } else {
@@ -500,6 +501,7 @@ impl Game {
             } else if i > from {
                 self.reset_triggers();
             }
+            ctx.this.clone_from(&steps[i].targets);
             // what filters in this part mean by `ParentTarget`
             if let Some(before) = all[..i].iter().rev().find(|s| s.effect.target.is_some()) {
                 ctx.parent.clone_from(&before.targets);
@@ -519,6 +521,13 @@ impl Game {
                 }
                 let targets = steps[i].targets.clone();
                 self.remember(ctx, targets);
+            }
+            if let Some((fixed, per_x)) = effect.remember_mana {
+                self.change_memory(ctx, |remembered, _| remembered.clear());
+                // even if it cost more than usual. Forge takes the first of it
+                let n = usize::try_from(fixed + per_x * ctx.x).unwrap_or(0);
+                let spent = ctx.spent.iter().take(n).map(|m| m.kind as u8).collect();
+                self.chosen_mut(ctx).mana = spent;
             }
             if !self.all_hold_in(&effect.conditions, ctx, steps) {
                 continue;

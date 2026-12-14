@@ -260,6 +260,8 @@ pub struct Modifiers {
     /// Who declares attacks and blocks for the affected players.
     pub declares_attackers: Option<Defined>,
     pub declares_blockers: Option<Defined>,
+    /// Who decides for the affected players while they search their library.
+    pub searches: Option<Defined>,
 }
 
 /// How many more votes a player has, and whether their controller votes for everybody.
@@ -376,6 +378,7 @@ impl Modifiers {
                     || self.votes != Votes::default()
                     || self.declares_attackers.is_some()
                     || self.declares_blockers.is_some()
+                    || self.searches.is_some()
             }
         }
     }
@@ -618,7 +621,7 @@ impl Card {
 
     /// What it says before anything but copying changes it. A copy that does not have the face this
     /// shows is the front. Java: `CardCloneStates.get`.
-    pub(crate) fn base(&self) -> &Arc<CardRules> {
+    pub fn base(&self) -> &Arc<CardRules> {
         // a copy that is turned face down is what the effect says as well
         let original = if self.face.is_down() { &self.whole } else { self.original() };
         let closed = self.face == Face::EmptyRoom && !original.types.has_subtype("Room");
@@ -885,7 +888,7 @@ impl Game {
             p.guards.clear();
             p.untap_limits.clear();
             p.votes = Votes::default();
-            (p.attacks_by, p.blocks_by) = (None, None);
+            (p.attacks_by, p.blocks_by, p.searches_by) = (None, None, None);
         }
         for l in &lasting {
             for (p, what) in l.players.iter().flat_map(|p| l.what.iter().map(move |w| (*p, w))) {
@@ -1085,6 +1088,9 @@ impl Game {
             }
             if let Some(by) = who(self, &m.declares_blockers) {
                 self.player_mut(p).blocks_by = Some(by);
+            }
+            if let Some(by) = who(self, &m.searches) {
+                self.player_mut(p).searches_by = Some(by);
             }
             if let Some(limit) = &m.untap_limit {
                 let limits = &mut self.player_mut(p).untap_limits;

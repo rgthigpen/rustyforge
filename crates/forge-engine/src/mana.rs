@@ -582,6 +582,7 @@ impl Game {
                 }
                 out
             }
+            Kinds::Each(0) => Vec::new(),
             Kinds::Each(set) | Kinds::Different(set) => vec![vec![*set; n]],
             Kinds::Identity => vec![vec![self.identity_mana(ctx.you); n]].into_iter().filter(|o| o[0] != 0).collect(),
             Kinds::Fixed(kinds) => vec![kinds.iter().cycle().take(n * kinds.len()).map(|k| 1 << k).collect()],
@@ -593,6 +594,10 @@ impl Game {
             Kinds::ColorsOf(cards) => {
                 let colors = self.colors_among(cards, ctx);
                 vec![(0..5).map(|k| 1 << k).filter(|k| colors & k != 0).collect()]
+            }
+            Kinds::Noted => {
+                let noted: Vec<_> = self.chosen(ctx).mana.iter().map(|k| 1 << k).collect();
+                if noted.is_empty() { Vec::new() } else { vec![noted] }
             }
             // how much there will be by then is not known
             Kinds::Again => Vec::new(),
@@ -749,6 +754,10 @@ impl Game {
         match &made.kinds {
             Kinds::Fixed(list) => {
                 kinds.extend(list.iter().cycle().take(n * list.len()).map(|k| usize::from(*k)));
+                ctx.choose.drain(..kinds.len().min(ctx.choose.len()));
+            }
+            Kinds::Noted => {
+                kinds.extend(self.chosen(ctx).mana.iter().map(|k| usize::from(*k)));
                 ctx.choose.drain(..kinds.len().min(ctx.choose.len()));
             }
             Kinds::ColorsOf(_) | Kinds::Again => {

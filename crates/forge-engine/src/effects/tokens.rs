@@ -148,6 +148,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 }
                 None => aim.who_of("TokenOwner", "You")?,
             };
+            // Java looks at that only for what is activated
+            r.get("Planeswalker");
             let attached_to = r.get("AttachedTo").map(|d| l.defined_with(d, aim.targets)).transpose()?;
             if attached_to.is_some() && tokens.iter().any(|t| t.enchant.is_none() && !t.types.has_subtype("Equipment"))
             {

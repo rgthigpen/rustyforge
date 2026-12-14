@@ -230,6 +230,8 @@ pub struct Card {
     pub uses_ever: Vec<(AbilityRef, u32)>,
     /// Modes chosen for its abilities: of which, what, and in which turn.
     pub modes_chosen: Vec<(usize, String, u32)>,
+    /// Those chosen in the last combat of its controller, and since then in another.
+    pub combat_modes: [Vec<(usize, String)>; 2],
     /// What it was just before it last moved.
     pub last: Option<Arc<Snap>>,
     pub marks: Marks,
@@ -268,6 +270,8 @@ impl Card {
 pub struct Chosen {
     pub cards: Vec<Obj>,
     pub player: Option<PlayerId>,
+    /// The kinds of mana that were spent on an ability of it.
+    pub mana: Vec<u8>,
     pub types: Option<String>,
     /// Whose coins came up heads for it, or tails.
     pub flips: Vec<(PlayerId, bool)>,
@@ -302,6 +306,9 @@ pub enum Moved {
     Surveilled,
     /// Exiled as a cost.
     Paid,
+    /// A spell that did what it does, or one that had no legal target.
+    Resolved,
+    Fizzled,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -529,6 +536,12 @@ pub struct Player {
     /// Cards drawn this turn, those in the draw step, and those discarded.
     pub drawn: i32,
     pub drawn_in_step: i32,
+    /// Without the first one in each draw step, whoever's that is. Java: `numExtraDrawnThisTurn`.
+    pub drawn_extra: i32,
+    /// How many cards they foretold this turn.
+    pub foretold: i32,
+    /// Numbers that the player has noted for cards of a name.
+    pub noted_numbers: Vec<(String, i32)>,
     pub surveilled: i32,
     pub scried: i32,
     pub discarded: i32,
@@ -566,6 +579,8 @@ pub struct Player {
     pub votes: Votes,
     /// Somebody else who declares this player's attacks or blocks.
     pub attacks_by: Option<PlayerId>,
+    /// Who decides for them while they search their library.
+    pub searches_by: Option<PlayerId>,
     pub blocks_by: Option<PlayerId>,
 }
 
@@ -652,6 +667,8 @@ pub struct Ctx {
     pub life_lost: i32,
     /// Everything the spell or ability targets, once that is settled.
     pub targets: Vec<Target>,
+    /// What this part itself targets, for filters.
+    pub this: Vec<Target>,
     /// What the part before targets, while the targets of the next one are looked for.
     pub parent: Vec<Target>,
     /// Numbers effects have given a name, such as the result of a die.
@@ -702,6 +719,7 @@ pub struct Ctx {
 /// What happened to a card to pay a cost.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Paid {
+    Milled,
     Sacrificed,
     Discarded,
     Exiled,
@@ -977,6 +995,8 @@ pub struct Game {
     pub extra_phases: Vec<(Phase, Phase, Vec<Delayed>)>,
     /// Only the cleanup step is left of this turn.
     pub turn_over: bool,
+    /// The same for the combat phase.
+    pub combat_over: bool,
     /// The damage that is about to be dealt can't be prevented.
     pub no_prevention: bool,
     /// Nor can it be dealt to something else instead.
@@ -1105,6 +1125,7 @@ impl Game {
             open_batch: None,
             extra_turns: Vec::new(),
             turn_over: false,
+            combat_over: false,
             no_prevention: false,
             no_redirection: false,
             last_damage: 0,
@@ -1290,6 +1311,7 @@ impl Game {
             how: None,
             uses: Vec::new(),
             modes_chosen: Vec::new(),
+            combat_modes: Default::default(),
             uses_ever: Vec::new(),
             last: None,
             effect_of: None,

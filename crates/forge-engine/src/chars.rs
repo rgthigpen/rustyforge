@@ -35,6 +35,7 @@ impl Game {
             life_lost: 0,
             targets: Vec::new(),
             parent: Vec::new(),
+            this: Vec::new(),
             vars: Vec::new(),
             paid: Vec::new(),
             spent: Arc::default(),
@@ -1142,6 +1143,7 @@ impl Game {
             Defined::AllTargetedPlayers => {
                 ctx.targets.iter().filter(|t| matches!(t, Target::Player(_))).copied().collect()
             }
+            Defined::ThisTargets => ctx.this.clone(),
             Defined::ParentTargets if steps.is_empty() => ctx.parent.clone(),
             Defined::TargetedPlayers | Defined::TargetedCards => {
                 let wanted = |t: &&Target| matches!(t, Target::Player(_)) == matches!(d, Defined::TargetedPlayers);
@@ -1170,10 +1172,6 @@ impl Game {
                 self.memory(ctx).into_iter().map(now).collect()
             }
             Defined::RememberedLki => self.memory(ctx).into_iter().map(|t| self.follow(t)).collect(),
-            Defined::Spawned(d) => {
-                let cause = ctx.cause.as_ref().and_then(|c| c.spawner.clone());
-                self.defined(d, &Ctx { cause, ..ctx.clone() }, steps)
-            }
             Defined::PaidForEvent(how) => {
                 let things = ctx.cause.iter().flat_map(|c| c.under(crate::watched::Key::SpellAbility));
                 let spells =
@@ -1296,6 +1294,10 @@ impl Game {
             Defined::Now(d) => {
                 let now = |t| if let Target::Card(o) = t { Target::Card(self.obj(o.id)) } else { t };
                 self.defined(d, ctx, steps).into_iter().map(now).collect()
+            }
+            Defined::Spawned(d) => {
+                let cause = cause.and_then(|c| c.spawner.clone());
+                self.defined(d, &Ctx { cause, ..ctx.clone() }, steps)
             }
             Defined::Voters { same } => {
                 // Java: `TriggerVote.getVoters`

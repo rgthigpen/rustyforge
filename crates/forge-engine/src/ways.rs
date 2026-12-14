@@ -14,7 +14,7 @@ use crate::effects::play::{Price, Terms};
 use crate::lower::{Lower, Lowered, Reader, activated, simple};
 use crate::rules::{
     ALL_MODES, Activated, Alt, AltCast, Amount, Base, CardRules, Condition, Cost, Count, CounterKind, Defined, Effect,
-    Event, Face, Kw, MayPlay, Mummy, Op, Pay, Pays, Permit, Permitted, Phase, Prop, Special, SpendAs, Static,
+    Event, Face, Kw, MayPlay, Mummy, Op, Pay, Pays, Permit, Permitted, Phase, Prop, Special, SpendAs, Static, Tag,
     TargetSpec, Trigger, Viewer, What, Zone,
 };
 use crate::state::{AbilityRef, CardId, Ctx, Game, Moved, PlayerId, Snap};
@@ -568,8 +568,14 @@ pub(crate) fn may_play(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>)
     let zones = |text: &str| -> Lowered<Vec<Zone>> {
         if text == "All" { crate::lower::zones(text) } else { text.split(',').map(crate::lower::zone).collect() }
     };
-    let affected_in = zones(r.need("AffectedZone")?)?;
+    // Java: `StaticAbilityContinuous.getAffectedCards`, which is the card itself then
+    let itself = r.get("CharacteristicDefining").is_some();
+    let affected_in = match r.get("AffectedZone") {
+        None if itself => crate::lower::zones("All")?,
+        _ => zones(r.need("AffectedZone")?)?,
+    };
     let active = match r.get("EffectZone") {
+        _ if itself => None,
         None | Some("Battlefield") => Some(Zone::Battlefield),
         // the card itself is looked at wherever it is
         Some("All") if r.get("Affected").is_some_and(|f| f.contains("Self")) => None,
@@ -598,7 +604,7 @@ pub(crate) fn may_play(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>)
         Some(z) => return Err(r.bad("ReplaceGraveyard", z)),
     };
     Ok(Static::MayPlay(Box::new(MayPlay {
-        affected: l.filter(r.need("Affected")?)?,
+        affected: l.filter(if itself { "Card.Self" } else { r.need("Affected")? })?,
         zones: affected_in,
         active,
         who,
@@ -641,6 +647,9 @@ fn entwined(l: Lower<'_>) -> Lowered<Arc<Effect>> {
     let mut params = spell.params.clone();
     params.remove("SP");
     params.remove("Cost");
+    // when it can be cast is read with the spell itself
+    params.remove("PlayerTurn");
+    params.remove("ActivationPhases");
     let spell = Ability { params, targets: None, kind: AbilityKind::Sub, ..spell.clone() };
     let mut effect = Arc::unwrap_or_clone(l.effect(&spell)?);
     if let Op::Charm { min, max, .. } = &mut effect.op {
@@ -718,7 +727,12 @@ pub(crate) fn mummy(card: &CardRules, cost: Cost, kind: Mummy) -> Activated {
     };
     let cost = cost.with(Pay::exile_source(Zone::Graveyard), 1);
     let ability = activated(cost, simple(effect), format!("{kind:?}"));
-    Activated { zone: Zone::Graveyard, sorcery_speed: true, ..ability }
+    let tag = match kind {
+        Mummy::Eternalize => Tag::Eternalize,
+        Mummy::Embalm => Tag::Embalm,
+        Mummy::Encore => Tag::Plain,
+    };
+    Activated { zone: Zone::Graveyard, sorcery_speed: true, tag, ..ability }
 }
 
 /// The card with the numbers and colours of its prototype. Java: `CardFactory.getCloneStates`.
@@ -1076,12 +1090,15 @@ impl Game {
                     format!("{} exiles {name} for later ({kind:?})", g.player(p).name)
                 });
                 self.move_cards(io, &[id], Zone::Exile)?;
+                // before it is turned face down
+                self.run_static_triggers(io)?;
                 let card = self.card_mut(id);
                 card.foretold = kind == Special::Foretell;
                 if kind == Special::Plot {
                     self.make_plotted(id);
                 }
                 if kind == Special::Foretell {
+                    self.player_mut(p).foretold += 1;
                     // nothing that counts cards in exile knows what it is
                     self.show_face(id, Face::FaceDown);
                     self.card_mut(id).seen_by.push(p);

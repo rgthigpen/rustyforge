@@ -790,8 +790,11 @@ impl Act for RemoveAll {
 
 impl Act for Move {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
-        // what is gone can still say how many it had, but not give them away
         let mut sources = g.defined_cards(&self.from, ctx, steps);
+        if super::change_zone::lost_itself(g, ctx, &self.from) {
+            // Java still has the card that the ability is of, with the counters that it had
+            sources = vec![ctx.source.obj];
+        }
         if self.several {
             // Java only goes on with one card to put them on
             let Some(&to) = g.defined_cards(&self.to, ctx, steps).first() else { return Ok(()) };
@@ -839,7 +842,8 @@ impl Move {
         puts: &mut Puts,
     ) -> Result<(), Stop> {
         for to in g.defined_cards(&self.to, ctx, steps).into_iter().filter(|o| *o != from) {
-            let has = g.card(from.id).counters.clone();
+            // of what is gone, those that it had
+            let has = g.known(from).map_or_else(Vec::new, |s| s.counters.clone());
             let kinds = match &self.kind {
                 Which::Kind(k) => vec![k.clone()],
                 Which::All => has.iter().map(|(k, _)| k.clone()).collect(),
@@ -865,7 +869,7 @@ impl Move {
                 }
             };
             for kind in kinds {
-                let most = g.count_on(Target::Card(from), &kind);
+                let most = has.iter().find(|(k, _)| *k == kind).map_or(0, |(_, n)| *n);
                 if most <= 0 {
                     continue;
                 }
@@ -877,7 +881,14 @@ impl Move {
                     }
                     MoveAmount::Fixed(n) => g.amount(n, ctx, steps).min(most),
                 };
-                g.remove_counters(from.id, &kind, n, Some(ctx.you));
+                if g.is_current(from) {
+                    g.remove_counters(from.id, &kind, n, Some(ctx.you));
+                } else if let Some(last) = g.card_mut(from.id).last.as_mut().filter(|s| s.obj == from) {
+                    // it can still give away what it had, but only once
+                    let there = &mut Arc::make_mut(last).counters;
+                    there.iter_mut().filter(|(k, _)| *k == kind).for_each(|(_, have)| *have -= n);
+                    there.retain(|(_, have)| *have > 0);
+                }
                 puts.push((Target::Card(to), kind, n));
             }
         }
