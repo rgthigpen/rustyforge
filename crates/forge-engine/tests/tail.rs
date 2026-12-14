@@ -1055,6 +1055,22 @@ fn another_x_can_make_a_spell_legal() {
     assert_eq!(p.life(YOU), 19, "{}", p.log());
 }
 
+/// Java: `CardState.hasChapter`. Without its chapters a Saga gets no more lore counters.
+#[test]
+fn a_saga_without_abilities_stays_as_it_is() {
+    for (auras, lore) in [(0, 2), (1, 1)] {
+        let mut p = with(&["Summon: G.F. Ifrit"]);
+        let saga = p.game.battlefield[0];
+        p.game.card_mut(saga).counters.push((CounterKind::Lore, 1));
+        for aura in p.field(YOU, &["Quantum Reduction"][..auras]) {
+            p.game.card_mut(aura).attached_to = Some(saga);
+        }
+        p.game.refresh();
+        p.run(1);
+        assert_eq!((p.zone(saga), count(&p, saga, &CounterKind::Lore)), (Zone::Battlefield, lore), "{}", p.log());
+    }
+}
+
 /// Java: `Game.onPlayerLost` takes away what the loser has on the stack, also if that ends the game.
 #[test]
 fn nothing_of_a_loser_stays_on_the_stack() {

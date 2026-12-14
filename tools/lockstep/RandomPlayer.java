@@ -470,7 +470,18 @@ class RandomPlayer extends PlayerControllerAi {
     }
 
     private boolean affordable(SpellAbility sa) {
-        return ComputerUtilCost.canPayCost(sa, player, false);
+        // trying to pay tells the card where it is cast from, but not by what, and some amounts ask for both
+        Card host = sa.getHostCard();
+        SpellAbility before = host.getCastSA();
+        if (!sa.isSpell() || before != null) {
+            return ComputerUtilCost.canPayCost(sa, player, false);
+        }
+        try {
+            host.setCastSA(sa);
+            return ComputerUtilCost.canPayCost(sa, player, false);
+        } finally {
+            host.setCastSA(null);
+        }
     }
 
     /** Whether this put something on the stack or a land onto the battlefield. */

@@ -619,6 +619,31 @@ impl Follower {
         }
     }
 
+    /// Several Equipment of the same name give a creature abilities with the same words. Which of them it was only
+    /// shows in whose counters change next.
+    fn by_giver(&self, g: &Game, d: &Decision, act: usize, picked: usize) -> usize {
+        let given = |i: usize| match &d.choices[i] {
+            Choice::Activate(id, n) => {
+                let a = &g.card(*id).rules.activated[*n];
+                a.giver.map(|giver| (*id, a.text.as_str(), a.cost_text.as_str(), giver.id))
+            }
+            _ => None,
+        };
+        let Some((id, text, cost, _)) = given(picked) else { return picked };
+        let alike = (0..d.choices.len()).filter_map(|i| given(i).map(|a| (i, a)));
+        let alike: Vec<_> =
+            alike.filter(|(_, (i, t, c, _))| (*i, *t, *c) == (id, text, cost)).map(|(i, (.., by))| (i, by)).collect();
+        if alike.len() < 2 {
+            return picked;
+        }
+        let mut changes = self.records[act..].iter().filter(|r| r.kind() == "counters");
+        let next = changes.find_map(|r| {
+            let of = self.ids.get(&r.id(1))?;
+            alike.iter().find(|(_, by)| by == of).map(|(i, _)| *i)
+        });
+        next.unwrap_or(picked)
+    }
+
     /// Costs for which `AiCostDecision` chooses something that does not pay them.
     fn paid_wrongly(&self, g: &Game, i: usize) -> Option<&'static str> {
         let r = &self.records[i];
@@ -2127,7 +2152,7 @@ impl Follower {
             self.fail(format!("{AI_ODDITY}it paid less for X than the cost allows"));
             return None;
         }
-        let picked = picked.or_else(any);
+        let picked = picked.or_else(any).map(|p| self.by_giver(g, d, i, p));
         let answer = picked.map(|i| self.by_payment(g, d, card, i)).map(|i| vec![i]);
         // `StaticAbilityCantBeCast` needs `Card.getCastFrom`, which is only known once the spell is on the
         // stack; `AiController.canPlaySa` sets it before it asks, other places that ask do not
