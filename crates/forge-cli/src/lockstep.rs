@@ -306,7 +306,8 @@ impl Follower {
         }
         // those who have lost are not listed
         let listed: Vec<_> = state_players(&self.records[start..]).filter_map(|r| player(r.get(1))).collect();
-        for p in g.alive().into_iter().filter(|p| !listed.contains(p)) {
+        // and after a draw nobody is
+        for p in g.alive().into_iter().filter(|p| !listed.contains(p) && g.winner != Some(None)) {
             differences.push(format!("{} has lost in Java, not here", g.player(p).name));
         }
         if self.records.iter().take(500).any(|r| r.kind() == "writes") {
@@ -1508,8 +1509,12 @@ impl Follower {
                             None => r.get(8).split(',').filter_map(|t| self.target(t)).collect(),
                         };
                         let same = |c: &Choice| {
-                            let Choice::Trigger { source, about, text: t } = c else { return false };
+                            let Choice::Trigger { source, about, amount, text: t } = c else { return false };
+                            // how much life it is about, or damage
+                            let named = self.about(*i).into_iter().flat_map(|r| &r.fields[2..]);
+                            let mut amounts = named.filter_map(|f| f.split_once("Amount=#")?.1.parse::<i32>().ok());
                             self.is(r.id(2), *source)
+                                && (cause == 0 || amounts.all(|n| n == *amount))
                                 && (!text || same_text(g, *source, t, r.get(7)) || same_end(t, r.get(7)))
                                 && match cause {
                                     // exactly these cards, such as the tokens that are exiled then, or none

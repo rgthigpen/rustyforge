@@ -1650,6 +1650,38 @@ impl Game {
         self.happen_watched(mode, cause);
     }
 
+    /// Whether the game ends in a draw instead of putting this on the stack, because an ability that nobody can stop
+    /// comes back again and again (CR 104.4b). Java: `MagicStack.add` and `isRepeatingTrigger`.
+    pub(crate) fn ends_in_a_draw(&mut self, item: &StackItem) -> bool {
+        /// Java: `MAX_TRIGGER_REPEATS`.
+        const REPEATS: u32 = 50;
+        /// More than that on the stack is a draw whatever it is.
+        const DEPTH: usize = 999;
+        let mut repeats = false;
+        if let Some(t) = &item.trigger {
+            let key = |i: &StackItem| Some((i.ctx.source.obj.id, i.trigger.as_ref()?.text.clone()));
+            let this = key(item);
+            let aimed = item.steps.first().is_some_and(|s| s.effect.target.is_some());
+            if t.optional.is_none() && !aimed && !self.stack.iter().any(|i| key(i) == this) {
+                let n = this.map_or(0, |k| {
+                    let n = self.repeats.entry(k).or_default();
+                    *n += 1;
+                    *n
+                });
+                repeats = n > REPEATS;
+            }
+        } else {
+            // somebody did something
+            self.repeats.clear();
+        }
+        if repeats || self.stack.len() > DEPTH {
+            self.say(|_| "the game is a draw, as this would never end".to_owned());
+            self.winner = Some(None);
+            return true;
+        }
+        false
+    }
+
     /// A player has bent one of the elements.
     pub(crate) fn bent(&mut self, p: PlayerId, how: crate::annals::Bend) {
         let bends = &mut self.past_mut(p).bends;
@@ -1800,6 +1832,8 @@ impl Game {
             let player = self.player_mut(p);
             let first = player.life_lost == 0;
             (player.life, player.life_lost) = (player.life.saturating_sub(n), player.life_lost.saturating_add(n));
+            // Java: what costs life ends by itself
+            self.repeats.clear();
             self.say(|g| format!("{} loses {n} life ({})", g.player(p).name, g.player(p).life));
             self.player_event(TriggerType::LifeLost, p, n, first.then_some(Flag::FirstTime));
             self.deed_event(Deed::LoseLife, p, Vec::new(), n);
@@ -2026,7 +2060,7 @@ impl Game {
                 if let Some(steps) = self.choose_steps(io, p, &t.trigger.effect, &t.ctx)? {
                     self.say(|_| format!("{} triggers: {}", t.ctx.source.rules.name, t.trigger.text));
                     let text = t.trigger.text.clone();
-                    self.stack.push(StackItem {
+                    let item = StackItem {
                         spell: None,
                         lost_card: false,
                         ctx: t.ctx,
@@ -2036,8 +2070,13 @@ impl Game {
                         tag: crate::rules::Tag::Plain,
                         exhaust: false,
                         power_up: false,
+                        bare: false,
                         text,
-                    });
+                    };
+                    if self.ends_in_a_draw(&item) {
+                        return Ok(true);
+                    }
+                    self.stack.push(item);
                     self.show_stacked(io, p);
                     // Java: `MagicStack.add` does not leave out triggered abilities
                     if self.stack.last().is_some_and(|top| !self.lined_up.contains(&top.ctx.item)) {
