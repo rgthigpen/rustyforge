@@ -136,7 +136,12 @@ impl Follower {
             }
             let there = matches!(c.zone, Zone::Battlefield | Zone::PhasedOut);
             // a line says what has changed, elsewhere only if it is not what the card says
+            // a prototype is what Java calls its front
             let front = c.original();
+            let front = front
+                .face(forge_engine::rules::Face::Prototype)
+                .filter(|_| c.face == forge_engine::rules::Face::Prototype)
+                .unwrap_or(front);
             let usual = (!there).then(|| types(&front.types, front));
             let java_types = self.types_of.get(&java).cloned().or(usual).unwrap_or_else(|| "unknown".to_owned());
             let here = types(&c.rules.types, &c.rules);
@@ -193,7 +198,13 @@ impl Follower {
         // which player it is about is only written down by some kinds of triggers
         let players = java.iter().any(|t| matches!(t, Target::Player(_)));
         let told = |t: &Target| players || !matches!(t, Target::Player(_));
-        let only_here = top.about(g).into_iter().filter(|t| told(t) && !java.contains(&plain(g, *t)));
+        // the same card, even if it has moved since
+        let same = |a: &Target, b: &Target| match (a, b) {
+            (Target::Card(a), Target::Card(b)) => a.id == b.id,
+            (a, b) => a == b,
+        };
+        let known = |t: &Target| java.iter().any(|j| same(j, &plain(g, *t)));
+        let only_here = top.about(g).into_iter().filter(|t| told(t) && !known(t));
         let only_here: Vec<_> = only_here.collect();
         // what Java names and nothing here knows is no difference, but a missing cause would show in this
         let here: Vec<_> = top.about(g).into_iter().map(|t| plain(g, t)).collect();

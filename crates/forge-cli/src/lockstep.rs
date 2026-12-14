@@ -992,13 +992,15 @@ impl Follower {
 
     fn compare_stack(&self, g: &Game, start: usize, end: usize, out: &mut Vec<String>) {
         let java: Vec<_> = self.records[start..end].iter().filter(|r| r.kind() == "onstack").collect();
-        if java.len() != g.stack.len() {
+        // what those who have lost had there is gone in Java
+        let ours: Vec<_> = g.stack.iter().rev().filter(|s| !g.player(s.ctx.you).lost).collect();
+        if java.len() != ours.len() {
             let names: Vec<_> = java.iter().map(|r| self.cards(g, r.get(2)).join("")).collect();
-            let here: Vec<_> = g.stack.iter().rev().map(|s| s.ctx.source.rules.name.as_str()).collect();
+            let here: Vec<_> = ours.iter().map(|s| s.ctx.source.rules.name.as_str()).collect();
             out.push(format!("stack: Java {names:?}, here {here:?}"));
             return;
         }
-        for (r, s) in java.iter().zip(g.stack.iter().rev()) {
+        for (r, s) in java.iter().zip(ours) {
             self.compare_item(g, r.get(1), r.id(2), r.get(3), r.get(4), s, out);
         }
     }

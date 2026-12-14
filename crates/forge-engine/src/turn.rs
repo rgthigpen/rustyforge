@@ -860,6 +860,10 @@ impl Game {
     pub(crate) fn check_over(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
         let alive = self.alive();
         if alive.len() <= 1 && self.winner.is_none() {
+            // Java: `Game.onPlayerLost` still finds the next monarch
+            if let (Some(&last), true) = (alive.first(), self.monarch.is_some_and(|p| self.player(p).lost)) {
+                self.become_monarch(last);
+            }
             self.winner = Some(alive.first().copied());
         } else if alive.len() < self.players.len() && self.winner.is_none() {
             self.remove_losers(io)?;

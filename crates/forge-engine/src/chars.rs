@@ -284,9 +284,13 @@ impl Game {
                 self.defined(d, ctx, &[]).iter().any(|t| matches!(t, Target::Card(o) if o.id == card.obj.id))
             }
             Prop::About(d, f) => {
-                let source = self.defined(d, ctx, &[]).into_iter().find_map(|t| match t {
-                    Target::Card(o) => self.known(o).or_else(|| Some(self.snap(o.id))),
-                    Target::Player(_) | Target::Ability(_) => None,
+                // Java keeps the card that triggered as it was
+                let then = ctx.cause.as_ref().and_then(|c| c.card.clone()).filter(|_| *d == Defined::TriggerCard);
+                let source = then.or_else(|| {
+                    self.defined(d, ctx, &[]).into_iter().find_map(|t| match t {
+                        Target::Card(o) => self.known(o).or_else(|| Some(self.snap(o.id))),
+                        Target::Player(_) | Target::Ability(_) => None,
+                    })
                 });
                 source.is_some_and(|source| self.matches(f, card, &Ctx { source, ..ctx.clone() }))
             }

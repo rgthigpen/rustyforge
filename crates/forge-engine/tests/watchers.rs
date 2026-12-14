@@ -983,3 +983,18 @@ fn what_got_counters_as_a_cost_is_known() {
     let token = p.game.battlefield.iter().find(|id| p.game.card(**id).token).map(|id| p.game.name(*id));
     assert_eq!(token, Some("Hill Giant"), "{}", p.log());
 }
+
+/// Java: `Card` in the triggering objects is a copy of the card as it was. A card that died face down was only a
+/// creature, whatever it is in the graveyard.
+#[test]
+fn it_shares_a_type_with_what_the_card_was() {
+    let mut p = watched("Fights", &["Alike In Type", "Goblin Printer"], &["Break It"], &["cast Break It"]);
+    let there = p.field(YOU, &["Two Shoes", "Hill Giant"]);
+    let printer = find(&p, "Goblin Printer");
+    p.game.show_face(printer, forge_engine::rules::Face::FaceDown);
+    p.moves(ME, &["a face-down card"]);
+    p.run(1);
+    let zones: Vec<_> = there.iter().map(|id| p.zone(*id)).collect();
+    // not the other artifact
+    assert_eq!(zones, [Zone::Battlefield, Zone::Graveyard], "{}", p.log());
+}

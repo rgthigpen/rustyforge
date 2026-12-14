@@ -59,7 +59,8 @@ fn lines(keyword: Keyword, details: &str) -> Option<String> {
         ),
         K::Decayed => format!(
             "S:Mode$ CantBlock | ValidCard$ Creature.Self\n\
-             T:{ATTACKS} | Execute$ KwEffect\n\
+             T:{ATTACKS} | Execute$ KwEffect \
+             | TriggerDescription$ When a creature with decayed attacks, sacrifice it at end of combat.\n\
              SVar:KwEffect:DB$ DelayedTrigger | Mode$ Phase | Phase$ EndCombat | Execute$ KwSacrifice \
              | TriggerDescription$ At end of combat, sacrifice CARDNAME.\n\
              SVar:KwSacrifice:DB$ Sacrifice"

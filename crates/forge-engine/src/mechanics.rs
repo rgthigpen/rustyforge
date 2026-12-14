@@ -152,7 +152,9 @@ impl Lower<'_> {
                 )?
             }
             Keyword::Melee => {
-                self.overridden("Mode$ Attacks | ValidCard$ Card.Self", simple(Op::Act(named::melee())))?
+                let line = "Mode$ Attacks | ValidCard$ Card.Self | TriggerDescription$ Melee (Whenever this creature \
+                            attacks, it gets +1/+1 until end of turn for each opponent you attacked this combat.)";
+                self.overridden(line, simple(Op::Act(named::melee())))?
             }
             Keyword::Ravenous => {
                 rules.replacements.push(self.enters_with_counters(x_paid(), &k.raw)?);

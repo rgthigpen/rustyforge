@@ -1245,6 +1245,10 @@ impl<'a> Lower<'a> {
         if about == Defined::TriggerCard {
             // where it is kept depends on the event
             about = self.defined("TriggeredCard")?;
+            // and for a move it is the card as it was, for example face down
+            if self.trigger == Some(TriggerType::ChangesZone) {
+                about = Defined::TriggerCard;
+            }
             if text.contains("Attached") {
                 return Err("filter about what was attached to it".to_owned());
             }
