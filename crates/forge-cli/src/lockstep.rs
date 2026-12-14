@@ -1156,7 +1156,10 @@ impl Follower {
         }
         let paid = |p: &&Record| p.kind() == "paid" && p.id(2) == r.id(2) && p.get(3) == "yes";
         // what the card replaces itself is "paid" with nothing after that, such as being exiled instead of dying
-        let all = || self.records[self.at..at].iter().rev().filter(paid);
+        // and before a spell is on the stack, something was paid for its trigger that casts it
+        let put = |p: &Record| p.kind() == "move" && p.id(1) == r.id(2) && p.get(3) == "Stack";
+        let start = (self.at..at).rev().find(|i| r.get(1) == "spell" && put(&self.records[*i])).unwrap_or(self.at);
+        let all = || self.records[start..at].iter().rev().filter(paid);
         if let Some(paid) = all().find(|p| !p.get(4).is_empty()).or_else(|| all().next()) {
             let java = paid.get(4).split(',').filter_map(|m| m.split_once(':')?.0.parse().ok());
             let mut java: Vec<usize> = java.collect();
