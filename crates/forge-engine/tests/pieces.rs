@@ -1429,3 +1429,440 @@ fn what_is_discovered_but_cannot_be_cast_stays_in_exile() {
         assert_eq!(p.zone(lancer), if cast { Zone::Exile } else { Zone::Hand }, "{}", p.log());
     }
 }
+
+// --- one card each ---
+
+#[test]
+fn only_the_first_card_is_foretold_for_free() {
+    let mut p = Position::new();
+    p.field(ME, &["Ranar the Ever-Watchful", "Island", "Island"]);
+    let cards = p.hand(ME, &["Depart the Realm"; 3]);
+    p.moves(ME, &["special Foretell Depart the Realm", "special Foretell Depart the Realm"]);
+    p.run(1);
+    let exiled = cards.iter().filter(|id| p.zone(**id) == Zone::Exile).count();
+    let tapped = p.game.battlefield.iter().filter(|id| p.game.card(**id).tapped).count();
+    assert_eq!((exiled, tapped), (2, 2), "{}", p.log());
+}
+
+#[test]
+fn grist_is_a_creature_wherever_it_is_not_on_the_battlefield() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp"]);
+    let there = p.put(ME, Zone::Graveyard, &["Grist, the Hunger Tide"])[0];
+    let here = p.field(ME, &["Grist, the Hunger Tide"])[0];
+    p.game.card_mut(here).counters = vec![(CounterKind::Loyalty, 3)];
+    p.hand(ME, &["Raise Dead"]);
+    p.moves(ME, &["cast Raise Dead"]);
+    p.run(1);
+    assert_eq!((p.zone(there), size(&p, there)), (Zone::Hand, (1, 1)), "{}", p.log());
+    assert!(!p.game.snap(here).types().is(forge_cards::CoreType::Creature), "{}", p.log());
+}
+
+#[test]
+fn each_exalted_counter_counts() {
+    let mut p = Position::new();
+    p.field(ME, &["Emissary of Soulfire"; 2]);
+    p.field(ME, &["Grizzly Bears"]);
+    p.game.player_mut(ME).counters.push((CounterKind::Named("ENERGY".into()), 4));
+    let give = "use Emissary of Soulfire";
+    p.moves(ME, &[give, "Grizzly Bears", give, "Grizzly Bears", "attack Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 16, "{}", p.log());
+}
+
+#[test]
+fn an_ambush_is_free_while_you_are_attacked() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest", "Plains"]);
+    p.field(YOU, &["Grizzly Bears"]);
+    let cat = p.hand(ME, &["Qasali Ambusher"])[0];
+    p.moves(YOU, &["attack Grizzly Bears"]);
+    p.moves(ME, &["cast Qasali Ambusher"]);
+    p.run(2);
+    assert_eq!(p.zone(cat), Zone::Battlefield, "{}", p.log());
+}
+
+#[test]
+#[should_panic(expected = "never happened")]
+fn an_ambush_needs_both_lands() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest", "Forest"]);
+    p.field(YOU, &["Grizzly Bears"]);
+    p.hand(ME, &["Qasali Ambusher"]);
+    p.moves(YOU, &["attack Grizzly Bears"]);
+    p.moves(ME, &["cast Qasali Ambusher"]);
+    p.run(2);
+}
+
+#[test]
+fn contested_lands_go_to_whoever_deals_damage() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain"; 5]);
+    p.field(ME, &["Grizzly Bears"]);
+    p.field(YOU, &["Island"]);
+    p.hand(ME, &["Turf War"]);
+    p.moves(ME, &["cast Turf War", "then Mountain", "Island", "attack Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(named(&p, "Island"), 1, "{}", p.log());
+}
+
+#[test]
+fn only_mana_of_the_chosen_color_pays_for_the_throne() {
+    for (land, drawn) in [("Mountain", true), ("Island", false)] {
+        let mut p = Position::new();
+        let throne = p.field(ME, &["Throne of Eldraine"])[0];
+        p.game.card_mut(throne).chosen.colors = forge_cards::mana::Colors::from_name("R");
+        p.field(ME, &[land; 3]);
+        let before = p.game.player(ME).hand.len();
+        if drawn {
+            p.moves(ME, &["use Throne of Eldraine"]);
+            p.run(1);
+            assert_eq!(p.game.player(ME).hand.len() - before, 2, "{}", p.log());
+        } else {
+            p.moves(ME, &["use Throne of Eldraine"]);
+            let tried = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| p.run(1)));
+            assert!(tried.is_err(), "{}", p.log());
+        }
+    }
+}
+
+#[test]
+fn the_first_extra_card_becomes_four() {
+    let mut p = Position::new();
+    p.field(ME, &["Reed Richards, Smartest Man", "Island", "Island", "Island"]);
+    p.run(2);
+    let before = p.game.player(ME).hand.len();
+    p.hand(ME, &["Divination"]);
+    p.moves(ME, &["cast Divination"]);
+    p.run(1);
+    // the one of the draw step, four for the first of the two, and the second one
+    assert_eq!(p.game.player(ME).hand.len() - before, 6, "{}", p.log());
+}
+
+#[test]
+fn cards_are_exiled_from_another_library_instead_of_drawn() {
+    let mut p = Position::new();
+    p.field(ME, &["Shared Fate"]);
+    let bear = on_top(&mut p, ME, &["Ornithopter"])[0];
+    p.moves(YOU, &["cast Ornithopter"]);
+    let before = p.game.player(YOU).hand.len();
+    p.run(2);
+    assert_eq!(p.game.player(YOU).hand.len(), before, "{}", p.log());
+    assert_eq!((p.zone(bear), p.game.card(bear).controller), (Zone::Battlefield, YOU), "{}", p.log());
+}
+
+#[test]
+fn a_room_of_the_players_choice_is_unlocked() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest"; 4]);
+    p.field(ME, &["Plains"; 5]);
+    on_top(&mut p, ME, &["Forest", "Craw Wurm"]);
+    p.hand(ME, &["Experimental Lab", "Ghostly Dancers"]);
+    p.moves(ME, &["cast Experimental Lab", "then Craw Wurm", "cast Ghostly Dancers"]);
+    p.run(1);
+    let manifested = p.game.battlefield.iter().copied().find(|id| size(&p, *id) == (4, 4));
+    let manifested = manifested.unwrap_or_else(|| panic!("{}", p.log()));
+    assert!(p.game.snap(manifested).now.kws.has(Kw::Trample), "{}", p.log());
+    // the Room is fully unlocked now, and the Dancers see themselves do it
+    assert_eq!(named(&p, "w_3_1_spirit_flying"), 1, "{}", p.log());
+    p.moves(ME, &["attack a face-down card", "then Turn it face up"]);
+    p.run(2);
+    assert_eq!(p.game.name(manifested), "Craw Wurm", "{}", p.log());
+}
+
+#[test]
+fn only_a_creature_is_turned_up_after_it_was_shown() {
+    for (card, shown) in [("Craw Wurm", true), ("Shock", false)] {
+        let mut p = Position::new();
+        p.field(ME, &["Hauntwoods Shrieker", "Forest", "Forest"]);
+        on_top(&mut p, ME, &[card, card]);
+        p.moves(ME, &["attack Hauntwoods Shrieker", "use Hauntwoods Shrieker", "yes"][..if shown { 3 } else { 2 }]);
+        p.run(1);
+        assert_eq!(named(&p, card) == 1, shown, "{}", p.log());
+        assert!(p.log().contains(&format!("reveals {card}")), "{}", p.log());
+    }
+}
+
+#[test]
+fn one_card_for_each_pair_of_colors() {
+    let mut p = Position::new();
+    p.field(ME, &["Plains", "Island", "Swamp", "Mountain", "Forest"]);
+    let [helix, other, charm, shock] = [0, 1, 2, 3]
+        .map(|i| on_top(&mut p, ME, &[["Lightning Helix", "Lightning Helix", "Naya Charm", "Shock"][i]])[0]);
+    p.hand(ME, &["Niv-Mizzet Reborn"]);
+    p.moves(ME, &["cast Niv-Mizzet Reborn"]);
+    p.run(1);
+    let found = [helix, other].iter().filter(|id| p.zone(**id) == Zone::Hand).count();
+    assert_eq!((found, p.zone(charm), p.zone(shock)), (1, Zone::Library, Zone::Library), "{}", p.log());
+}
+
+#[test]
+fn creatures_are_found_with_different_powers() {
+    let mut p = Position::new();
+    let rip = p.field(ME, &["Rip, Spawn Hunter"])[0];
+    p.game.card_mut(rip).tapped = true;
+    p.run(2);
+    let cards = on_top(&mut p, ME, &["Shock", "Grizzly Bears", "Glory Seeker", "Craw Wurm", "Serra Angel"]);
+    let draw = on_top(&mut p, ME, &["Forest"])[0];
+    p.moves(ME, &["attack Rip, Spawn Hunter", "then Grizzly Bears", "then Craw Wurm"]);
+    p.run(1);
+    let found: Vec<_> = cards.iter().map(|id| p.zone(*id) == Zone::Hand).collect();
+    assert_eq!(p.zone(draw), Zone::Hand);
+    assert_eq!(found, [false, true, false, true, false], "{}", p.log());
+}
+
+#[test]
+fn it_is_paid_for_three_times_at_most() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest"; 8]);
+    p.field(YOU, &["Sol Ring"]);
+    p.hand(ME, &["Tranquil Frillback"]);
+    p.moves(ME, &["cast Tranquil Frillback", "then 3"]);
+    p.run(1);
+    let tapped = p.game.battlefield.iter().filter(|id| p.game.card(**id).tapped).count();
+    assert_eq!(tapped, 6, "{}", p.log());
+}
+
+#[test]
+fn nobody_has_to_choose_modes() {
+    for yes in [true, false] {
+        let mut p = Position::new();
+        p.field(ME, &["Shadrix Silverquill"]);
+        p.moves(ME, &[if yes { "then yes" } else { "then no" }]);
+        p.run(1);
+        let tokens = [ME, YOU].map(|q| p.board(q).iter().filter(|n| n.contains("inkling")).count());
+        assert_eq!(tokens.iter().sum::<usize>(), usize::from(yes), "{}", p.log());
+    }
+}
+
+#[test]
+fn only_black_mana_spent_on_x_is_drained() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp", "Swamp", "Mountain", "Mountain", "Island", "Island"]);
+    p.hand(ME, &["Soul Burn"]);
+    p.moves(ME, &["cast Soul Burn", "3", "you"]);
+    p.run(1);
+    // one black mana for the black symbol, the other and both red ones for X, the blue ones for the rest
+    assert_eq!((p.life(YOU), p.life(ME)), (17, 21), "{}", p.log());
+}
+
+#[test]
+fn it_is_protected_from_the_types_there_are_most_of() {
+    let mut p = Position::new();
+    p.field(ME, &["Island", "Island", "Island", "Mountain", "Mountain"]);
+    p.put(YOU, Zone::Library, &["Grizzly Bears", "Grizzly Bears", "Glory Seeker"]);
+    p.field(YOU, &["Grizzly Bears"]);
+    let snake = p.hand(ME, &["Banescale Serpent"])[0];
+    p.moves(ME, &["cast Banescale Serpent"]);
+    p.run(1);
+    assert_eq!(p.game.card(snake).chosen.noted, ["Bear"], "{}", p.log());
+    p.moves(ME, &["attack Banescale Serpent"]);
+    p.run(2);
+    assert_eq!(p.life(YOU), 15, "{}", p.log());
+}
+
+#[test]
+fn a_counter_for_each_favored_enemy_that_dies() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest", "Mountain"]);
+    let mine = p.field(ME, &["Craw Wurm"])[0];
+    p.put(YOU, Zone::Library, &["Grizzly Bears"]);
+    p.field(YOU, &["Grizzly Bears", "Glory Seeker"]);
+    p.hand(ME, &["Favored Enemy", "Shock"]);
+    p.moves(ME, &["cast Favored Enemy", "then Grizzly Bears", "cast Shock", "Glory Seeker"]);
+    p.run(1);
+    assert_eq!(counters(&p, mine, &CounterKind::P1P1), 1, "{}", p.log());
+}
+
+#[test]
+fn turns_since_it_was_foretold_are_counted() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest"; 6]);
+    let wolf = p.hand(ME, &["Lupine Harbingers"])[0];
+    p.moves(ME, &["special Foretell Lupine Harbingers"]);
+    p.run(4);
+    p.moves(ME, &["cast Lupine Harbingers with Foretold"]);
+    p.run(1);
+    assert_eq!((p.zone(wolf), size(&p, wolf)), (Zone::Battlefield, (6, 6)), "{}", p.log());
+}
+
+#[test]
+fn creature_types_are_noted_once() {
+    let mut p = Position::new();
+    p.field(ME, &["Volo, Itinerant Scholar", "Volo's Journal"]);
+    p.field(ME, &["Forest"; 8]);
+    p.hand(ME, &["Grizzly Bears", "Grizzly Bears", "Llanowar Elves"]);
+    let before = p.game.player(ME).hand.len();
+    let cast = ["cast Grizzly Bears", "cast Grizzly Bears", "cast Llanowar Elves"];
+    p.moves(ME, &cast);
+    p.moves(ME, &["main2", "use Volo, Itinerant Scholar"]);
+    p.run(1);
+    // a Bear, and an Elf or a Druid
+    assert_eq!(p.game.player(ME).hand.len(), before - 3 + 2, "{}", p.log());
+}
+
+#[test]
+fn whoever_controls_the_search_gets_what_is_found() {
+    let mut p = Position::new();
+    p.field(ME, &["Opposition Agent"]);
+    p.field(YOU, &["Forest", "Forest"]);
+    let found = p.put(YOU, Zone::Library, &["Island"])[0];
+    p.hand(YOU, &["Rampant Growth"]);
+    p.moves(YOU, &["cast Rampant Growth"]);
+    p.moves(ME, &["then Island", "play Island"]);
+    p.run(3);
+    assert_eq!((p.zone(found), p.game.card(found).controller), (Zone::Battlefield, ME), "{}", p.log());
+    assert!(p.game.player(YOU).reigns.is_empty());
+}
+
+#[test]
+fn the_mana_spent_is_kept_for_later() {
+    let mut p = Position::new();
+    let land = p.field(ME, &["Jeweled Amulet", "Mountain"])[1];
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["use Jeweled Amulet"]);
+    p.run(1);
+    p.run(1);
+    p.moves(ME, &["mana 1 Jeweled Amulet", "cast Shock", "you"]);
+    p.run(1);
+    assert!(!p.game.card(land).tapped, "{}", p.log());
+    assert_eq!(p.life(YOU), 18, "{}", p.log());
+}
+
+#[test]
+fn a_cauldron_gives_mana_for_what_is_in_it() {
+    let mut p = Position::new();
+    p.field(ME, &["Ice Cauldron", "Mountain"]);
+    let shock = p.hand(ME, &["Shock"])[0];
+    p.moves(ME, &["use Ice Cauldron", "1", "then yes", "then Shock"]);
+    p.run(1);
+    assert_eq!(p.zone(shock), Zone::Exile, "{}", p.log());
+    p.moves(ME, &["cast Shock", "you"]);
+    p.run(2);
+    assert_eq!(p.life(YOU), 18, "{}", p.log());
+}
+
+#[test]
+fn what_was_milled_for_it_gives_the_mana() {
+    let mut p = Position::new();
+    p.field(ME, &["Charmed Pendant"]);
+    on_top(&mut p, ME, &["Serra Angel"]);
+    let seeker = p.hand(ME, &["Glory Seeker"])[0];
+    p.moves(ME, &["main1", "use Charmed Pendant", "cast Glory Seeker"]);
+    p.run(1);
+    assert_eq!(p.zone(seeker), Zone::Battlefield, "{}", p.log());
+}
+
+#[test]
+fn a_name_that_nobody_noted_fits_nothing() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest"; 7]);
+    let held = p.hand(ME, &["Aether Searcher", "Craw Wurm"])[1];
+    p.moves(ME, &["cast Aether Searcher"]);
+    p.run(1);
+    assert_eq!((named(&p, "Aether Searcher"), p.zone(held)), (1, Zone::Hand), "{}", p.log());
+}
+
+#[test]
+#[should_panic(expected = "never happened")]
+fn spires_without_marked_colors_make_no_mana() {
+    let mut p = Position::new();
+    p.field(ME, &["Cryptic Spires"]);
+    p.hand(ME, &["Llanowar Elves"]);
+    p.moves(ME, &["cast Llanowar Elves"]);
+    p.run(1);
+}
+
+#[test]
+#[should_panic(expected = "never happened")]
+fn paliano_makes_no_mana_outside_a_draft() {
+    let mut p = Position::new();
+    p.field(ME, &["Paliano, the High City"]);
+    p.hand(ME, &["Llanowar Elves"]);
+    p.moves(ME, &["cast Llanowar Elves"]);
+    p.run(1);
+}
+
+// --- what recorded games showed ---
+
+#[test]
+fn what_left_does_not_become_a_copy_where_it_is_now() {
+    let mut p = Position::new();
+    p.field(ME, &["Grizzly Bears", "Grizzly Bears", "Plains", "Plains", "Plains", "Plains"]);
+    p.field(ME, &["Plains", "Mountain"]);
+    let engine = p.hand(ME, &["Protean War Engine"])[0];
+    p.moves(ME, &["cast Protean War Engine", "use Protean War Engine", "Grizzly Bears", "Grizzly Bears"]);
+    p.hand(ME, &["Semester's End"]);
+    p.moves(ME, &["respond", "cast Semester's End", "Protean War Engine"]);
+    p.run(1);
+    assert_eq!((p.zone(engine), p.game.name(engine)), (Zone::Battlefield, "Protean War Engine"), "{}", p.log());
+    assert_eq!(counters(&p, engine, &CounterKind::P1P1), 0, "{}", p.log());
+}
+
+#[test]
+fn a_copy_of_a_card_like_itself_enters_in_its_own_way() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp", "Forest", "Island", "Island", "Island"]);
+    p.put(ME, Zone::Graveyard, &["The Mimeoplasm", "Grizzly Bears", "Craw Wurm", "Serra Angel"]);
+    let ooze = p.hand(ME, &["The Mimeoplasm"])[0];
+    p.moves(ME, &["cast The Mimeoplasm", "yes", "The Mimeoplasm", "Grizzly Bears", "The Mimeoplasm"]);
+    p.moves(ME, &["then yes", "Craw Wurm", "Serra Angel", "Craw Wurm"]);
+    p.run(1);
+    // two counters for the Bears, and four for the Angel on a copy of the Wurm
+    assert_eq!((p.game.name(ooze), size(&p, ooze)), ("Craw Wurm", (12, 10)), "{}", p.log());
+}
+
+#[test]
+fn what_is_gone_still_gives_away_a_counter() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest", "Forest", "Forest", "Forest", "Island"]);
+    let kit = p.field(ME, &["Agent's Toolkit"])[0];
+    p.game.card_mut(kit).counters = vec![(CounterKind::P1P1, 1)];
+    let bear = p.hand(ME, &["Grizzly Bears"])[0];
+    p.moves(ME, &["cast Grizzly Bears", "respond", "respond", "use Agent's Toolkit", "then yes"]);
+    p.run(1);
+    assert_eq!((p.zone(kit), counters(&p, bear, &CounterKind::P1P1)), (Zone::Graveyard, 1), "{}", p.log());
+}
+
+#[test]
+fn nobody_copies_it_if_the_offer_is_declined() {
+    for (answer, copies) in [("then yes", 3), ("then no", 0)] {
+        let mut p = Position::new();
+        p.field(ME, &["Mountain"; 4]);
+        p.hand(ME, &["Shock", "Tempt with Mayhem"]);
+        p.moves(ME, &["cast Shock", "you", "cast Tempt with Mayhem"]);
+        p.moves(YOU, &[answer]);
+        p.run(1);
+        assert_eq!(p.log().matches("copies Shock").count(), copies, "{}", p.log());
+    }
+}
+
+#[test]
+fn an_opponent_chooses_one_of_two_cards_from_outside() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp", "Swamp"]);
+    let cards = p.put(ME, Zone::Sideboard, &["Craw Wurm", "Shock", "Shock"]);
+    p.hand(ME, &["Extrapolate the Impossible"]);
+    p.moves(ME, &["cast Extrapolate the Impossible", "then Craw Wurm", "Shock"]);
+    p.moves(YOU, &["then Shock"]);
+    p.run(1);
+    let there: Vec<_> = cards.iter().map(|id| p.zone(*id)).collect();
+    assert_eq!(there, [Zone::Sideboard, Zone::Hand, Zone::Sideboard], "{}", p.log());
+}
+
+#[test]
+fn an_opponent_chooses_two_of_four_legends() {
+    let mut p = Position::new();
+    p.field(ME, &["Plains"; 4]);
+    let names = ["Danny Pink", "The Mimeoplasm", "Ranar the Ever-Watchful", "Rip, Spawn Hunter"];
+    let outside = p.put(ME, Zone::Sideboard, &names[..2]);
+    let library = p.put(ME, Zone::Library, &names[2..]);
+    p.hand(ME, &["Turtles Forever"]);
+    let picks = names.map(|n| format!("then {n}"));
+    p.moves(ME, &["cast Turtles Forever"]);
+    p.moves(ME, &picks.each_ref().map(String::as_str));
+    p.moves(YOU, &["then Danny Pink", "then Rip, Spawn Hunter"]);
+    p.run(1);
+    let there: Vec<_> = outside.iter().chain(&library).map(|id| p.zone(*id)).collect();
+    assert_eq!(there, [Zone::Hand, Zone::Library, Zone::Library, Zone::Hand], "{}", p.log());
+}

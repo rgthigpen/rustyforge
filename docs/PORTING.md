@@ -190,6 +190,8 @@ enough: one entry that came from reading alone turned out to be wrong.
 | A card that is discovered and must not be cast, for example because of Drannith Magistrate, is offered anyway. Whoever says yes leaves it in exile instead of getting it into the hand | `DiscoverEffect` | In recordings |
 | Paradox Haze never triggers | `PhaseHandler` counts an upkeep before its triggers run, and `isFirstUpkeep` asks whether none has been counted yet | Read in Java |
 | Triggers of a player who has lost, from an effect that goes on without them, wait for ever | `MagicStack.chooseOrderOfSimultaneousStackEntry` | Read in Java |
+| A card that asks for one of several additional costs is cast without any of them if it is face down in exile. Disruption Protocol then costs only its mana | `PlaySpellAbility.playSpellAbility` turns the card up after `GameActionUtil.getAdditionalCostSpell` has asked it for its keywords | Seed 7400000, game 187: cast from exile with Gonti, Night Minister, with {U}{U} paid and nothing tapped |
+| Tempt with Mayhem copies nothing if every opponent declines, although it says that you copy the spell once anyway | `AbilityUtils.playerXCount` returns 0 if there are no players, before the `/Plus.1` of the script | Seed 7400000, game 56: the opponent says no, and the stack has only the first spell |
 
 ## Refused for a reason
 

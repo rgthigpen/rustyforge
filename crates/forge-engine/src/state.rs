@@ -273,7 +273,11 @@ impl Card {
 pub struct Chosen {
     pub cards: Vec<Obj>,
     pub player: Option<PlayerId>,
+    /// The kinds of mana that were spent on an ability of it.
+    pub mana: Vec<u8>,
     pub types: Option<String>,
+    /// Creature types that were noted for it.
+    pub noted: Vec<String>,
     pub colors: Option<Colors>,
     pub number: Option<i32>,
     pub names: Vec<String>,
@@ -525,6 +529,12 @@ pub struct Player {
     /// Cards drawn this turn, those in the draw step, and those discarded.
     pub drawn: i32,
     pub drawn_in_step: i32,
+    /// Without the first one in each draw step, whoever's that is. Java: `numExtraDrawnThisTurn`.
+    pub drawn_extra: i32,
+    /// How many cards they foretold this turn.
+    pub foretold: i32,
+    /// Numbers that the player has noted for cards of a name.
+    pub noted_numbers: Vec<(String, i32)>,
     pub surveilled: i32,
     pub scried: i32,
     pub discarded: i32,
@@ -560,6 +570,8 @@ pub struct Player {
     pub votes: Votes,
     /// Somebody else who declares this player's attacks or blocks.
     pub attacks_by: Option<PlayerId>,
+    /// Who decides for them while they search their library.
+    pub searches_by: Option<PlayerId>,
     pub blocks_by: Option<PlayerId>,
 }
 
@@ -692,6 +704,7 @@ pub struct Ctx {
 /// What happened to a card to pay a cost.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Paid {
+    Milled,
     Sacrificed,
     Discarded,
     Exiled,

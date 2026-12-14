@@ -85,6 +85,7 @@ static OWN: LazyLock<Own> = LazyLock::new(|| {
             not_to: to.is_none().then(|| vec![Zone::Exile]),
             fizzled: None,
             discarded,
+            found: false,
             by: None,
         };
         let effect = Some(simple(Op::Act(Arc::new(Exiled))));
@@ -141,6 +142,7 @@ impl Exit {
             not_to: (to.is_none() && !matches!(self, Self::Omen)).then(|| vec![Zone::Exile]),
             fizzled: None,
             discarded: None,
+            found: false,
             by: None,
         };
         let effect = Some(simple(Op::Act(Arc::new(self))));

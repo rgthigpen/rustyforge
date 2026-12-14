@@ -188,7 +188,7 @@ const FAMILIES: &[Family] = &[
     plain::lower,
     lessen::lower,
     retarget::lower,
-    |_, api, r, aim| rooms::lower(api, r, aim),
+    rooms::lower,
     protect::lower,
     earthbend::lower,
     crate::at_end::effect,
@@ -498,6 +498,13 @@ impl Game {
                 }
                 let targets = steps[i].targets.clone();
                 self.remember(ctx, targets);
+            }
+            if let Some((fixed, per_x)) = effect.remember_mana {
+                self.change_memory(ctx, |remembered, _| remembered.clear());
+                // even if it cost more than usual. Forge takes the first of it
+                let n = usize::try_from(fixed + per_x * ctx.x).unwrap_or(0);
+                let spent = ctx.spent.iter().take(n).map(|m| m.kind as u8).collect();
+                self.chosen_mut(ctx).mana = spent;
             }
             if !self.all_hold_in(&effect.conditions, ctx, steps) {
                 continue;

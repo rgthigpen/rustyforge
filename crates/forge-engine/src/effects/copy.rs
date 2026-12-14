@@ -615,6 +615,7 @@ impl Act for Become {
         });
         let mut cards: Vec<Obj> = match entering {
             Some(o) => vec![o],
+            None if matches!(&self.what, On::These(d) if super::change_zone::lost_itself(g, ctx, d)) => Vec::new(),
             None => self.what.cards(&[Zone::Battlefield], g, ctx, steps),
         };
         cards.retain(|o| self.zone.is_none_or(|z| g.card(o.id).zone == z));
@@ -640,6 +641,10 @@ impl Act for Become {
             }
             g.refresh();
             if entering == Some(o) {
+                // what it has now has not been applied, unless it is a copy of itself. Java: `CardState.copyFrom`
+                if of.is_none_or(|of| of.id != o.id) {
+                    g.applying.retain(|(id, _)| *id != o.id);
+                }
                 self.arrives(g, io, ctx, o, &rules)?;
                 continue;
             }

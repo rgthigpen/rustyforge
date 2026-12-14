@@ -1145,6 +1145,8 @@ pub struct Effect {
     pub unless: Option<Unless>,
     /// Later effects can refer to what this one targeted, and maybe to nothing else.
     pub remember_targets: bool,
+    /// The source only remembers the mana spent on it: that much, and X this many times.
+    pub remember_mana: Option<(i32, i32)>,
     pub forget_others: bool,
     pub next: Option<Arc<Effect>>,
 }
@@ -1228,6 +1230,8 @@ pub enum Kinds {
     ColorsOf(Valid),
     /// As much of each kind as the player has already.
     Again,
+    /// What was spent on another ability of the source.
+    Noted,
     /// What the colored symbols in the mana costs of these cards ask for, and maybe the generic mana.
     Symbols { of: Defined, generic: bool },
 }
@@ -1494,6 +1498,8 @@ pub enum Op {
         repeat: bool,
         /// Not a mode that was chosen before, this turn or ever.
         fresh: Option<Fresh>,
+        /// Nobody has to choose any.
+        optional: bool,
         /// Nobody chooses them, if these conditions hold.
         random: Option<Vec<Condition>>,
         /// An opponent does, whom the player chooses first.
@@ -1552,6 +1558,8 @@ pub struct Cost {
     /// The largest X, if there is one, and the kind of mana that X has to be paid with.
     pub x_max: Option<Amount>,
     pub x_kind: Option<ManaSymbol>,
+    /// Only mana of the color that the source has chosen can be spent on it.
+    pub chosen_only: bool,
     /// The mana cost of this card as well, with so much less generic mana.
     pub mana_of: Option<(Defined, i32)>,
     /// An X in that mana cost is what was paid for it.
@@ -1815,6 +1823,7 @@ impl Cost {
         self.with_x |= other.with_x;
         self.x_max = self.x_max.take().or_else(|| other.x_max.clone());
         self.x_kind = self.x_kind.or(other.x_kind);
+        self.chosen_only |= other.chosen_only;
         for part in &other.parts {
             let merges = match part.pay {
                 Pay::PutCounters(..) => true,
@@ -2285,7 +2294,7 @@ pub struct PriceChange {
     pub activator: Option<Filter>,
     /// Only spells, or only activated abilities.
     pub base: SaBase,
-    /// Only the first such spell that a player casts each turn.
+    /// Only the first such spell that a player casts each turn, or the first card they foretell.
     pub first: bool,
     /// Where the card has to be. A spell is judged by where it is cast from.
     pub from: Option<Vec<Zone>>,
