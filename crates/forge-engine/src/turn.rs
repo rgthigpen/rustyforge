@@ -2,6 +2,7 @@
 
 use crate::watched::{Key, Thing};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use forge_cards::{CoreType, Supertype, TriggerType};
 
@@ -24,6 +25,8 @@ pub enum Stop {
     Broken(String),
     /// See [`Outcome::EndlessTurn`].
     Endless,
+    /// Somebody has set [`Game::leave`].
+    Left,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,7 +34,7 @@ pub enum Outcome {
     /// `None` is a draw.
     Finished(Winner),
     TurnLimit,
-    /// One turn went on for [`LONGEST_TURN`] resolutions, or made [`MOST_PERMANENTS`].
+    /// One turn went on for [`LONGEST_TURN`] resolutions, or made [`MOST_PERMANENTS`]. Only if [`Game::guarded`].
     EndlessTurn,
 }
 
@@ -68,6 +71,11 @@ impl Game {
     pub fn play(&mut self, io: Io<'_, '_>, max_turns: u32) -> Result<Outcome, Stop> {
         self.begin(io)?;
         self.resume(io, max_turns)
+    }
+
+    /// Whether nobody has left. Asked before anything resolves, and each time that something repeats itself.
+    pub(crate) fn may_go_on(&self) -> Result<(), Stop> {
+        if self.leave.load(Ordering::Relaxed) { Err(Stop::Left) } else { Ok(()) }
     }
 
     /// Plays on from a prepared position, beginning with the active player's next turn.
@@ -559,6 +567,7 @@ impl Game {
         let (mut player, mut passes) = (self.active, 0);
         let mut failed: Vec<Choice> = Vec::new();
         loop {
+            self.may_go_on()?;
             self.settle(io)?;
             if self.winner.is_some() {
                 return Ok(());
@@ -589,7 +598,7 @@ impl Game {
                         return Ok(());
                     }
                     self.resolved += 1;
-                    if self.resolved > LONGEST_TURN {
+                    if self.guarded && self.resolved > LONGEST_TURN {
                         return Err(Stop::Endless);
                     }
                     self.resolve_top(io)?;
@@ -656,7 +665,7 @@ impl Game {
             }
             self.state_triggers();
             self.effect_state_triggers(io)?;
-            if self.battlefield.len() > MOST_PERMANENTS {
+            if self.guarded && self.battlefield.len() > MOST_PERMANENTS {
                 return Err(Stop::Endless);
             }
             self.leave_combat();

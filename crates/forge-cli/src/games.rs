@@ -76,7 +76,8 @@ pub fn play(res: &Path, a: &str, b: &str, seed: i64) -> io::Result<ExitCode> {
     println!("Seed {seed}. Type ? for help.\n");
     let mut game = new_game(&library, decks, seed, true);
     let mut agents: [Box<dyn Agent>; 2] = [Box::new(Human::default()), Box::new(Simple::default())];
-    let result = game.play(&mut agents, 1000);
+    // a person decides when it is enough
+    let result = game.play(&mut agents, u32::MAX);
     Human::show_log(&game, &mut 0);
     match result {
         Ok(Outcome::Finished(Some(p))) => println!("\n{} won on turn {}.", game.player(p).name, game.turn),
@@ -97,6 +98,7 @@ pub fn simulate(res: &Path, a: &str, b: &str, n: i64, seed: i64) -> io::Result<E
     for i in 0..n {
         let mut game = new_game(&library, decks.clone(), seed + i, false);
         let mut agents: [Box<dyn Agent>; 2] = [Box::new(Simple::default()), Box::new(Simple::default())];
+        game.guarded = true;
         match game.play(&mut agents, 200) {
             Ok(Outcome::Finished(Some(p))) => wins[usize::from(p.0)] += 1,
             Ok(_) => draws += 1,
@@ -293,6 +295,7 @@ fn one_stress_game(pool: &Pool, seed: i64, format: Format, show: bool) -> (i64, 
                 _ => Box::new(Simple::default()),
             }
         };
+        game.guarded = true;
         let start = Instant::now();
         let timed = |i| Box::new(Timed(agent(i), start)) as Box<dyn Agent>;
         let mut agents: Vec<_> = (0..format.players as i64).map(timed).collect();

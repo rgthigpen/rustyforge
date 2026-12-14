@@ -3,6 +3,7 @@
 //! The whole state is plain data: cloning a [`Game`] gives an independent copy to search from.
 
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use forge_cards::mana::Colors;
 use forge_cards::types::TypeLine;
@@ -931,6 +932,12 @@ pub type Winner = Option<PlayerId>;
 pub struct Game {
     /// All cards that there are, for effects that make any of them.
     pub library: crate::library::Library,
+    /// Whether a turn that looks as if it would never end is ended: [`crate::Outcome::EndlessTurn`]. For games that
+    /// nobody watches. The rules know no such limit, and a person may want to go on.
+    pub guarded: bool,
+    /// Ends the game with [`crate::Stop::Left`] once this is set, which can be done from another thread while the game
+    /// goes on. Copies of the game, such as those that a player thinks with, look at the same one.
+    pub leave: Arc<AtomicBool>,
     pub(crate) still: crate::still::Still,
     /// What the copies that were made last say. See [`Game::share_rules`].
     pub(crate) copied: Vec<Arc<CardRules>>,
@@ -1097,6 +1104,8 @@ impl Game {
     ) -> Self {
         let mut game = Self {
             library,
+            guarded: false,
+            leave: Arc::default(),
             still: crate::still::Still::default(),
             copied: Vec::new(),
             players: Vec::new(),

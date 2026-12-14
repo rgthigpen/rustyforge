@@ -32,7 +32,7 @@ Usage: forge [--res DIR] COMMAND
   sim DECK DECK [N] [SEED]  let two automatic players play N games (default 100)
   stress [N] [SEED]         play N games with random decks of every playable card
 
-  crowd [CARD|TOKEN]...     how long a turn takes with 50 to 490 of the same for each of two players
+  crowd [CARD|TOKEN]...     how long a turn takes with 50 to 500 of the same for each of two players
 
   check [-v]      load every card and token script and count problems (-v lists them)
   show NAME       print one card as the engine sees it

@@ -13,9 +13,7 @@ use forge_engine::{Agent, Game, Library, PlayerId};
 /// Tokens that ask for different things: nothing at all, a rule about blocking, an ability for mana, and one that
 /// uses the stack. All but the third are from token scripts.
 const KINDS: [&str; 4] = ["g_2_2_bear", "w_1_1_tribble_noblock", "Llanowar Elves", "c_a_food_sac"];
-/// The last one is as many as there can be: with the lands, the engine ends a turn that has more than
-/// `MOST_PERMANENTS`.
-const SIZES: [usize; 4] = [50, 100, 200, 485];
+const SIZES: [usize; 4] = [50, 100, 200, 500];
 /// Destroys all creatures.
 const WIPE: &str = "Damnation";
 /// There is no need to wait for a larger table after one that took longer than this.
