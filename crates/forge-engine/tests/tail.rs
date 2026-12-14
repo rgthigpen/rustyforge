@@ -927,15 +927,30 @@ fn it_costs_less_to_turn_it_up() {
 /// Java writes the mana value into the cost: `ConvertedManaCost`.
 #[test]
 fn creatures_help_to_pay_for_the_exiled_card() {
+    for bears in [3, 2] {
+        let mut p = with(&["Swamp", "Swamp", "Swamp", "Swamp", "Swamp"]);
+        p.field(ME, &["Grizzly Bears"; 3][..bears]);
+        p.hand(ME, &["Hama, the Bloodbender"]);
+        // it mills three cards, and Hama is too new to attack but not to help
+        p.put(YOU, Zone::Library, &["Hill Giant"]);
+        p.put(YOU, Zone::Library, &["Goblin War Drums"]);
+        p.game.player_mut(YOU).library.rotate_right(2);
+        p.moves(ME, &["cast Hama, the Bloodbender", "Goblin War Drums"]);
+        p.run(1);
+        let tapped = |p: &Position| p.game.battlefield.iter().filter(|id| p.game.card(**id).tapped).count();
+        assert_eq!(tapped(&p), 5, "{}", p.log());
+        let offered = p.offered.borrow().contains(&(ME, "cast Goblin War Drums".to_owned()));
+        // two bears and Hama are three as well
+        assert!(offered, "{bears} {}", p.log());
+    }
+    // one creature alone cannot pay for three
     let mut p = with(&["Swamp", "Swamp", "Swamp", "Swamp", "Swamp"]);
-    p.field(ME, &["Grizzly Bears", "Grizzly Bears"]);
     p.hand(ME, &["Hama, the Bloodbender"]);
-    // it mills these three
     p.put(YOU, Zone::Library, &["Goblin War Drums"]);
     p.game.player_mut(YOU).library.rotate_right(1);
-    p.moves(ME, &["cast Hama, the Bloodbender", "Goblin War Drums", "cast Goblin War Drums"]);
+    p.moves(ME, &["cast Hama, the Bloodbender", "Goblin War Drums"]);
     p.run(1);
-    assert!(p.board(ME).contains(&"Goblin War Drums"), "{}", p.log());
+    assert!(!p.offered.borrow().contains(&(ME, "cast Goblin War Drums".to_owned())), "{}", p.log());
 }
 
 #[test]

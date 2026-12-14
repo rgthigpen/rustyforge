@@ -609,7 +609,9 @@ pub(crate) fn may_play(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>)
                 return Ok(Some(Cost { more: vec![crate::rules::More::Generic(value())], ..Cost::default() }));
             }
             "Waterbend<ConvertedManaCost>" => {
-                return Ok(Some(Cost { waterbend: Some(value()), ..Cost::default() }));
+                // as much as that has to be paid, and all of it with help
+                let more = vec![crate::rules::More::Generic(value())];
+                return Ok(Some(Cost { waterbend: Some(value()), more, ..Cost::default() }));
             }
             _ => {}
         }
