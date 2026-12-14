@@ -643,10 +643,6 @@ impl Game {
                 });
                 len(&things.filter(|t| self.target_matches(f, *t, ctx)).collect::<Vec<_>>())
             }
-            Count::TypesAmong(zone, f) => {
-                let found: Vec<_> = self.find(*zone, f, ctx).iter().map(|id| self.snap(*id)).collect();
-                len(&CoreType::ALL.iter().filter(|t| found.iter().any(|c| c.types().is(**t))).collect::<Vec<_>>())
-            }
             Count::Outgrown => {
                 let creature = |s: &Arc<Snap>| s.types().is(CoreType::Creature);
                 let moved = ctx.cause.as_ref().and_then(|c| c.moved).and_then(|o| self.known(o)).filter(creature);
@@ -704,11 +700,6 @@ impl Game {
             Count::Energy(d) => {
                 let energy = crate::poison::energy();
                 players(d).iter().map(|p| self.count_on(Target::Player(*p), &energy)).sum()
-            }
-            Count::TypesInGraveyard(d) => {
-                let cards: Vec<_> = players(d).iter().flat_map(|p| &self.player(*p).graveyard).collect();
-                let cards: Vec<_> = cards.into_iter().map(|id| self.snap(*id)).collect();
-                self.count_cards(&OfCards::Types, &cards.iter().map(|c| &**c).collect::<Vec<_>>(), ctx)
             }
             Count::Extra(extra) => ctx.extras.get(*extra),
             Count::SourceManaValue => mana_value(&source()),
