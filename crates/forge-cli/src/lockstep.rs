@@ -69,6 +69,8 @@ const TOO_MANY_MODES: &str = "Forge's AI broke the rules: it chose more modes th
 const MODES_TWICE: &str = "each mode that it chose is there twice";
 /// See [`Follower::paid_with_none`].
 const NO_CARDS: &str = "it paid a cost of some cards with none at all";
+/// `PlayerControllerAi.chooseCardName` ends with that name, whatever was asked for.
+const MORPHLING: &str = "it named Morphling because no card fits";
 /// `CharmAi.chooseOptionsAi` goes through all of them once more at the end, and counts no pawprints then.
 const TOO_MANY_PRINTS: &str = "it chose modes that are worth more pawprints than there are";
 /// `PlayerControllerAi.chooseCardName` takes a key card of the opponent's deck without asking whether it fits.
@@ -205,7 +207,13 @@ impl Follower {
     /// wrong, if only with the recorder.
     fn fail(&mut self, problem: String) {
         let problem = match problem.strip_prefix(AI_ODDITY) {
-            Some(what) if what != MANA_GONE && what != NO_CARDS && self.acting.is_some_and(|p| self.is_random(p)) => {
+            Some(what)
+                if what != MANA_GONE
+                    && what != NO_CARDS
+                    // nor does `RandomPlayer` know a name if there is none
+                    && what != MORPHLING
+                    && self.acting.is_some_and(|p| self.is_random(p)) =>
+            {
                 format!("{RANDOM_ODDITY}{what}")
             }
             _ => problem,
@@ -260,6 +268,7 @@ impl Follower {
         if self.problem.is_some() {
             return;
         }
+        forge_engine::seen::there(g.turn, g.battlefield.iter().map(|id| g.name(*id)));
         let Some(start) = (self.at..self.records.len()).find(|i| self.records[*i].kind() == "state") else {
             let result = self.records.iter().find(|r| r.kind() == "over").map_or("no result", |r| r.get(1));
             self.fail(format!("{ALREADY_OVER}: {result}"));
@@ -406,11 +415,20 @@ impl Follower {
             self.fail(format!("{AI_ODDITY}it chose another X for a trigger that has one"));
         } else if self.animated_in_thought(g, start, &differences) {
             self.fail(format!("{AI_ODDITY}it counted what it only thought about among what it had animated"));
+        } else if self.named_anything(start) {
+            self.fail(format!("{AI_ODDITY}{MORPHLING}"));
         } else if self.left_equipment(g, start, end) {
             self.fail(format!("{AI_ODDITY}it did not choose what to attach an equipment to"));
         } else {
             self.fail(differences.join("\n"));
         }
+    }
+
+    /// Whether a card was named before this state although there was none that could be.
+    fn named_anything(&self, start: usize) -> bool {
+        let mut here = self.records[self.at..start].iter();
+        here.any(|r| r.kind() == "cardname" && r.get(2).is_empty())
+            && here.any(|r| r.kind() == "choose" && r.get(3) == "name" && r.get(4) == "Morphling")
     }
 
     /// Something that happened or was decided in Java before this state and that nobody here wanted to know,
@@ -1169,7 +1187,10 @@ impl Follower {
         }
         let paid = |p: &&Record| p.kind() == "paid" && p.id(2) == r.id(2) && p.get(3) == "yes";
         // what the card replaces itself is "paid" with nothing after that, such as being exiled instead of dying
-        let all = || self.records[self.at..at].iter().rev().filter(paid);
+        // and before a spell is on the stack, something was paid for its trigger that casts it
+        let put = |p: &Record| p.kind() == "move" && p.id(1) == r.id(2) && p.get(3) == "Stack";
+        let start = (self.at..at).rev().find(|i| r.get(1) == "spell" && put(&self.records[*i])).unwrap_or(self.at);
+        let all = || self.records[start..at].iter().rev().filter(paid);
         if let Some(paid) = all().find(|p| !p.get(4).is_empty()).or_else(|| all().next()) {
             let java = paid.get(4).split(',').filter_map(|m| m.split_once(':')?.0.parse().ok());
             let mut java: Vec<usize> = java.collect();
@@ -1502,7 +1523,7 @@ impl Follower {
                 // the surest matches first, so that the others are left for what is not so clear
                 let mut places = vec![None; window.len()];
                 // a recording can also know only one of the things that it is about, such as the blocker
-                let sure = [(true, 3), (true, 2), (true, 1), (true, 0), (false, 2), (false, 1), (false, 0)];
+                let sure = [(true, 4), (true, 3), (true, 2), (true, 1), (true, 0), (false, 2), (false, 1), (false, 0)];
                 for (text, cause) in sure {
                     for (place, i) in
                         window.iter().enumerate().filter(|(p, _)| places[*p].is_none()).collect::<Vec<_>>()
@@ -1520,13 +1541,16 @@ impl Follower {
                             self.is(r.id(2), *source)
                                 && (!text || same_text(g, *source, t, r.get(7)) || same_end(t, r.get(7)))
                                 && match cause {
-                                    // exactly these cards, such as the tokens that are exiled then, or none
-                                    3 => {
+                                    // exactly these cards, such as the tokens that are exiled then, or none; and
+                                    // first of all those that are also about the players whom Java names
+                                    3 | 4 => {
                                         let cards = |of: &mut dyn Iterator<Item = Target>| -> BTreeSet<CardId> {
                                             let card = |t| if let Target::Card(o) = t { Some(o.id) } else { None };
                                             of.filter_map(card).collect()
                                         };
+                                        let players = causes.iter().filter(|t| matches!(t, Target::Player(_)));
                                         cards(&mut about.iter().copied()) == cards(&mut causes.iter().copied())
+                                            && (cause == 3 || players.clone().all(|t| about.contains(t)))
                                     }
                                     2 => about.iter().all(|t| causes.contains(&plain(g, *t))),
                                     1 => {
@@ -1910,13 +1934,20 @@ impl Follower {
                 // that is about to enter is not known yet
                 let says = |c: &Choice| matches!(c, Choice::Replacement { source, text: t } if same_text(g, *source, t, &text));
                 let said = || d.choices.iter().position(says);
+                // `Modular 4 (This creature enters with four +1/+1 counters on it...)`, if only one can be meant
+                let counters = || {
+                    let ours = |c: &Choice| matches!(c, Choice::Replacement { text, .. } if text.ends_with(" enters with counters."));
+                    let mut all = (0..d.choices.len()).filter(|i| ours(&d.choices[*i]));
+                    let one = all.next().filter(|_| text.contains("enters with") && text.contains("counter"));
+                    one.filter(|_| all.next().is_none())
+                };
                 // the keywords of a player are on a card of their own in Java
                 let own = |c: &Choice| {
                     let ours = matches!(c, Choice::Replacement { text, .. } if text == "Protection from everything");
                     ours && text.starts_with("Protection") && !self.ids.contains_key(&host)
                 };
                 let players = || d.choices.iter().position(own);
-                Some(vec![find(true).or_else(|| find(false)).or_else(said).or_else(players)?])
+                Some(vec![find(true).or_else(|| find(false)).or_else(said).or_else(counters).or_else(players)?])
             }
             // what it decided is written down with the next state
             Question::Untap => {
@@ -3673,7 +3704,8 @@ impl Agent for Seat {
                     f.fail(format!("{AI_ODDITY}it paid more often for a trigger than that allows"));
                 }
                 _ if d.question == Question::Choose(Wanted::Name) => {
-                    f.fail(format!("{AI_ODDITY}{WRONG_NAME}"));
+                    let why = if f.named_anything(f.until) { MORPHLING } else { WRONG_NAME };
+                    f.fail(format!("{AI_ODDITY}{why}"));
                 }
                 _ if f.haunts_anything(d) => {
                     f.fail(format!("{AI_ODDITY}it let a card haunt a creature that it cannot target"));

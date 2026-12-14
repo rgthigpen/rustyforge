@@ -38,6 +38,9 @@ fn all_of<'a>(old: &'a str, new: &str) -> Vec<&'a str> {
 pub struct Words {
     colors: Vec<(String, String)>,
     types: Vec<(String, String)>,
+    /// The changes of types as they came. What a card is goes through each of them, and is not changed by a word
+    /// that it no longer has. Java: `Card.changedCardTypesByText`.
+    in_turn: Vec<(String, String)>,
 }
 
 /// One such change.
@@ -57,6 +60,9 @@ impl Words {
             list.iter_mut().filter(|(_, to)| *to == c.old).for_each(|(_, to)| to.clone_from(&c.new));
             list.retain(|(from, _)| *from != c.old);
             list.push((c.old.clone(), c.new.clone()));
+            if !c.color {
+                words.in_turn.push((c.old.clone(), c.new.clone()));
+            }
         }
         // one after the other in the order of a hash map, where a later one can find what an earlier one wrote
         for list in [&mut words.colors, &mut words.types] {
@@ -133,23 +139,10 @@ impl Words {
         }
         if let Some(line) = &mut face.types {
             let mut types: Vec<_> = line.text.split_whitespace().map(str::to_owned).collect();
-            self.change_types(&mut types);
+            change_types(&self.in_turn, &mut types);
             line.text = types.join(" ");
         }
         face
-    }
-
-    /// Java: `WordChangedType`, where the new one comes last.
-    fn change_types(&self, types: &mut Vec<String>) -> bool {
-        let mut changed = false;
-        for (old, new) in &self.types {
-            if types.contains(old) {
-                types.retain(|t| t != old && t != new);
-                types.push(new.clone());
-                changed = true;
-            }
-        }
-        changed
     }
 
     pub(crate) fn script(&self, raw: &RawCard) -> RawCard {
@@ -175,7 +168,7 @@ impl Words {
             }
         }
         let mut subtypes = token.types.subtypes.clone();
-        if self.change_types(&mut subtypes) {
+        if change_types(&self.types, &mut subtypes) {
             if token.name.ends_with(" Token") {
                 token.name = format!("{} Token", subtypes.join(" "));
             }
@@ -184,8 +177,21 @@ impl Words {
     }
 
     fn types_of(&self, types: &mut TypeLine) {
-        self.change_types(&mut types.subtypes);
+        change_types(&self.in_turn, &mut types.subtypes);
     }
+}
+
+/// Java: `WordChangedType`, where the new one comes last.
+fn change_types(words: &[(String, String)], types: &mut Vec<String>) -> bool {
+    let mut changed = false;
+    for (old, new) in words {
+        if types.contains(old) {
+            types.retain(|t| t != old && t != new);
+            types.push(new.clone());
+            changed = true;
+        }
+    }
+    changed
 }
 
 /// Java: `getReplacedText`, with `(?<!named.{0,100})\b(non)?` before the word.
@@ -339,5 +345,14 @@ mod tests {
     fn a_word_can_change_twice() {
         let w = words(&[(false, "Forest", "Island"), (false, "Island", "Swamp")]);
         assert_eq!(w.text("Forest and Island"), "Swamp and Swamp");
+    }
+
+    /// Seed 6106300, game 346.
+    #[test]
+    fn a_card_is_not_changed_by_a_word_that_it_lost() {
+        let w = words(&[(false, "Plains", "Island"), (false, "Plains", "Swamp")]);
+        let mut types = vec!["Plains".to_owned()];
+        change_types(&w.in_turn, &mut types);
+        assert_eq!((w.text("Plains").as_str(), types), ("Swamp", vec!["Island".to_owned()]));
     }
 }

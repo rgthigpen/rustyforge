@@ -126,12 +126,13 @@ impl Game {
         if let Some(partner) = self.card_mut(id).marks.paired.take() {
             self.card_mut(partner.id).marks.paired = None;
         }
+        let o = self.obj(id);
+        self.cards.iter_mut().filter(|c| c.encoded_on == Some(o)).for_each(|c| c.encoded_on = None);
         let card = self.card_mut(id);
         card.zone = Zone::PhasedOut;
         // nothing on the battlefield changes it any more, and that has to be worked out once
         card.altered = true;
         let by = card.controller;
-        let o = self.obj(id);
         // it stops attacking and blocking at once, and what it blocked stays blocked. Java:
         // `Card.switchPhaseState` calls `Combat.removeFromCombat`
         if let Some(combat) = &mut self.combat {

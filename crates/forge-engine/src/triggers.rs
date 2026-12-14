@@ -10,7 +10,7 @@ use forge_cards::TriggerType;
 
 use crate::effects::Io;
 use crate::events::Happened;
-use crate::rules::{Event, Trigger, Zone};
+use crate::rules::{CardRules, Event, Trigger, Zone};
 use crate::state::{
     AbilityKind, AbilityRef, CardId, Cause, Ctx, Game, MovedTogether, Obj, PendingTrigger, PlayerId, Root, Snap,
 };
@@ -65,7 +65,8 @@ pub enum Starts {
 }
 
 /// Everything that decides whether it triggers said yes.
-fn noticed(trigger: &Trigger) {
+fn noticed(source: &Snap, trigger: &Trigger) {
+    crate::seen::fired(&source.rules.name, trigger);
     crate::seen::worked(&trigger.event);
     crate::seen::worked(&trigger.conditions);
     crate::seen::worked(&trigger.tests);
@@ -128,6 +129,35 @@ impl Game {
                 let found = self.find_triggers(w, false);
                 self.waiting[i].found = Some(found);
             }
+        }
+    }
+
+    /// Works out what everything is after counters were put on something, and then says what happened. Only abilities that
+    /// were there before can trigger on that, but whether they do depends on what everything is now. Java: `checkStaticAbilities` comes before
+    /// `TriggerHandler.resetActiveTriggers`, which first asks the triggers that it knew.
+    pub(crate) fn refresh_with_old_triggers(&mut self, happens: impl FnOnce(&mut Self)) {
+        let before: Vec<_> = self.cards.iter().map(|c| Arc::clone(&c.rules)).collect();
+        self.refresh();
+        let changed = |(i, old): &(usize, Arc<CardRules>)| {
+            let now = &self.cards[*i].rules;
+            !Arc::ptr_eq(old, now)
+                && (old.triggers.len() != now.triggers.len()
+                    || old.triggers.iter().zip(&now.triggers).any(|(a, b)| !Arc::ptr_eq(a, b)))
+        };
+        let changed: Vec<_> = before.into_iter().enumerate().filter(changed).collect();
+        if changed.is_empty() {
+            return happens(self);
+        }
+        let mut now = Vec::new();
+        for (i, old) in changed {
+            let rules = &mut self.cards[i].rules;
+            let with_old = Arc::new(CardRules { triggers: old.triggers.clone(), ..CardRules::clone(rules) });
+            now.push((i, std::mem::replace(rules, with_old)));
+        }
+        happens(self);
+        self.collect_triggers(false);
+        for (i, rules) in now {
+            self.cards[i].rules = rules;
         }
     }
 
@@ -283,7 +313,7 @@ impl Game {
             };
             let phase = d.trigger.phases.as_ref().is_none_or(|p| p.contains(&self.phase));
             if fires && phase && self.all_hold(&d.trigger.conditions, &ctx) {
-                noticed(&d.trigger);
+                noticed(&ctx.source, &d.trigger);
                 self.delayed.retain(|x| x.number != d.number);
                 if d.trigger.immediate {
                     self.trigger_now(io, &d.trigger, ctx)?;
@@ -435,7 +465,7 @@ impl Game {
                 // each time counts against a limit, and an ability about to reach it does not trigger again
                 let left = trigger.per_turn.map(|n| n.saturating_sub(self.trigger_uses(now.obj, ability)));
                 let times = if left.is_some_and(|n| n < 2) { 1 } else { 1 + more };
-                noticed(trigger);
+                noticed(source, trigger);
                 // Java: `TriggerHandler.runSingleTrigger`. What does not ask for the battlefield triggers for each
                 // card of a merged permanent.
                 if let (Event::ZoneChange { from, .. }, Happened::Moved { card, .. }) = (&trigger.event, &w.event)

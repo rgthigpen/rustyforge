@@ -138,7 +138,6 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             "c_a_mutagen_sac" => "Mutagen Token",
             "c_a_clue_draw" => "Clue Token",
             "role_wicked" => "Wicked",
-            "c_a_powerstone" => "Gold Token",
             // tokens in `pieces.txt` are named after their scripts
             other => other,
         }))
