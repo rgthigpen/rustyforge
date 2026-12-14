@@ -49,6 +49,7 @@ pub mod statics;
 pub mod tallies;
 pub mod triggers;
 mod turn;
+pub mod unmoved;
 mod ward;
 pub mod watched;
 mod ways;

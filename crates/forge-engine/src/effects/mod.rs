@@ -602,7 +602,9 @@ impl Game {
                 }
             }
             crate::seen::worked(&*effect);
+            let before = self.digest(ctx);
             self.run(io, &effect.op, ctx, steps)?;
+            self.ran(before, &effect.op, ctx);
             if ctx.attempt.is_none() {
                 self.return_cards(io)?;
                 self.forget_departed();

@@ -44,6 +44,8 @@ Usage: forge [--res DIR] COMMAND
                             nothing in any of them, nor in the tests run with FORGE_SHOWN=FILE
   decks DIR N [SEED [KNOWN]]  write random decks for N games. KNOWN is an older list of names:
                             half of each deck is then cards that were not on it
+  unmoved DIR... [-v]       replay recorded games and list the parts of spells and abilities that ran at least
+                            three times in them (-v: once) and never changed anything
   lockstep DIR [KNOWN] [-v] replay games recorded from Java and compare every state. With KNOWN, also
                             says how many of the cards that are not on that list were used
   combats FILE... [-v]      compare which attacks and blocks are allowed on boards from tools/combats.sh
@@ -92,6 +94,25 @@ fn proven(res: &Path, folders: &[&str], verbose: bool) -> io::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// The parts of spells and abilities that ran in the games of these folders and never changed anything.
+fn unmoved(res: &Path, folders: &[&str], verbose: bool) -> io::Result<ExitCode> {
+    forge_engine::unmoved::start();
+    for folder in folders {
+        let _ = lockstep::run(res, folder, None, false)?;
+    }
+    let mut all = forge_engine::unmoved::all();
+    // there often is nothing to forget, and some parts are only there to have targets
+    all.retain(|(_, what, ..)| what != "Nothing" && !what.starts_with("Act(Cleanup"));
+    let least = if verbose { 1 } else { 3 };
+    let mut still: Vec<_> = all.iter().filter(|(_, _, ran, moved)| *moved == 0 && *ran >= least).collect();
+    still.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| (&a.0, &a.1).cmp(&(&b.0, &b.1))));
+    println!("\n{} of {} parts of spells and abilities never changed anything:", still.len(), all.len());
+    for (card, what, ran, _) in still {
+        println!("{ran:>7}  {card}: {what}");
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 const FOLDERS: [&str; 2] = ["cardsfolder", "tokenscripts"];
 
 fn main() -> ExitCode {
@@ -133,6 +154,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }),
         ["proven", ref folders @ ..] if !folders.is_empty() => proven(&res, folders, verbose),
+        ["unmoved", ref folders @ ..] if !folders.is_empty() => unmoved(&res, folders, verbose),
         ["idle"] => idle::run(&res, verbose),
         ["combats", ref files @ ..] if !files.is_empty() => combats::run(&res, files, verbose),
         ["offered"] => offered::run(&res, None),
