@@ -304,7 +304,11 @@ impl Game {
                 && let Change::AtLeast(n) = p.change
                 && self.price_applies(*id, p, bill, false)
             {
-                owed.generic += (n - owed.mana_value()).max(0);
+                let more = (n - owed.mana_value()).max(0);
+                owed.generic += more;
+                if more > 0 {
+                    crate::seen::worked(p);
+                }
             }
         }
         if cost.chosen_only {
