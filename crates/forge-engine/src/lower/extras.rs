@@ -103,7 +103,8 @@ impl Lower<'_> {
                 face.svars.insert("KwCasualty", named.clone());
                 rules.optional.push((extra, self.with_face(&face).extra(&cost)?));
                 let more = field().replace("Casualty", "KwCasualty");
-                let more = if keyword == K::Casualty && !more.is_empty() { format!(" | {more}") } else { String::new() };
+                let more =
+                    if keyword == K::Casualty && !more.is_empty() { format!(" | {more}") } else { String::new() };
                 let copies = if keyword == K::Replicate { " | Amount$ PaidTimes".to_owned() } else { more };
                 let effect =
                     format!("DB$ CopySpellAbility | Defined$ TriggeredSpellAbility | MayChooseTarget$ True{copies}");

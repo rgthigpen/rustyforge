@@ -3826,7 +3826,9 @@ fn mentions(f: &Face, text: &str) -> bool {
 fn paid_times(body: &str) -> Option<Extra> {
     use Extra as E;
     let name = body.strip_prefix("Paid")?;
-    [E::Replicate, E::Squad, E::Offspring, E::Conspire, E::Casualty, E::CasualtyX].into_iter().find(|e| e.name() == name)
+    [E::Replicate, E::Squad, E::Offspring, E::Conspire, E::Casualty, E::CasualtyX]
+        .into_iter()
+        .find(|e| e.name() == name)
 }
 
 /// What Forge calls the cards a cost was paid with. With `Cards` at the end they are the cards as
