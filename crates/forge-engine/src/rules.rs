@@ -1177,6 +1177,9 @@ pub enum Duration {
     YourNextUpkeep,
     YourNextEndStep,
     EndOfYourNextUntap,
+    EndOfYourNextUpkeep,
+    /// Until it is turned face down.
+    FaceUp,
     EndOfYourNextTurn,
     /// Phasing out does not end these.
     HostLeaves,
@@ -2654,6 +2657,8 @@ pub struct CardRules {
     pub ways: Vec<Arc<AltCast>>,
     /// Cast from the graveyard instead of the hand, and then exiled.
     pub aftermath: bool,
+    /// A token that came out of embalm.
+    pub embalmed: bool,
     /// More about activated abilities that it has from other cards.
     pub borrowed: Vec<Borrowed>,
     /// What it costs to turn it face up, and whether it then gets a +1/+1 counter.

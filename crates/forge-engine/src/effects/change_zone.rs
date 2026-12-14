@@ -417,7 +417,8 @@ impl Landing {
         if self.face_down {
             ids.iter().for_each(|id| g.set_looks(*id, &self.looks));
         }
-        let able: Vec<_> = ids.iter().copied().filter(|id| !self.transformed || g.can_transform(*id, false)).collect();
+        let able = ids.iter().copied().filter(|id| !self.transformed || g.can_transform(*id, false));
+        let able: Vec<_> = able.filter(|id| to != Zone::Exile || !g.cant_exile(*id)).collect();
         let ids = &able[..];
         let before: Vec<_> = ids.iter().map(|id| (g.obj(*id), g.card(*id).zone)).collect();
         for id in ids {
@@ -1292,6 +1293,7 @@ impl Act for MoveAll {
             g.change_memory(ctx, |remembered, _| remembered.clear());
         }
         let (to, position) = (self.landing.to, g.amount(&self.landing.position, ctx, steps));
+        ids.retain(|id| to != Zone::Exile || !g.cant_exile(*id));
         if to == Zone::Library && ids.len() > 1 && !self.shuffle {
             ids = if self.random_order {
                 g.in_random_order(io, ctx.you, ids)

@@ -174,7 +174,7 @@ impl Act for Sacrifice {
         for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
             let mut own = before.clone();
             own.retain(|id| {
-                g.card(*id).zone == Zone::Battlefield && g.card(*id).controller == p && !g.cant_sacrifice(*id)
+                g.card(*id).zone == Zone::Battlefield && g.card(*id).controller == p && !g.cant_sacrifice(*id, None)
             });
             let min = if self.optional && !self.strict { 0 } else { n };
             if self.strict && own.len() < min {
@@ -233,7 +233,7 @@ impl Act for Combination {
         let before: Vec<_> = self.kinds.iter().map(|f| g.find(Zone::Battlefield, f, ctx)).collect();
         for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
             let own = |g: &Game, id: &CardId| {
-                g.card(*id).zone == Zone::Battlefield && g.card(*id).controller == p && !g.cant_sacrifice(*id)
+                g.card(*id).zone == Zone::Battlefield && g.card(*id).controller == p && !g.cant_sacrifice(*id, None)
             };
             let mut kinds = before.clone();
             kinds.iter_mut().for_each(|list| list.retain(|id| own(g, id)));

@@ -686,7 +686,7 @@ impl Game {
                 let before = self.find(Zone::Battlefield, filter, ctx);
                 for p in self.defined_players(who, ctx, steps) {
                     let mut own: Vec<_> = before.iter().copied().filter(|id| self.card(*id).controller == p).collect();
-                    own.retain(|id| !self.cant_sacrifice(*id));
+                    own.retain(|id| !self.cant_sacrifice(*id, None));
                     let n = n.min(own.len());
                     let choices = own.into_iter().map(Choice::Card).collect();
                     let chosen = self.ask_cards(io, p, Question::Sacrifice, source, choices, n, n)?;

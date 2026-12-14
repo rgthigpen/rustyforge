@@ -168,7 +168,7 @@ impl Act for Balance {
                 let choices = own.into_iter().map(Choice::Card).collect();
                 discarded.extend(g.ask_cards(io, p, Question::Discard, source, choices, n, n)?);
             } else {
-                let own: Vec<_> = own.into_iter().filter(|id| !g.cant_sacrifice(*id)).map(Choice::Card).collect();
+                let own: Vec<_> = own.into_iter().filter(|id| !g.cant_sacrifice(*id, None)).map(Choice::Card).collect();
                 let n = n.min(own.len());
                 let gone = g.ask_cards(io, p, Question::Sacrifice, source, own, n, n)?;
                 g.sacrifice(io, &gone)?;

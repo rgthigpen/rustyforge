@@ -577,6 +577,8 @@ pub(crate) fn may_play(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>)
         None | Some("Battlefield") => Some(Zone::Battlefield),
         // the card itself is looked at wherever it is
         Some("All") if r.get("Affected").is_some_and(|f| f.contains("Self")) => None,
+        // only itself, and just where it can be cast from
+        Some(z) if r.get("Affected") == Some("Card.Self") && zones(z)? == affected_in => None,
         Some(z) => Some(crate::lower::zone(z).map_err(|_| r.bad("EffectZone", z))?),
     };
     let who = match r.get("MayPlayPlayer") {
@@ -719,6 +721,7 @@ pub(crate) fn mummy(card: &CardRules, cost: Cost, kind: Mummy) -> Activated {
             types: Arc::new(types),
             power,
             toughness,
+            embalmed: kind == Mummy::Embalm,
             ..card.clone()
         };
         crate::effects::tokens::one(token)

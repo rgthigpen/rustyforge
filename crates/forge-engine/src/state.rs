@@ -242,6 +242,8 @@ pub struct Card {
     pub paid_when_cast: Vec<(Paid, Arc<Snap>)>,
     /// The spell or ability that made the effect. Java: `getEffectSourceAbility`.
     pub made_by: Option<Arc<StackItem>>,
+    /// Two of its loyalty abilities were activated this turn because something allows two.
+    pub loyal_twice: bool,
     /// What ends such an effect.
     pub until: Vec<Until>,
     /// What was resolving when such an effect was made.
@@ -1288,6 +1290,7 @@ impl Game {
             graveyards_when_cast: Arc::default(),
             paid_when_cast: Vec::new(),
             made_by: None,
+            loyal_twice: false,
             until: Vec::new(),
             made_during: None,
             shield: None,

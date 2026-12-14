@@ -116,6 +116,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         return Err(r.bad("Duration", r.get("Duration").unwrap_or_default()));
     }
     let ask = api == ApiType::Animate && r.flag("Optional")?;
+    r.get("OptionQuestion");
     Ok(Some(Op::Act(Arc::new(Animate {
         on,
         zones,

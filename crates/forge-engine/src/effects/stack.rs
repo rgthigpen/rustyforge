@@ -475,6 +475,10 @@ impl Act for Counter {
                 }
                 None => {
                     let same = |s: &StackItem| s.ctx.item != 0 && s.ctx.item == item.ctx.item;
+                    let (what, card) = (crate::replace::What::Counter, Some(Arc::clone(&item.ctx.source)));
+                    if g.cant_happen(&Attempt { what, affected: itself, card, outcome: None, counting: None }) {
+                        continue;
+                    }
                     let gone = g.stack.iter().position(same).map(|at| g.stack.remove(at));
                     if let Some(gone) = &gone {
                         g.say(|_| format!("{} is countered", gone.text));

@@ -548,6 +548,7 @@ impl Game {
         }
         face.map(|face| self.show_face(id, face));
         let start = self.timestamp;
+        let (waiting, later) = (self.pending.len(), self.delayed.len());
         let mut how = how.clone();
         let own = std::mem::take(&mut how.own_counters);
         how.counters.extend(own.into_iter().filter(|(c, ..)| *c == id).map(|(_, kind, n)| (kind, n)));
@@ -638,6 +639,15 @@ impl Game {
         let new = self.obj(id);
         for l in self.lasting.iter_mut().filter(|l| l.time > start) {
             l.affected.iter_mut().filter(|o| **o == old.obj).for_each(|o| *o = new);
+        }
+        // and "when you do" belongs to what it is now, too
+        if to == Zone::Battlefield && (self.pending.len() > waiting || self.delayed.len() > later) {
+            let now = self.snap(id);
+            let pending = self.pending.iter_mut().skip(waiting).map(|t| &mut t.ctx);
+            let delayed = self.delayed.iter_mut().skip(later).map(|d| &mut d.from);
+            for ctx in pending.chain(delayed).filter(|ctx| ctx.source.obj == old.obj) {
+                ctx.source = Arc::clone(&now);
+            }
         }
         if prepared {
             self.refresh();
@@ -1748,7 +1758,7 @@ impl Game {
     }
 
     pub(crate) fn sacrifice(&mut self, io: Io<'_, '_>, ids: &[CardId]) -> Result<(), Stop> {
-        let ids: Vec<_> = ids.iter().copied().filter(|id| !self.cant_sacrifice(*id)).collect();
+        let ids: Vec<_> = ids.iter().copied().filter(|id| !self.cant_sacrifice(*id, None)).collect();
         let ids = &ids[..];
         let snaps: Vec<_> = ids.iter().map(|id| self.snap(*id)).collect();
         for s in &snaps {

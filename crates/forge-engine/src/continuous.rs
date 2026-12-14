@@ -48,7 +48,7 @@ impl<'a> Lower<'a> {
         let affected_zones = match r.get("AffectedZone") {
             None => vec![Zone::Battlefield],
             Some(z) => {
-                if r.get("AffectedDefined").is_some() {
+                if r.get("AffectedDefined").is_some() && z != "Battlefield" {
                     // Java looks at both only for cards about to enter
                     return Err(r.bad("AffectedZone", z));
                 }
@@ -266,6 +266,8 @@ impl<'a> Lower<'a> {
                 }
                 "AllNonBasicLandType" => self.types.special_lands().into_iter().for_each(|t| change.add.add(t)),
                 name if self.type_or_color(name).is_some() && Colors::from_name(name).is_none() => change.add.add(name),
+                // Java takes `Human Cleric` for one type, and forgets it as no list has that (`CardType.addAll`)
+                name if name.contains(' ') && name.split(' ').all(|t| self.types.contains(t)) => {}
                 name => return Err(r.bad(add, name)),
             }
         }
@@ -443,6 +445,8 @@ impl<'a> Lower<'a> {
             Some("UntilYourNextEndStep") => Duration::YourNextEndStep,
             Some("UntilTheEndOfYourNextTurn") => Duration::EndOfYourNextTurn,
             Some("UntilTheEndOfYourNextUntap") => Duration::EndOfYourNextUntap,
+            Some("UntilTheEndOfYourNextUpkeep") => Duration::EndOfYourNextUpkeep,
+            Some("UntilFacedown") => Duration::FaceUp,
             Some("ThisTurnAndNextTurn") => Duration::EndOfNextTurn,
             Some("UntilHostLeavesPlay") => Duration::HostLeaves,
             Some("AsLongAsInPlay") => Duration::WhileThere,

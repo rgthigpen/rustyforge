@@ -460,7 +460,7 @@ impl Game {
                 .is_some_and(|n| i64::from(used) >= i64::from(self.amount(n, &self.ctx(id), &[])))
             || a.boast && used >= self.activation_limit(p, &self.snap(id), a, 1)
             || a.per_game.is_some_and(|n| used_ever >= if a.exhaust || a.power_up { limit(n) } else { n })
-            || a.loyalty && self.used_loyalty(id) > i32::from(self.twice_loyal(id))
+            || a.loyalty && !self.loyal_enough(id, a, self.used_loyalty(id))
             || !self.card(id).detained.is_empty()
         {
             return false;
@@ -480,7 +480,7 @@ impl Game {
     }
 
     /// How often its loyalty abilities were activated this turn.
-    fn used_loyalty(&self, id: CardId) -> i32 {
+    pub(crate) fn used_loyalty(&self, id: CardId) -> i32 {
         let c = self.card(id);
         let loyal = |i: &usize| c.rules.activated[*i].loyalty;
         let own: Vec<_> =

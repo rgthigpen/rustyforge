@@ -13,7 +13,7 @@ use crate::rules::{
     Activated, Amount, Condition, Cost, CounterKind, Defined, Event, Extra, Face, Filter, Kw, Pip, SaFilter, SpendAs,
     Static, Trigger, Way, Zone,
 };
-use crate::state::{AbilityKind, CardId, Cast, Cause, Ctx, Game, MovedTogether, PlayerId, Snap, Target};
+use crate::state::{AbilityKind, CardId, Cast, Cause, Ctx, Game, MovedTogether, PlayerId, Root, Snap, Target};
 use crate::watched::{Key, Thing};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -132,8 +132,11 @@ pub enum Rule {
     LuresAll(Filter),
     CantSacrifice {
         card: Option<Filter>,
-        /// Only because of a spell or ability of one of these players that is resolving.
-        by: Option<Filter>,
+        because: Because,
+    },
+    CantExile {
+        card: Option<Filter>,
+        because: Because,
     },
     /// Such abilities can be activated for this instead of what they cost.
     AbilityCost {
@@ -154,6 +157,8 @@ pub enum Rule {
     },
     /// Loyalty abilities of these can be activated twice a turn.
     TwiceLoyal(Option<Filter>),
+    /// Or so many times more, with `true` only the one whose effect this is.
+    LoyalAgain(Option<Filter>, Amount, bool),
     /// These can't be attached to those.
     CantAttach {
         card: Option<Filter>,
@@ -214,7 +219,7 @@ pub enum Rule {
     KeepsDamage(Option<Filter>),
     NoLegendRule(Option<Filter>),
     CantLoseLife(Option<Filter>),
-    CantPayLife(Option<Filter>),
+    CantPayLife(Option<Filter>, Because),
     CantRegenerate(Option<Filter>),
     CantCrew(Option<Filter>),
     CantBeSuspected(Option<Filter>),
@@ -313,7 +318,30 @@ impl AbilityFilter {
     }
 }
 
+/// What something can't be done because of. Java: `ValidCause$` and `ForCost$`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Because {
+    Any,
+    /// A spell or ability of one of these players that is resolving, or only a triggered one.
+    EffectOf(Filter),
+    TriggerOf(Filter),
+    /// As the cost of such a spell or ability.
+    CostOf(Vec<SaFilter>),
+}
+
 impl Lower<'_> {
+    fn because(self, mode: StaticMode, r: &Reader<'_>) -> Lowered<Because> {
+        Ok(match (r.get("ValidCause"), r.get("ForCost")) {
+            (None, None) => Because::Any,
+            (Some("SpellAbility.OppCtrl"), Some("False")) => Because::EffectOf(self.filter("Opponent")?),
+            (Some("Triggered.YouCtrl"), Some("False")) => Because::TriggerOf(self.filter("You")?),
+            (Some(causes), Some("True")) => {
+                Because::CostOf(causes.split(',').map(|f| self.sa_filter(f)).collect::<Lowered<_>>()?)
+            }
+            _ => return Err(format!("param {mode} ValidCause")),
+        })
+    }
+
     /// The rules in a static ability, or `None` if one of its modes is something else.
     pub(crate) fn laws(
         self,
@@ -446,14 +474,15 @@ impl Lower<'_> {
                     vec![Rule::CantDiscard { player: filter("ValidPlayer")?, by }]
                 }
                 M::CantSacrifice => {
-                    let by = match (r.get("ValidCause"), r.get("ForCost")) {
-                        (None, None) => None,
-                        (Some("SpellAbility.OppCtrl"), Some("False")) => Some(self.filter("Opponent")?),
-                        _ => return Err("param CantSacrifice ValidCause".to_owned()),
-                    };
-                    vec![Rule::CantSacrifice { card: filter("ValidCard")?, by }]
+                    vec![Rule::CantSacrifice { card: filter("ValidCard")?, because: self.because(*mode, r)? }]
                 }
+                M::CantExile => vec![Rule::CantExile { card: filter("ValidCard")?, because: self.because(*mode, r)? }],
+                M::CantPayLife => vec![Rule::CantPayLife(filter("ValidPlayer")?, self.because(*mode, r)?)],
                 M::NumLoyaltyAct if r.flag("Twice")? => vec![Rule::TwiceLoyal(filter("ValidCard")?)],
+                M::NumLoyaltyAct => {
+                    let more = self.amount(r.need("Additional")?)?;
+                    vec![Rule::LoyalAgain(filter("ValidCard")?, more, r.flag("OnlySourceAbs")?)]
+                }
                 M::ForetellAnyTurn => {
                     vec![Rule::ForetellAnyTurn { player: filter("ValidPlayer")?, card: filter("ValidCard")? }]
                 }
@@ -549,12 +578,15 @@ impl Lower<'_> {
                 M::CantGainLife => vec![Rule::CantGainLife(filter("ValidPlayer")?)],
                 M::CantVenture => vec![Rule::CantVenture(filter("ValidPlayer")?)],
                 M::CantLoseLife => {
-                    vec![Rule::CantLoseLife(filter("ValidPlayer")?), Rule::CantPayLife(filter("ValidPlayer")?)]
+                    vec![
+                        Rule::CantLoseLife(filter("ValidPlayer")?),
+                        Rule::CantPayLife(filter("ValidPlayer")?, Because::Any),
+                    ]
                 }
                 M::CantChangeLife => vec![
                     Rule::CantGainLife(filter("ValidPlayer")?),
                     Rule::CantLoseLife(filter("ValidPlayer")?),
-                    Rule::CantPayLife(filter("ValidPlayer")?),
+                    Rule::CantPayLife(filter("ValidPlayer")?, Because::Any),
                 ],
                 M::CantCrew => vec![Rule::CantCrew(filter("ValidCard")?)],
                 M::CantBeSuspected => vec![Rule::CantBeSuspected(filter("ValidCard")?)],
@@ -894,6 +926,33 @@ impl Game {
         })
     }
 
+    /// Whether another loyalty ability of this card can be activated this turn. Java: `SpellAbilityRestriction`.
+    pub(crate) fn loyal_enough(&self, id: CardId, a: &Activated, used: i32) -> bool {
+        let twice = self.twice_loyal(id);
+        if used < 1 + i32::from(twice) {
+            return true;
+        }
+        if !self.knows(|r| matches!(r, Rule::LoyalAgain(..))) {
+            return false;
+        }
+        let card = self.snap(id);
+        let mut more = 0;
+        self.each_law(
+            |r| matches!(r, Rule::LoyalAgain(..)),
+            |rule, ctx| {
+                let Rule::LoyalAgain(cards, n, own) = rule else { return };
+                let maker = self.card(ctx.source.obj.id).made_by.as_ref().and_then(|s| s.ctx.root.as_ref());
+                let this = matches!(maker, Some(Root::Activated(b)) if std::ptr::eq(Arc::as_ptr(b), a));
+                if self.fits(cards, &card, ctx) && (!own || this) {
+                    more += self.amount(n, ctx, &[]);
+                }
+            },
+        );
+        // the increased limit only counts if it has been used already
+        let spare = i32::from(twice && !self.card(id).loyal_twice);
+        used < 1 + i32::from(twice) + more - spare
+    }
+
     /// Java: `StaticAbilityNumLoyaltyAct.limitIncrease`.
     pub(crate) fn twice_loyal(&self, id: CardId) -> bool {
         if !self.knows(|r| matches!(r, Rule::TwiceLoyal(_))) {
@@ -912,19 +971,39 @@ impl Game {
         })
     }
 
-    pub(crate) fn cant_sacrifice(&self, id: CardId) -> bool {
-        if !self.knows(|r| matches!(r, Rule::CantSacrifice { .. })) {
-            return false;
+    /// Whether a permanent can't be sacrificed for this cost, or by what is resolving if there is none.
+    pub(crate) fn cant_sacrifice(&self, id: CardId, cost: Option<&Bill<'_>>) -> bool {
+        self.knows(|r| matches!(r, Rule::CantSacrifice { .. })) && {
+            let card = self.snap(id);
+            self.any_law(None, |rule, ctx| {
+                let Rule::CantSacrifice { card: c, because } = rule else { return false };
+                self.fits(c, &card, ctx) && self.is_because(because, cost, ctx)
+            })
         }
-        let card = self.snap(id);
-        let cause = self.resolving_item.as_ref().map(|i| i.ctx.you);
-        self.any_law(None, |rule, ctx| match rule {
-            Rule::CantSacrifice { card: c, by } => {
-                by.as_ref().is_none_or(|f| cause.is_some_and(|p| self.player_matches(f, p, ctx)))
-                    && self.fits(c, &card, ctx)
-            }
-            _ => false,
-        })
+    }
+
+    /// Java: `Card.canExiledBy`.
+    pub(crate) fn cant_exile(&self, id: CardId) -> bool {
+        self.knows(|r| matches!(r, Rule::CantExile { .. })) && {
+            let card = self.snap(id);
+            self.any_law(None, |rule, ctx| {
+                let Rule::CantExile { card: c, because } = rule else { return false };
+                self.fits(c, &card, ctx) && self.is_because(because, None, ctx)
+            })
+        }
+    }
+
+    fn is_because(&self, because: &Because, cost: Option<&Bill<'_>>, ctx: &Ctx) -> bool {
+        // what is paid while something resolves belongs to that
+        let cost = cost.filter(|b| matches!(b.of, Of::Spell | Of::Ability(_)));
+        let item = self.resolving_item.as_ref().filter(|_| cost.is_none());
+        let by = |f: &Filter| item.is_some_and(|i| self.player_matches(f, i.ctx.you, ctx));
+        match because {
+            Because::Any => true,
+            Because::EffectOf(f) => by(f),
+            Because::TriggerOf(f) => by(f) && item.is_some_and(|i| i.trigger.is_some()),
+            Because::CostOf(these) => cost.is_some_and(|b| these.iter().any(|f| self.sa_matches(f, b, ctx))),
+        }
     }
 
     /// Java: `Player.canDiscardBy` for an effect of `by`.
@@ -1479,11 +1558,12 @@ impl Game {
         self.any_law(None, |r, ctx| matches!(r, Rule::CantLoseLife(f) if self.fits_player(f, p, ctx)))
     }
 
-    pub(crate) fn cant_pay_life(&self, p: PlayerId) -> bool {
-        if !self.knows(|r| matches!(r, Rule::CantPayLife(_))) {
-            return false;
-        }
-        self.any_law(None, |r, ctx| matches!(r, Rule::CantPayLife(f) if self.fits_player(f, p, ctx)))
+    pub(crate) fn cant_pay_life(&self, bill: &Bill<'_>) -> bool {
+        self.knows(|r| matches!(r, Rule::CantPayLife(..)))
+            && self.any_law(None, |r, ctx| {
+                let Rule::CantPayLife(f, because) = r else { return false };
+                self.fits_player(f, bill.payer, ctx) && self.is_because(because, Some(bill), ctx)
+            })
     }
 
     pub(crate) fn cant_regenerate(&self, card: &Snap) -> bool {

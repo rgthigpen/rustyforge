@@ -3606,7 +3606,7 @@ impl<'a> Lower<'a> {
             }
             "This spell can't be countered." | "CARDNAME can't be countered." => {
                 let itself = Some(self.filter("Card.Self")?);
-                let on = Occasion::Countered { card: itself, cause: None };
+                let on = Occasion::Countered { card: itself, abilities: false, cause: None };
                 rules.replacements.push(Arc::new(Replacement::never(on, raw.to_owned())));
             }
             // about building a deck, which is over when a game starts. Java: `DeckFormat`

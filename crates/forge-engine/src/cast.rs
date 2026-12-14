@@ -583,7 +583,7 @@ impl Game {
         let mut cards = self.battlefield.clone();
         cards.retain(|id| {
             let c = self.card(*id);
-            let able = if emerges { !self.cant_sacrifice(*id) } else { !c.tapped && c.now.power >= 0 };
+            let able = if emerges { !self.cant_sacrifice(*id, None) } else { !c.tapped && c.now.power >= 0 };
             c.controller == p && able && self.matches(with, &self.snap(*id), ctx)
         });
         let with = cards.into_iter().map(|id| {
@@ -904,6 +904,10 @@ impl Game {
         let riders = ctx.paid.iter().filter(|(how, _)| *how == Paid::Tapped).map(|(_, c)| Arc::clone(c));
         let riders: Vec<_> = riders.collect();
         self.count_use(id, used);
+        // Java: `Card.addPlaneswalkerAbilityActivated`
+        if ability.loyalty && self.used_loyalty(id) == 2 && self.twice_loyal(id) {
+            self.card_mut(id).loyal_twice = true;
+        }
         if ability.immediate {
             self.say(|g| format!("{}: {}", g.player(p).name, ability.text));
             self.run(io, &ability.effect.op, &mut ctx, &[])?;

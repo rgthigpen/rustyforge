@@ -15,6 +15,7 @@ use crate::events::Arrival;
 use crate::layers::{Memory, What};
 use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind, zone};
 use crate::mechanics::Marks;
+use crate::replace::Replacement;
 use crate::rules::{
     AbilityChange, Affected, Amount, CardRules, ColorChange, CounterKind, Defined, Duration, Enters, Face, Filter,
     Gained, KwSet, Op, Static, Trigger, Zone,
@@ -37,6 +38,12 @@ pub(super) struct Except {
     gain: Gained,
     lose_kws: KwSet,
     lose_named: Vec<String>,
+    /// It has no mana cost.
+    no_cost: bool,
+    /// Not the ability that makes the copy.
+    without_this: bool,
+    /// With how many loyalty counters a planeswalker enters.
+    loyalty: Option<Arc<Replacement>>,
     lists: TypeLists,
 }
 
@@ -86,6 +93,12 @@ impl Except {
             gain: gain.gain,
             lose_kws,
             lose_named,
+            no_cost: r.flag("RemoveCost")?,
+            without_this: r.flag("DoesntHaveThisAbility")?,
+            loyalty: match r.get("SetLoyalty") {
+                None => None,
+                Some(n) => Some(Arc::new(l.enters_with_own(CounterKind::Loyalty, l.amount(n)?)?)),
+            },
             lists: l.types.clone(),
         })
     }
@@ -104,6 +117,14 @@ impl Except {
     /// What the copy says, if `original` is what it copies.
     pub(super) fn copy(&self, original: &CardRules, amount: impl Fn(&Amount) -> i32) -> CardRules {
         let mut rules = original.clone();
+        if self.no_cost {
+            rules.mana_cost = None;
+        }
+        if let Some(loyalty) = self.loyalty.as_ref().filter(|_| rules.is(CoreType::Planeswalker)) {
+            // the number is not printed but part of what it enters with
+            rules.replacements.retain(|r| r.text != loyalty.text);
+            rules.replacements.push(Arc::clone(loyalty));
+        }
         if let Some(name) = &self.name {
             let renamed = |text: &str| text.replace(&original.name, name);
             for a in &mut rules.activated {
@@ -253,6 +274,8 @@ struct CopyTokens {
     at_end: Option<AtEnd>,
     counters: Option<(CounterKind, Amount)>,
     attached_to: Option<Defined>,
+    /// The attacker they enter blocking.
+    blocking: Option<Defined>,
     /// What each token remembers.
     remembers: Option<Defined>,
 }
@@ -274,6 +297,10 @@ struct Become {
     duration: Duration,
     optional: bool,
     remember: bool,
+    /// Not the card that was chosen.
+    others: bool,
+    /// The exceptions are only for what was embalmed.
+    if_embalmed: bool,
 }
 
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
@@ -317,6 +344,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 None => None,
             },
             attached_to: r.get("AttachedTo").map(|d| l.defined_with(d, aim.targets)).transpose()?,
+            blocking: r.get("TokenBlocking").map(|d| l.defined_with(d, aim.targets)).transpose()?,
             remembers: r.get("TokenRemembered").map(|d| l.defined(d)).transpose()?,
             who: l.defined_with(r.get("Controller").unwrap_or("You"), aim.targets)?,
             amount: l.amount(r.get("NumCopies").unwrap_or("1"))?,
@@ -329,6 +357,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             at_end: at_end::lower(r)?,
         })
     } else {
+        // only the script of Forge's AI
+        r.get("AiChoiceLogic");
         let of = original(l, r, aim)?;
         // the targets are then what becomes a copy
         let aimed = matches!(of, Original::Chosen { .. }) && r.get("ValidTgts").is_some();
@@ -355,6 +385,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             },
             optional: r.flag("Optional")?,
             remember: r.flag("RememberCloneOrigin")?,
+            others: r.flag("ExcludeChosen")?,
+            if_embalmed: r.flag("Embalm")?,
         })
     })))
 }
@@ -362,6 +394,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
 fn original(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Original> {
     let populate = r.flag("Populate")?;
     if let Some(name) = r.get("DefinedName") {
+        // who is targeted gets it
+        aim.mark();
         return Ok(Original::Named(l.card(name)?));
     }
     let Some(filter) = r.get("Choices").or(populate.then_some("Creature.token+YouCtrl")) else {
@@ -487,6 +521,9 @@ impl Act for CopyTokens {
                     vec![None]
                 };
                 let mut rules = self.except.copy_all(&rules, |a| g.amount(a, ctx, steps));
+                if let (true, Some(Root::Trigger(this))) = (self.except.without_this, &ctx.root) {
+                    rules.triggers.retain(|t| !Arc::ptr_eq(t, this));
+                }
                 rules.triggers.extend(self.end.clone());
                 // every one is an original of its own, so that the tokens made of it can be told apart
                 copies.extend(others.into_iter().map(|other| (Arc::new(rules.clone()), face, other)));
@@ -556,6 +593,11 @@ impl Act for CopyTokens {
                     g.add_attacker(o.id, defender);
                 }
             }
+            if let Some(d) = &self.blocking
+                && let Some(attacker) = g.defined_cards(d, ctx, steps).first().copied()
+            {
+                moved.iter().for_each(|o| g.enter_blocking(o.id, attacker));
+            }
             tokens.extend(&moved);
             if let Some(d) = &self.remembers {
                 let what = g.defined(d, ctx, steps);
@@ -588,7 +630,11 @@ impl Act for Become {
         if self.optional && !g.ask_yes(io, host, question, Some(ctx.source.obj.id))? {
             return Ok(());
         }
-        let mut rules = self.except.copy_all(&original, |a| g.amount(a, ctx, steps));
+        let mut rules = if self.if_embalmed && !g.card(ctx.source.obj.id).whole.embalmed {
+            original.clone()
+        } else {
+            self.except.copy_all(&original, |a| g.amount(a, ctx, steps))
+        };
         let keep = |rules: &mut CardRules| match &ctx.root {
             Some(Root::Activated(a)) if self.keeps_ability => rules.activated.push(Arc::clone(a)),
             Some(Root::Trigger(t)) if self.keeps_ability => rules.triggers.push(Arc::clone(t)),
@@ -608,7 +654,7 @@ impl Act for Become {
             None if matches!(&self.what, On::These(d) if super::change_zone::lost_itself(g, ctx, d)) => Vec::new(),
             None => self.what.cards(&[Zone::Battlefield], g, ctx, steps),
         };
-        cards.retain(|o| self.zone.is_none_or(|z| g.card(o.id).zone == z));
+        cards.retain(|o| self.zone.is_none_or(|z| g.card(o.id).zone == z) && !(self.others && of == Some(*o)));
         for o in cards {
             g.say(|g| format!("{} becomes a copy of {}", g.name(o.id), rules.name));
             let card = g.card_mut(o.id);

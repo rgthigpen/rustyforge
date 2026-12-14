@@ -206,6 +206,7 @@ impl Game {
             card.detained.retain(|by| *by != p);
             card.must_attack = None;
             card.uses.clear();
+            card.loyal_twice = false;
             card.targeted_by.clear();
             card.got_counters.clear();
             card.damaged_by.clear();
@@ -466,7 +467,7 @@ impl Game {
         self.is_saga(id)
             && self.snap(id).counters(&CounterKind::Lore) >= self.card(id).rules.chapters
             // otherwise it would be tried for ever
-            && !self.cant_sacrifice(id)
+            && !self.cant_sacrifice(id, None)
             && !self.stack.iter().any(|s| of(&s.ctx, s.trigger.as_ref().and_then(|t| t.chapter)))
             && !self.pending.iter().any(|t| of(&t.ctx, t.trigger.chapter))
             && !self.is_waiting(|t| of(&t.ctx, t.trigger.chapter))
@@ -497,7 +498,11 @@ impl Game {
             _ => {}
         }
         self.phase_event(phase);
-        self.priority(io)
+        self.priority(io)?;
+        if phase == Phase::Upkeep {
+            self.end_of_upkeep(active);
+        }
+        Ok(())
     }
 
     /// CR 514: discard down to seven, then damage and "until end of turn" end together.
