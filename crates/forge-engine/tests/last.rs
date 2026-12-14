@@ -1959,3 +1959,144 @@ fn a_name_that_no_card_here_has_changes_nothing() {
     p.run(1);
     assert_eq!(p.game.card(bears).rules.name, "Grizzly Bears", "{}", p.log());
 }
+
+// --- from the casting worker's list ---
+
+/// Foretold for two, and cast on a later turn for two less than it costs.
+#[test]
+fn dream_devourer_foretells_everything() {
+    let mut p = with_lands();
+    let demon = p.field(ME, &["Dream Devourer"])[0];
+    let wurm = p.hand(ME, &["Craw Wurm"])[0];
+    p.moves(ME, &["special Foretell Craw Wurm"]);
+    p.run(1);
+    assert_eq!((p.zone(wurm), p.game.card(wurm).foretold), (Zone::Exile, true), "{}", p.log());
+    assert!(p.log().contains("Dream Devourer triggers"), "{}", p.log());
+    assert_eq!(p.game.card(demon).controller, ME);
+    // 2 G G of 4 G G, so four lands are enough
+    let lands: Vec<_> = p.game.battlefield.iter().copied().filter(|id| p.game.card(*id).controller == ME).collect();
+    let keep = ["Forest", "Forest", "Forest", "Island"];
+    let mut left = keep.to_vec();
+    for id in lands {
+        let name = p.game.name(id).to_owned();
+        match left.iter().position(|n| *n == name) {
+            Some(i) => drop(left.remove(i)),
+            None if name != "Dream Devourer" => p.game.card_mut(id).exerted_by.push(ME),
+            None => {}
+        }
+    }
+    p.moves(ME, &["cast Craw Wurm with Foretold"]);
+    p.run(2);
+    assert_eq!(p.zone(wurm), Zone::Battlefield, "{}", p.log());
+}
+
+#[test]
+fn the_1996_world_champion_gives_an_emblem_from_the_library() {
+    let mut p = with_lands();
+    p.put(ME, Zone::Library, &["1996 World Champion"]);
+    p.hand(ME, &["Shock"]);
+    p.run(2);
+    let emblems = p.game.cards_in(Zone::Command).len();
+    assert_eq!(emblems, 1, "{}", p.log());
+    // in my upkeep I discard my hand to find it
+    p.moves(ME, &["use Emblem — 1996 World Champion", "then 1996 World Champion"]);
+    p.run(1);
+    let hand: Vec<_> = p.game.player(ME).hand.iter().map(|id| p.game.name(*id).to_owned()).collect();
+    assert_eq!(hand, ["1996 World Champion"], "{}", p.log());
+}
+
+#[test]
+fn arcane_savant_has_noted_nothing() {
+    let mut p = with_lands();
+    let savant = p.hand(ME, &["Arcane Savant"])[0];
+    p.field(ME, &["Volatile Chimera", "Caller of the Untamed"]);
+    p.moves(ME, &["cast Arcane Savant", "main2", "use Volatile Chimera"]);
+    p.run(1);
+    assert_eq!(p.zone(savant), Zone::Battlefield, "{}", p.log());
+}
+
+#[test]
+fn butcher_orgg_divides_its_damage_among_everybody() {
+    let mut p = with_lands();
+    p.field(ME, &["Butcher Orgg"]);
+    let theirs = p.field(YOU, &["Grizzly Bears", "Raging Goblin"]);
+    p.moves(ME, &["attack Butcher Orgg", "then yes", "then 2", "then 1"]);
+    p.run(1);
+    assert!(theirs.iter().all(|id| p.zone(*id) == Zone::Graveyard), "{}", p.log());
+    assert_eq!(p.life(YOU), 17, "{}", p.log());
+}
+
+#[test]
+fn cunning_giant_hits_a_creature_if_nobody_blocks() {
+    for (answer, life) in [("then yes", 20), ("then no", 16)] {
+        let mut p = with_lands();
+        p.field(ME, &["Cunning Giant"]);
+        let bears = p.field(YOU, &["Grizzly Bears"])[0];
+        p.moves(ME, &["attack Cunning Giant", answer]);
+        p.run(1);
+        let zone = if life == 20 { Zone::Graveyard } else { Zone::Battlefield };
+        assert_eq!((p.life(YOU), p.zone(bears)), (life, zone), "{}", p.log());
+    }
+}
+
+/// The opponent pays nothing for a Lotus of their own.
+#[test]
+fn mirrored_lotus_can_be_had_by_everybody() {
+    for (answer, lotuses) in [("then yes", 2), ("then no", 1)] {
+        let mut p = with_lands();
+        p.hand(ME, &["Mirrored Lotus"]);
+        p.moves(ME, &["cast Mirrored Lotus"]);
+        p.moves(YOU, &[answer]);
+        p.run(1);
+        let all: Vec<_> = p.game.battlefield.iter().filter(|id| p.game.name(**id) == "Mirrored Lotus").collect();
+        assert_eq!(all.len(), lotuses, "{}", p.log());
+        assert!(all.iter().skip(1).all(|id| p.game.card(**id).controller == YOU), "{}", p.log());
+    }
+}
+
+#[test]
+fn bob_has_as_much_loyalty_as_there_are_beebles() {
+    let mut p = with_lands();
+    let bob = p.hand(ME, &["B.O.B. (Bevy of Beebles)"])[0];
+    p.moves(ME, &["cast B.O.B. (Bevy of Beebles)"]);
+    p.run(1);
+    let beebles = |p: &Position| p.game.battlefield.iter().filter(|id| p.game.card(**id).token).count() as i32;
+    assert!(beebles(&p) > 0, "{}", p.log());
+    assert_eq!((p.zone(bob), counters(&p, bob)), (Zone::Battlefield, beebles(&p)), "{}", p.log());
+}
+
+#[test]
+fn the_face_of_boe_casts_for_the_suspend_cost() {
+    let mut p = with_lands();
+    p.field(ME, &["The Face of Boe"]);
+    let card = p.hand(ME, &["Rift Bolt"])[0];
+    p.moves(ME, &["use The Face of Boe", "then cast Rift Bolt", "then you"]);
+    p.run(1);
+    assert_eq!((p.zone(card), p.life(YOU)), (Zone::Graveyard, 17), "{}", p.log());
+}
+
+#[test]
+fn oscorp_industries_is_played_from_the_graveyard_if_it_was_discarded() {
+    let mut p = with_lands();
+    let land = p.hand(ME, &["Oscorp Industries"])[0];
+    p.field(ME, &["Library of Leng"]);
+    p.hand(ME, &["Kindle the Carnage"]);
+    p.moves(ME, &["cast Kindle the Carnage", "then no", "then no", "main2", "play Oscorp Industries"]);
+    p.run(1);
+    assert_eq!((p.zone(land), p.life(ME)), (Zone::Battlefield, 18), "{}", p.log());
+}
+
+/// The last time counter comes off as three of them have gone, one for each use.
+#[test]
+fn alaundo_casts_what_he_has_exiled() {
+    let mut p = with_lands();
+    p.field(ME, &["Alaundo the Seer"]);
+    let goblin = p.hand(ME, &["Raging Goblin"])[0];
+    p.moves(ME, &["use Alaundo the Seer", "then Raging Goblin"]);
+    p.run(1);
+    assert_eq!((p.zone(goblin), counters(&p, goblin)), (Zone::Exile, 1), "{}", p.log());
+    p.run(1);
+    p.moves(ME, &["use Alaundo the Seer", "then cast Raging Goblin"]);
+    p.run(1);
+    assert_eq!(p.zone(goblin), Zone::Battlefield, "{}", p.log());
+}

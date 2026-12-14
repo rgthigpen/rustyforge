@@ -2658,6 +2658,14 @@ pub struct CardRules {
     /// The last chapter of a Saga.
     pub chapters: i32,
     /// What it may do from an opening hand, and whether only for a player who does not go first.
+    /// What it does from the library before the game begins.
+    pub from_deck: Vec<Arc<Effect>>,
+    /// Its controller may divide its combat damage among the defending player and that player's creatures.
+    pub divides_damage: bool,
+    /// Unblocked it may deal its combat damage to a creature of the defending player.
+    pub hits_creatures: bool,
+    /// It has as many loyalty counters as there are of these.
+    pub loyalty_is: Option<Filter>,
     pub opening: Vec<(Arc<Effect>, bool)>,
     pub enchant: Option<Filter>,
     /// For a dungeon.

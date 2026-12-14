@@ -1479,3 +1479,141 @@ Name:c_a_treasure_sac
 ManaCost:no cost
 Types:Artifact Treasure
 A:AB$ Mana | Cost$ T Sac<1/CARDNAME/this token> | Produced$ Any | Amount$ 1 | SpellDescription$ Add one mana of any color.
+
+Name:Dream Devourer
+ManaCost:1 B
+Types:Creature Demon Cleric
+PT:0/3
+S:Mode$ Continuous | Affected$ Card.nonLand+YouOwn+withoutForetell | AffectedZone$ Hand | AddKeyword$ Foretell | Description$ Each nonland card in your hand without foretell has foretell. Its foretell cost is equal to its mana cost reduced by {2}. (During your turn, you may pay {2} and exile it from your hand face down. Cast it on a later turn for its foretell cost.)
+T:Mode$ Foretell | ValidPlayer$ You | Execute$ TrigPump | TriggerZones$ Battlefield | TriggerDescription$ Whenever you foretell a card, CARDNAME gets +2/+0 until end of turn.
+SVar:TrigPump:DB$ Pump | Defined$ Self | NumAtt$ +2
+
+Name:Arcane Savant
+ManaCost:3 U U
+Types:Creature Human Wizard
+PT:3/3
+K:MayEffectFromOpeningDeck:DBReveal
+SVar:DBReveal:DB$ Reveal | RevealDefined$ Self | SubAbility$ DBExile | SpellDescription$ Before you shuffle your deck to start the game, you may reveal this card from your deck and exile an instant or sorcery card you drafted that isn't in your deck.
+SVar:DBExile:DB$ ChangeZone | Origin$ Sideboard | Destination$ Exile | ChangeType$ Instant.YouOwn,Sorcery.YouOwn | Optional$ True | RememberChanged$ True | SubAbility$ DBNote | ConditionGameTypes$ Draft,QuestDraft | SelectPrompt$ Exile with CARDNAME
+SVar:DBNote:DB$ Bookkeeping | NoteCards$ Remembered | NoteCardsFor$ ArcaneSavant | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigPlay | TriggerDescription$ When CARDNAME enters, copy a card you exiled with cards named Arcane Savant. You may cast the copy without paying its mana cost.
+SVar:TrigPlay:DB$ Play | Valid$ Card.YouOwn+NotedForArcaneSavant | ValidSA$ Spell | ValidZone$ Exile | Amount$ 1 | WithoutManaCost$ True | Optional$ True | CopyCard$ True | SpellDescription$ You may copy the exiled card. If you do, you may cast the copy without paying its mana cost. | SubAbility$ DBCleanup
+
+Name:Volatile Chimera
+ManaCost:2 R
+Types:Creature Elemental Chimera
+PT:3/2
+K:MayEffectFromOpeningDeck:DBReveal
+SVar:DBReveal:DB$ Reveal | RevealDefined$ Self | SubAbility$ DBChoose | SpellDescription$ Before you shuffle your deck to start the game, you may reveal this card from your deck and exile three or more creature cards you drafted that aren't in your deck.
+SVar:DBChoose:DB$ ChooseCard | MinAmount$ 3 | Amount$ X | Choices$ Creature.YouOwn | ChoiceTitle$ Exile with Volatile Chimera | ChoiceZone$ Sideboard | RememberChosen$ True | ConditionGameTypes$ Draft,QuestDraft | SubAbility$ DBExile
+SVar:DBExile:DB$ ChangeZone | Origin$ Sideboard | Destination$ Exile | Defined$ Remembered | ConditionCheckSVar$ Y | ConditionSVarCompare$ GE3 | SubAbility$ DBNote
+SVar:DBNote:DB$ Bookkeeping | NoteCards$ Remembered | NoteCardsFor$ VolatileChimera | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+A:AB$ ChooseCard | Cost$ 1 R | ChoiceZone$ Exile | AtRandom$ True | Choices$ Card.YouOwn+NotedForVolatileChimera | SubAbility$ DBClone | SpellDescription$ Choose a card at random you exiled with cards named CARDNAME. CARDNAME becomes a copy of that card, except it has this ability.
+SVar:DBClone:DB$ Clone | Defined$ ChosenCard | GainThisAbility$ True
+SVar:X:Count$ValidSideboard Card.YouOwn
+SVar:Y:Count$RememberedSize
+
+Name:Caller of the Untamed
+ManaCost:3 G
+Types:Creature Elf Shaman
+PT:2/4
+K:MayEffectFromOpeningDeck:DBReveal
+SVar:DBReveal:DB$ Reveal | RevealDefined$ Self | SubAbility$ DBExile | SpellDescription$ Before you shuffle your deck to start the game, you may reveal this card from your deck and exile a creature card you drafted that isn't in your deck.
+SVar:DBExile:DB$ ChangeZone | Origin$ Sideboard | Destination$ Exile | ChangeType$ Creature.YouOwn | ChangeNum$ 1 | Optional$ True | RememberChanged$ True | SubAbility$ DBNote | ConditionGameTypes$ Draft,QuestDraft | SelectPrompt$ Exile with CARDNAME
+SVar:DBNote:DB$ Bookkeeping | NoteCards$ Remembered | NoteCardsFor$ CallerOfTheUntamed | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+A:AB$ CopyPermanent | Cost$ RevealFromExile<1/Creature.YouOwn+NotedForCallerOfTheUntamed> X T | CostDesc$ {X}, {T} | Defined$ Revealed | SpellDescription$ Create a token that's a copy of a card you exiled with cards named Caller of the Untamed. X is the mana value of that card. | SubAbility$ DBCleanup
+SVar:X:Revealed$CardManaCost
+
+Name:Butcher Orgg
+ManaCost:4 R R R
+Types:Creature Orgg
+PT:6/6
+K:You may assign CARDNAME's combat damage divided as you choose among defending player and/or any number of creatures they control.
+
+Name:Cunning Giant
+ManaCost:5 R
+Types:Creature Giant
+PT:4/4
+K:If CARDNAME is unblocked, you may have it assign its combat damage to a creature defending player controls.
+
+Name:Mirrored Lotus
+ManaCost:0
+Types:Artifact
+K:Reflect:0
+A:AB$ Mana | Cost$ T Exile<1/CARDNAME> | Produced$ Any | Amount$ 3 | AILogic$ BlackLotus | SpellDescription$ Add three mana of any one color.
+
+Name:The Face of Boe
+ManaCost:1 U R W
+Types:Legendary Creature Alien Advisor
+PT:0/4
+A:AB$ Play | Cost$ T | Valid$ Card.withSuspend | PlayCost$ SuspendCost | Optional$ True | SorcerySpeed$ True | SpellDescription$ You may cast a spell with suspend from your hand. If you do, pay its suspend cost rather than its mana cost. Activate only as a sorcery.
+
+Name:Oscorp Industries
+Variant:UniversesWithin:FlavorName:Exclusive Nightclub
+ManaCost:no cost
+Types:Land
+R:Event$ Moved | ValidCard$ Card.Self | Destination$ Battlefield | ReplacementResult$ Updated | ReplaceWith$ ETBTapped | Description$ This land enters tapped.
+SVar:ETBTapped:DB$ Tap | Defined$ Self | ETB$ True
+T:Mode$ ChangesZone | Origin$ Graveyard | Destination$ Battlefield | TriggerZones$ Battlefield | ValidCard$ Card.Self | Execute$ TrigLoseLife | TriggerDescription$ When this land enters from a graveyard, you lose 2 life.
+SVar:TrigLoseLife:DB$ LoseLife | Defined$ You | LifeAmount$ 2
+A:AB$ Mana | Cost$ T | Produced$ Combo U B R | SpellDescription$ Add {U}, {B}, or {R}.
+K:Mayhem
+
+Name:Alaundo the Seer
+ManaCost:2 G U
+Types:Legendary Creature Human Shaman
+PT:3/5
+A:AB$ Draw | Cost$ T | SubAbility$ DBExile | StackDescription$ REP Draw_{p:You} draws & then exile_then exiles & from your_from their & and put_and puts & Then remove_Then {p:You} removes & you own_they own | SpellDescription$ Draw a card, then exile a card from your hand and put a number of time counters on it equal to its mana value. It gains "When the last time counter is removed from this card, if it's exiled, you may cast it without paying its mana cost. If you cast a creature spell this way, it gains haste until end of turn." Then remove a time counter from each other card you own in exile.
+SVar:DBExile:DB$ ChangeZone | Origin$ Hand | Destination$ Exile | SelectPrompt$ Select a card in your hand to exile with a number of time counters equal to its mana value | WithCountersType$ TIME | WithCountersAmount$ X | SubAbility$ DBAddTrigger | RememberChanged$ True | Mandatory$ True | StackDescription$ None
+SVar:X:Remembered$CardManaCost
+SVar:DBAddTrigger:DB$ Animate | Defined$ Remembered | Triggers$ TWhenLastTimeCounterRemoved | Duration$ Permanent | StackDescription$ None | SubAbility$ DBRemoveTimeCounterOtherCardsInExile
+SVar:TWhenLastTimeCounterRemoved:Mode$ CounterRemoved | ValidCard$ Card.Self+counters_EQ0_TIME | TriggerZones$ Exile | CounterType$ TIME | Execute$ DBCastWithoutPayingManaCost | TriggerDescription$ When the last time counter is removed from this card, if it's exiled, you may cast it without paying its mana cost. If you cast a creature spell this way, it gains haste until end of turn.
+SVar:DBCastWithoutPayingManaCost:DB$ Play | Valid$ Card.Self | ValidSA$ Spell | ValidZone$ Exile | Destination$ Battlefield | WithoutManaCost$ True | Optional$ True | SubAbility$ DBGiveHaste
+SVar:DBGiveHaste:DB$ Pump | Defined$ Self | KW$ Haste | ConditionDefined$ Self | ConditionPresent$ Card.Creature | PumpZone$ Stack
+SVar:DBRemoveTimeCounterOtherCardsInExile:DB$ RemoveCounterAll | ValidCards$ Card.YouOwn+!IsRemembered | ValidZone$ Exile | CounterType$ TIME | CounterNum$ 1 | StackDescription$ None | SubAbility$ DBCleanUp
+SVar:DBCleanUp:DB$ Cleanup | ClearRemembered$ True
+
+Name:1996 World Champion
+ManaCost:W U B R G
+Types:Legendary Creature Human Gamer
+PT:*/*
+K:MayEffectFromOpeningDeck:DBReveal
+SVar:DBReveal:DB$ Reveal | RevealDefined$ Self | OptionalDecider$ You | SubAbility$ DBEffect | SpellDescription$ Before you shuffle your deck to start the game, you may reveal this card from your deck. If you do, you get an emblem with "Discard your hand: Search your library for a card named 1996 World Champion, reveal it, then shuffle and put that card on top. Activate only during your upkeep and only if a card named 1996 World Champion is in your library."
+SVar:DBEffect:DB$ Effect | Name$ Emblem — 1996 World Champion | Image$ emblem_1996_world_champion | Abilities$ ABRiseToTop | Stackable$ False | Duration$ Permanent | AILogic$ Always
+SVar:ABRiseToTop:AB$ ChangeZone | Cost$ Discard<1/Hand> | Origin$ Library | Destination$ Library | LibraryPosition$ 0 | ChangeType$ Card.named1996 World Champion | ActivationPhases$ Upkeep | PlayerTurn$ True | ActivationZone$ Command | IsPresent$ Card.YouOwn+named1996 World Champion | PresentZone$ Library | StackDescription$ REP Search your_{p:You} searches their & reveal_reveals & shuffle and put_{p:You} shuffles and puts & . Activate only during your upkeep and only if a card named 1996 World Champion is in your library._. | SpellDescription$ Search your library for a card named 1996 World Champion, reveal it, then shuffle and put that card on top. Activate only during your upkeep and only if a card named 1996 World Champion is in your library.
+K:ETBReplacement:Other:ChooseP
+SVar:ChooseP:DB$ ChoosePlayer | Defined$ You | Choices$ Player.Opponent | ChoiceTitle$ Choose an opponent | RememberChosen$ True | SpellDescription$ As CARDNAME enters, choose an opponent.
+K:Shroud
+S:Mode$ Continuous | CharacteristicDefining$ True | SetPower$ X | SetToughness$ X | Description$ CARDNAME's power and toughness are each equal to the chosen player's life total.
+SVar:X:PlayerCountRemembered$LifeTotal
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Any | ValidCard$ Card.Self | Execute$ DBCleanup | Static$ True
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+
+Name:B.O.B. (Bevy of Beebles)
+ManaCost:3 U U
+Types:Legendary Planeswalker B.O.B.
+Loyalty:0
+K:ETBReplacement:Other:TrigFour
+SVar:TrigFour:DB$ Token | TokenAmount$ 4 | TokenScript$ u_1_1_beeble | SpellDescription$ As B.O.B. enters, create four 1/1 blue Beeble creature tokens.
+T:Mode$ CounterRemovedOnce | ValidCard$ Card.Self | TriggerZones$ Battlefield | CounterType$ LOYALTY | CheckSVar$ Beeb | SVarCompare$ GTLoy | Execute$ TrigSac | Static$ True | TriggerDescription$ The number of loyalty counters on B.O.B. is equal to the number of Beebles you control. (Create or sacrifice Beebles whenever B.O.B. gains or loses loyalty.)
+SVar:TrigSac:DB$ Sacrifice | Amount$ Amt | SacValid$ Beeble
+SVar:Amt:TriggerCount$Amount
+T:Mode$ CounterAddedOnce | ValidCard$ Card.Self | TriggerZones$ Battlefield | CounterType$ LOYALTY | CheckSVar$ Loy | SVarCompare$ GTBeeb | Execute$ TrigCreate | Static$ True | Secondary$ True
+SVar:TrigCreate:DB$ Token | TokenAmount$ Amt | TokenScript$ u_1_1_beeble
+SVar:Loy:Count$CardCounters.LOYALTY
+SVar:Beeb:Count$Valid Beeble.YouCtrl
+K:The number of loyalty counters on CARDNAME is equal to the number of Beebles you control.
+SVar:NHand:Count$ValidHand Card.YouOwn
+A:AB$ Effect | Cost$ AddCounter<1/LOYALTY> | Planeswalker$ True | ValidTgts$ Beeble | TgtPrompt$ Select up to X target Beebles | TargetMin$ 0 | TargetMax$ NHand | RememberObjects$ Targeted | ExileOnMoved$ Battlefield | StaticAbilities$ Unblockable | StackDescription$ SpellDescription | SpellDescription$ Up to X target Beebles can't be blocked this turn, where X is the number of cards in your hand.
+SVar:Unblockable:Mode$ CantBlockBy | ValidAttacker$ Card.IsRemembered | Description$ These creatures can't be blocked this turn.
+A:AB$ Draw | Cost$ SubCounter<1/LOYALTY> | Planeswalker$ True | SpellDescription$ Draw a card.
+DeckHas:Ability$Token & Type$Beeble
+
+Name:u_1_1_beeble
+ManaCost:no cost
+Colors:blue
+Types:Creature Beeble
+PT:1/1

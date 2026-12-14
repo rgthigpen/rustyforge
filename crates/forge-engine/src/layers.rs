@@ -561,6 +561,7 @@ impl CardRules {
         self.ways.clear();
         (self.daybound, self.nightbound, self.rebound, self.aftermath) = (false, false, false, false);
         (self.foretell, self.cascade, self.has_suspend) = (false, 0, false);
+        (self.divides_damage, self.hits_creatures, self.loyalty_is) = (false, false, None);
         (self.plot, self.madness, self.suspend, self.turn_up) = (None, None, None, None);
         self.miracle.clear();
         self.intensity = 0;

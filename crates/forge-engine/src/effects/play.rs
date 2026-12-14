@@ -30,6 +30,8 @@ pub(crate) enum Price {
     Free,
     /// This instead of the mana cost.
     Instead(Box<Cost>),
+    /// What it costs to suspend it.
+    Suspend,
 }
 
 /// How an effect changes the casting of a spell.
@@ -57,6 +59,8 @@ enum Cards {
     Valid(Vec<Zone>, Filter),
     /// A new copy of the one of these whose name was chosen.
     Named(Vec<Arc<CardRules>>),
+    /// A new copy of one of these, at random.
+    AnyOf(Vec<Arc<CardRules>>),
 }
 
 /// The cards that this card lets somebody choose the name of.
@@ -113,6 +117,14 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             if r.flag("CopyFromChosenName")? {
                 return lower_play(l, r, Cards::Named(choices_of_names(l)?)).map(Some);
             }
+            if let Some(list) = r.get("AnySupportedCard") {
+                let Some(names) = list.strip_prefix("Names:").filter(|_| r.get("RandomCopied").is_some()) else {
+                    return Err(r.bad("AnySupportedCard", list));
+                };
+                aim.mark();
+                let cards = names.split(',').map(|name| l.card(&name.replace(';', ",")));
+                return lower_play(l, r, Cards::AnyOf(cards.collect::<Lowered<_>>()?)).map(Some);
+            }
             let who = aim.who("Self")?;
             if r.flag("ZoneRegardless")? { Cards::Anywhere(who) } else { Cards::These(who) }
         }
@@ -124,6 +136,7 @@ fn lower_play(l: Lower<'_>, r: &Reader<'_>, cards: Cards) -> Lowered<Op> {
     let price = match (r.flag("WithoutManaCost")?, r.get("PlayCost")) {
         (true, None) => Price::Free,
         (false, None) => Price::Usual,
+        (false, Some("SuspendCost")) => Price::Suspend,
         (false, Some(text)) => {
             // that of the card, whatever face of it is played: `PlayEffect` asks before it looks at those
             let of_card = text.replace("ConvertedManaCost", "WholeManaCost");
@@ -186,7 +199,7 @@ impl Act for Play {
                 });
                 cards.filter(|id| g.card(*id).zone != Zone::Nowhere).collect()
             }
-            Cards::Named(_) => Vec::new(),
+            Cards::Named(_) | Cards::AnyOf(_) => Vec::new(),
             Cards::Valid(zones, f) => zones.iter().flat_map(|z| g.find(*z, f, ctx)).collect(),
         };
         let Some(&p) = g.defined_players(&self.who, ctx, steps).first() else { return Ok(()) };
@@ -195,6 +208,11 @@ impl Act for Play {
                 let name = g.chosen(ctx).names.last().cloned();
                 let chosen = list.iter().find(|c| Some(&c.name) == name.as_ref());
                 chosen.map(|rules| g.create(Arc::clone(rules), p, Zone::Nowhere, true)).into_iter().collect()
+            }
+            Cards::AnyOf(list) => {
+                let all: Vec<_> = (0..list.len()).collect();
+                let chosen = g.random_one("PlayEffect", &all).map(|i| Arc::clone(&list[i]));
+                chosen.map(|rules| g.create(rules, p, Zone::Nowhere, true)).into_iter().collect()
             }
             _ => cards,
         };
@@ -313,6 +331,10 @@ impl Play {
                 continue;
             }
             let mut terms = Terms { by: source.map(|id| (id, ctx.you)), ..self.terms.clone() };
+            if terms.price == Price::Suspend {
+                let Some((_, cost)) = g.card(id).rules.suspend.clone() else { continue };
+                terms.price = Price::Instead(Box::new(cost));
+            }
             if let Some(f) = &self.exiled {
                 let spell = g.as_face(id, g.face_cast(id, way));
                 terms.exile &= g.matches(f, &Snap { zone: Zone::Stack, controller: p, ..Snap::clone(&spell) }, ctx);

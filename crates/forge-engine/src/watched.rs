@@ -332,7 +332,7 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         T::CounterTypeAddedAll => &[Key::Object],
         T::CounterPlayerAddedAll => &[Key::Source, Key::Object],
         T::BecomeMonstrous | T::BecomeRenowned | T::Connives | T::Specializes => &[Key::Card],
-        T::LosesGame | T::TurnBegin => &[Key::Player],
+        T::LosesGame | T::TurnBegin | T::Foretell => &[Key::Player],
         T::ExcessDamage => &[Key::Target],
         T::ExcessDamageAll => &[Key::Targets],
         T::TokenCreated => &[Key::Player, Key::Card],
@@ -560,7 +560,7 @@ impl Lower<'_> {
                     tests.push(Test::Flag(Flag::Own, true));
                 }
             }
-            T::DungeonCompleted | T::TakesInitiative | T::LosesGame | T::TurnBegin => {
+            T::DungeonCompleted | T::TakesInitiative | T::LosesGame | T::TurnBegin | T::Foretell => {
                 any(&mut tests, "ValidPlayer", Key::Player)?
             }
             T::CounterTypeAddedAll => any(&mut tests, "ValidObject", Key::Object)?,

@@ -216,6 +216,16 @@ fn lines(keyword: Keyword, details: &str) -> Option<String> {
              | TokenAttacking$ RememberedPlayer & Valid Planeswalker.ControlledBy Remembered \
              | ForEach$ OppNonDefendingPlayer | AtEOT$ ExileCombat | CleanupForEach$ True",
         ),
+        K::Reflect => format!(
+            "R:Event$ Moved | ValidCard$ Card.Self | Destination$ Battlefield | ReplacementResult$ Updated \
+             | ReplaceWith$ KwEach | Description$ Reflect\n\
+             SVar:KwEach:DB$ RepeatEach | RepeatPlayers$ Opponent | RepeatSubAbility$ KwPay\n\
+             SVar:KwPay:DB$ ImmediateTrigger | RememberObjects$ Player.IsRemembered | Execute$ KwCopy \
+             | TriggerDescription$ Copy CARDNAME | UnlessPayer$ Player.IsRemembered | UnlessSwitched$ True \
+             | UnlessCost$ {n}\n\
+             SVar:KwCopy:DB$ CopyPermanent | Defined$ Self | Controller$ DelayTriggerRemembered \
+             | RemoveKeywords$ Reflect"
+        ),
         K::DoubleTeam => {
             "T:Mode$ Attacks | ValidCard$ Card.Self+!token | TriggerZones$ Battlefield | Execute$ KwMake\n\
              SVar:KwMake:DB$ MakeCard | DefinedName$ Self | Zone$ Hand | RememberMade$ True | Conjure$ True \

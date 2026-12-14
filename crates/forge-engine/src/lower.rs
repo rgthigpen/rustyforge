@@ -102,6 +102,12 @@ const UNREAD: &[(&str, &str)] = &[
     ("Attacks", "TargetMax"),
     ("Attacks", "ValidSource"),
     ("CantSacrifice", "ActiveZones"),
+    // it is `EffectZone$`
+    ("Continuous", "ActivationZone"),
+    // a permanent that is cast goes to the battlefield anyway
+    ("Play", "Destination"),
+    // `RevealEffect` has `Optional$`
+    ("Reveal", "OptionalDecider"),
     // `EffectEffect` reads none of these
     ("Effect", "AddSVar"),
     ("Effect", "AffectedZone"),
@@ -2694,6 +2700,10 @@ impl<'a> Lower<'a> {
     // --- abilities ---
 
     pub(crate) fn ability(self, a: &Ability, rules: &mut CardRules) -> Lowered<()> {
+        // it costs showing a card that was noted in a draft, and here nobody has noted any
+        if a.params.get("Cost").is_some_and(|c| c.contains("RevealFromExile<") && c.contains("NotedFor")) {
+            return Ok(());
+        }
         let r = Reader::new(a.api.name(), &a.params);
         r.get("Cost");
         if matches!(a.api, ApiType::PermanentCreature | ApiType::PermanentNoncreature) {
@@ -3540,12 +3550,34 @@ impl<'a> Lower<'a> {
             }
             "AlternateAdditionalCost" => self.one_of_costs(raw.split_once(':').map_or("", |(_, c)| c), rules)?,
             "Class" => return self.class_level(raw.strip_prefix("Class:").unwrap_or_default(), rules),
+            // Java: `Player.initVariantsZones`, as the game is set up
+            "MayEffectFromOpeningDeck" => {
+                let name = fields.next().unwrap_or_default();
+                let Some(SVar::Ability(a)) = self.svar(name) else { return Err(format!("sub-ability {name}")) };
+                // what comes after that is only for drafts. Nobody drafts here, so the card is revealed and that is all
+                let draft = self
+                    .face
+                    .svars
+                    .iter()
+                    .any(|(_, s)| matches!(s, SVar::Ability(a) if a.params.contains("ConditionGameTypes")));
+                if draft && a.api == ApiType::Reveal {
+                    return Ok(());
+                }
+                rules.from_deck.push(self.nested(name)?);
+            }
             "MayEffectFromOpeningHand" => {
                 let effect = self.sub(fields.next().unwrap_or_default())?;
                 if effect.chain().any(|e| e.target.is_some() || matches!(e.op, Op::Charm { .. })) {
                     return Err("keyword line MayEffectFromOpeningHand with targets".to_owned());
                 }
                 rules.opening.push((effect, fields.next().is_some_and(|f| f.eq_ignore_ascii_case("!PlayFirst"))));
+            }
+            "You may assign CARDNAME's combat damage divided as you choose among defending player and/or any number of \
+             creatures they control." => rules.divides_damage = true,
+            "If CARDNAME is unblocked, you may have it assign its combat damage to a creature defending player \
+             controls." => rules.hits_creatures = true,
+            "The number of loyalty counters on CARDNAME is equal to the number of Beebles you control." => {
+                rules.loyalty_is = Some(self.filter("Beeble.YouCtrl")?);
             }
             name if prevention(name).is_some() => {
                 rules.statics.extend(prevention(name).map(|g| Arc::new(Static::Guard(g))));

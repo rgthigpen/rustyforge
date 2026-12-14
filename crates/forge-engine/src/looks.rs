@@ -268,6 +268,7 @@ impl Lower<'_> {
             "sharesNameWith ThisTurnCast" => Look::NamedLikeCast,
             // nobody has noted anything in a draft
             "NotedGuessPhantasm" => Look::Never,
+            _ if name.starts_with("NotedFor") => Look::Never,
             "startedTheTurnUntapped" => Look::BeganUntapped,
             "NameNotEnchantingEnchantedPlayer" => Look::NewCurse,
             "isBlockedByRemembered" => Look::BlockedBy(Defined::Remembered),

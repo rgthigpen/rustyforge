@@ -73,6 +73,14 @@ impl Game {
     pub fn resume(&mut self, io: Io<'_, '_>, max_turns: u32) -> Result<Outcome, Stop> {
         assert_eq!(io.len(), self.players.len(), "one agent per player");
         if self.turn == 0 {
+            for p in self.alive() {
+                for id in self.player(p).library.clone().into_iter().chain(self.player(p).hand.clone()) {
+                    for effect in self.card(id).rules.from_deck.clone() {
+                        let ctx = Ctx { you: p, ..self.ctx(id) };
+                        self.run_now(io, &effect, ctx)?;
+                    }
+                }
+            }
             self.use_opening_hands(io)?;
             if let Some(p) = self.starts_instead.take() {
                 (self.active, self.first) = (p, Some(p));
@@ -693,7 +701,18 @@ impl Game {
                     destroyed.push(id);
                 }
             }
-            if c.rules.is(CoreType::Planeswalker) && self.snap(id).counters(&CounterKind::Loyalty) <= 0 {
+            if let Some(f) = self.card(id).rules.loyalty_is.clone() {
+                let there = self.find(Zone::Battlefield, &f, &self.ctx(id)).len() as i32;
+                let has = self.card(id).counters(&CounterKind::Loyalty);
+                let (card, by) = (Target::Card(self.obj(id)), self.card(id).controller);
+                if has < there {
+                    self.put_counters(io, vec![(card, CounterKind::Loyalty, there - has)], by)?;
+                } else if has > there {
+                    self.remove_counters(id, &CounterKind::Loyalty, has - there, None);
+                }
+                changed |= self.card(id).counters(&CounterKind::Loyalty) != has;
+            }
+            if self.card(id).rules.is(CoreType::Planeswalker) && self.snap(id).counters(&CounterKind::Loyalty) <= 0 {
                 walkers.push(id);
             }
             if self.card(id).rules.is(CoreType::Battle) {
