@@ -45,6 +45,15 @@ pub enum Look {
     PowerRaised,
     /// Turned face up this turn.
     TurnedUp,
+    /// Attacked, blocked or was blocked since your last upkeep.
+    FoughtSince([bool; 3]),
+    /// It attacks, and something made it do so.
+    HadToAttack,
+    EnlistedInCombat,
+    /// Exiled to cast the source with delve.
+    Delved,
+    /// Shares a color with the last spell that was cast this turn.
+    LikeLastCast,
     /// One of these blocks it now.
     BlockedBy(Defined),
     /// Controlled by whoever the first remembered card attacks.
@@ -253,6 +262,11 @@ impl Lower<'_> {
             "powerNOTbasePower" => Look::PowerChanged,
             "powerGTbasePower" => Look::PowerRaised,
             "turnedFaceUpThisTurn" => Look::TurnedUp,
+            "attackedOrBlockedSinceYourLastUpkeep" => Look::FoughtSince([true, true, false]),
+            "blockedOrBeenBlockedSinceYourLastUpkeep" => Look::FoughtSince([false, true, true]),
+            "hadToAttackThisCombat" => Look::HadToAttack,
+            "enlistedThisCombat" => Look::EnlistedInCombat,
+            "delved" => Look::Delved,
             "isBlockedByRemembered" => Look::BlockedBy(Defined::Remembered),
             "DefenderCtrlForRemembered" => Look::DefenderOfRemembered,
             "ChosenColorSource" => Look::ChosenColorSource,
@@ -365,6 +379,17 @@ impl Game {
             }
             Look::PowerChanged => card.now.power != card.now.own_size.0,
             Look::TurnedUp => self.card(card.obj.id).marks.turned_up,
+            Look::FoughtSince(how) => {
+                let since = &self.card(card.obj.id).fought_since;
+                how.iter().zip(since).any(|(asked, since)| *asked && since.contains(&ctx.you))
+            }
+            Look::HadToAttack => self.combat.as_ref().is_some_and(|c| c.obliged.contains(&card.obj)),
+            Look::EnlistedInCombat => self.card(card.obj.id).enlisted,
+            Look::Delved => self.card(ctx.source.obj.id).delved.contains(&card.obj.id),
+            Look::LikeLastCast => {
+                let last = self.cast_this_turn.last();
+                last.is_some_and(|last| last.rules.colors.0 & card.rules.colors.0 != 0)
+            }
             Look::PowerRaised => card.now.power > card.now.own_size.0,
             Look::BlockedBy(d) => {
                 let blockers = attacks().filter(|a| a.attacker == card.obj).flat_map(|a| &a.blockers);

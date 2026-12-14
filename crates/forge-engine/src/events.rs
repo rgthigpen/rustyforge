@@ -711,6 +711,7 @@ impl Game {
         card.uses.clear();
         card.modes_chosen.clear();
         card.combat_modes = Default::default();
+        (card.fought_since, card.enlisted) = (Default::default(), false);
         card.uses_ever.clear();
         // what it remembers and has imprinted goes along. Java: `CardCopyService.copyCard`
         card.chosen = *how.chosen;
@@ -735,7 +736,7 @@ impl Game {
         if !(from_stack && (to == Zone::Battlefield || how.spell_goes_on)) {
             (card.x_paid, card.extras, card.cast) = (0, Extras::default(), None);
             card.spent = Arc::default();
-            (card.convoked, card.compleated) = (Vec::new(), 0);
+            (card.convoked, card.delved, card.compleated) = (Vec::new(), Vec::new(), 0);
         }
         (card.adventurer, card.transformed) = (None, 0);
         card.parts.clear();

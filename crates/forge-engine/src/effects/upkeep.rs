@@ -5,6 +5,7 @@ use std::sync::Arc;
 use super::{Act, Io};
 use crate::cost::{Bill, Of};
 use crate::decide::Question;
+use crate::quirks::Quirk;
 use crate::rules::{Amount, Cost, CounterKind, Part};
 use crate::state::{Cause, Ctx, Game, Step};
 use crate::turn::Stop;
@@ -43,12 +44,17 @@ impl Act for Keep {
         let bill =
             Bill { ctx, payer: you, of: if self.cumulative { Of::Upkeep } else { Of::Effect }, steps: Some(steps) };
         let text = || Question::PayUnless { text: format!("keep {}", ctx.source.rules.name), paid: false };
-        let receipt = if g.can_pay(&cost, &bill) && g.ask_yes(io, you, text(), Some(o.id))? {
+        let free = !self.cumulative
+            && g.is_odd(Quirk::FreeEcho, None, Some(you))
+            && g.ask_yes(io, you, Question::May("pay {0} for echo".to_owned()), Some(o.id))?;
+        let receipt = if free {
+            None
+        } else if g.can_pay(&cost, &bill) && g.ask_yes(io, you, text(), Some(o.id))? {
             g.pay(io, &cost, &bill, None)?
         } else {
             None
         };
-        let paid = receipt.is_some();
+        let paid = free || receipt.is_some();
         if self.cumulative {
             let card = g.known(o).unwrap_or_else(|| Arc::clone(&ctx.source));
             let spent = receipt.iter().flat_map(|r| &r.mana).map(|m| m.kind).collect();

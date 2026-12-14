@@ -9,7 +9,7 @@ use forge_cards::mana::{Colors, ManaCost, ManaSymbol};
 use forge_cards::{ApiType, StaticMode, TriggerType};
 
 use super::{Lower, Lowered, Reader, activated, counter_kind, during, list, zone};
-use crate::amounts::Measured;
+use crate::amounts::{Group, Measure, Measured, Stat};
 use crate::cost::is_plain;
 use crate::rules::{
     ANY_COLOR, Activated, Alt, Amount, COLORLESS_MANA, Change, Cmp, Condition, Cost, Count, Defined, Duration, Effect,
@@ -270,7 +270,10 @@ impl Lower<'_> {
             let text = part.arg(type_at).unwrap_or("CARDNAME");
             Ok(match text {
                 "CARDNAME" | "NICKNAME" => What::Source,
-                "OriginalHost" if part.kind == CostKind::Exile => What::This(crate::rules::GIVER.id),
+                "OriginalHost" if matches!(part.kind, CostKind::Exile | CostKind::SubCounter) => {
+                    What::This(crate::rules::GIVER.id)
+                }
+                "SameColor" if part.kind == CostKind::Reveal => What::LikeColored,
                 "LastDrawn" if part.kind == CostKind::Discard => What::LastDrawn,
                 "All" if matches!(part.kind, CostKind::ExileFromHand | CostKind::ExileFromGrave) => What::All,
                 "OriginalHost" | "All" | "LastDrawn" | "SameColor" => {
@@ -318,8 +321,9 @@ impl Lower<'_> {
             CostKind::TapType if part.arg(1) == Some("OriginalHost") => Pay::TapThis(crate::rules::GIVER.id),
             CostKind::TapType => {
                 let text = part.arg(1).unwrap_or_default();
-                if text == "OriginalHost" || text.contains("sharesCreatureTypeWith") {
-                    return Err(format!("cost tapXType {}", text.rsplit('.').next().unwrap_or(text)));
+                if let Some(text) = text.strip_suffix(".sharesCreatureTypeWith") {
+                    let pay = Pay::TapAlike { what: self.filter(&list(text))?, source_too: !taps };
+                    return Ok(Some(Part { pay, amount: amount()? }));
                 }
                 if let Some((text, power)) = text.split_once("+withTotalPowerGE") {
                     let what = self.filter(&list(text))?;
@@ -363,15 +367,27 @@ impl Lower<'_> {
             }
             CostKind::Exert => Pay::Exert(what()?),
             CostKind::Behold | CostKind::RevealOrChoose => Pay::Reveal(vec![Zone::Hand, Zone::Battlefield], what()?),
+            CostKind::SubCounter if part.args.len() == 5 => {
+                // also from what is somewhere else, such as a suspended card
+                let What::Cards(f) = what()? else { return Err(missing()) };
+                let zones = part.arg(4).unwrap_or_default().split(',').map(zone).collect::<Lowered<_>>()?;
+                Pay::Counters(any_counter(part.arg(1))?, What::InZones(zones, f))
+            }
             CostKind::SubCounter if part.args.len() <= 4 => {
                 let (kind, what) = (any_counter(part.arg(1))?, what()?);
                 match part.arg(0) {
                     Some("All") => {
-                        let (Some(kind), What::Source) = (kind, what) else {
+                        let (Some(kind), What::Source | What::This(_)) = (kind, &what) else {
                             return Err("cost SubCounter All".to_owned());
                         };
-                        let all = Amount::Count(Box::new(Count::SourceCounters(kind.clone())));
-                        return Ok(Some(Part { pay: Pay::Counters(Some(kind), What::Source), amount: all }));
+                        let all = Amount::Count(Box::new(match what {
+                            What::Source => Count::SourceCounters(kind.clone()),
+                            _ => Count::Measured(Measured::Cards(
+                                Group::Of(Defined::OriginalHost),
+                                Measure::Sum(Stat::Counters(kind.clone())),
+                            )),
+                        }));
+                        return Ok(Some(Part { pay: Pay::Counters(Some(kind), what), amount: all }));
                     }
                     _ => Pay::Counters(kind, what),
                 }
@@ -399,7 +415,8 @@ impl Lower<'_> {
             CostKind::BeholdExile => exile(vec![Zone::Hand, Zone::Battlefield], Owners::Payer)?,
             CostKind::Unattach => Pay::Unattach(match part.arg(0) {
                 Some("CARDNAME" | "NICKNAME") => What::Source,
-                _ => return Err(missing()),
+                Some(text) => What::Cards(self.filter(&list(text))?),
+                None => return Err(missing()),
             }),
             _ => return Err(missing()),
         };

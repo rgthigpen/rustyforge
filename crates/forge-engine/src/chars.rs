@@ -460,7 +460,7 @@ impl Game {
 
     /// Matching cards to be counted. What replaces an event does not see what the event has moved so
     /// far. Java: `AbilityUtils.xCount` with `getLastStateBattlefield` and `getLastStateGraveyard`.
-    fn present(&self, zone: Zone, f: &Filter, ctx: &Ctx) -> Vec<Arc<Snap>> {
+    pub(crate) fn present(&self, zone: Zone, f: &Filter, ctx: &Ctx) -> Vec<Arc<Snap>> {
         let moved = match &self.open_batch {
             Some(batch) if ctx.before_event && matches!(zone, Zone::Battlefield | Zone::Graveyard) => &batch.moved[..],
             _ => &[],

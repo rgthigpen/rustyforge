@@ -1679,6 +1679,7 @@ impl Follower {
                 }
                 Paying::Tap => self.taps(d),
                 Paying::Untap => self.paid_with(d, "Untapped"),
+                Paying::Unattach => self.paid_with(d, "Unattached"),
                 Paying::ToLibrary if self.paid_twice(self.at, self.until) => {
                     self.fail(format!("{AI_ODDITY}{PAID_TWICE}"));
                     None

@@ -87,6 +87,8 @@ pub enum Rule {
         unless_sorcery_time: bool,
         /// Only once they have cast this many such spells this turn.
         after: Option<usize>,
+        /// Only with a larger mana value than they have such permanents, or turns begun.
+        above: Option<Above>,
     },
     CantPlayLand {
         card: Option<Filter>,
@@ -277,6 +279,13 @@ pub struct AboutTriggers {
     pub zones: Vec<Zone>,
 }
 
+/// What a mana value is compared with. Java: `cmcGT` in `StaticAbilityCantBeCast`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Above {
+    Turns,
+    Permanents(Filter),
+}
+
 /// Which spells and abilities something is about.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AbilityFilter {
@@ -302,7 +311,7 @@ impl AbilityFilter {
         Some(out)
     }
 
-    fn matches(&self, kind: AbilityKind, mana: bool) -> bool {
+    pub(crate) fn matches(&self, kind: AbilityKind, mana: bool) -> bool {
         let right = match kind {
             AbilityKind::Spell => self.spells,
             AbilityKind::Activated => self.activated,
@@ -342,6 +351,12 @@ impl Lower<'_> {
                     Rule::CantSearch { who: who?, own: true }
                 }
                 Some("LimitSearchLibrary") => Rule::SearchesTop(who?, 4),
+                Some("You may pay 0 rather than pay the echo cost for permanents you control.") => {
+                    Rule::Odd(Box::new(crate::quirks::Oddity {
+                        who: who?,
+                        ..crate::quirks::Oddity::new(Quirk::FreeEcho)
+                    }))
+                }
                 _ => return Ok(None),
             });
             r.get("AddKeyword");
@@ -403,6 +418,11 @@ impl Lower<'_> {
                     after: match r.get("NumLimitEachTurn") {
                         None => None,
                         Some(n) => Some(n.parse().map_err(|_| r.bad("NumLimitEachTurn", n))?),
+                    },
+                    above: match r.get("cmcGT") {
+                        None => None,
+                        Some("Turns") => Some(Above::Turns),
+                        Some(kind) => Some(Above::Permanents(self.filter(kind)?)),
                     },
                 }],
                 M::Panharmonicon | M::DisableTriggers => {
@@ -1141,13 +1161,21 @@ impl Game {
         let cast = Cast { way: Way::default(), alt: None, from: spell.zone, by: p, copied: false };
         let card = Snap { controller: p, zone: Zone::Stack, cast: Some(cast), ..Snap::clone(spell) };
         let forbids = |rule: &Rule, ctx: &Ctx| match rule {
-            Rule::CantBeCast { card: c, who, from, unless_sorcery_time, after } => {
+            Rule::CantBeCast { card: c, who, from, unless_sorcery_time, after, above } => {
+                let limit = |above: &Above| match above {
+                    Above::Turns => self.player(p).turns,
+                    Above::Permanents(f) => {
+                        let all = self.present(Zone::Battlefield, f, ctx);
+                        i32::try_from(all.iter().filter(|c| c.controller == p).count()).unwrap_or(i32::MAX)
+                    }
+                };
                 let cast = || self.cast_this_turn.iter().filter(|s| s.controller == p && self.fits(c, s, ctx)).count();
                 self.fits(c, &card, ctx)
                     && self.fits_player(who, p, ctx)
                     && from.as_ref().is_none_or(|z| z.contains(&spell.zone))
                     && !(*unless_sorcery_time && sorcery_time)
                     && after.is_none_or(|n| cast() >= n)
+                    && above.as_ref().is_none_or(|a| crate::chars::mana_value(&card) > limit(a))
             }
             _ => false,
         };

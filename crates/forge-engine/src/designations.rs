@@ -268,6 +268,9 @@ impl Game {
 
     /// Java: `Game.setDayTime`.
     pub(crate) fn set_night(&mut self, night: bool) {
+        if self.is_odd(if night { Quirk::StaysDay } else { Quirk::StaysNight }, None, None) {
+            return;
+        }
         let before = self.night.replace(night);
         if before == Some(night) {
             return;

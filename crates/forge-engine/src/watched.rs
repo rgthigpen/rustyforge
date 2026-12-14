@@ -280,6 +280,8 @@ pub enum Test {
     /// The player says so who did it.
     ByThatPlayer,
     Amount(Cmp, i32),
+    /// The first one has less power than the second.
+    Weaker(Key, Key),
     /// The mana cost of the spell, or the cost of the ability, has an X.
     AsksX,
     /// No colored mana was spent on it.
@@ -587,8 +589,21 @@ impl Lower<'_> {
                 any(&mut tests, "ValidObject", Key::Object)?;
             }
             T::AttackerBlockedByCreature => {
-                any(&mut tests, "ValidCard", Key::Attacker)?;
-                any(&mut tests, "ValidBlocker", Key::Blocker)?;
+                // Java looks for these two words before it takes it for a filter
+                match r.peek("ValidCard") {
+                    Some("LessPowerThanBlocker") => {
+                        r.get("ValidCard");
+                        tests.push(Test::Weaker(Key::Attacker, Key::Blocker));
+                    }
+                    _ => any(&mut tests, "ValidCard", Key::Attacker)?,
+                }
+                match r.peek("ValidBlocker") {
+                    Some("LessPowerThanAttacker") => {
+                        r.get("ValidBlocker");
+                        tests.push(Test::Weaker(Key::Blocker, Key::Attacker));
+                    }
+                    _ => any(&mut tests, "ValidBlocker", Key::Blocker)?,
+                }
             }
             T::AttackerUnblockedOnce => {
                 any(&mut tests, "ValidDefenders", Key::Defenders)?;
@@ -1305,6 +1320,12 @@ impl Game {
                     })
                 }
                 Test::SingleTarget => spell(&cause).is_some_and(|s| distinct(&s.targets) == 1),
+                Test::Weaker(a, b) => {
+                    let power = |key: Key| {
+                        cause.under(key).find_map(|t| if let Thing::Card(c) = t { Some(c.now.power) } else { None })
+                    };
+                    power(*a).zip(power(*b)).is_some_and(|(a, b)| a < b)
+                }
                 Test::AsksX => spell(&cause).is_some_and(|s| {
                     let cost = match &s.item.ctx.root {
                         Some(Root::Activated(a)) => Some(&a.cost.mana),

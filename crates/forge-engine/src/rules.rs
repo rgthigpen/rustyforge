@@ -87,6 +87,7 @@ evergreen! {
     NotBlockingAlone = "can't block alone",
     AttacksWithTwo = "can't attack unless two others do",
     BlocksWithTwo = "can't block unless two others do",
+    DiesToOneSource = "can't be destroyed by lethal damage from several sources",
     AttacksWithStronger = "can't attack unless one with greater power does",
     BlocksWithStronger = "can't block unless one with greater power does",
     AttacksWithBlackOrGreen = "can't attack unless a black or green creature does",
@@ -1583,6 +1584,10 @@ pub enum What {
     Cards(Filter),
     /// Cards like this that all have the same name, or none of them the same as another.
     Named(Filter, bool),
+    /// Cards that share a color with the first of them.
+    LikeColored,
+    /// The same in these zones, instead of the usual one.
+    InZones(Vec<Zone>, Filter),
 }
 
 /// Owners cards a part of a cost can be paid with.
@@ -1612,6 +1617,11 @@ pub enum Pay {
         power: bool,
     },
     UntapOthers {
+        what: Filter,
+        source_too: bool,
+    },
+    /// Tap permanents that share a creature type with the first of them.
+    TapAlike {
         what: Filter,
         source_too: bool,
     },
@@ -1679,6 +1689,7 @@ impl Pay {
             // beheld and then exiled
             Self::Exile { from, .. } if from[..] == [Zone::Hand, Zone::Battlefield] => 5,
             Self::TapOthers { .. }
+            | Self::TapAlike { .. }
             | Self::TapThis(_)
             | Self::Unattach(_)
             | Self::UnattachThis(_)
@@ -1840,6 +1851,7 @@ impl Cost {
             if let Pay::SacrificeThis(id)
             | Pay::TapThis(id)
             | Pay::UnattachThis(id)
+            | Pay::Counters(_, What::This(id))
             | Pay::Exile { what: What::This(id), .. } = &mut part.pay
                 && *id == GIVER.id
             {

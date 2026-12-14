@@ -140,6 +140,7 @@ impl Game {
         let Some(helper) = chosen.first().copied() else { return Ok(()) };
         if self.tap_by(helper, Some(p)) {
             self.tapped_together(&[helper]);
+            self.card_mut(id).enlisted = true;
         }
         let (by, card) = (self.snap(id), self.snap(helper));
         self.used_event(Use::Enlist, &by, &card);

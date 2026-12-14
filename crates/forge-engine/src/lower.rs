@@ -630,6 +630,8 @@ impl<'a> Lower<'a> {
         } else {
             match self.face.svars.get(name) {
                 Some(SVar::Number(_)) => self.amount(name)?,
+                // another effect of the card stores it as a number
+                None if self.is_named_by_effect(name) => self.amount(name)?,
                 Some(SVar::Expr(e)) if ["Count", "Number"].contains(&e.source.as_str()) => self.amount(name)?,
                 _ => return Err(format!("value StoreSVar Expression$ {text}")),
             }
@@ -1480,6 +1482,7 @@ impl<'a> Lower<'a> {
                 Some("Graveyard") => Prop::SharesWithAny(what, Zone::Graveyard, card()),
                 Some("Battlefield") => Prop::SharesWithAny(what, Zone::Battlefield, card()),
                 Some("NonToken") => Prop::SharesWithAny(what, Zone::Battlefield, self.filter("Card.!token")?),
+                Some("LastCastThisTurn") if what == Shared::Color => Prop::Look(Box::new(Look::LikeLastCast)),
                 Some("OtherYourBattlefield") => Prop::Look(Box::new(Look::NamedLikeYours)),
                 // Java takes anything else here for a filter
                 Some(text) if negated && !text.starts_with("Remembered") && !text.starts_with("Imprinted") => {
@@ -2319,7 +2322,7 @@ impl<'a> Lower<'a> {
                 r.get("ChangeNum");
                 match r.get("SacValid") {
                     None | Some("Self") if !targets => {
-                        if r.get("Defined").is_some_and(|d| d != "Self" && d != "You") {
+                        if r.get("Defined").is_some_and(|d| !["Self", "Card.Self", "You"].contains(&d)) {
                             return Err("param Sacrifice Defined".to_owned());
                         }
                         Op::SacrificeSource
@@ -3891,6 +3894,9 @@ pub(crate) fn special_flags(text: &str) -> Option<KwSet> {
         "CARDNAME can't attack or block alone." => &[Kw::NotAttackingAlone, Kw::NotBlockingAlone],
         "CARDNAME can't attack unless at least two other creatures attack." => &[Kw::AttacksWithTwo],
         "CARDNAME can't block unless at least two other creatures block." => &[Kw::BlocksWithTwo],
+        "CARDNAME can't be destroyed by lethal damage unless lethal damage dealt by a single source is marked on it." => {
+            &[Kw::DiesToOneSource]
+        }
         "CARDNAME can't attack unless a creature with greater power also attacks." => &[Kw::AttacksWithStronger],
         "CARDNAME can't block unless a creature with greater power also blocks." => &[Kw::BlocksWithStronger],
         "CARDNAME can't attack unless a black or green creature also attacks." => &[Kw::AttacksWithBlackOrGreen],

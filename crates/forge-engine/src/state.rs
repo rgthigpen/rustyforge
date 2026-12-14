@@ -199,6 +199,14 @@ pub struct Card {
     pub targeted_by: Vec<PlayerId>,
     /// Creatures tapped to cast it, and how much life was paid for Phyrexian mana in its cost.
     pub convoked: Vec<Obj>,
+    /// What was exiled to cast it with delve.
+    pub delved: Vec<CardId>,
+    /// Damage on it by what dealt it. Only right while there is any.
+    pub damage_from: Vec<(Obj, i32)>,
+    /// The players since whose last upkeep it attacked, blocked or was blocked.
+    pub fought_since: [Vec<PlayerId>; 3],
+    /// Whether it enlisted something in this combat.
+    pub enlisted: bool,
     pub compleated: i32,
     pub attacks_this_turn: u32,
     /// Players in whose last turn it attacked.
@@ -851,6 +859,8 @@ pub struct Combat {
     pub excused: Vec<CardId>,
     /// What attacked until an effect removed it from combat.
     pub removed: Vec<Attack>,
+    /// What had to attack when attackers were declared.
+    pub obliged: Vec<Obj>,
     /// Whom the attacker attacked that was returned for this spell or ability.
     pub stand_ins: Vec<(Obj, Target)>,
 }
@@ -1245,6 +1255,10 @@ impl Game {
             targeted_by: Vec::new(),
             attacks_this_turn: 0,
             convoked: Vec::new(),
+            delved: Vec::new(),
+            damage_from: Vec::new(),
+            fought_since: Default::default(),
+            enlisted: false,
             compleated: 0,
             attacked_last_turn_of: Vec::new(),
             taps_this_turn: 0,

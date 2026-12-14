@@ -151,7 +151,14 @@ impl Game {
         let attacked = attacks.iter().filter_map(|(_, t)| if let Target::Player(p) = t { Some(*p) } else { None });
         let declared = attacks.iter().map(|(id, _)| self.obj(*id)).collect();
         let (made, attacked) = (made.collect(), attacked.collect());
-        self.combat = Some(Combat { attacks: made, attacked, declared, ..Combat::default() });
+        let whom = self.defenders(p);
+        let obliged = attacks.iter().filter(|(id, _)| self.attack_requirements(*id, &whom).iter().any(|n| *n > 0));
+        let obliged = obliged.map(|(id, _)| self.obj(*id)).collect();
+        self.combat = Some(Combat { attacks: made, attacked, declared, obliged, ..Combat::default() });
+        let everybody = self.alive();
+        for (id, _) in &attacks {
+            self.card_mut(*id).fought_since[0].clone_from(&everybody);
+        }
         let mut tapped: Vec<_> = attacks.iter().map(|(id, _)| *id).filter(|id| !self.has(*id, Kw::Vigilance)).collect();
         tapped.retain(|id| !self.is_odd(Quirk::AttacksUntapped, Some(&self.snap(*id)), None));
         tapped.retain(|id| self.tap_to_attack(*id));
@@ -540,6 +547,13 @@ impl Game {
             let attackers: Vec<_> =
                 combat.attacks.iter().filter(|a| !a.blockers.is_empty()).map(|a| a.attacker.id).collect();
             self.blockers_event(&blockers, &attackers);
+        }
+        let everybody = self.alive();
+        let blocked_now: Vec<_> = combat.attacks.iter().filter(|a| a.blocked).map(|a| a.attacker.id).collect();
+        for (id, how) in
+            blocked.iter().map(|(b, _)| (b.id, 1)).chain(blocked_now.into_iter().map(|id| (id, 2))).collect::<Vec<_>>()
+        {
+            self.card_mut(id).fought_since[how].clone_from(&everybody);
         }
         // a creature that blocks several blocks only once
         for (b, attackers) in blocked {

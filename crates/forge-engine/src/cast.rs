@@ -1568,7 +1568,8 @@ fn spell_of(listed: &CardRules, rules: &CardRules, way: Way) -> Option<Arc<Effec
 /// `PlayEffect`.
 pub(crate) fn may_be_declined(rules: &CardRules, way: Way, terms: &Terms) -> bool {
     let certain = |what: &What| match what {
-        What::Cards(f) | What::Named(f, _) => *f != Filter::any_card(),
+        What::Cards(f) | What::Named(f, _) | What::InZones(_, f) => *f != Filter::any_card(),
+        What::LikeColored => true,
         What::Random => false,
         What::Source | What::This(_) | What::Hand | What::LastDrawn | What::All => true,
     };

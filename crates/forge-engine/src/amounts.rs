@@ -132,6 +132,8 @@ pub enum Stat {
     Toughness,
     Both,
     ManaValue,
+    /// With the X that was paid, wherever it is by now.
+    ManaValueThen,
     Colors,
     Counters(CounterKind),
     AllCounters,
@@ -163,6 +165,7 @@ pub enum PlayerStat {
     Counters(CounterKind),
     AllCounters,
     LandsPlayed,
+    Speed,
     Drawn,
     Discarded,
     Sacrificed(Option<Filter>),
@@ -399,6 +402,7 @@ impl Lower<'_> {
             "CardToughness" => Stat::Toughness,
             "CardSumPT" => Stat::Both,
             "CardManaCost" => Stat::ManaValue,
+            "CardManaCostLKI" => Stat::ManaValueThen,
             "CardNumColors" => Stat::Colors,
             "CardCounters.ALL" => Stat::AllCounters,
             "ExcessDamageReceivedThisTurn" => Stat::Excess,
@@ -473,6 +477,7 @@ impl Lower<'_> {
                 "LifeLostThisTurn" => PlayerStat::LifeLost,
                 "LifeGainedThisTurn" => PlayerStat::LifeGained,
                 "LandsPlayed" => PlayerStat::LandsPlayed,
+                "Speed" => PlayerStat::Speed,
                 "CardsDrawn" => PlayerStat::Drawn,
                 "CardsDiscardedThisTurn" => PlayerStat::Discarded,
                 "AttackersDeclared" => PlayerStat::Attackers,
@@ -576,7 +581,15 @@ impl Game {
             }
             Measured::Cards(group, measure) => self.measure_cards(&self.group_of(group, ctx, steps), measure, ctx),
             Measured::Players(who, over, stat) => {
-                let each = self.defined_players(who, ctx, steps).into_iter().map(|p| self.player_value(p, stat, ctx));
+                // the player who has lost is the one that it is about
+                let players = match stat {
+                    PlayerStat::Past(PlayerPastStat::LifeAtTurnStart) => {
+                        let all = self.defined(who, ctx, steps).into_iter();
+                        all.filter_map(|t| if let Target::Player(p) = t { Some(p) } else { None }).collect()
+                    }
+                    _ => self.defined_players(who, ctx, steps),
+                };
+                let each = players.into_iter().map(|p| self.player_value(p, stat, ctx));
                 match over {
                     Over::Sum => each.sum(),
                     Over::Highest => each.max().unwrap_or(0).max(0),
@@ -805,6 +818,7 @@ impl Game {
                 players.dedup();
                 size(players.len())
             }
+            PlayerStat::Speed => self.player(p).standing.speed,
             PlayerStat::Past(stat) => self.player_past_value(p, stat, ctx),
             PlayerStat::Is(prop) => {
                 let alternative = crate::rules::Alternative {
@@ -826,6 +840,13 @@ fn stat_of(g: &Game, c: &Arc<Snap>, stat: &Stat) -> i32 {
         Stat::Toughness => c.now.toughness,
         Stat::Both => c.now.power + c.now.toughness,
         Stat::ManaValue => mana_value(c),
+        // Java: `AbilityUtils.xCount`, `CardManaCost` with `LKI`
+        Stat::ManaValueThen => {
+            let symbols = c.rules.mana_cost.iter().flat_map(|m| &m.symbols);
+            let xs = symbols.filter(|s| **s == forge_cards::mana::ManaSymbol::X).count();
+            let paid = if c.zone == Zone::Stack { 0 } else { c.x_paid };
+            mana_value(c) + paid * i32::try_from(xs).unwrap_or(0)
+        }
         Stat::Colors => c.rules.colors.count() as i32,
         Stat::Counters(k) => c.counters(k),
         Stat::AllCounters => c.counters.iter().map(|(_, n)| n).sum(),

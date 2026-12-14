@@ -554,3 +554,252 @@ fn another_aura_comes_back() {
     p.run(1);
     assert_eq!((p.zone(cards[0]), p.zone(cards[1])), (Zone::Exile, Zone::Hand), "{}", p.log());
 }
+
+// --- laws, and what has happened to a card ---
+
+/// Java: `cmcGT` in `StaticAbilityCantBeCast`.
+#[test]
+fn a_spell_can_be_too_expensive_for_the_lands() {
+    let mut p = with(&["Lavinia, Azorius Renegade"]);
+    p.field(YOU, &["Mountain", "Sol Ring"]);
+    p.hand(YOU, &["Goblin War Drums", "Shock"]);
+    p.run(2);
+    let offered = |what: &str| p.offered.borrow().contains(&(YOU, what.to_owned()));
+    assert_eq!((offered("cast Goblin War Drums"), offered("cast Shock")), (false, true), "{}", p.log());
+}
+
+/// Java: `StaticAbilityCantChangeDayTime`.
+#[test]
+fn it_stays_day() {
+    let mut p = with(&["Plains", "Plains", "Plains"]);
+    p.hand(ME, &["Angel of Eternal Dawn"]);
+    p.moves(ME, &["cast Angel of Eternal Dawn"]);
+    // nobody casts anything in the second turn
+    p.run(4);
+    assert_eq!(p.game.night, Some(false), "{}", p.log());
+}
+
+#[test]
+fn spells_like_the_last_one_cannot_be_cast() {
+    let mut p = with(&["Mana Maze", "Mountain", "Mountain", "Forest"]);
+    let cards = p.hand(ME, &["Shock", "Shock", "Giant Growth"]);
+    p.field(ME, &["Grizzly Bears"]);
+    p.moves(ME, &["cast Shock", "you", "cast Giant Growth"]);
+    p.run(1);
+    assert_eq!((p.zone(cards[1]), p.zone(cards[2])), (Zone::Hand, Zone::Graveyard), "{}", p.log());
+}
+
+#[test]
+fn the_weaker_one_is_destroyed() {
+    for (blocker, dies) in [("Grizzly Bears", true), ("Wall of Wood", true), ("Hill Giant", false)] {
+        let mut p = with(&["Hill Giant", "No Quarter"]);
+        let blocker_id = p.field(YOU, &[blocker])[0];
+        p.moves(ME, &["attack Hill Giant"]);
+        p.moves(YOU, &[&format!("{blocker} blocks Hill Giant")]);
+        p.run(1);
+        let destroyed = p.log().contains("No Quarter triggers");
+        assert_eq!(destroyed, dies, "{}", p.log());
+        assert_eq!(p.zone(blocker_id), Zone::Graveyard, "{}", p.log());
+    }
+}
+
+/// Java: `Card.getMaxDamageFromSource`.
+#[test]
+fn damage_from_two_sources_is_not_enough() {
+    let mut p = with(&["Mountain", "Mountain"]);
+    let ogre = p.field(YOU, &["Ogre Enforcer"])[0];
+    p.hand(ME, &["Lightning Bolt", "Lightning Bolt"]);
+    p.moves(ME, &["cast Lightning Bolt", "Ogre Enforcer", "cast Lightning Bolt", "Ogre Enforcer"]);
+    p.run(1);
+    assert_eq!(p.zone(ogre), Zone::Battlefield, "{}", p.log());
+}
+
+/// Java: `CardDamageHistory`.
+#[test]
+fn a_yeti_shrinks_if_it_did_not_fight() {
+    let mut p = with(&["Forest", "Forest", "Forest", "Forest", "Forest", "Forest"]);
+    let yeti = p.hand(ME, &["Wiitigo"])[0];
+    p.moves(ME, &["cast Wiitigo"]);
+    p.run(3);
+    assert_eq!(count(&p, yeti, &CounterKind::P1P1), 5, "{}", p.log());
+}
+
+#[test]
+fn a_yeti_that_blocked_grows() {
+    let mut p = with(&["Forest", "Forest", "Forest", "Forest", "Forest", "Forest"]);
+    p.field(YOU, &["Grizzly Bears"]);
+    let yeti = p.hand(ME, &["Wiitigo"])[0];
+    p.moves(ME, &["cast Wiitigo"]);
+    p.run(1);
+    p.moves(YOU, &["attack Grizzly Bears"]);
+    p.moves(ME, &["Wiitigo blocks Grizzly Bears"]);
+    p.run(2);
+    assert_eq!(count(&p, yeti, &CounterKind::P1P1), 7, "{}", p.log());
+}
+
+#[test]
+fn what_is_delved_lends_its_keywords() {
+    let mut p = with(&["Swamp", "Swamp", "Swamp"]);
+    p.put(ME, Zone::Graveyard, &["Air Elemental", "Serra Angel", "Shock"]);
+    let demon = p.hand(ME, &["Soulflayer"])[0];
+    p.moves(ME, &["cast Soulflayer"]);
+    p.run(1);
+    assert_eq!(p.zone(demon), Zone::Battlefield, "{}", p.log());
+    let flies = p.game.has(demon, forge_engine::rules::Kw::Flying);
+    assert!(flies, "{}", p.log());
+}
+
+/// Java: `AttackRequirement.hasRequirement`.
+#[test]
+fn a_creature_that_had_to_attack_counts() {
+    for (attacker, n) in [("Juggernaut", 1), ("Hill Giant", 0)] {
+        let mut p = with(&["Firkraag, Cunning Instigator", attacker]);
+        let dragon = p.game.battlefield[0];
+        p.moves(ME, &[&format!("attack {attacker}")]);
+        p.run(1);
+        assert_eq!(count(&p, dragon, &CounterKind::P1P1), n, "{}", p.log());
+    }
+}
+
+#[test]
+fn whoever_enlists_strikes_twice() {
+    let mut p = with(&["Aradesh, the Founder", "Grizzly Bears"]);
+    p.moves(ME, &["attack Aradesh, the Founder", "Grizzly Bears"]);
+    p.run(1);
+    let power = 2 * (p.game.card(p.game.battlefield[0]).rules.power + 2);
+    assert_eq!(p.life(YOU), 20 - power, "{}", p.log());
+}
+
+#[test]
+fn life_as_the_turn_began_is_gained() {
+    let mut p = Position::with_players(3);
+    p.field(ME, &["Sengir, the Dark Baron", "Mountain"]);
+    p.game.player_mut(YOU).life = 2;
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["nothing"]);
+    p.run(3);
+    p.moves(ME, &["cast Shock", "you"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 22, "{}", p.log());
+}
+
+// --- costs ---
+
+/// Java: `CostTapType` with `sharesCreatureTypeWith`.
+#[test]
+fn two_of_a_kind_are_tapped() {
+    let mut p = with(&["Plains", "Plains", "Grizzly Bears", "Goblin Piker", "Mogg War Marshal"]);
+    let giant = p.field(YOU, &["Hill Giant"])[0];
+    p.hand(ME, &["Weight of Conscience"]);
+    p.moves(ME, &["cast Weight of Conscience", "Hill Giant", "use Weight of Conscience", "Goblin Piker"]);
+    p.run(1);
+    assert_eq!(p.zone(giant), Zone::Exile, "{}", p.log());
+}
+
+#[test]
+fn cards_of_one_color_are_revealed() {
+    let mut p = with(&["Illuminated Folio", "Forest"]);
+    p.hand(ME, &["Grizzly Bears", "Giant Growth", "Shock"]);
+    p.moves(ME, &["use Illuminated Folio", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.game.player(ME).hand.len(), 4, "{}", p.log());
+}
+
+#[test]
+fn counters_on_the_equipment_are_spent() {
+    let mut p = with(&["Grizzly Bears", "Hankyu"]);
+    let (bears, bow) = (p.game.battlefield[0], p.game.battlefield[1]);
+    p.game.card_mut(bow).attached_to = Some(bears);
+    p.game.card_mut(bow).counters.push((CounterKind::Named("AIM".into()), 3));
+    p.moves(ME, &["use Grizzly Bears #1", "you"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.game.card(bow).counters.len()), (17, 0), "{}", p.log());
+}
+
+#[test]
+fn an_equipment_is_thrown() {
+    let mut p = with(&["Plains", "Plains", "Plains", "Captain America, First Avenger", "Bonesplitter"]);
+    let (hero, axe) = (p.game.battlefield[3], p.game.battlefield[4]);
+    p.game.card_mut(axe).attached_to = Some(hero);
+    p.moves(ME, &["use Captain America, First Avenger", "you"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 19, "{}", p.log());
+}
+
+#[test]
+fn a_time_counter_of_a_suspended_card_is_spent() {
+    let mut p = with(&["Mountain", "Mountain", "Mountain", "Rift Elemental"]);
+    let bolt = p.put(ME, Zone::Exile, &["Rift Bolt"])[0];
+    p.game.card_mut(bolt).counters.push((CounterKind::Named("TIME".into()), 3));
+    // one more goes in the upkeep
+    p.moves(ME, &["use Rift Elemental"]);
+    p.run(1);
+    assert_eq!(p.game.card(bolt).counters[0].1, 1, "{}", p.log());
+}
+
+/// Java: `SacrificeEffect`, where the keyword is the player's.
+#[test]
+fn nothing_is_paid_for_echo() {
+    let mut p = with(&["Mountain", "Mountain", "Thick-Skinned Goblin"]);
+    let marshal = p.hand(ME, &["Mogg War Marshal"])[0];
+    p.moves(ME, &["cast Mogg War Marshal"]);
+    p.run(1);
+    p.moves(ME, &["yes"]);
+    p.run(2);
+    assert_eq!(p.zone(marshal), Zone::Battlefield, "{}", p.log());
+    assert!(p.game.battlefield[..2].iter().all(|id| !p.game.card(*id).tapped), "{}", p.log());
+}
+
+#[test]
+fn a_drake_wants_a_creature_exiled() {
+    for (others, zone) in [(0, Zone::Graveyard), (1, Zone::Battlefield)] {
+        let mut p = with(&["Island", "Island", "Island", "Island"]);
+        p.field(ME, &["Grizzly Bears"][..others]);
+        let drake = p.hand(ME, &["Wormfang Drake"])[0];
+        p.moves(ME, &["cast Wormfang Drake", "Grizzly Bears"][..1 + others]);
+        p.run(1);
+        assert_eq!(p.zone(drake), zone, "{}", p.log());
+    }
+}
+
+/// Java: `Hexproof:Activated:activated abilities`.
+#[test]
+fn abilities_cannot_target_it_but_spells_can() {
+    let mut p = with(&["Mountain", "Prodigal Sorcerer"]);
+    let drake = p.field(YOU, &["Volatile Stormdrake"])[0];
+    p.hand(ME, &["Lightning Bolt"]);
+    // only players are left for the first one, so the name is never asked for
+    p.moves(ME, &["use Prodigal Sorcerer", "Volatile Stormdrake"]);
+    p.run(1);
+    assert_eq!(p.game.card(drake).damage, 0, "{}", p.log());
+    assert!(!p.log().contains("damage to Volatile Stormdrake"), "{}", p.log());
+    p.moves(ME, &["cast Lightning Bolt", "Volatile Stormdrake"]);
+    p.run(2);
+    assert_eq!(p.zone(drake), Zone::Graveyard, "{}", p.log());
+}
+
+/// Java: `StoreSVarEffect` with `CountSVar`.
+#[test]
+fn a_die_decides_until_it_is_enough() {
+    let mut p = with(&["Mountain"; 4]);
+    let spell = p.hand(ME, &["Strategy, Schmategy"])[0];
+    p.moves(ME, &["cast Strategy, Schmategy"]);
+    p.run(1);
+    assert_eq!(p.zone(spell), Zone::Graveyard, "{}", p.log());
+    assert!(p.log().contains("rolls"), "{}", p.log());
+}
+
+/// Java: `CardManaCostLKI`.
+#[test]
+fn opponents_cannot_cast_what_costs_as_much() {
+    let mut p = with(&["Forest", "Forest", "Inventive Iteration"]);
+    let saga = p.game.battlefield[2];
+    p.game.card_mut(saga).counters.push((CounterKind::Lore, 2));
+    p.hand(ME, &["Grizzly Bears"]);
+    p.field(YOU, &["Mountain", "Mountain"]);
+    p.hand(YOU, &["Goblin Piker", "Shock"]);
+    p.moves(ME, &["cast Grizzly Bears"]);
+    p.run(2);
+    let offered = |what: &str| p.offered.borrow().contains(&(YOU, what.to_owned()));
+    assert_eq!((offered("cast Goblin Piker"), offered("cast Shock")), (false, true), "{}", p.log());
+}

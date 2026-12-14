@@ -175,6 +175,15 @@ impl Game {
                                 withered.push((source.controller, o.id, *n));
                             }
                             let card = self.card_mut(o.id);
+                            if card.damage == 0 {
+                                card.damage_from.clear();
+                            }
+                            if !wither {
+                                match card.damage_from.iter_mut().find(|(by, _)| *by == source.obj) {
+                                    Some((_, so_far)) => *so_far += n,
+                                    None => card.damage_from.push((source.obj, *n)),
+                                }
+                            }
                             card.damage += if wither { 0 } else { *n };
                             card.deathtouched |= source.now.kws.has(Kw::Deathtouch);
                         }
