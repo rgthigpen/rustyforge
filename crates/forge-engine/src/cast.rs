@@ -812,7 +812,13 @@ impl Game {
             self.run_now(io, choose, ctx.clone())?;
             ctx.source = self.snap(id);
         }
-        let spell = spell_of(&listed, &rules, way);
+        // its words can be other ones from here on
+        let now = Arc::clone(&self.card(id).rules);
+        let spell = match way.alt {
+            _ if self.card(id).reworded.is_none() => spell_of(&listed, &rules, way),
+            Some(i) if listed.ways[i].instead.is_some() => now.ways.get(i).and_then(|w| w.instead.clone()),
+            _ => now.spell.clone(),
+        };
         let mut steps = match &spell {
             Some(effect) => match self.choose_steps(io, p, effect, &ctx)? {
                 Some(steps) => steps,

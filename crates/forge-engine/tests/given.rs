@@ -758,3 +758,23 @@ fn each_nissa_is_another_one() {
     made.sort_unstable();
     assert_eq!(made, ["Nissa, Steward of Elements", "Nissa, Vital Force"], "{}", p.log());
 }
+
+#[test]
+fn all_color_words_become_blue() {
+    let mut p = with("Swamp", 2, &["Swirl the Mists", "Bad Moon", "Merfolk of the Pearl Trident", "White Knight"]);
+    let swirl = find(&p, "Swirl the Mists");
+    p.game.library =
+        common::library(&["Swirl the Mists", "Bad Moon", "Merfolk of the Pearl Trident", "White Knight", "Doom Blade"]);
+    p.field(YOU, &["Scathe Zombies", "Prodigal Sorcerer"]);
+    p.hand(ME, &["Doom Blade"]);
+    p.game.card_mut(swirl).chosen.colors = Some(forge_cards::mana::Colors::BLUE);
+    // protection from black is protection from blue now, and what is not blue can be destroyed
+    p.moves(ME, &["attack White Knight", "main2", "cast Doom Blade", "Scathe Zombies"]);
+    p.moves(YOU, &["nothing"]);
+    p.run(1);
+    assert_eq!((power(&p, "Merfolk of the Pearl Trident"), power(&p, "White Knight")), (2, 2), "{}", p.log());
+    assert!(!p.board(YOU).contains(&"Scathe Zombies"), "{}", p.log());
+    let sorcerer = p.game.snap(find(&p, "Prodigal Sorcerer"));
+    let knight = p.game.snap(find(&p, "White Knight"));
+    assert!(p.game.is_guarded_from(knight.obj.id, sorcerer.obj.id), "{}", p.log());
+}

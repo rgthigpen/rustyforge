@@ -113,6 +113,11 @@ impl<'a> Lower<'a> {
                 name => name.map(Arc::from),
             },
             chosen_name: r.get("SetName") == Some("ChosenName"),
+            chosen_words: match r.get("ChangeColorWordsTo") {
+                None => false,
+                Some("ChosenColor") => true,
+                Some(color) => return Err(r.bad("ChangeColorWordsTo", color)),
+            },
             creature_names: match r.get("AddNames") {
                 None => false,
                 Some("AllNonLegendaryCreatureNames") => true,

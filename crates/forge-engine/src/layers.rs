@@ -21,6 +21,7 @@ use crate::rules::{
     Kw, KwSet, Mummy, Op, PaysWith, Produced, Prop, SaFilter, SpendAs, Static, Trigger, Zone,
 };
 use crate::state::{Card, CardId, Chars, Ctx, Game, Obj, PlayerId, Snap, Target};
+use crate::words::{ANY, Reworded};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ColorChange {
@@ -241,6 +242,8 @@ pub struct Modifiers {
     pub chosen_type: Option<bool>,
     /// The name that the source has chosen.
     pub chosen_name: bool,
+    /// All color words in its text become the color that the source has chosen.
+    pub chosen_words: bool,
     /// The names of all creature cards that are not legendary, in addition to its own.
     pub creature_names: bool,
     /// Also the creature types of the card that was imprinted last.
@@ -392,7 +395,7 @@ impl Modifiers {
         match layer {
             Layer::Copy => false,
             Layer::Control => self.control.is_some(),
-            Layer::Names => self.name.is_some() || self.chosen_name || self.creature_names,
+            Layer::Names => self.name.is_some() || self.chosen_name || self.creature_names || self.chosen_words,
             Layer::Types => self.types.is_some(),
             Layer::Colors => self.colors.is_some(),
             Layer::Abilities => {
@@ -877,6 +880,7 @@ impl Game {
     /// Works out again what every card is.
     pub fn refresh(&mut self) {
         self.end_stale();
+        let before = self.sayings();
         // again if something changed sides, which can end other changes
         for _ in 0..10 {
             self.start_over();
@@ -885,6 +889,9 @@ impl Game {
             if !self.correct_controllers() && !ended {
                 break;
             }
+        }
+        for (id, rules) in before {
+            self.reword_stack(id, &rules);
         }
         self.twisted = self.is_odd(crate::quirks::Quirk::TurnsReversed, None, Some(self.active));
         self.part_pairs();
@@ -988,7 +995,20 @@ impl Game {
                     crate::seen::worked(&*live[next].ability);
                 }
                 self.apply_to_players(&live[next], layer);
+                let words = layer == Layer::Names && live[next].modifiers().chosen_words;
+                let said = |id: &CardId| (*id, Arc::clone(&self.card(*id).rules));
+                let before: Vec<_> = affects.iter().filter(|_| words).map(said).collect();
                 self.apply_static(&live[next], layer, &affects);
+                // they are still the same abilities, that say something else now
+                for (id, old) in before {
+                    let now = Arc::clone(&self.card(id).rules);
+                    let place = |l: &Live| old.statics.iter().position(|s| Arc::ptr_eq(s, &l.ability));
+                    for l in live.iter_mut().filter(|l| l.host == id) {
+                        if let Some(new) = place(l).and_then(|i| now.statics.get(i)) {
+                            l.ability = Arc::clone(new);
+                        }
+                    }
+                }
                 let gives = |l: &Live| l.modifiers().abilities.as_ref().is_some_and(|a| gives_statics(&a.gain));
                 if layer != Layer::Abilities || added.is_empty() && !gives(&live[next]) {
                     continue;
@@ -1182,6 +1202,15 @@ impl Game {
                     let names = self.library.creature_names();
                     for &id in affects {
                         self.card_mut(id).put(new(What::Names(Arc::clone(&names))));
+                        self.card_mut(id).apply_changes();
+                    }
+                }
+                let color = self.chosen(&self.ctx(l.host)).colors.filter(|_| m.chosen_words);
+                if let Some(color) = color.and_then(crate::words::color_word) {
+                    let word = Arc::new(Reworded { color: true, old: ANY.to_owned(), new: color.to_owned() });
+                    for &id in affects {
+                        self.card_mut(id).put(new(What::Words(Arc::clone(&word))));
+                        self.reword(id);
                         self.card_mut(id).apply_changes();
                     }
                 }

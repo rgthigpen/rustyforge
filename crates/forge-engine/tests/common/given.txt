@@ -558,3 +558,25 @@ A:AB$ Dig | Cost$ AddCounter<0/LOYALTY> | Planeswalker$ True | DigNum$ 1 | Chang
 A:AB$ Untap | Cost$ SubCounter<6/LOYALTY> | Planeswalker$ True | Ultimate$ True | ValidTgts$ Land.YouCtrl | TargetMin$ 0 | TargetMax$ 2 | SubAbility$ Animate | SpellDescription$ Untap up to two target lands you control. They become 5/5 Elemental creatures with flying and haste until end of turn. They're still lands.
 SVar:Animate:DB$ Animate | Defined$ Targeted | Power$ 5 | Toughness$ 5 | Types$ Creature,Elemental | Keywords$ Flying & Haste
 SVar:Y:Count$CardCounters.LOYALTY
+
+Name:Swirl the Mists
+ManaCost:2 U U
+Types:Enchantment
+K:ETBReplacement:Other:ChooseColor
+SVar:ChooseColor:DB$ ChooseColor | Defined$ You | SpellDescription$ As CARDNAME enters, choose a color word.
+S:Mode$ Continuous | Affected$ Spell,Permanent | AffectedZone$ Stack,Battlefield | ChangeColorWordsTo$ ChosenColor | Description$ All instances of color words in the text of spells and permanents are changed to the chosen color word.
+
+Name:Bad Moon
+ManaCost:1 B
+Types:Enchantment
+S:Mode$ Continuous | Affected$ Creature.Black | AddPower$ 1 | AddToughness$ 1 | Description$ Black creatures get +1/+1.
+SVar:PlayMain1:TRUE
+SVar:NeedsToPlayVar:CountOpps LTCountMe
+SVar:CountOpps:Count$Valid Creature.OppCtrl+Black/LimitMax.5
+SVar:CountMe:Count$Valid Creature.YouCtrl+Black
+
+Name:Phantom Warrior
+ManaCost:1 U U
+Types:Creature Illusion Warrior
+PT:2/2
+S:Mode$ CantBlockBy | ValidAttacker$ Creature.Self | Description$ CARDNAME can't be blocked.
