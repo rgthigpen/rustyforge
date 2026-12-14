@@ -303,7 +303,8 @@ impl Follower {
             let other = |id: &CardId| g.card(*id).commander || g.card(*id).rules.is(CoreType::Dungeon);
             let here = g.cards_in(Zone::Command).into_iter().filter(|id| !other(id) && !lies_with_loser(g, *id));
             let mut here: Vec<_> = here.map(|id| format!("{} of p{}", g.name(id), g.card(id).controller.0)).collect();
-            here.extend((0..g.cards.len()).filter_map(|i| self.kept_on_card(g, CardId(i as u32))));
+            let others = (0..g.cards.len()).map(|i| CardId(i as u32)).filter(|id| !lies_with_loser(g, *id));
+            here.extend(others.filter_map(|id| self.kept_on_card(g, id)));
             // `applyPayingManaEffects`: what mana does to the spell it was spent on waits there
             for s in &g.stack {
                 let Some(card) = s.spell.map(|id| g.card(id)) else { continue };

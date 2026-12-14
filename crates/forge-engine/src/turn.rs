@@ -875,6 +875,11 @@ impl Game {
         let alive = self.alive();
         if alive.len() <= 1 && self.winner.is_none() {
             self.winner = Some(alive.first().copied());
+            // Java: `Game.onPlayerLost` hands these on before it looks whether anybody is left to play
+            if !alive.is_empty() {
+                self.replace_lost_monarch();
+                self.replace_lost_initiative();
+            }
         } else if alive.len() < self.players.len() && self.winner.is_none() {
             self.remove_losers(io)?;
         }
