@@ -4,6 +4,8 @@
 //! the abilities that trigger on them are looked for ([`Game::collect_triggers`]), and once the
 //! stack is free again they get in line for it ([`Game::run_waiting`]).
 
+use std::cell::OnceCell;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use forge_cards::TriggerType;
@@ -61,6 +63,9 @@ pub enum Starts {
     NextTurn,
     NextTurnOf(PlayerId),
 }
+
+/// Where each card is in [`Waiting::before`], once that is asked.
+type Then = OnceCell<HashMap<Obj, usize>>;
 
 /// Everything that decides whether it triggers said yes.
 fn noticed(trigger: &Trigger) {
@@ -302,15 +307,19 @@ impl Game {
         let wanted = |t: &Trigger| t.immediate == immediate && t.event.is_about(&w.event);
         let any =
             |id: CardId, list: &[Arc<Trigger>]| list.iter().any(|t| wanted(t) && t.event.could_be_for(id, &w.event));
-        let had = |id: CardId| w.before.iter().any(|s| s.obj.id == id && any(id, &s.rules.triggers));
-        let active = |id: CardId| any(id, &self.card(id).rules.triggers) || had(id);
+        let had: HashSet<CardId> =
+            w.before.iter().filter(|s| any(s.obj.id, &s.rules.triggers)).map(|s| s.obj.id).collect();
+        let then = Then::default();
+        let active = |id: CardId| any(id, &self.card(id).rules.triggers) || had.contains(&id);
         let others = (0..self.cards.len()).map(|i| CardId(i as u32));
         let others = others.filter(|id| !matches!(self.card(*id).zone, Zone::Battlefield | Zone::Nowhere));
         for id in self.battlefield.iter().copied().chain(others).filter(|id| active(*id)) {
-            self.triggers_of(&self.snap(id), w, false, &wanted, (&mut left, &mut out));
+            self.triggers_of(&self.snap(id), w, &then, false, &wanted, (&mut left, &mut out));
         }
-        for gone in &self.departed {
-            self.triggers_of(gone, w, true, &wanted, (&mut left, &mut out));
+        // hundreds can have left, and most of them never had any
+        let able: HashSet<Obj> = w.before.iter().filter(|s| !s.rules.triggers.is_empty()).map(|s| s.obj).collect();
+        for gone in self.departed.iter().filter(|s| !s.rules.triggers.is_empty() || able.contains(&s.obj)) {
+            self.triggers_of(gone, w, &then, true, &wanted, (&mut left, &mut out));
         }
         out
     }
@@ -319,11 +328,13 @@ impl Game {
         &self,
         now: &Arc<Snap>,
         w: &Waiting,
+        places: &Then,
         gone: bool,
         wanted: &impl Fn(&Trigger) -> bool,
         (moves, out): (&mut Option<Vec<MovedTogether>>, &mut Vec<PendingTrigger>),
     ) {
-        let then = w.before.iter().find(|s| s.obj == now.obj);
+        let places = places.get_or_init(|| w.before.iter().enumerate().rev().map(|(i, s)| (s.obj, i)).collect());
+        let then = places.get(&now.obj).map(|i| &w.before[*i]);
         // `GameAction.moveTo` forgets what moved together for the command zone, and so Java does not
         // look at what a card that went there could do on the battlefield, unless something else moved as well
         let to_command = gone && self.card(now.obj.id).zone == Zone::Command;

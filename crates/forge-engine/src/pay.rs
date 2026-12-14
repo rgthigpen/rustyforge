@@ -89,6 +89,10 @@ impl Game {
     // --- whether it can be paid ---
 
     pub(crate) fn can_pay(&self, cost: &Cost, bill: &Bill<'_>) -> bool {
+        self.at_rest(|g| g.can_pay_now(cost, bill))
+    }
+
+    fn can_pay_now(&self, cost: &Cost, bill: &Bill<'_>) -> bool {
         let cost = self.raised(cost, bill);
         let steps = bill.steps.unwrap_or_default();
         if cost.mana_of.as_ref().is_some_and(|(of, _)| self.defined_cards(of, bill.ctx, steps).is_empty()) {
@@ -355,6 +359,10 @@ impl Game {
     }
 
     fn plan_mana(&self, cost: &Cost, owed: &Owed, bill: &Bill<'_>, all: bool) -> Option<Plan> {
+        self.at_rest(|g| g.plan_mana_now(cost, owed, bill, all))
+    }
+
+    fn plan_mana_now(&self, cost: &Cost, owed: &Owed, bill: &Bill<'_>, all: bool) -> Option<Plan> {
         let mut avoid = Vec::new();
         if cost.uses_up_source() || cost.has(&Pay::Tap) {
             avoid.push((bill.source(), true));

@@ -886,6 +886,9 @@ pub type Winner = Option<PlayerId>;
 
 #[derive(Clone, Debug)]
 pub struct Game {
+    pub(crate) still: crate::still::Still,
+    /// What the copies that were made last say. See [`Game::share_rules`].
+    pub(crate) copied: Vec<Arc<CardRules>>,
     pub players: Vec<Player>,
     pub cards: Vec<Card>,
     /// In the order the permanents entered.
@@ -1041,6 +1044,8 @@ impl Game {
     /// A game about to start. Each deck is a name and its cards.
     pub fn new(decks: Vec<(String, Vec<Arc<CardRules>>)>, seed: i64, keep_log: bool) -> Self {
         let mut game = Self {
+            still: crate::still::Still::default(),
+            copied: Vec::new(),
             players: Vec::new(),
             cards: Vec::new(),
             battlefield: Vec::new(),
@@ -1393,20 +1398,34 @@ impl Game {
     }
 
     pub fn snap(&self, id: CardId) -> Arc<Snap> {
-        let mut snap = self.look(id);
-        if let Some(snap) = Arc::get_mut(&mut snap) {
-            snap.attachments = Some((self.has_attached(id, "Aura"), self.has_attached(id, "Equipment")));
-            snap.attached = self.attached_to(id);
-        }
-        snap
+        self.kept_snap(id, || {
+            let mut snap = self.fresh_look(id);
+            let attached = self.kept_attached(id).unwrap_or_else(|| self.attached_to(id));
+            let there = self.card(id).zone == Zone::Battlefield;
+            let has = |kind: &str| there && attached.iter().any(|a| self.card(*a).rules.types.has_subtype(kind));
+            let attachments = Some((has("Aura"), has("Equipment")));
+            if let Some(snap) = Arc::get_mut(&mut snap) {
+                (snap.attachments, snap.attached) = (attachments, attached);
+            }
+            snap
+        })
     }
 
     /// Like [`Game::snap`], for a look at the card that does not outlive the current state. Faster
     /// because it does not search for attachments.
     pub(crate) fn look(&self, id: CardId) -> Arc<Snap> {
+        self.kept_look(id).unwrap_or_else(|| self.fresh_look(id))
+    }
+
+    fn fresh_look(&self, id: CardId) -> Arc<Snap> {
         let c = self.card(id);
         let obj = self.obj(id);
-        let attacks = || self.combat.iter().flat_map(|c| &c.attacks);
+        let (attack, blocks, blocked_once) = self.places_in_combat(obj);
+        // one creature attacks once
+        let attack = attack.iter().filter_map(|i| self.combat.as_ref()?.attacks.get(*i));
+        let attack: Vec<&Attack> = attack.collect();
+        let blocks = blocks.iter().filter_map(|i| self.combat.as_ref()?.attacks.get(*i));
+        let blocks: Vec<Obj> = blocks.map(|a| a.attacker).collect();
         Arc::new(Snap {
             obj,
             rules: Arc::clone(&c.rules),
@@ -1424,27 +1443,27 @@ impl Game {
             attached_to: c.attached_to,
             attachments: None,
             attached: Vec::new(),
-            attacking: attacks().any(|a| a.attacker == obj),
-            unblocked: attacks().any(|a| a.attacker == obj && !a.blocked)
+            attacking: !attack.is_empty(),
+            unblocked: attack.iter().any(|a| !a.blocked)
                 && (matches!(self.phase, Phase::DeclareBlockers | Phase::CombatDamage | Phase::EndCombat)
                     // what enters attacking counts as unblocked at once. Java: `AttackingBand.setBlocked`, where the
                     // rules only know that after blockers have been declared
                     || self.combat.as_ref().is_some_and(|c| !c.declared.contains(&obj))),
             // also what had its attacker taken out of combat
-            blocking: attacks().chain(self.combat.iter().flat_map(|c| &c.removed)).any(|a| a.blockers.contains(&obj)),
+            blocking: !blocks.is_empty() || blocked_once,
             commander: c.commander,
             intensity: c.intensity,
             new: !c.settled,
             monstrous: c.monstrous,
             renowned: c.renowned,
             fight: Fight {
-                defender: attacks().find(|a| a.attacker == obj).map(|a| a.defender),
-                blocked: attacks()
-                    .find(|a| a.attacker == obj)
+                defender: attack.first().map(|a| a.defender),
+                blocked: attack
+                    .first()
                     .filter(|_| self.combat.as_ref().is_some_and(|c| c.blocks_declared))
                     .map(|a| a.blocked),
-                blocks: attacks().filter(|a| a.blockers.contains(&obj)).map(|a| a.attacker).collect(),
-                blocked_by: attacks().filter(|a| a.attacker == obj).flat_map(|a| &a.blockers).copied().collect(),
+                blocks,
+                blocked_by: attack.iter().flat_map(|a| &a.blockers).copied().collect(),
             },
             damaged_by: c.damaged_by.clone(),
             attacks_this_turn: c.attacks_this_turn,
@@ -1468,6 +1487,20 @@ impl Game {
             marks: c.marks.clone(),
             stickers: c.stickers.clone(),
         })
+    }
+
+    /// The numbers of the attacks that this makes and of those that it blocks, and whether it blocked one that is
+    /// not there any more.
+    fn places_in_combat(&self, o: Obj) -> (Vec<usize>, Vec<usize>, bool) {
+        let Some(combat) = &self.combat else { return Default::default() };
+        if let Some(kept) = self.kept_places(combat, o) {
+            return kept;
+        }
+        let of = |fits: &dyn Fn(&Attack) -> bool| {
+            combat.attacks.iter().enumerate().filter(|(_, a)| fits(a)).map(|(i, _)| i).collect()
+        };
+        let blocks = |a: &Attack| a.blockers.contains(&o);
+        (of(&|a| a.attacker == o), of(&blocks), combat.removed.iter().any(blocks))
     }
 
     /// The object now, or as it last was if it has moved since.

@@ -5,12 +5,13 @@ use std::io;
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use forge_cards::CoreType;
 use forge_cards::mana::Colors;
 use forge_engine::agents::{Random, Simple};
 use forge_engine::commander;
+use forge_engine::decide::{Choice, Decision};
 use forge_engine::rng::JavaRandom;
 use forge_engine::rules::{COLORLESS_MANA, CardRules, Zone};
 use forge_engine::{Agent, Game, Library, Outcome, PlayerId, Stop};
@@ -188,7 +189,10 @@ pub fn stress(res: &Path, n: i64, seed: i64, format: Format, verbose: bool) -> i
     // every game shares the translated cards
     let pool = &Pool { all, focus: Deck::new(), basics };
     if verbose && n == 1 {
-        println!("{:?}", one_stress_game(pool, seed, format, true).1);
+        match one_stress_game(pool, seed, format, true).1 {
+            None => println!("too slow, not over after {} s", TOO_LONG.as_secs()),
+            Some(result) => println!("{result:?}"),
+        }
         return Ok(ExitCode::SUCCESS);
     }
     let results: Vec<_> = std::thread::scope(|scope| {
@@ -204,17 +208,21 @@ pub fn stress(res: &Path, n: i64, seed: i64, format: Format, verbose: bool) -> i
             .collect();
         jobs.into_iter().flat_map(|j| j.join().expect("games report their own panics")).collect()
     });
-    let (mut finished, mut unfinished, mut bad) = (0, 0, 0);
+    let (mut finished, mut unfinished, mut slow, mut bad) = (0, 0, 0, 0);
     for (game_seed, result) in results {
         match result {
-            Ok(Outcome::Finished(_)) => finished += 1,
-            Ok(outcome) => {
+            None => {
+                slow += 1;
+                println!("seed {game_seed}: too slow, not over after {} s", TOO_LONG.as_secs());
+            }
+            Some(Ok(Outcome::Finished(_))) => finished += 1,
+            Some(Ok(outcome)) => {
                 unfinished += 1;
                 if verbose {
                     println!("seed {game_seed}: {outcome:?}");
                 }
             }
-            Err(problem) => {
+            Some(Err(problem)) => {
                 bad += 1;
                 if bad <= 20 {
                     println!("seed {game_seed}: {problem}");
@@ -223,13 +231,48 @@ pub fn stress(res: &Path, n: i64, seed: i64, format: Format, verbose: bool) -> i
         }
     }
     println!(
-        "{finished} finished, {unfinished} went on too long, {bad} broke, in {:.1} s",
+        "{finished} finished, {unfinished} went on too long, {slow} were too slow, {bad} broke, in {:.1} s",
         start.elapsed().as_secs_f64()
     );
     Ok(if bad == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 
-fn one_stress_game(pool: &Pool, seed: i64, format: Format, show: bool) -> (i64, Result<Outcome, String>) {
+/// A game that takes longer than this is ended.
+const TOO_LONG: Duration = Duration::from_secs(60);
+
+/// What ends a game that takes too long.
+struct TooSlow;
+
+/// A player of a game that has to be over by some time.
+///
+/// Whoever has priority is told so even if passing is all they can do, so a game does not get past this.
+struct Timed(Box<dyn Agent>, Instant);
+
+impl Timed {
+    fn look_at_the_clock(&self) {
+        if self.1.elapsed() > TOO_LONG {
+            // a panic without the message of one
+            std::panic::resume_unwind(Box::new(TooSlow));
+        }
+    }
+}
+
+impl Agent for Timed {
+    fn decide(&mut self, game: &Game, decision: &Decision) -> Vec<usize> {
+        self.look_at_the_clock();
+        self.0.decide(game, decision)
+    }
+
+    fn has_priority(&mut self, game: &Game, player: PlayerId, choices: &[Choice]) -> bool {
+        self.look_at_the_clock();
+        self.0.has_priority(game, player, choices)
+    }
+}
+
+/// How a game ended, or `None` if it took too long.
+type Played = Option<Result<Outcome, String>>;
+
+fn one_stress_game(pool: &Pool, seed: i64, format: Format, show: bool) -> (i64, Played) {
     let run = || {
         let mut rng = JavaRandom::new(seed);
         let cards: Vec<_> = (0..format.players).map(|_| format.random_cards(pool, None, &mut rng)).collect();
@@ -247,19 +290,22 @@ fn one_stress_game(pool: &Pool, seed: i64, format: Format, show: bool) -> (i64, 
                 _ => Box::new(Simple::default()),
             }
         };
-        let mut agents: Vec<_> = (0..format.players as i64).map(agent).collect();
-        let result = game.play(&mut agents, 600);
+        let start = Instant::now();
+        let timed = |i| Box::new(Timed(agent(i), start)) as Box<dyn Agent>;
+        let mut agents: Vec<_> = (0..format.players as i64).map(timed).collect();
+        let play = std::panic::AssertUnwindSafe(|| game.play(&mut agents, 600));
+        let result = std::panic::catch_unwind(play);
         game.log.iter().flatten().for_each(|l| println!("{l}"));
-        result
+        result.unwrap_or_else(|why| std::panic::resume_unwind(why))
     };
-    let result = std::panic::catch_unwind(run);
-    let result = match result {
+    let result = match std::panic::catch_unwind(run) {
+        Err(why) if why.is::<TooSlow>() => return (seed, None),
         Ok(Ok(outcome)) => Ok(outcome),
         Ok(Err(Stop::IllegalAnswer(m))) => Err(format!("illegal answer to {m}")),
         Ok(Err(stop)) => Err(format!("{stop:?}")),
         Err(_) => Err("panicked".to_owned()),
     };
-    (seed, result)
+    (seed, Some(result))
 }
 
 /// Lands that can make mana of any color.

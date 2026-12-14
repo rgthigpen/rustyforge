@@ -867,7 +867,9 @@ impl Game {
     pub(crate) fn permits(&self, p: PlayerId, card: &Arc<Snap>, allowed: bool) -> Vec<Permit> {
         let mut out = Vec::new();
         let own = (card.zone != Zone::Battlefield).then_some(card.obj.id);
-        for source in self.static_sources().chain(own) {
+        let permits = |id: &CardId| self.card(*id).rules.statics.iter().any(|s| matches!(&**s, Static::MayPlay(_)));
+        let sources = self.kept_sources(0, || self.static_sources().filter(permits).collect());
+        for source in sources.iter().copied().chain(own) {
             let s = self.card(source);
             for (i, static_) in s.rules.statics.iter().enumerate() {
                 let Static::MayPlay(m) = &**static_ else { continue };

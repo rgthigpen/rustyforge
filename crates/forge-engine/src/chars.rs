@@ -460,18 +460,39 @@ impl Game {
     /// Matching cards to be counted. What replaces an event does not see what the event has moved so
     /// far. Java: `AbilityUtils.xCount` with `getLastStateBattlefield` and `getLastStateGraveyard`.
     fn present(&self, zone: Zone, f: &Filter, ctx: &Ctx) -> Vec<Arc<Snap>> {
+        self.at_rest(|g| g.present_now(zone, f, ctx))
+    }
+
+    fn present_now(&self, zone: Zone, f: &Filter, ctx: &Ctx) -> Vec<Arc<Snap>> {
         let moved = match &self.open_batch {
             Some(batch) if ctx.before_event && matches!(zone, Zone::Battlefield | Zone::Graveyard) => &batch.moved[..],
             _ => &[],
         };
-        let here = self.cards_in(zone).into_iter().map(|id| self.snap(id));
+        let here = self.cards_in(zone).into_iter().filter(|id| !self.is_ruled_out(*id, f, ctx)).map(|id| self.snap(id));
         let here = here.filter(|c| !moved.iter().any(|(_, new, _)| *new == c.obj));
         let gone = moved.iter().filter(|(old, ..)| old.zone == zone).map(|(old, ..)| Arc::clone(old));
         here.chain(gone).filter(|c| self.matches(f, c, ctx)).collect()
     }
 
     pub(crate) fn find(&self, zone: Zone, f: &Filter, ctx: &Ctx) -> Vec<CardId> {
-        self.cards_in(zone).into_iter().filter(|id| self.matches(f, &self.look(*id), ctx)).collect()
+        let fits = |id: &CardId| !self.is_ruled_out(*id, f, ctx) && self.matches(f, &self.look(*id), ctx);
+        self.cards_in(zone).into_iter().filter(fits).collect()
+    }
+
+    /// Whether a card surely does not match, as far as that can be seen without a copy of it. Only what
+    /// `alternative_matches` would look at first.
+    pub(crate) fn is_ruled_out(&self, id: CardId, f: &Filter, ctx: &Ctx) -> bool {
+        let types = &self.card(id).rules.types;
+        f.0.iter().all(|a| {
+            let other = match &a.base {
+                Base::Core(t) => !types.is(*t),
+                Base::Super(t) => !types.supertypes.contains(t),
+                Base::Sub(t) => !types.has_subtype(t),
+                _ => false,
+            };
+            let itself = matches!(a.props.first(), Some((false, Prop::SelfCard)));
+            !a.negated && (other || itself && id != ctx.source.obj.id)
+        })
     }
 
     // --- amounts ---
