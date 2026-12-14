@@ -773,3 +773,34 @@ Name:Flame Slash
 ManaCost:R
 Types:Sorcery
 A:SP$ DealDamage | ValidTgts$ Creature | NumDmg$ 4 | SpellDescription$ CARDNAME deals 4 damage to target creature.
+
+Name:Flash Photography
+ManaCost:2 U U
+Types:Sorcery
+K:Flashback:4 U U
+S:Mode$ CastWithFlash | ValidCard$ Card.Self | ValidSA$ Spell.IsTargeting Valid Permanent.YouCtrl | EffectZone$ All | Caster$ You | Description$ You may cast this spell as though it had flash if it targets a permanent you control.
+A:SP$ CopyPermanent | ValidTgts$ Permanent | StackDescription$ SpellDescription | SpellDescription$ Create a token that's a copy of target permanent.
+
+Name:Quantum Reduction
+ManaCost:1 U
+Types:Enchantment Aura
+K:Teamwork:2
+K:Enchant:Creature
+S:Mode$ CastWithFlash | ValidCard$ Card.Self | ValidSA$ Spell.Teamwork | EffectZone$ All | Caster$ You | Description$ You may cast this spell as though it had flash if it's cast using teamwork.
+S:Mode$ Continuous | AffectedDefined$ Enchanted | Affected$ Creature | AddPower$ -5 | RemoveAllAbilities$ True | Description$ Enchanted creature gets -5/-0 and loses all abilities.
+SVar:AttachAILogic:Curse
+
+Name:Silver Scrutiny
+ManaCost:X U U
+Types:Sorcery
+S:Mode$ CastWithFlash | ValidCard$ Card.Self | ValidSA$ Spell.XCostLE3 | EffectZone$ All | Caster$ You | Description$ You may cast CARDNAME as though it had flash if X is 3 or less.
+SVar:X:Count$xPaid
+A:SP$ Draw | NumCards$ X | SpellDescription$ Draw X cards.
+
+Name:Timely Ward
+ManaCost:2 W
+Types:Enchantment Aura
+K:Enchant:Creature
+SVar:AttachAILogic:Pump
+S:Mode$ CastWithFlash | ValidCard$ Card.Self | ValidSA$ Spell.IsTargeting Valid Card.IsCommander | EffectZone$ All | Caster$ You | Description$ You may cast this spell as though it had flash if it targets a commander.
+S:Mode$ Continuous | AffectedDefined$ Enchanted | Affected$ Creature | AddKeyword$ Indestructible | Description$ Enchanted creature has indestructible.

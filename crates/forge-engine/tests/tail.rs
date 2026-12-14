@@ -803,3 +803,57 @@ fn opponents_cannot_cast_what_costs_as_much() {
     let offered = |what: &str| p.offered.borrow().contains(&(YOU, what.to_owned()));
     assert_eq!((offered("cast Goblin Piker"), offered("cast Shock")), (false, true), "{}", p.log());
 }
+
+// --- flash for some ways to cast a spell ---
+
+/// Java: `StaticAbilityCastWithFlash.anyWithFlashNeedsInfo`, and `PlaySpellAbility` takes it back otherwise.
+#[test]
+fn a_spell_has_flash_if_it_targets_the_right_thing() {
+    for (mine, able) in [(&["Grizzly Bears"][..], true), (&[][..], false)] {
+        let mut p = with(&["Island", "Island", "Island", "Island", "Island", "Island"]);
+        // lands are permanents too, so they are gone before it matters
+        p.field(ME, mine);
+        p.field(YOU, &["Hill Giant"]);
+        p.hand(ME, &["Flash Photography"]);
+        p.run(1);
+        p.offered.borrow_mut().clear();
+        p.moves(ME, &["cast Flash Photography"]);
+        p.run(1);
+        let copies = p.board(ME).iter().filter(|n| ["Island", "Grizzly Bears"].contains(n)).count();
+        // never the giant, whose copy a person can only get in their own turn
+        assert_eq!(copies, 6 + mine.len() + 1, "{able} {}", p.log());
+        assert!(!p.board(ME).contains(&"Hill Giant"), "{}", p.log());
+    }
+}
+
+#[test]
+fn a_small_x_is_fast_enough() {
+    let mut p = with(&["Island"; 8]);
+    p.hand(ME, &["Silver Scrutiny"]);
+    p.run(1);
+    p.moves(ME, &["cast Silver Scrutiny", "3"]);
+    p.run(1);
+    assert_eq!(p.game.player(ME).hand.len(), 3, "{}", p.log());
+}
+
+#[test]
+fn teamwork_is_not_a_choice_then() {
+    let mut p = with(&["Island", "Island", "Grizzly Bears", "Grizzly Bears"]);
+    let giant = p.field(YOU, &["Hill Giant"])[0];
+    p.hand(ME, &["Quantum Reduction"]);
+    p.run(1);
+    p.moves(ME, &["cast Quantum Reduction", "Hill Giant"]);
+    p.run(1);
+    assert_eq!(p.game.card(giant).now.power, -2, "{}", p.log());
+    assert!(p.game.battlefield.iter().any(|id| p.game.name(*id) == "Grizzly Bears" && p.game.card(*id).tapped));
+}
+
+#[test]
+fn only_a_commander_is_protected_in_time() {
+    let mut p = with(&["Plains", "Plains", "Plains", "Plains", "Grizzly Bears"]);
+    p.hand(ME, &["Timely Ward"]);
+    p.run(1);
+    p.offered.borrow_mut().clear();
+    p.run(1);
+    assert!(!p.offered.borrow().contains(&(ME, "cast Timely Ward".to_owned())), "{}", p.log());
+}
