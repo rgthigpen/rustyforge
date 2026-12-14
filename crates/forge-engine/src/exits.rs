@@ -86,6 +86,7 @@ static OWN: LazyLock<Own> = LazyLock::new(|| {
             fizzled: None,
             discarded,
             cycled: None,
+            found: false,
             by: None,
         };
         let effect = Some(simple(Op::Act(Arc::new(Exiled))));
@@ -143,6 +144,7 @@ impl Exit {
             fizzled: None,
             discarded: None,
             cycled: None,
+            found: false,
             by: None,
         };
         let effect = Some(simple(Op::Act(Arc::new(self))));

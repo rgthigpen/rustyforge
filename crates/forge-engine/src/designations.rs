@@ -62,6 +62,7 @@ const IRRADIATED: &str = "Mode$ Phase | Phase$ Main1 | ValidPlayer$ You | Trigge
 cards. For each nonland card milled this way, you lose 1 life and a rad counter.";
 
 const BLESSING: &str = "Name:City's Blessing";
+const STORY: &str = "Name:An Enduring Story";
 /// Only shows where the counter is.
 const SPROCKETS: &str = "Name:Contraption Sprockets";
 
@@ -71,6 +72,8 @@ pub struct Standing {
     /// How often the Ring has tempted them.
     pub tempted: i32,
     pub blessed: bool,
+    /// Whether they have an enduring story.
+    pub storied: bool,
     pub speed: i32,
     /// Objects that stand for something in the command zone, also while they are not there.
     tokens: Vec<(Kind, CardId)>,
@@ -81,6 +84,7 @@ enum Kind {
     Monarch,
     Ring,
     Blessing,
+    Story,
     Speed,
     Radiation,
     Sprockets,
@@ -134,7 +138,7 @@ fn ring(level: usize) -> Arc<CardRules> {
 
 /// Made once each: an ability that triggers once each turn has to stay the same one.
 fn fixed(kind: Fixed) -> Arc<CardRules> {
-    static RULES: OnceLock<[Arc<CardRules>; 7]> = OnceLock::new();
+    static RULES: OnceLock<[Arc<CardRules>; 8]> = OnceLock::new();
     let all = RULES.get_or_init(|| {
         [
             rules(MONARCH, None),
@@ -144,6 +148,7 @@ fn fixed(kind: Fixed) -> Arc<CardRules> {
             rules(RADIATION, Some((IRRADIATED, named::irradiate()))),
             rules(SPROCKETS, None),
             rules(COMMANDER, None),
+            rules(STORY, None),
         ]
     });
     Arc::clone(&all[kind as usize])
@@ -159,6 +164,7 @@ enum Fixed {
     Radiation,
     Sprockets,
     Commander,
+    Story,
 }
 
 impl Game {
@@ -243,6 +249,22 @@ impl Game {
             if ascends && !self.player(p).standing.blessed {
                 self.try_bless(p);
             }
+            if !self.player(p).standing.storied {
+                self.begin_story(p);
+            }
+        }
+    }
+
+    /// Three artifacts, legendary permanents or Sagas, and one permanent with storied. Java: `Storied` in
+    /// `CardFactoryUtil`.
+    fn begin_story(&mut self, p: PlayerId) {
+        let own = || self.battlefield.iter().copied().filter(|id| self.card(*id).controller == p);
+        let historic = || own().filter(|id| crate::chars::is_historic(&self.card(*id).rules.types));
+        if own().any(|id| self.has(id, Kw::Storied)) && historic().count() >= 3 {
+            self.designate(p, Kind::Story, fixed(Fixed::Story));
+            self.player_mut(p).standing.storied = true;
+            self.say(|g| format!("{} has an enduring story", g.player(p).name));
+            self.refresh();
         }
     }
 

@@ -6,13 +6,13 @@ use std::collections::BTreeMap;
 use forge_cards::CoreType;
 use forge_cards::types::TypeLine;
 use forge_engine::Game;
-use forge_engine::rules::{CardRules, Zone};
+use forge_engine::rules::{CardRules, Face, Zone};
 use forge_engine::state::{Card, StackItem, Target};
 
 use super::{Follower, Record, lies_with_loser, plain};
 
 /// Every kind of line. Others come from a newer recorder, and are only counted.
-const KINDS: &str = " about act attack attackcost block card cardname choose coin color commander confirm cost costs \
+const KINDS: &str = " about act announce attack attackcost block card cardname choose coin color commander confirm cost costs \
      counters damage die draft draw dungeon effect end exert fight final gift hand heap help is keeps keyword made \
      mana mayattack mayblock modes move named number of offer offers on onstack opening order over paid pass paying \
      pending permanent phased picks player protection random replace retarget reveal sacrifice scry shuffle splice \
@@ -136,8 +136,8 @@ impl Follower {
             }
             let there = matches!(c.zone, Zone::Battlefield | Zone::PhasedOut);
             // a line says what has changed, elsewhere only if it is not what the card says
-            // and a prototype has that on its front. Java: `Card.addCloneState`
-            let front = if c.face == forge_engine::rules::Face::Prototype { c.base() } else { c.original() };
+            // Java writes what a card is as a prototype over its front: `Card.setSplitStateToPlayAbility`
+            let front = if c.face == Face::Prototype { c.base() } else { c.original() };
             let usual = (!there).then(|| types(&front.types, front));
             let java_types = self.types_of.get(&java).cloned().or(usual).unwrap_or_else(|| "unknown".to_owned());
             let here = types(&c.rules.types, &c.rules);
@@ -194,10 +194,16 @@ impl Follower {
         // which player it is about is only written down by some kinds of triggers
         let players = java.iter().any(|t| matches!(t, Target::Player(_)));
         let told = |t: &Target| players || !matches!(t, Target::Player(_));
-        let only_here = top.about().into_iter().filter(|t| told(t) && !java.contains(&plain(g, *t)));
+        // the same card, even if it has moved since
+        let same = |a: &Target, b: &Target| match (a, b) {
+            (Target::Card(a), Target::Card(b)) => a.id == b.id,
+            (a, b) => a == b,
+        };
+        let known = |t: &Target| java.iter().any(|j| same(j, &plain(g, *t)));
+        let only_here = top.about(g).into_iter().filter(|t| told(t) && !known(t));
         let only_here: Vec<_> = only_here.collect();
         // what Java names and nothing here knows is no difference, but a missing cause would show in this
-        let here: Vec<_> = top.about().into_iter().map(|t| plain(g, t)).collect();
+        let here: Vec<_> = top.about(g).into_iter().map(|t| plain(g, t)).collect();
         for (key, values) in about.fields[2..].iter().filter_map(|f| f.split_once('=')) {
             let things: Vec<_> = values.split(',').filter_map(|t| self.target(t)).collect();
             if !things.is_empty() && things.iter().all(|t| !here.contains(t)) {
@@ -208,7 +214,9 @@ impl Follower {
         // what comes from something that has just been done has no event in Java, and a room of a dungeon only has
         // its name
         let room = about.fields[2..].iter().any(|f| f.starts_with("RoomName="));
-        if !only_here.is_empty() && about.fields.len() > 2 && !room {
+        // and when life is gained it only says who does, and how much
+        let life = about.fields[2..].iter().any(|f| f.starts_with("LifeAmount="));
+        if !only_here.is_empty() && about.fields.len() > 2 && !room && !life {
             let java = about.fields[2..].join(" ");
             self.fail(format!("cause of {}: Java {java}, here also {only_here:?}", g.name(top.ctx.source.obj.id)));
         }

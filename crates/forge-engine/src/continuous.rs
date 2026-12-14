@@ -33,9 +33,13 @@ fn asks_for_giver<T: std::fmt::Debug>(ability: &T) -> bool {
 }
 
 impl<'a> Lower<'a> {
-    pub(crate) fn continuous(self, r: &Reader<'_>, conditions: Vec<Condition>) -> Lowered<Static> {
+    pub(crate) fn continuous(self, r: &Reader<'_>, mut conditions: Vec<Condition>) -> Lowered<Static> {
         // Java: `hasParam`, so Fallaji Wayfarer has one although its script says "False"
         let cda = r.get("CharacteristicDefining").is_some();
+        if cda && let Some(z) = r.get("ExcludeZone") {
+            let value = Amount::Count(Box::new(Count::Cards(crate::lower::zone(z)?, self.filter("Card.Self")?)));
+            conditions.push(Condition { value, cmp: crate::rules::Cmp::Eq, to: Amount::Fixed(0) });
+        }
         let zones = r.get("EffectZone").map_or(Ok(vec![Zone::Battlefield]), zone_list);
         // an effect is never anywhere else
         let zones = if self.in_effect { vec![Zone::Command] } else { zones? };
@@ -155,6 +159,7 @@ impl<'a> Lower<'a> {
             },
             declares_attackers: declarer(self, r, "DeclaresAttackers")?,
             declares_blockers: declarer(self, r, "DeclaresBlockers")?,
+            searches: declarer(self, r, "ControlOpponentsSearchingLibrary")?,
             max_hand: match (r.get("SetMaxHandSize"), r.get("RaiseMaxHandSize")) {
                 (None, None) => None,
                 (Some("Unlimited"), None) => Some(MaxHand::Unlimited),
@@ -217,7 +222,14 @@ impl<'a> Lower<'a> {
             .get("AddKeyword")
             .filter(|_| !drafted)
             .filter(|k| !shared && !by_number && !k.starts_with("UntapAdjust:") && !k.starts_with("OnlyUntapChosen:"));
-        let granted = keywords.map(|text| self.granted(text)).transpose()?.unwrap_or_default();
+        // Java gives one for each mana value among those cards
+        let each_value = "Protection from EachCMCAmongDefined";
+        let values = r.get("KeywordDefined").map(|d| format!("Protection:Card.SharesCMCWith Valid {d}"));
+        let keywords = keywords.map(|text| match &values {
+            Some(values) => text.replace(each_value, values),
+            None => text.to_owned(),
+        });
+        let granted = keywords.map(|text| self.granted(&text)).transpose()?.unwrap_or_default();
         if granted.hidden != KwSet::EMPTY || granted.switches > 0 {
             // Java looks for the text with "HIDDEN" in it
             return Err("value Continuous AddKeyword$ HIDDEN".to_owned());
@@ -268,7 +280,7 @@ impl<'a> Lower<'a> {
         for name in names(add) {
             match name.trim() {
                 // see `Game::with_chosen_type`
-                "ChosenType" => {}
+                "ChosenType" | "ChosenType2" => {}
                 // see `Modifiers::imprinted_types`
                 "ImprintedCreatureType" if add == "AddType" => {}
                 "AllBasicLandType" => {
@@ -295,8 +307,8 @@ impl<'a> Lower<'a> {
             artifacts: r.flag("RemoveArtifactTypes")?,
             enchantments: r.flag("RemoveEnchantmentTypes")?,
         };
-        let chosen = chosen || r.peek(add) == Some("ImprintedCreatureType");
-        Ok((chosen || change != TypeChange::new(self.types)).then(|| Arc::new(change)))
+        let later = chosen.is_some() || r.peek(add) == Some("ImprintedCreatureType");
+        Ok((later || change != TypeChange::new(self.types)).then(|| Arc::new(change)))
     }
 
     // --- giving abilities ---
@@ -462,6 +474,7 @@ impl<'a> Lower<'a> {
             Some("UntilLoseControlOfHost") => Duration::ControlLost,
             Some("AsLongAsControl") => Duration::WhileControlled,
             Some("UntilUntaps") => Duration::WhileTapped,
+            Some("UntilAnimatedFaceup") if r.what() == "Animate" => Duration::WhileFaceDown,
             Some("UntilTargetedUntaps") => Duration::WhileTargetTapped,
             Some("UntilEndOfCombatYourNextTurn") => Duration::EndOfCombatYourNextTurn,
             Some("UntilUnattached") => Duration::WhileAttached,
@@ -547,7 +560,8 @@ fn check_players(affected: &Affected, m: &Modifiers) -> Lowered<()> {
             || !m.untap_kinds.is_empty()
             || m.votes != Votes::default()
             || m.declares_attackers.is_some()
-            || m.declares_blockers.is_some();
+            || m.declares_blockers.is_some()
+            || m.searches.is_some();
         return if for_player { Err("static for a player about a card".to_owned()) } else { Ok(()) };
     }
     if m.abilities.as_ref().is_some_and(|a| !fits_player(a)) {
@@ -562,6 +576,7 @@ fn check_players(affected: &Affected, m: &Modifiers) -> Lowered<()> {
         votes: Votes::default(),
         declares_attackers: None,
         declares_blockers: None,
+        searches: None,
         ..m.clone()
     };
     if rest == Modifiers::default() { Ok(()) } else { Err("static change to a player".to_owned()) }
@@ -574,6 +589,7 @@ pub(crate) fn lost_keywords(text: Option<&str>) -> Lowered<(KwSet, Vec<String>)>
         match (evergreen(name), KeywordLine::split(name).0) {
             (Some(flag), _) => flags = flags.with(flag),
             (None, Some(_)) => {}
+            (None, None) if crate::protection::prevention(name).is_some() => {}
             (None, None) => return Err(format!("removed keyword {name}")),
         }
         names.push(name.to_owned());
@@ -606,9 +622,10 @@ pub(crate) fn color_change(text: &str, separator: &str, add: bool) -> Lowered<Co
     Ok(ColorChange { colors, add, chosen })
 }
 
-/// Whether one of the types to add is the one that the source has chosen.
-pub(crate) fn adds_chosen_type(r: &Reader<'_>, key: &str, separator: &str) -> bool {
-    r.peek(key).is_some_and(|v| v.split(separator).any(|t| t.trim() == "ChosenType"))
+/// Whether one of the types to add is one that the source has chosen, and whether it is the second of those.
+pub(crate) fn adds_chosen_type(r: &Reader<'_>, key: &str, separator: &str) -> Option<bool> {
+    let adds = |name: &str| r.peek(key).is_some_and(|v| v.split(separator).any(|t| t.trim() == name));
+    if adds("ChosenType2") { Some(true) } else { adds("ChosenType").then_some(false) }
 }
 
 pub(crate) fn colors(text: &str, separator: &str) -> Lowered<Colors> {

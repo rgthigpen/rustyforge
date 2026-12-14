@@ -37,6 +37,14 @@ struct Make {
     remember_source: bool,
     imprint: bool,
     at_end: Option<AtEnd>,
+    /// Of the type, or the color, that the source has chosen. Without a choice there is no token.
+    chosen: [bool; 2],
+    /// It has the triggered abilities of these cards as well.
+    triggers_of: Option<Defined>,
+    /// What each of them remembers.
+    remembers: Option<Defined>,
+    /// They are what the script says, even if the words of the source have changed.
+    locked: bool,
 }
 
 #[derive(Debug)]
@@ -121,6 +129,10 @@ pub(crate) fn one(token: CardRules) -> Op {
         remember_source: false,
         imprint: false,
         at_end: None,
+        chosen: [false; 2],
+        triggers_of: None,
+        remembers: None,
+        locked: false,
     }))
 }
 
@@ -136,8 +148,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 }
                 None => aim.who_of("TokenOwner", "You")?,
             };
-            // text changes are not a thing here, so there is nothing to lock
-            r.get("LockTokenScript");
+            // Java looks at that only for what is activated
+            r.get("Planeswalker");
             let attached_to = r.get("AttachedTo").map(|d| l.defined_with(d, aim.targets)).transpose()?;
             if attached_to.is_some() && tokens.iter().any(|t| t.enchant.is_none() && !t.types.has_subtype("Equipment"))
             {
@@ -174,7 +186,23 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 remember: r.flag("RememberTokens")? || r.flag("RememberOriginalTokens")?,
                 remember_source: r.flag("RememberSource")?,
                 imprint: r.flag("ImprintTokens")?,
-                at_end: at_end::lower(r)?,
+                at_end: at_end::lower(l, r)?,
+                chosen: {
+                    let mut found = [false; 2];
+                    for (i, (key, value)) in
+                        [("TokenTypes", "ChosenType"), ("TokenColors", "ChosenColor")].into_iter().enumerate()
+                    {
+                        match r.get(key) {
+                            None => {}
+                            Some(v) if v == value => found[i] = true,
+                            Some(v) => return Err(r.bad(key, v)),
+                        }
+                    }
+                    found
+                },
+                triggers_of: r.get("AddTriggersFrom").map(|d| l.defined_with(d, aim.targets)).transpose()?,
+                locked: r.get("LockTokenScript").is_some(),
+                remembers: r.get("TokenRemembered").map(|d| l.defined_with(d, aim.targets)).transpose()?,
             })
         }
         ApiType::Investigate => Arc::new(Investigate {
@@ -312,17 +340,51 @@ impl Act for Make {
         if n < 1 {
             return Ok(());
         }
+        let [typed, colored] = self.chosen;
+        let chosen = g.chosen(ctx).clone();
+        if typed && chosen.types.is_none() || colored && chosen.colors.is_none() {
+            return Ok(());
+        }
+        let triggers: Vec<_> = self
+            .triggers_of
+            .iter()
+            .flat_map(|d| g.defined_cards(d, ctx, steps))
+            .flat_map(|o| g.card(o.id).rules.triggers.clone())
+            .collect();
+        let remembers: Vec<_> = self.remembers.iter().flat_map(|d| g.defined(d, ctx, steps)).collect();
         let host = self.attached_to.as_ref().map(|d| g.defined(d, ctx, steps).first().copied());
+        // Java: `TokenEffectBase.makeTokenTable` replaces for everyone before it makes any
+        let mut rows = Vec::new();
         for p in g.in_turn_order(g.defined_players(&self.owner, ctx, steps), None) {
             // how each kind of token arrives
             let mut kinds: Vec<(Arc<CardRules>, Arrival, Option<PlayerId>)> = Vec::new();
             for token in &self.tokens {
                 let mut token = Arc::clone(token);
+                if let Some(words) = g.words_of(ctx.source.obj.id).filter(|_| !self.locked) {
+                    let mut new = g
+                        .library
+                        .reworded(&token, words)
+                        .map_or_else(|_| CardRules::clone(&token), |t| CardRules::clone(&t));
+                    words.token(Arc::make_mut(&mut token));
+                    (new.name, new.colors, new.types) = (token.name.clone(), token.colors, Arc::clone(&token.types));
+                    token = Arc::new(new);
+                }
                 if self.power.is_some() || self.toughness.is_some() {
                     let sized = Arc::make_mut(&mut token);
                     let size = |a: &Option<Amount>, old| a.as_ref().map_or(old, |a| g.amount(a, ctx, steps));
                     (sized.power, sized.toughness) =
                         (size(&self.power, sized.power), size(&self.toughness, sized.toughness));
+                }
+                if let (true, Some(t)) = (typed, &chosen.types) {
+                    let changed = Arc::make_mut(&mut token);
+                    Arc::make_mut(&mut changed.types).add(t);
+                    changed.name.clone_from(t);
+                }
+                if let (true, Some(colors)) = (colored, chosen.colors) {
+                    Arc::make_mut(&mut token).colors = colors;
+                }
+                if !triggers.is_empty() {
+                    Arc::make_mut(&mut token).triggers.extend(triggers.iter().cloned());
                 }
                 let mut how = Arrival { tapped: self.tapped, ..Arrival::default() };
                 let mut enchanted = None;
@@ -351,8 +413,31 @@ impl Act for Make {
                 // so that two kinds are never the same object
                 kinds.push((Arc::new(CardRules::clone(&token)), how, enchanted));
             }
-            let wanted = kinds.iter().map(|(token, ..)| (Arc::clone(token), p, n)).collect();
-            let mut left = g.make_tokens(io, p, wanted)?;
+            rows.push((p, kinds));
+        }
+        let mut lists: Vec<_> = rows
+            .into_iter()
+            .map(|(p, kinds)| {
+                let list: Vec<_> = kinds.iter().map(|(token, ..)| (Arc::clone(token), p, n)).collect();
+                (p, kinds, list)
+            })
+            .collect();
+        for p in lists.iter().map(|(p, ..)| *p).collect::<Vec<_>>() {
+            let Some(i) = lists.iter().position(|(q, ..)| *q == p) else { continue };
+            let wanted = std::mem::take(&mut lists[i].2);
+            let list = g.tokens_instead(io, p, wanted)?;
+            let old =
+                |(token, ..): &(Arc<CardRules>, PlayerId, i32)| lists[i].1.iter().any(|k| Arc::ptr_eq(&k.0, token));
+            let all_new = !list.iter().any(old);
+            lists[i].2 = list;
+            // the row of a player for whom everything was replaced is a new one, and so the last
+            if all_new {
+                let row = lists.remove(i);
+                lists.push(row);
+            }
+        }
+        for (_, kinds, list) in lists {
+            let mut left = g.new_tokens(list);
             while let Some(first) = left.first() {
                 // those of one kind arrive together, and so do those that something else added
                 let rules = Arc::clone(&g.card(*first).whole);
@@ -384,6 +469,7 @@ impl Act for Make {
                     made.iter().for_each(|id| g.enter_blocking(*id, attacker));
                 }
                 all.extend(made.iter().map(|id| g.obj(*id)));
+                made.iter().for_each(|id| g.card_mut(*id).remembered.extend(remembers.iter().copied()));
                 if self.remember_source {
                     let source = Target::Card(ctx.source.obj);
                     made.iter().for_each(|id| g.card_mut(*id).remembered.push(source));

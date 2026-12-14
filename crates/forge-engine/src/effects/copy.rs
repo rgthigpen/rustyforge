@@ -189,7 +189,7 @@ impl Except {
 /// something had when it left as if they were printed on it.
 ///
 /// Java: `CardFactory.getCloneStates`. Only tokens that are copies have both sides of what transforms.
-fn copied(g: &Game, s: &Snap, token: bool) -> (CardRules, Face) {
+pub(super) fn copied(g: &Game, s: &Snap, token: bool) -> (CardRules, Face) {
     let shown = s.base.face;
     let all = match s.original.layout {
         _ if shown.is_down() => false,
@@ -233,6 +233,8 @@ enum Original {
     },
     /// A card that does not have to be in the game.
     Named(Arc<CardRules>),
+    /// Any creature card there is with this mana value, at random.
+    AnyCreature(Amount),
 }
 
 /// Whom a new creature attacks if there is an attack going on.
@@ -338,7 +340,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             pump_until,
             optional: r.flag("Optional")?,
             remember: r.flag("RememberTokens")?,
-            at_end: at_end::lower(r)?,
+            at_end: at_end::lower(l, r)?,
         })
     } else {
         let of = original(l, r, aim)?;
@@ -373,6 +375,14 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
 
 fn original(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Original> {
     let populate = r.flag("Populate")?;
+    if let Some(text) = r.get("ValidSupportedCopy") {
+        // only what is there: one at random
+        let value = text.strip_prefix("Creature.cmcEQ").ok_or_else(|| r.bad("ValidSupportedCopy", text))?;
+        if !r.flag("RandomCopied")? || r.get("RandomNum").unwrap_or("1") != "1" {
+            return Err("param CopyPermanent ValidSupportedCopy".to_owned());
+        }
+        return Ok(Original::AnyCreature(l.amount(value)?));
+    }
     if let Some(name) = r.get("DefinedName") {
         return Ok(Original::Named(l.card(name)?));
     }
@@ -412,6 +422,21 @@ impl Original {
         };
         let found = match self {
             Self::Named(rules) => return Ok(vec![(None, CardRules::clone(rules), Face::Original)]),
+            Self::AnyCreature(value) => {
+                let value = g.amount(value, ctx, steps);
+                let cost = |f: &forge_cards::compile::Face| {
+                    f.mana_cost.as_ref().map_or(0, forge_cards::mana::ManaCost::mana_value)
+                };
+                let mut names = g.library.fronts(|f| f.types.is(CoreType::Creature) && cost(f) == value);
+                names.sort_unstable();
+                let given = io[g.who_decides(ctx.you)].random_name(g, ctx.you, &names, 0);
+                let mut left: Vec<_> = (0..names.len()).collect();
+                let mut picked = given.and_then(|i| g.library.find(names[i]).ok());
+                while given.is_none() && picked.is_none() && !left.is_empty() {
+                    picked = g.library.find(names[left.swap_remove(g.rng.below(left.len()))]).ok();
+                }
+                return Ok(picked.into_iter().map(|c| (None, CardRules::clone(&c), Face::Original)).collect());
+            }
             Self::These(d) => known(d),
             Self::Chosen { among, zone, filter, by, optional, several } => {
                 let mut open = match among {
@@ -617,6 +642,7 @@ impl Act for Become {
         });
         let mut cards: Vec<Obj> = match entering {
             Some(o) => vec![o],
+            None if matches!(&self.what, On::These(d) if super::change_zone::lost_itself(g, ctx, d)) => Vec::new(),
             None => self.what.cards(&[Zone::Battlefield], g, ctx, steps),
         };
         cards.retain(|o| self.zone.is_none_or(|z| g.card(o.id).zone == z));
@@ -642,6 +668,10 @@ impl Act for Become {
             }
             g.refresh();
             if entering == Some(o) {
+                // what it has now has not been applied, unless it is a copy of itself. Java: `CardState.copyFrom`
+                if of.is_none_or(|of| of.id != o.id) {
+                    g.applying.retain(|(id, _)| *id != o.id);
+                }
                 self.arrives(g, io, ctx, o, &rules)?;
                 continue;
             }

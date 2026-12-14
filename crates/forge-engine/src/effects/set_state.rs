@@ -33,13 +33,17 @@ struct SetState {
     optional: bool,
     remember: bool,
     looks: Looks,
+    /// It is revealed first, and nothing else happens if its front is not like that.
+    shown: Option<Option<Filter>>,
 }
 
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
     if api != ApiType::SetState {
         return Ok(None);
     }
-    let mode = match r.need("Mode")? {
+    // Java: `Card.changeCardState` without a mode
+    let turns_down = r.peek("Mode").is_none() && r.get("NewState") == Some("FaceDown");
+    let mode = match if turns_down { "TurnFaceDown" } else { r.need("Mode")? } {
         "Transform" => Mode::Transform,
         "Flip" => Mode::Flip,
         "TurnFaceUp" => Mode::Up,
@@ -59,8 +63,13 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         }
     };
     let what = if choices.is_some() { Defined::Source } else { aim.who("Self")? };
+    let shown = match (r.flag("RevealFirst")?, r.get("ValidNewFace")) {
+        (false, None) => None,
+        (true, f) => Some(f.map(|f| l.filter(f)).transpose()?),
+        (false, Some(f)) => return Err(r.bad("ValidNewFace", f)),
+    };
     let (optional, remember) = (r.flag("Optional")?, r.flag("RememberChanged")?);
-    Ok(Some(Op::Act(Arc::new(SetState { what, choices, mode, optional, remember, looks: l.looks(r)? }))))
+    Ok(Some(Op::Act(Arc::new(SetState { what, choices, mode, optional, remember, looks: l.looks(r)?, shown }))))
 }
 
 impl Act for SetState {
@@ -95,6 +104,13 @@ impl Act for SetState {
             if self.mode == Mode::Transform {
                 let stale = o == ctx.source.obj && g.card(o.id).transformed != ctx.source.transformed;
                 if !g.can_transform(o.id, false) || stale {
+                    continue;
+                }
+            }
+            if let Some(only) = &self.shown {
+                let shown = g.as_face(o.id, Face::Original);
+                g.say(|g| format!("{} reveals {}", g.player(ctx.you).name, shown.rules.name));
+                if only.as_ref().is_some_and(|f| !g.matches(f, &shown, ctx)) {
                     continue;
                 }
             }

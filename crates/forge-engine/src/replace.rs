@@ -47,6 +47,8 @@ pub enum Occasion {
         discarded: Option<bool>,
         /// Whether it was discarded to pay for cycling.
         cycled: Option<bool>,
+        /// Only what somebody found by searching a library.
+        found: bool,
         /// Who can be behind it in which way. Nobody means that the source allowed it.
         by: Option<Vec<(By, Option<Filter>)>>,
     },
@@ -81,6 +83,8 @@ pub enum Occasion {
         player: Option<Filter>,
         /// Not the first card in the draw step of whoever draws.
         not_first: bool,
+        /// Only the first in the turn that is not the first in the player's draw step.
+        first_extra: bool,
     },
     GainsLife {
         player: Option<Filter>,
@@ -284,6 +288,7 @@ impl Replacement {
             fizzled: None,
             discarded: None,
             cycled: None,
+            found: false,
             by: None,
         };
         Self { conditions, effect: Some(effect), outcome: Outcome::Updated, ..Self::new(on, text) }
@@ -698,7 +703,7 @@ impl Game {
         let has = |zones: &Option<Vec<Zone>>, z: &Zone| zones.as_ref().is_none_or(|l| l.contains(z));
         match (&r.on, &event.what) {
             (
-                Occasion::Moved { card: f, was: w, from, to, not_to, fizzled, discarded, cycled, by },
+                Occasion::Moved { card: f, was: w, from, to, not_to, fizzled, discarded, cycled, found, by },
                 What::Move { was, from: here, to: there, how },
             ) => {
                 // nothing that affects others applies while its own card enters
@@ -711,6 +716,7 @@ impl Game {
                     && fizzled.is_none_or(|f| how.fizzled == Some(f))
                     && cycled.is_none_or(|c| self.paying.last().is_some_and(|p| p.cycles) == c)
                     && discarded.is_none_or(|d| (how.how == Some(Moved::Discarded)) == d)
+                    && (!found || matches!(event.affected, Target::Card(o) if how.found.contains(&o.id)))
                     && by.as_ref().is_none_or(|l| {
                         how.by.is_some_and(|(by, p)| {
                             let allowed = how.thanks_to == Some(ctx.source.obj.id);
@@ -780,10 +786,13 @@ impl Game {
                     && amount.as_ref().is_none_or(|(cmp, n)| cmp.test(d.amount, self.amount(n, ctx, &[])))
                     && to.as_ref().is_none_or(|to| self.defined(to, ctx, &[]).iter().all(|t| can_take(self, *t)))
             }
-            (Occasion::Draws { player: f, not_first }, What::Draw) => {
+            (Occasion::Draws { player: f, not_first, first_extra }, What::Draw) => {
                 let Target::Player(p) = event.affected else { return false };
-                let first = self.phase == Phase::Draw && self.active == p && self.player(p).drawn_in_step == 0;
-                player(f) && !(*not_first && first)
+                let own = self.phase == Phase::Draw && self.active == p;
+                let first = own && self.player(p).drawn_in_step == 0;
+                // Java: `ReplaceDraw.canReplace`, which wants one in the player's own draw step
+                let extra = || self.player(p).drawn_extra == i32::from(own);
+                player(f) && !(*not_first && first) && (!first_extra || extra())
             }
             (Occasion::GainsLife { player: f }, What::GainLife(n)) => *n > 0 && player(f),
             (Occasion::CopiesSpell { player: f, spell }, What::CopySpell(n, what)) => {
@@ -1016,6 +1025,7 @@ impl Lower<'_> {
                 fizzled: only("Fizzle"),
                 discarded: only("Discard"),
                 cycled: only("Cycling"),
+                found: r.flag("FoundSearchingLibrary")?,
                 by: r.get("ValidCause").map(|f| cx.moved_by(f, &r)).transpose()?,
             },
             T::Destroy => Occasion::Destroyed { card: filter("ValidCard")?, shield: r.flag("Regeneration")? },
@@ -1038,7 +1048,11 @@ impl Lower<'_> {
                 },
                 like_source: filter("RelativeToSource")?,
             },
-            T::Draw => Occasion::Draws { player: filter("ValidPlayer")?, not_first: r.flag("NotFirstCardInDrawStep")? },
+            T::Draw => Occasion::Draws {
+                player: filter("ValidPlayer")?,
+                not_first: r.flag("NotFirstCardInDrawStep")?,
+                first_extra: r.flag("FirstExtraCardDrawnThisTurn")?,
+            },
             T::GainLife => Occasion::GainsLife { player: filter("ValidPlayer")? },
             T::CopySpell => Occasion::CopiesSpell {
                 player: filter("ValidPlayer")?,

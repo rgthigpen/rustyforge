@@ -22,6 +22,8 @@ struct Put {
     renown: bool,
     /// Each counter goes on one of them at random.
     at_random: bool,
+    /// What happens because this is the ability of a keyword.
+    keyword: Option<TriggerType>,
     to: To,
     kinds: Kinds,
     amount: Amount,
@@ -230,6 +232,8 @@ const MORE: &[&str] = &[
     "Monstrosity",
     "Renown",
     "Training",
+    "Evolve",
+    "Mentor",
     "Bolster",
     "Support",
     "RememberCards",
@@ -493,10 +497,13 @@ fn put(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Put> {
     let least = r.get("UpToMin").unwrap_or("0");
     // the keyword says so in what the engine makes of it
     let renown = r.flag("Renown")?;
-    r.get("Training");
+    let keyword =
+        [("Training", TriggerType::Trains), ("Evolve", TriggerType::Evolved), ("Mentor", TriggerType::Mentored)];
+    let keyword = keyword.into_iter().find(|(key, _)| r.get(key).is_some()).map(|(_, mode)| mode);
     Ok(Put {
         to,
         renown,
+        keyword,
         kinds,
         amount: l.amount(amount)?,
         own_amount: r.get("CounterNumPerDefined").map(|n| l.amount(n)).transpose()?,
@@ -603,6 +610,7 @@ impl Act for Put {
         }
         let mut puts: Puts = Vec::new();
         let mut monstrous = Vec::new();
+        let mut adapted = Vec::new();
         // without targets they are divided now
         let on_targets = steps.last().is_some_and(|s| s.effect.target.is_some());
         let mut left = n;
@@ -632,6 +640,7 @@ impl Act for Put {
             }
             match (self.once, t) {
                 (Some(Once::Adapt), t) if g.count_on(*t, &CounterKind::P1P1) > 0 && !adapts(g, *t) => continue,
+                (Some(Once::Adapt), Target::Card(o)) => adapted.push(*o),
                 (Some(Once::Monstrosity), Target::Card(o)) => {
                     if g.card(o.id).monstrous {
                         continue;
@@ -660,6 +669,11 @@ impl Act for Put {
                 }
             }
         }
+        // the same for adapt
+        for o in adapted {
+            let card = g.snap(o.id);
+            g.card_event(TriggerType::Adapt, card, None);
+        }
         for o in monstrous {
             g.card_mut(o.id).monstrous = true;
             let card = g.snap(o.id);
@@ -674,7 +688,29 @@ impl Act for Put {
                 g.card_event(TriggerType::BecomeRenowned, card, Some(ctx.you));
             }
         }
+        let had: Vec<_> = objects.iter().map(|t| g.count_on(*t, &CounterKind::P1P1)).collect();
+        if self.keyword == Some(TriggerType::Mentored) {
+            let source = g.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
+            for card in objects
+                .iter()
+                .filter_map(|t| if let Target::Card(o) = t { Some(g.snap(o.id)) } else { None })
+                .collect::<Vec<_>>()
+            {
+                let cause = Cause::default().with(Key::Card, [Thing::Card(card)]);
+                g.happen_watched(TriggerType::Mentored, cause.with(Key::Source, [Thing::Card(Arc::clone(&source))]));
+            }
+        }
         self.remember.put(g, io, ctx, puts, by, self.most)?;
+        if let Some(mode @ (TriggerType::Trains | TriggerType::Evolved)) = self.keyword {
+            for (t, had) in objects.iter().zip(had) {
+                if let Target::Card(o) = t
+                    && g.count_on(*t, &CounterKind::P1P1) > had
+                {
+                    let card = g.snap(o.id);
+                    g.card_event(mode, card, None);
+                }
+            }
+        }
         Ok(())
     }
 
@@ -774,8 +810,11 @@ impl Act for RemoveAll {
 
 impl Act for Move {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
-        // what is gone can still say how many it had, but not give them away
         let mut sources = g.defined_cards(&self.from, ctx, steps);
+        if super::change_zone::lost_itself(g, ctx, &self.from) {
+            // Java still has the card that the ability is of, with the counters that it had
+            sources = vec![ctx.source.obj];
+        }
         if self.several {
             // Java only goes on with one card to put them on
             let Some(&to) = g.defined_cards(&self.to, ctx, steps).first() else { return Ok(()) };
@@ -823,7 +862,8 @@ impl Move {
         puts: &mut Puts,
     ) -> Result<(), Stop> {
         for to in g.defined_cards(&self.to, ctx, steps).into_iter().filter(|o| *o != from) {
-            let has = g.card(from.id).counters.clone();
+            // of what is gone, those that it had
+            let has = g.known(from).map_or_else(Vec::new, |s| s.counters.clone());
             let kinds = match &self.kind {
                 Which::Kind(k) => vec![k.clone()],
                 Which::All => has.iter().map(|(k, _)| k.clone()).collect(),
@@ -849,7 +889,7 @@ impl Move {
                 }
             };
             for kind in kinds {
-                let most = g.count_on(Target::Card(from), &kind);
+                let most = has.iter().find(|(k, _)| *k == kind).map_or(0, |(_, n)| *n);
                 if most <= 0 {
                     continue;
                 }
@@ -861,7 +901,14 @@ impl Move {
                     }
                     MoveAmount::Fixed(n) => g.amount(n, ctx, steps).min(most),
                 };
-                g.remove_counters(from.id, &kind, n, Some(ctx.you));
+                if g.is_current(from) {
+                    g.remove_counters(from.id, &kind, n, Some(ctx.you));
+                } else if let Some(last) = g.card_mut(from.id).last.as_mut().filter(|s| s.obj == from) {
+                    // it can still give away what it had, but only once
+                    let there = &mut Arc::make_mut(last).counters;
+                    there.iter_mut().filter(|(k, _)| *k == kind).for_each(|(_, have)| *have -= n);
+                    there.retain(|(_, have)| *have > 0);
+                }
                 puts.push((Target::Card(to), kind, n));
             }
         }

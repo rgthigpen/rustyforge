@@ -23,8 +23,8 @@ use forge_engine::decide::{Paying, Refusal, Then};
 use forge_engine::mana::ManaUse;
 use forge_engine::replace::Occasion;
 use forge_engine::rules::{
-    Activated, Alt, Amount, Change, Cmp, Count, CounterKind, Event, Face, Kinds, Kw, Op, Part, Pay, Permit, Phase,
-    Prop, Static, Trigger, Way, What, Zone,
+    Activated, Alt, Amount, Change, Cmp, Count, CounterKind, Event, Extra, Face, Kinds, Kw, Op, Part, Pay, Permit,
+    Phase, Prop, Static, Trigger, Way, What, Zone,
 };
 use forge_engine::state::{CardId, Obj, OnStack, PlayerId, StackItem, Target};
 use forge_engine::{Agent, Choice, Decision, Game, Library, Outcome, Payment, Question, Wanted};
@@ -56,6 +56,9 @@ impl Record {
 /// Starts the description of something Forge's AI does that its own rules do not allow a person.
 /// The game cannot be followed from there, but nothing is wrong here.
 const AI_ODDITY: &str = "Forge's AI broke the rules: ";
+/// Starts the description of why a game cannot be followed any further, although nothing is wrong so far: Java can
+/// make any card that there is.
+const NOT_HERE: &str = "Java made a card that cannot be played here yet: ";
 const RANDOM_ODDITY: &str = "a random player broke the rules: ";
 /// The recorder made Java do something that neither its rules nor its AI would do. The game cannot be followed from
 /// there, and the recording has to be made again with a better recorder.
@@ -318,7 +321,8 @@ impl Follower {
             let other = |id: &CardId| g.card(*id).commander || g.card(*id).rules.is(CoreType::Dungeon);
             let here = g.cards_in(Zone::Command).into_iter().filter(|id| !other(id) && !lies_with_loser(g, *id));
             let mut here: Vec<_> = here.map(|id| format!("{} of p{}", g.name(id), g.card(id).controller.0)).collect();
-            here.extend((0..g.cards.len()).filter_map(|i| self.kept_on_card(g, CardId(i as u32))));
+            let others = (0..g.cards.len()).map(|i| CardId(i as u32)).filter(|id| !lies_with_loser(g, *id));
+            here.extend(others.filter_map(|id| self.kept_on_card(g, id)));
             // `applyPayingManaEffects`: what mana does to the spell it was spent on waits there
             for s in &g.stack {
                 let Some(card) = s.spell.map(|id| g.card(id)) else { continue };
@@ -452,7 +456,8 @@ impl Follower {
             // there was no card to look at
             "scry" => r.get(2).is_empty() && r.get(3).is_empty(),
             // there was nothing to sacrifice, or Forge's AI only thought about emerge and nothing has moved, or it
-            // was a cost, which is read from what the cost was paid with
+            // was a cost, which is read from what the cost was paid with. A random player tries a cost out before it
+            // decides to cast something, so the same is there twice
             "sacrifice" => {
                 let paid = |c: &Record| {
                     let with = c.get(2).split(';').filter_map(|l| l.strip_prefix("Sacrificed="));
@@ -460,7 +465,46 @@ impl Follower {
                 };
                 let here = &self.records[self.at.min(start)..start];
                 let moved = |id: JavaId| here.iter().any(|m| m.kind() == "move" && m.id(1) == id);
-                !list(r.get(3)).any(moved) || here.iter().any(paid)
+                // what was tried out is excused only if all of it that has gone went for what was used
+                let again = |s: &Record| {
+                    let named = |id: JavaId| list(s.get(3)).any(|other| other == id);
+                    let same = s.kind() == "sacrifice" && (s.get(1), s.id(2)) == (r.get(1), r.id(2));
+                    s.used && same && list(r.get(3)).filter(|id| moved(*id)).all(named)
+                };
+                !list(r.get(3)).any(moved) || here.iter().any(|s| paid(s) || again(s))
+            }
+            // Java asks first and only then finds out whether it is possible at all. Whoever wanted to play a card
+            // that cannot be played still has it where it was, and whoever did not want to pay has paid nothing
+            "confirm" => {
+                let (what, id) = r.get(2).split_once(' ').unwrap_or_default();
+                let here = &self.records[self.at.min(start)..start];
+                let card = id.parse::<JavaId>().ok();
+                let picked = |p: &Record| p.kind() == "picks" && Some(p.id(2)) == card && p.get(4) == id;
+                let moved = |m: &Record| m.kind() == "move" && Some(m.id(1)) == card;
+                let own = card.and_then(|c| self.ids.get(&c)).map(|c| &g.card(*c).rules.triggers);
+                let costs = own.is_some_and(|all| all.iter().any(|t| t.immediate && t.cost.is_some()));
+                // `PlayerControllerAi.chooseContraptionsToCrank` asks itself whether it would use the trigger of each,
+                // also if that has no target then. What it cranks is written down and compared as a choice
+                let is_contraption = |id: &CardId| g.card(*id).rules.types.has_subtype("Contraption");
+                let cranks = || {
+                    let mut after = here.iter().skip_while(|o| !std::ptr::eq(*o, r));
+                    card.and_then(|id| self.ids.get(&id)).is_some_and(is_contraption)
+                        && after.any(|c| c.kind() == "choose" && c.get(3) == "entity")
+                };
+                // `PlayEffect` asks about the only card there is, even if it is a land and no more can be played
+                let no_more_lands = || {
+                    let before = here.iter().take_while(|b| !std::ptr::eq(*b, r)).last();
+                    before.filter(|b| b.kind() == "picks" && b.get(2) == id).is_some_and(|b| {
+                        let land = self.ids.get(&b.id(4)).is_some_and(|id| g.card(*id).whole.is(CoreType::Land));
+                        land && !here.iter().any(|m| m.kind() == "move" && m.id(1) == b.id(4))
+                    })
+                };
+                match (what, r.get(3)) {
+                    ("action", "yes") => here.iter().any(picked) && !here.iter().any(moved) || no_more_lands(),
+                    ("trigger", "no") => costs || cranks(),
+                    ("trigger", _) => cranks(),
+                    _ => false,
+                }
             }
             // `AiController` returns every way to play a land at once: the other side, or what another effect
             // allows. `PhaseHandler` tries them all, and by the second one the card is on the battlefield
@@ -573,6 +617,20 @@ impl Follower {
     fn forgot_extra(&self, g: &Game, d: &Decision) -> bool {
         let costs = self.find("costs", |r| Some(r.id(1)) == d.source.and_then(|id| self.java(id)));
         costs.is_some_and(|i| self.free_of_extra(g, i))
+    }
+
+    /// `ComputerUtilMana.calculateManaCost` pays a trigger as often as there is mana, up to nine times, and never
+    /// looks at `AnnounceMax$`.
+    fn paid_too_often(&self, g: &Game, d: &Decision) -> bool {
+        let most = d.choices.iter().filter_map(|c| if let Choice::Number(n) = c { Some(*n) } else { None }).max();
+        d.question == Question::X && self.paid_x(g, d).is_some_and(|x| most.is_some_and(|most| x > most))
+    }
+
+    /// `HauntAi` takes the worst creature without asking whether the card can target it.
+    fn haunts_anything(&self, d: &Decision) -> bool {
+        let source = d.source.and_then(|id| self.java(id));
+        matches!(d.question, Question::Target { .. })
+            && self.find("stack", |r| Some(r.id(2)) == source && r.get(7).starts_with("Haunt (")).is_some()
     }
 
     /// Whether this is what such a spell cost, and it was nothing.
@@ -788,10 +846,6 @@ impl Follower {
     /// What Forge makes an effect in the command zone for, and the engine keeps on the card it is about.
     fn kept_on_card(&self, g: &Game, id: CardId) -> Option<String> {
         let card = g.card(id);
-        // nothing of a player who has lost is left
-        if card.zone == Zone::Exile && card.adventurer.is_some_and(|p| g.player(p).lost) {
-            return None;
-        }
         let called = |name: &str| format!("{name} ({})", self.java(id).map_or_else(String::new, |id| id.to_string()));
         match card.zone {
             Zone::Exile => {
@@ -951,7 +1005,11 @@ impl Follower {
             |text: &str| text.split(',').filter(|k| !k.is_empty()).map(str::to_lowercase).collect::<BTreeSet<_>>();
         // the engine keeps some rules that are not keywords with them, described in lower case
         let own = |k: &Kw| {
-            let compared = !matches!(k, Kw::Ascend | Kw::Phasing | Kw::SplitSecond | Kw::StartYourEngines | Kw::Enlist);
+            // nor does the recorder write down these
+            let compared = !matches!(
+                k,
+                Kw::Ascend | Kw::Storied | Kw::Phasing | Kw::SplitSecond | Kw::StartYourEngines | Kw::Enlist
+            );
             compared && k.name().starts_with(char::is_uppercase)
         };
         let mut here: BTreeSet<_> = c.now.kws.iter().filter(own).map(|k| k.name().to_lowercase()).collect();
@@ -987,15 +1045,15 @@ impl Follower {
 
     fn compare_stack(&self, g: &Game, start: usize, end: usize, out: &mut Vec<String>) {
         let java: Vec<_> = self.records[start..end].iter().filter(|r| r.kind() == "onstack").collect();
-        // what was there when its player lost is gone in Java
-        let stack: Vec<_> = g.stack.iter().filter(|s| !g.player(s.ctx.you).lost).collect();
-        if java.len() != stack.len() {
+        // what those who have lost had there is gone in Java
+        let ours: Vec<_> = g.stack.iter().rev().filter(|s| !g.player(s.ctx.you).lost).collect();
+        if java.len() != ours.len() {
             let names: Vec<_> = java.iter().map(|r| self.cards(g, r.get(2)).join("")).collect();
-            let here: Vec<_> = stack.iter().rev().map(|s| s.ctx.source.rules.name.as_str()).collect();
+            let here: Vec<_> = ours.iter().map(|s| s.ctx.source.rules.name.as_str()).collect();
             out.push(format!("stack: Java {names:?}, here {here:?}"));
             return;
         }
-        for (r, s) in java.iter().zip(g.stack.iter().rev()) {
+        for (r, s) in java.iter().zip(ours) {
             self.compare_item(g, r.get(1), r.id(2), r.get(3), r.get(4), s, out);
         }
     }
@@ -1049,6 +1107,15 @@ impl Follower {
 
     /// What has just gone on the stack, with the line that Java has about it.
     fn compare_stacked(&mut self, g: &Game, r: &[String], top: &StackItem) {
+        // the copy of a card that nobody was asked about before it was cast
+        let (java, id) = (r[2].parse().unwrap_or(0), top.ctx.source.obj.id);
+        let cast = |m: &Record| m.kind() == "move" && m.id(1) == java && m.get(2) == "None" && m.get(3) == "Stack";
+        if !self.ids.contains_key(&java)
+            && self.java(id).is_none()
+            && self.records.iter().any(|m| cast(m) && [g.name(id), g.card(id).whole.name.as_str()].contains(&m.get(4)))
+        {
+            self.ids.insert(java, id);
+        }
         let mut differences = Vec::new();
         self.compare_item(g, &r[1], r[2].parse().unwrap_or(0), &r[3], &r[6], top, &mut differences);
         // whoever put it there has decided what it does, whoever was asked last
@@ -1076,9 +1143,7 @@ impl Follower {
             && self.records[self.at..at].iter().any(|r| r.kind() == "act" && r.get(6).starts_with("SubCounter<X/"))
             && !self.records[self.at..at].iter().any(taken);
         // the X of Dyfed, the Guiding Hand is something that was left over: no counter is removed for it
-        // and a number with another name is not the X of Java
-        let named = top.ctx.x > 0 && self.times_raised(g, top.ctx.source.obj.id) == Some(top.ctx.x);
-        let other_cost = nothing || named || r.get(1) == "ability" && r.get(4) == "0";
+        let other_cost = nothing || r.get(1) == "ability" && r.get(4) == "0";
         if r.get(4) != top.ctx.x.to_string() && !other_cost {
             differences.push(format!("X of {name}: Java {}, here {}", r.get(4), top.ctx.x));
         }
@@ -1087,7 +1152,9 @@ impl Follower {
             differences.push(format!("{name}: Java {}, here {kicked}", r.get(5)));
         }
         let paid = |p: &&Record| p.kind() == "paid" && p.id(2) == r.id(2) && p.get(3) == "yes";
-        if let Some(paid) = self.records[self.at..at].iter().rev().find(paid) {
+        // what the card replaces itself is "paid" with nothing after that, such as being exiled instead of dying
+        let all = || self.records[self.at..at].iter().rev().filter(paid);
+        if let Some(paid) = all().find(|p| !p.get(4).is_empty()).or_else(|| all().next()) {
             let java = paid.get(4).split(',').filter_map(|m| m.split_once(':')?.0.parse().ok());
             let mut java: Vec<usize> = java.collect();
             let mut here: Vec<_> = top.ctx.spent.iter().map(|m| m.kind).collect();
@@ -1105,10 +1172,23 @@ impl Follower {
 
     // --- answering ---
 
+    /// The copy of a card that has to be cast, which is only asked about now: Java numbers it when it is cast.
+    fn match_cast_copy(&mut self, g: &Game, d: &Decision) {
+        let Some(id) = d.source.filter(|id| self.java(*id).is_none() && g.card(*id).zone == Zone::Stack) else {
+            return;
+        };
+        let new = |r: &Record| r.get(2) == "None" && r.get(3) == "Stack" && !self.ids.contains_key(&r.id(1));
+        let called = |r: &Record| r.get(4) == g.name(id) || r.get(4) == g.card(id).whole.name;
+        if let Some(i) = self.find("move", |r| new(r) && called(r)) {
+            self.ids.insert(self.records[i].id(1), id);
+        }
+    }
+
     fn answer(&mut self, g: &Game, d: &Decision) -> Option<Vec<usize>> {
         self.acting = Some(d.player);
         self.match_new_tokens(g);
         self.match_entering_token(g, d);
+        self.match_cast_copy(g, d);
         let source = d.source.and_then(|id| self.java(id));
         let yes_no = |yes: bool| Some(vec![usize::from(!yes)]);
         let number = |n: i32| d.choices.iter().position(|c| *c == Choice::Number(n)).map(|i| vec![i]);
@@ -1173,6 +1253,13 @@ impl Follower {
                         .collect(),
                 )
             }
+            Question::Times(Extra::Announced(_)) => {
+                // Forge's AI does not name any, which is the same as none
+                let i = self.find("announce", |r| Some(r.id(2)) == source);
+                // and some recordings only show what was paid
+                let shown = || Some(self.times_raised(g, d.source?).unwrap_or(0));
+                number(i.map_or_else(shown, |i| self.records[i].get(4).parse().ok())?)
+            }
             Question::Extra(extra) | Question::Times(extra) => {
                 let n = match self.find("costs", |r| Some(r.id(1)) == source) {
                     Some(i) => self.records[i].get(3).split(',').find_map(|o| {
@@ -1233,6 +1320,8 @@ impl Follower {
                 number(i32::try_from(made).ok()? - cost)
             }
             Question::X if self.given_for_trigger(source).is_some() => number(self.given_for_trigger(source)?),
+            // something turned face up for X. Only what was paid says how much
+            Question::X if self.special_paid(source).is_some() => number(self.special_paid(source)?),
             Question::X if !self.records[self.at..self.until].iter().any(|r| !r.used && r.kind() == "stack") => {
                 // a triggered ability that wants X life as it resolves; only the life says how much
                 let next = self.records[self.until..].iter();
@@ -1244,8 +1333,6 @@ impl Follower {
                 };
                 number(g.player(d.player).life - next.get(2).parse::<i32>().ok()?)
             }
-            // something turned face up for X. Only what was paid says how much
-            Question::X if self.special_paid(source).is_some() => number(self.special_paid(source)?),
             // life that is paid as something enters is only to be seen in what is left
             Question::X if self.find("stack", |r| Some(r.id(2)) == source).is_none() => {
                 let next = self.records.get(self.until..)?.iter();
@@ -1255,8 +1342,6 @@ impl Follower {
             Question::X => {
                 let i = self.find("stack", |r| Some(r.id(2)) == source)?;
                 let x: i32 = self.records[i].get(4).parse().ok()?;
-                // "any number of times" has another name than X, and only the mana tells
-                let x = if x == 0 { self.times_raised(g, d.source?).unwrap_or(0) } else { x };
                 if let Some(Target::Card(o)) = self.target(self.records[i].get(6))
                     && wrong_x(g, d.source?, o.id, x)
                 {
@@ -1688,16 +1773,19 @@ impl Follower {
             }
             Question::ManaColor => self.one_color(d),
             Question::Choose(wanted) => {
-                // Forge's AI asks itself about each Contraption that could be cranked before the choice is written down
-                let cranks = |c: &Choice| matches!(c, Choice::Card(id) if g.card(*id).marks.sprocket > 0);
-                if source.is_none() && d.choices.iter().all(cranks) {
-                    for c in &d.choices {
-                        let Choice::Card(id) = c else { continue };
-                        let asked = self.java(*id).map(|id| format!("trigger {id}"));
-                        self.next("confirm", |r| Some(r.get(2)) == asked.as_deref());
+                // Java asks about each kind of counter in the order in which it finds them, which is another one each
+                // time. So the answer to a kind or +1/+1 is the one that names that kind, if there is one
+                let kind = match &d.choices[..] {
+                    [Choice::Text(one), Choice::Text(kind)] if *wanted == Wanted::Counter && one == "P1P1" => {
+                        Some(kind)
                     }
-                }
-                let Some(i) = self.find("choose", |r| self.chose(r, *wanted, d)) else {
+                    _ => None,
+                };
+                let named = kind.and_then(|kind| {
+                    self.find("choose", |r| self.chose(r, *wanted, d) && r.get(4) == kind)
+                        .or_else(|| self.find("choose", |r| self.chose(r, *wanted, d) && r.get(4) == "P1P1"))
+                });
+                let Some(i) = named.or_else(|| self.find("choose", |r| self.chose(r, *wanted, d))) else {
                     return match wanted {
                         Wanted::Type => self.entering_type(d),
                         Wanted::Colors => self.one_color(d),
@@ -1785,7 +1873,7 @@ impl Follower {
                 let of = |c: &Choice, same: bool| match c {
                     Choice::Replacement { source, text: t } => {
                         // Java names the keyword
-                        let guarded = text.starts_with("Protection from") && t.ends_with("is protected from damage");
+                        let guarded = text.starts_with("Protection") && t.ends_with("is protected from damage");
                         self.is(host, *source) && (!same || guarded || same_text(g, *source, t, &text))
                     }
                     _ => false,
@@ -1795,7 +1883,13 @@ impl Follower {
                 // that is about to enter is not known yet
                 let says = |c: &Choice| matches!(c, Choice::Replacement { source, text: t } if same_text(g, *source, t, &text));
                 let said = || d.choices.iter().position(says);
-                Some(vec![find(true).or_else(|| find(false)).or_else(said)?])
+                // the keywords of a player are on a card of their own in Java
+                let own = |c: &Choice| {
+                    let ours = matches!(c, Choice::Replacement { text, .. } if text == "Protection from everything");
+                    ours && text.starts_with("Protection") && !self.ids.contains_key(&host)
+                };
+                let players = || d.choices.iter().position(own);
+                Some(vec![find(true).or_else(|| find(false)).or_else(said).or_else(players)?])
             }
             // what it decided is written down with the next state
             Question::Untap => {
@@ -3090,16 +3184,12 @@ impl Follower {
     fn match_made(&mut self, g: &Game) {
         let taken: BTreeSet<_> = self.ids.values().copied().collect();
         let all = (0..g.cards.len()).map(|i| CardId(i as u32));
-        // `PlayEffect` casts a copy of a card that there was not before
-        let cast = |id: &CardId| g.card(*id).zone == Zone::Stack;
-        let mut new: Vec<_> = all.filter(|id| (!g.card(*id).token || cast(id)) && !taken.contains(id)).collect();
+        let mut new: Vec<_> = all.filter(|id| !g.card(*id).token && !taken.contains(id)).collect();
         for r in &self.records[self.at..self.until] {
             if new.is_empty() {
                 return;
             }
-            // `PlayEffect` casts some from nowhere at once
-            let from_nowhere = r.get(2) == "-" && r.get(3) == "None" || r.get(2) == "None" && r.get(3) == "Stack";
-            if r.kind() == "move" && from_nowhere && !self.ids.contains_key(&r.id(1)) {
+            if r.kind() == "move" && r.get(2) == "-" && r.get(3) == "None" && !self.ids.contains_key(&r.id(1)) {
                 // Java can call a card by the name of a special printing here, and only here
                 let shown = || {
                     let mut later = self.records[self.at..].iter();
@@ -3283,7 +3373,7 @@ fn makes(a: &Activated, kind: usize) -> bool {
             Kinds::Like(_) | Kinds::LikeEach(_) => true,
             Kinds::Identity => false,
             // whether it can be this one depends on the game
-            Kinds::Chosen { .. } | Kinds::ColorsOf(_) | Kinds::Again | Kinds::Symbols { .. } => true,
+            Kinds::Chosen { .. } | Kinds::ColorsOf(_) | Kinds::Again | Kinds::Noted | Kinds::Symbols { .. } => true,
         },
         _ => false,
     })
@@ -3295,10 +3385,18 @@ fn is_modal(g: &Game, card: CardId) -> bool {
 }
 
 /// The ability of this card that can be used for mana without getting any, such as that of Arcane
-/// Signet without a commander.
+/// Signet without a commander, or of a land for which no colour was chosen.
 fn makes_nothing(g: &Game, card: CardId) -> usize {
+    let chosen = g.card(card).chosen.colors.is_some();
     let nothing = |a: &Activated| {
-        a.is_mana && a.effect.chain().any(|e| matches!(&e.op, Op::Mana(m) if m.kinds == Kinds::Identity))
+        a.is_mana
+            && a.effect.chain().any(|e| match &e.op {
+                Op::Mana(m) => {
+                    matches!(m.kinds, Kinds::Identity | Kinds::Each(0) | Kinds::Noted)
+                        || !chosen && matches!(m.kinds, Kinds::Chosen { or: 0, .. })
+                }
+                _ => false,
+            })
     };
     let abilities = &g.card(card).rules.activated;
     abilities.iter().position(|a| nothing(a)).or_else(|| abilities.iter().position(|a| a.is_mana)).unwrap_or(usize::MAX)
@@ -3355,12 +3453,17 @@ fn wrong_x(g: &Game, card: CardId, target: CardId, x: i32) -> bool {
 
 /// What Java calls the state that a card is in with this face.
 fn java_state(c: &forge_engine::state::Card, face: Face) -> String {
+    let version = |color: u8| format!("Specialize{}", ["W", "U", "B", "R", "G"][usize::from(color)]);
     match &c.specialized {
         // it has been face down, and is its front again or stays like that
         Some((_, front)) if Arc::ptr_eq(front, &c.whole) => format!("{:?}", java_face(face)),
         Some(_) if c.whole.name.is_empty() => "FaceDown".to_owned(),
-        Some((color, _)) => format!("Specialize{}", ["W", "U", "B", "R", "G"][usize::from(*color)]),
-        None => format!("{:?}", java_face(face)),
+        Some((color, _)) => version(*color),
+        // one that was made as that right away
+        None => match face {
+            Face::Specialized(color) => version(color),
+            face => format!("{:?}", java_face(face)),
+        },
     }
 }
 
@@ -3529,6 +3632,12 @@ impl Agent for Seat {
                 Some(answer) if d.allows(&answer) => return answer,
                 _ if f.forgot_extra(g, d) => {
                     f.fail(format!("{AI_ODDITY}{NO_EXTRA}"));
+                }
+                _ if f.paid_too_often(g, d) => {
+                    f.fail(format!("{AI_ODDITY}it paid more often for a trigger than that allows"));
+                }
+                _ if f.haunts_anything(d) => {
+                    f.fail(format!("{AI_ODDITY}it let a card haunt a creature that it cannot target"));
                 }
                 answer => {
                     let card = d.source.map_or("", |id| g.name(id));
@@ -3833,11 +3942,16 @@ impl Agent for Seat {
         shown(&f, &f.records[i])
     }
 
-    fn random_name(&mut self, _: &Game, _: PlayerId, names: &[&str]) -> Option<usize> {
-        let f = self.0.borrow();
+    fn random_name(&mut self, g: &Game, _: PlayerId, names: &[&str], before: usize) -> Option<usize> {
+        let mut f = self.0.borrow_mut();
         let made = f.records[f.at..f.until].iter().filter(|r| r.kind() == "move" && r.get(2) == "-");
-        let new = made.filter(|r| r.get(3) == "None" && !f.ids.contains_key(&r.id(1)));
-        new.filter_map(|r| names.iter().position(|n| *n == r.get(4))).next()
+        // a token that is a copy of any card is on the battlefield at once
+        let new = made.filter(|r| ["None", "Battlefield"].contains(&r.get(3)) && !f.ids.contains_key(&r.id(1)));
+        let picked = new.skip(before).filter_map(|r| names.iter().position(|n| *n == r.get(4))).next();
+        if let Some(Err(why)) = picked.map(|i| g.library.find(names[i])) {
+            f.fail(format!("{NOT_HERE}{why}"));
+        }
+        picked
     }
 
     fn offered(&mut self, _: &Game, p: PlayerId, names: &[&str], _: usize) -> Option<Vec<usize>> {
@@ -4040,7 +4154,8 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
     // newer recordings say where each card was before the first turn
     let placed = records.iter().any(|r| r.kind() == "card" && r.get(4) == "Library");
     let players = state_players(&records[first..]).count();
-    let mut game = Game::new((0..players).map(|i| (format!("p{i}"), Vec::new())).collect(), 0, true);
+    let nobody = (0..players).map(|i| (format!("p{i}"), Vec::new())).collect();
+    let mut game = Game::new(library.clone(), nobody, 0, true);
     let mut ids = HashMap::new();
     let mut names: HashMap<String, _> = HashMap::new();
     let mut named = |name: &str| match names.get(name) {
@@ -4379,7 +4494,7 @@ pub fn exercised(res: &Path, what: Option<&str>, folders: &[&str]) -> io::Result
 /// With `known`, a list of card names from before a change, also says how many new cards were used.
 pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::Result<ExitCode> {
     let mut exercised = BTreeSet::new();
-    let (mut same, mut states, mut odd) = (0, 0, 0);
+    let (mut same, mut states, mut odd, mut not_here) = (0, 0, 0, Vec::new());
     let mut faulty: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut empty = Vec::new();
     let mut kinds: BTreeMap<String, (usize, String)> = BTreeMap::new();
@@ -4407,6 +4522,7 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
                 let what = p.lines().next().unwrap_or_default().trim_start_matches(RECORDER_FAULT);
                 faulty.entry(what.to_owned()).or_default().push(name);
             }
+            Some(p) if p.starts_with(NOT_HERE) => not_here.push((name, p.trim_start_matches(NOT_HERE).to_owned())),
             Some(p) => {
                 details::sort_out(&name, &p, &mut differing);
                 // one example of each kind is enough
@@ -4444,6 +4560,9 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
     for (what, games) in &faulty {
         println!("{} recordings are at fault, {what}: game {}", games.len(), games.join(", "));
     }
+    // always there, so that everybody sees it shrink
+    println!("{} more match until Java made a card that cannot be played here yet", not_here.len());
+    not_here.iter().filter(|_| verbose).for_each(|(name, why)| println!("  game {name}: {why}"));
     if let Some(known) = known {
         let library = Library::load(res)?;
         let known = fs::read_to_string(known)?;
@@ -4456,5 +4575,5 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
             unused.iter().for_each(|n| println!("  never used: {n}"));
         }
     }
-    Ok(if same + odd == all { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+    Ok(if same + odd + not_here.len() == all { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }

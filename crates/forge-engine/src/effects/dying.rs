@@ -72,6 +72,7 @@ impl Dying {
             fizzled: None,
             discarded: None,
             cycled: None,
+            found: false,
             by: None,
         };
         let mut rules = effect_rules("CARDNAME's Effect".to_owned());
@@ -104,6 +105,7 @@ impl Dying {
             fizzled: None,
             discarded: None,
             cycled: None,
+            found: false,
             by: None,
         };
         let mut rules = effect_rules("CARDNAME's Effect".to_owned());

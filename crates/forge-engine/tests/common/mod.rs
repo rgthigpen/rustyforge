@@ -15,12 +15,12 @@ use forge_engine::state::{Attack, CardId, Target};
 use forge_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
 
 const TYPES: &str = "[BasicTypes]\nForest\nMountain\nIsland\nPlains\nSwamp\n[LandTypes]\nGate\nUrza's\nMine\nPower-Plant\nTower\n\
-    [EnchantmentTypes]\nAura\nRoom\nSaga\nRole\nCurse\n[SpellTypes]\nArcane\nAdventure\nOmen\n[ArtifactTypes]\nEquipment\nBook\nFood\nTreasure\nIncubator\nCommunicator\nVehicle\nSpacecraft\n\
+    [EnchantmentTypes]\nAura\nRoom\nSaga\nRole\nCurse\n[SpellTypes]\nArcane\nLesson\nAdventure\nOmen\n[ArtifactTypes]\nEquipment\nBook\nFood\nTreasure\nPowerstone\nIncubator\nCommunicator\nVehicle\nSpacecraft\n\
     [CreatureTypes]\nCleric\nRigger\nRogue\nWarrior\nFrog\nHorror\nPhyrexian\nDemon\nWerewolf\nGoblin\nElf\nZombie\nBear\nBeast\nDinosaur\nWall\nBird\nTreefolk\nScarecrow\nGiant\nFaerie\nWizard\nHuman\nKnight\nDragon\nCat\nSamurai\nElemental\n\
     Skeleton\nTroll\nShaman\nDetective\nOtter\nAlly\nKithkin\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nImp\nSiren\nMerfolk\nSalamander\nSliver\nArtificer\nFlagbearer\nCyclops\nEfreet\nVampire\nMinotaur\nInsect\nMutant\nWolf\nAvatar\nDog\nEldrazi\nFungus\nGargoyle\nAdvisor\nNoble\nDauthi\nKraken\nLeviathan\nOctopus\nSerpent\nGamma\nNightmare\nScientist\nHalfling\nMinion\nPegasus\nCitizen\nConstruct\nApe\nHomunculus\nTime\nVarmint\nBoar\nDevil\nMoonfolk\nWarlock\nBorg\nSpecter\nEye\nOgre\nSpider\nKavu\nOyster\nRebel\nHorse\nIllusion\nBerserker\nCentaur\nAssassin\nHydra\nMonger\nOctopus\nOrc\nPirate\nSymbiote\nUnicorn\nVillain\nDryad\nGoat\nKraken\nMercenary\nPhoenix\nSnake\nNinja\nOoze\nThopter\nTurtle\nRobot\nSphinx\nGolem\nBarbarian\nIncarnation\nMyr\nDruid\nAssembly-Worker\nCockatrice\nMouse\nShapeshifter\nSpike\nLhurgoyf\nDjinn\nElder\nBeholder\nWurm\nMonk\nScout\nGod\nHippogriff\nProcessor\nSorcerer\nSerpent\nTime Lord\nDoctor\nArcher\nCyberman\nGenasi\nDrake\nCrocodile\nRat\nScorpion\nTiefling\nTrilobite\nSurvivor\nNephilim\nElephant\nVedalken\nClown\nStarfish\nMite\nGlimmer\nLeech\nOx\nPlant\nRhino\n[WalkerTypes]\nBolas\nJace\nKaito\n[BattleTypes]\nSiege\n";
 
 /// Every card the tests use, as Forge scripts them.
-const CARDS: [&str; 19] = [
+const CARDS: [&str; 21] = [
     include_str!("given.txt"),
     include_str!("last.txt"),
     include_str!("cards.txt"),
@@ -39,6 +39,8 @@ const CARDS: [&str; 19] = [
     include_str!("share.txt"),
     include_str!("seldom.txt"),
     include_str!("rest.txt"),
+    include_str!("watchers.txt"),
+    include_str!("tail.txt"),
     include_str!("pieces.txt"),
 ];
 
@@ -46,6 +48,21 @@ pub const ME: PlayerId = PlayerId(0);
 pub const YOU: PlayerId = PlayerId(1);
 /// Only in positions made with [`Position::with_players`].
 pub const THIRD: PlayerId = PlayerId(2);
+
+/// A library of these test cards only.
+#[allow(dead_code)]
+pub fn library(names: &[&str]) -> forge_engine::library::Library {
+    let types = TypeLists::parse(TYPES);
+    let entry = |name: &&str| {
+        let first = format!("Name:{name}");
+        let script = CARDS.iter().flat_map(|c| c.split("\n\n")).find(|s| s.trim().lines().next() == Some(&first));
+        let (raw, problems) = RawCard::parse(script.unwrap_or_else(|| panic!("no test card {name}")));
+        let (card, _) = compile(&raw, &types, |_| None);
+        forge_cards::db::Entry { path: std::path::PathBuf::new(), raw, card, problems, printed: Default::default() }
+    };
+    let entries = names.iter().map(entry).collect();
+    forge_engine::library::Library::of(forge_cards::db::CardDb::of(entries, types.clone()), Default::default())
+}
 
 pub fn rules(name: &str) -> Arc<CardRules> {
     let script = CARDS
@@ -104,6 +121,7 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             "w_1_1_a_clown_robot" => "Clown Robot Token",
             "c_a_food_sac" => "Food Token",
             "incubator_c_0_0_a_phyrexian" => "Incubator Token",
+            "volos_journal" => "Volo's Journal",
             "undercity" => "Undercity",
             "dungeon_of_the_mad_mage" => "Dungeon of the Mad Mage",
             "lost_mine_of_phandelver" => "Lost Mine of Phandelver",
@@ -119,6 +137,7 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             "c_a_mutagen_sac" => "Mutagen Token",
             "c_a_clue_draw" => "Clue Token",
             "role_wicked" => "Wicked",
+            "c_a_powerstone" => "Gold Token",
             // tokens in `pieces.txt` are named after their scripts
             other => other,
         }))
@@ -278,7 +297,7 @@ impl Position {
         let names = ["me", "you", "third", "fourth"].into_iter().take(n);
         let decks = names.map(|name| (name.to_owned(), vec![rules("Forest"); 10])).collect();
         Self {
-            game: Game::new(decks, 1, true),
+            game: Game::new(library(&[]), decks, 1, true),
             told: None,
             moves: (0..n).map(|_| Rc::default()).collect(),
             fights: Rc::default(),

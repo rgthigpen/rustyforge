@@ -12,7 +12,8 @@ use crate::state::{Cause, Ctx, Game, Obj, PlayerId, Step, Target};
 use crate::turn::Stop;
 
 pub(crate) fn add(cost: Cost, text: String, rules: &mut CardRules) {
-    let unless = Unless { cost, cost_of: None, payer: Defined::TriggerPlayer, switched: false, then: None };
+    let unless =
+        Unless { cost, cost_of: None, payer: Defined::TriggerPlayer, switched: false, then: None, remember: false };
     let effect = Effect { unless: Some(unless), ..Effect::new(Op::Act(Arc::new(CounterCause))) };
     rules.triggers.push(Arc::new(Trigger::new(Event::TargetedByOpponent, Arc::new(effect), text)));
 }
@@ -21,7 +22,8 @@ pub(crate) fn add(cost: Cost, text: String, rules: &mut CardRules) {
 pub(crate) fn add_either(costs: Vec<(Cost, String)>, text: String, rules: &mut CardRules) {
     let counter = || Effect::new(Op::Act(Arc::new(CounterCause)));
     let choice = |(cost, text): (Cost, String)| {
-        let unless = Unless { cost, cost_of: None, payer: Defined::TriggerPlayer, switched: false, then: None };
+        let unless =
+            Unless { cost, cost_of: None, payer: Defined::TriggerPlayer, switched: false, then: None, remember: false };
         (Arc::new(Effect { unless: Some(unless), ..counter() }), text)
     };
     let choices = costs.into_iter().map(choice).collect();

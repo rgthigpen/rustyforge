@@ -94,7 +94,9 @@ impl Game {
             ctx.you = you;
             return self.matches(enchant, &snap, &ctx);
         }
-        what.types.has_subtype("Equipment") && !what.is(CoreType::Creature) && snap.types().is(CoreType::Creature)
+        // Java: `GameEntity.cantBeEquippedByMsg` and `canBeAttached`
+        let creature = what.is(CoreType::Creature) && !what.kws.has(Kw::Reconfigure);
+        what.types.has_subtype("Equipment") && !creature && snap.types().is(CoreType::Creature)
     }
 
     fn may_attach(&self, id: CardId, host: CardId) -> bool {

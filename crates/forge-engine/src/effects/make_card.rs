@@ -3,15 +3,17 @@
 use std::sync::Arc;
 
 use forge_cards::ApiType;
+use forge_cards::ability::SVar;
 
 use super::change_zone::Host;
 use super::{Act, Io};
 use crate::decide::{Choice, Question};
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind, zone};
-use crate::rules::{Amount, CardRules, CounterKind, Deed, Defined, Filter, Op, Zone};
+use crate::rules::{Amount, CardRules, CounterKind, Deed, Defined, Face, Filter, Op, Zone};
 use crate::state::{Ctx, Game, PlayerId, Step, Target};
 use crate::turn::Stop;
+use forge_cards::script::Layout;
 
 /// Java: `MakeCardEffect`.
 #[derive(Debug)]
@@ -25,6 +27,7 @@ struct MakeCard {
     /// Where in a library. Without it, the library is shuffled.
     position: Option<Amount>,
     tapped: bool,
+    token_card: bool,
     counters: Option<(CounterKind, Amount)>,
     remember: bool,
     imprint: bool,
@@ -43,6 +46,12 @@ enum What {
     Itself(String),
     /// Cards with the names of these.
     Same(Defined),
+    /// Cards with the names of those that the player has chosen.
+    ChosenBy,
+    /// Those of these whose names were chosen.
+    Named(Vec<Arc<CardRules>>),
+    /// Whatever cards have the names that were chosen.
+    AnyNamed,
     /// So many out of a list.
     Pick {
         from: Vec<Arc<CardRules>>,
@@ -50,6 +59,14 @@ enum What {
         random: bool,
         filter: Option<Filter>,
     },
+}
+
+/// Whether something that this card does makes a card with the name that was chosen.
+pub(super) fn makes_chosen_name(l: Lower<'_>) -> bool {
+    let face = l.script();
+    let svars = face.svars.iter().filter_map(|(_, v)| if let SVar::Ability(a) = v { Some(a) } else { None });
+    let mut all = face.abilities.iter().chain(svars).filter(|a| a.api == ApiType::MakeCard);
+    all.any(|a| a.params.get("Name") == Some("ChosenName"))
 }
 
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
@@ -64,10 +81,14 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     let what = if r.get("Name").is_some_and(|n| l.is_called(n)) {
         // it would never end to look that one up
         What::Itself(l.script().name.clone())
+    } else if r.get("Name") == Some("ChosenName") {
+        super::play::choices_of_names(l)?.map_or(What::AnyNamed, What::Named)
     } else if let Some(name) = r.get("Name") {
         What::Cards(vec![l.card(name)?])
     } else if let Some(names) = r.get("Names") {
         What::Cards(list(names)?)
+    } else if r.get("DefinedName") == Some("ChosenMap") {
+        What::ChosenBy
     } else if let Some(d) = r.get("DefinedName") {
         aim.mark();
         What::Same(l.defined_with(d, aim.targets)?)
@@ -89,10 +110,16 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         who: l.defined(r.get("Defined").unwrap_or("You"))?,
         what,
         amount: l.amount(r.get("Amount").unwrap_or("1"))?,
-        to: if r.peek("AttachedTo").is_some() { Zone::Battlefield } else { zone(r.get("Zone").unwrap_or("Library"))? },
+        to: match r.get("Zone").unwrap_or("Library") {
+            _ if r.peek("AttachedTo").is_some() => Zone::Battlefield,
+            // only there to be copied
+            "None" => Zone::Nowhere,
+            name => zone(name)?,
+        },
         hosts: Host::lower(l, r)?,
         position: r.get("LibraryPosition").map(|p| l.amount(p)).transpose()?,
         tapped: r.flag("Tapped")?,
+        token_card: r.get("TokenCard").is_some(),
         counters: match r.get("WithCounter") {
             None => None,
             Some(kind) => Some((counter_kind(kind)?, l.amount(r.get("WithCounterNum").unwrap_or("1"))?)),
@@ -117,10 +144,29 @@ impl MakeCard {
     ) -> Result<Vec<Arc<CardRules>>, Stop> {
         Ok(match &self.what {
             What::Cards(cards) => cards.clone(),
+            What::AnyNamed => {
+                let mut cards = Vec::new();
+                for name in g.chosen(ctx).names.clone() {
+                    match g.library.find(&name) {
+                        Ok(card) => cards.push(card),
+                        Err(why) => g.say(|_| format!("{name} cannot be made: {why}")),
+                    }
+                }
+                cards
+            }
+            What::Named(cards) => {
+                let names = &g.chosen(ctx).names;
+                names.iter().filter_map(|n| cards.iter().find(|c| c.name == *n)).cloned().collect()
+            }
             // the ability can be that of a copy, and then there is a card that it is a copy of
             What::Itself(name) => {
                 let card = g.cards.iter().find(|c| !c.token && c.whole.name == *name);
                 card.map(|c| Arc::clone(&c.whole)).into_iter().collect()
+            }
+            What::ChosenBy => {
+                let map = &g.chosen(ctx).by_player;
+                let own = map.iter().filter(|(q, _)| *q == p).flat_map(|(_, cards)| cards);
+                own.map(|o| g.card(o.id)).filter(|c| !c.token).map(|c| Arc::clone(&c.whole)).collect()
             }
             What::Same(d) => {
                 let cards = g.defined(d, ctx, steps).into_iter().filter_map(|t| match t {
@@ -147,7 +193,7 @@ impl MakeCard {
                     }
                     let i = if *random {
                         let names: Vec<_> = open.iter().map(|c| c.name.as_str()).collect();
-                        let given = io[g.who_decides(p)].random_name(g, p, &names);
+                        let given = io[g.who_decides(p)].random_name(g, p, &names, 0);
                         given.unwrap_or_else(|| g.rng.below(open.len()))
                     } else {
                         let choices = open.iter().map(|c| Choice::Text(c.name.clone())).collect();
@@ -182,7 +228,22 @@ impl Act for MakeCard {
                 .map(|c| g.create(Arc::clone(c), p, Zone::Nowhere, false))
                 .collect();
             let counters = self.counters.as_ref().map(|(kind, n)| (kind.clone(), g.amount(n, ctx, steps)));
+            // Java: `CardUtil.turnToRightFace`, as the name can be that of another face
+            if matches!(self.what, What::AnyNamed) {
+                let names = g.chosen(ctx).names.clone();
+                for id in &made {
+                    let whole = &g.card(*id).whole;
+                    let called = |name: &str| names.iter().any(|n| n == name);
+                    let other = whole.faces.iter().find(|f| called(&f.name)).filter(|_| !called(&whole.name));
+                    if let Some(face) = other.map(|f| f.face) {
+                        // whichever half of a split card it is
+                        let split = whole.layout == Layout::Split;
+                        g.show_face(*id, if split { Face::RightSplit } else { face });
+                    }
+                }
+            }
             for id in &made {
+                g.card_mut(*id).token_card = self.token_card;
                 g.say(|g| format!("{} makes {}", g.player(p).name, g.name(*id)));
             }
             let how = Arrival { tapped: self.tapped, counters: counters.into_iter().collect(), ..Arrival::default() };
@@ -200,6 +261,7 @@ impl Act for MakeCard {
                     }
                     all
                 }
+                _ if self.to == Zone::Nowhere => made.iter().map(|id| g.obj(*id)).collect(),
                 None => g.arrive(io, &made, self.to, how)?,
                 // each of them can go to another place
                 Some(n) => {

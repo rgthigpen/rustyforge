@@ -93,8 +93,13 @@ struct Generic {
     amount: Amount,
     /// Some players choose more than once.
     villainous: bool,
-    at_random: bool,
     remember_chooser: bool,
+    /// Nobody chooses.
+    at_random: bool,
+    /// Only so many of them can be chosen, which is up to chance.
+    offered: Option<Amount>,
+    /// The source keeps what was chosen, for abilities that only it has then.
+    sets_mode: bool,
     together: Together,
 }
 
@@ -216,7 +221,11 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             })
         }
         ApiType::GenericChoice | ApiType::VillainousChoice => {
+            // for what people see
             r.get("ShowChoice");
+            r.get("ShowCurrentCard");
+            r.get("Secretly");
+            r.get("Guess");
             let who = match r.get("Defined") {
                 Some(d) => {
                     aim.mark();
@@ -234,11 +243,14 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 fallback: nested("FallbackAbility")?,
                 amount: l.amount(r.get("ChoiceAmount").unwrap_or("1"))?,
                 villainous: api == ApiType::VillainousChoice,
-                at_random: match r.get("AtRandom") {
-                    Some("Urza") => return Err(r.bad("AtRandom", "Urza")),
-                    random => random.is_some(),
-                },
                 remember_chooser: r.get("TempRemember").is_some() || api == ApiType::VillainousChoice,
+                at_random: match r.get("AtRandom") {
+                    // "Urza" then looks for targets as well
+                    Some("Urza") => return Err(r.bad("AtRandom", "Urza")),
+                    other => other.is_some(),
+                },
+                sets_mode: r.get("SetChosenMode").is_some(),
+                offered: r.get("NumRandomChoices").map(|n| l.amount(n)).transpose()?,
                 together: together(r)?,
             })
         }
@@ -250,6 +262,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
 /// These players choose one of these effects, or get the last one if they can choose none.
 pub(crate) fn either(who: Defined, choices: Vec<(Arc<Effect>, String)>, fallback: Arc<Effect>) -> Arc<dyn Act> {
     Arc::new(Generic {
+        offered: None,
+        sets_mode: false,
         who,
         choices: choices.into_iter().map(|(effect, text)| (effect, text, Vec::new())).collect(),
         fallback: Some(fallback),
@@ -512,6 +526,13 @@ impl Act for Generic {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let n = usize::try_from(g.amount(&self.amount, ctx, steps)).unwrap_or(0);
         let source = Some(ctx.source.obj.id);
+        let mut choices: Vec<_> = self.choices.iter().collect();
+        if let Some(most) = &self.offered {
+            let most = usize::try_from(g.amount(most, ctx, steps)).unwrap_or(0);
+            while choices.len() > most {
+                choices.remove(g.roll("ChooseGenericEffect", choices.len()));
+            }
+        }
         g.together(io, ctx, self.together, |g, io, ctx| {
             for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
                 // What cannot be paid for cannot be chosen, but Java does not look at mana here.
@@ -520,22 +541,26 @@ impl Act for Generic {
                     cost.mana = Default::default();
                     g.can_pay(&cost, &Bill { ctx, payer: p, of: Of::Effect, steps: Some(steps) })
                 };
-                let mut open: Vec<_> = self.choices.iter().collect();
+                let mut open = choices.clone();
                 // Java: `SpellAbilityRestriction.checkOtherRestrictions`
                 open.retain(|(e, _, c)| e.unless.as_ref().is_none_or(payable) && g.all_hold_in(c, ctx, steps));
                 let n = n.min(open.len());
+                let texts: Vec<_> = open.iter().map(|(_, text, _)| Choice::Mode(text.clone())).collect();
                 let picked = if self.at_random {
                     g.random_some("ChooseGenericEffect", &(0..open.len()).collect::<Vec<_>>(), n)
                 } else {
-                    let choices: Vec<_> = open.iter().map(|(_, text, _)| Choice::Mode(text.clone())).collect();
                     let times = if self.villainous { 1 + g.player(p).votes.villainous } else { 1 };
                     let mut picked = Vec::new();
                     for _ in 0..times {
-                        let choices: Vec<_> = Vec::clone(&choices);
-                        picked.extend(g.ask(io, p, Question::Choose(Wanted::Ability), source, choices, n, n)?);
+                        let texts = Vec::clone(&texts);
+                        picked.extend(g.ask(io, p, Question::Choose(Wanted::Ability), source, texts, n, n)?);
                     }
                     picked
                 };
+                let mode = picked.last().map(|i| open[*i].1.clone()).filter(|_| self.sets_mode);
+                if mode.is_some() {
+                    g.chosen_mut(ctx).mode = mode;
+                }
                 let effects: Vec<_> = picked.into_iter().map(|i| &open[i].0).collect();
                 let effects = if effects.is_empty() { self.fallback.iter().collect() } else { effects };
                 for effect in effects {
@@ -632,6 +657,7 @@ pub(super) fn lower_more(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'
                 "Count" => l.amount(&format!("Count${text}"))?,
                 "CountSVar" => l.count_svar(text)?,
                 "Targeted" => l.amount(&format!("Targeted${text}"))?,
+                "Triggered" => l.amount(&format!("TriggeredCard${text}"))?,
                 _ => return Err(r.bad("Type", kind)),
             };
             let name = r.need("SVar")?.to_owned();
@@ -752,14 +778,7 @@ impl Act for Vote {
         let source = ctx.source.obj.id;
         let mut objects = match &self.options {
             Options::Effects(_) => Vec::new(),
-            Options::Objects(d) => {
-                let mut all = g.defined(d, ctx, steps);
-                if all.iter().all(|t| matches!(t, Target::Player(_))) {
-                    // Java has the players in the order they sit here, whoever has the turn
-                    all.sort_by_key(|t| if let Target::Player(p) = t { Some(*p) } else { None });
-                }
-                all
-            }
+            Options::Objects(d) => g.defined(d, ctx, steps),
         };
         // players are offered as they sit (`Game.getPlayersInTurnOrder`), whoever's turn it is
         objects.sort_by_key(|t| if let Target::Player(p) = t { g.place_of(*p) } else { 0 });

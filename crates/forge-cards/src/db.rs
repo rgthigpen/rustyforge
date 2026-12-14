@@ -60,21 +60,13 @@ impl CardDb {
         }
         let compiled = parallel(&raws, |(raw, _)| compile(raw, &types, |name| fronts.get(name).map(|f| (*f).clone())));
 
-        let mut db = Self::default();
+        let mut entries = Vec::new();
         for ((path, (raw, mut problems)), (card, more)) in paths.iter().zip(raws).zip(compiled) {
             problems.extend(more);
             let path = path.strip_prefix(&root).unwrap_or(path).to_owned();
-            db.entries.push(Entry { path, raw, card, problems, printed: Printed::default() });
+            entries.push(Entry { path, raw, card, problems, printed: Printed::default() });
         }
-        // a card's own name counts before a face that another card happens to share
-        for (i, e) in db.entries.iter().enumerate() {
-            db.by_name.entry(e.card.name().to_lowercase()).or_insert(i);
-        }
-        for (i, e) in db.entries.iter().enumerate() {
-            for (_, face) in &e.card.faces {
-                db.by_name.entry(face.name.to_lowercase()).or_insert(i);
-            }
-        }
+        let mut db = Self::of(entries, types);
         for (name, printed) in editions::printed(editions) {
             // editions can list a card by one of its faces
             if let Some(i) = db.by_name.get(&name) {
@@ -84,8 +76,22 @@ impl CardDb {
                 }
             }
         }
-        db.types = types;
         Ok(db)
+    }
+
+    /// These and no others.
+    pub fn of(entries: Vec<Entry>, types: TypeLists) -> Self {
+        let mut db = Self { entries, types, ..Self::default() };
+        // a card's own name counts before a face that another card happens to share
+        for (i, e) in db.entries.iter().enumerate() {
+            db.by_name.entry(e.card.name().to_lowercase()).or_insert(i);
+        }
+        for (i, e) in db.entries.iter().enumerate() {
+            for (_, face) in &e.card.faces {
+                db.by_name.entry(face.name.to_lowercase()).or_insert(i);
+            }
+        }
+        db
     }
 
     /// Finds a card by full name or by the name of any face, ignoring case.

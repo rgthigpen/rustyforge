@@ -84,18 +84,28 @@ impl Lower<'_> {
         match r.get("Announce") {
             None => {}
             Some("X") => cost.announces = true,
-            Some(name) if self.x_names.contains(&name) => cost.announces |= cost.times_x.is_none(),
+            Some(name) if self.x_names.contains(&name) => {}
+            // see `CardRules::announced`
+            Some(names) if names.split(',').all(|name| self.announced().contains(&name)) => {}
             Some(_) => return Err(format!("param {} Announce", r.what())),
         }
         if let Some(n) = r.get("XMin") {
             cost.x_min = cost.x_min.max(n.parse().map_err(|_| r.bad("XMin", n))?);
         }
-        cost.x_max = r.get("XMax").map(|n| self.amount(n)).transpose()?;
+        // Java: `AbilityUtils.getAnnouncementBounds`. A trigger names how often its cost is paid, which is its X
+        let most = r.get("XMax").or_else(|| r.get("AnnounceMax").filter(|_| self.announced().is_empty()));
+        cost.x_max = most.map(|n| self.amount(n)).transpose()?;
+        cost.chosen_only = match r.get("ManaRestriction") {
+            None => false,
+            Some("ChosenColor") => true,
+            Some(other) => return Err(r.bad("ManaRestriction", other)),
+        };
         if let Some(color) = r.get("XColor") {
-            let one = |s: &ManaSymbol| s.colors().count() == 1;
+            // Java: `SpellAbility.getXColor`
+            let letters: String = color.split(',').map(crate::lower::color_letter).collect();
             cost.x_kind = Some(
-                ManaSymbol::parse(crate::lower::color_letter(color))
-                    .filter(one)
+                ManaSymbol::parse(&letters)
+                    .filter(|s| s.colors().count() as usize == color.split(',').count())
                     .ok_or_else(|| r.bad("XColor", color))?,
             );
         }
@@ -288,6 +298,14 @@ impl Lower<'_> {
                 "OriginalHost" | "All" | "LastDrawn" | "SameColor" => {
                     return Err(format!("cost {} {text}", part.kind.token()));
                 }
+                // the filter is what is left without that
+                _ if text.contains("FromTopGrave") && part.kind == CostKind::ExileFromGrave => {
+                    let rest = text.replace("+FromTopGrave", "").replace("FromTopGrave+", "");
+                    What::OnTop(self.filter(&list(&rest))?)
+                }
+                _ if text.contains("+withSharedCardType") && part.kind == CostKind::ExileCtrlOrGrave => {
+                    What::OneType(self.filter(&list(&text.replace("+withSharedCardType", "")))?)
+                }
                 _ if matches!(part.kind, CostKind::Discard | CostKind::Sacrifice) && text.contains("+With") => {
                     if let Some(of) = text.strip_suffix("+WithDifferentNames") {
                         What::Named(self.filter(&list(of))?, false)
@@ -388,8 +406,9 @@ impl Lower<'_> {
             }
             CostKind::Forage => Pay::Forage,
             CostKind::ChooseColor => Pay::ChooseColor,
+            CostKind::RevealChosen => Pay::RevealChosen { player: part.arg(0) == Some("Player") },
             CostKind::ChooseCreatureType => {
-                Pay::ChooseCreatureType(self.types_to_choose("Creature").ok_or_else(missing)?)
+                Pay::Choose(self.scripted_effect(ApiType::ChooseType, "Defined$ You | Type$ Creature")?)
             }
             CostKind::Exert => Pay::Exert(what()?),
             CostKind::Behold | CostKind::RevealOrChoose => Pay::Reveal(vec![Zone::Hand, Zone::Battlefield], what()?),
@@ -623,7 +642,9 @@ impl Lower<'_> {
         if each.is_some() && !matches!(kinds, Kinds::Each(_) | Kinds::Different(_)) {
             return Err("param Mana Each".to_owned());
         }
-        Ok(Produced { kinds, amount, each, who, spec })
+        let chooser = r.get("Chooser").map(|d| self.defined(d)).transpose()?;
+        let firebends = r.get("KwFirebending").is_some();
+        Ok(Produced { kinds, amount, each, who, chooser, firebends, spec })
     }
 
     fn reflected(self, r: &Reader<'_>, property: &str) -> Lowered<Kinds> {
@@ -745,6 +766,10 @@ impl Lower<'_> {
                 _ if name.starts_with("IsTargeting ") => {
                     SaProp::Targeting(self.defined(&name["IsTargeting ".len()..].replace('~', "+"))?)
                 }
+                "MayPlaySource" => {
+                    let (not, prop) = self.prop("CastSa Spell.MayPlaySource")?;
+                    return Ok((negated != not, SaProp::Card(prop)));
+                }
                 _ if name.starts_with("cmc") && base == SaBase::Spell => {
                     let (cmp, to) = self.compare(&name[3..])?;
                     SaProp::ManaValue(cmp, to)
@@ -810,10 +835,6 @@ impl Lower<'_> {
                 }
                 _ => {
                     let amount = self.amount(text)?;
-                    // a number that was announced for the card itself
-                    if self.x_names.contains(&text) && r.peek("ValidCard") == Some("Card.Self") {
-                        return Ok(Times::Relative(amount));
-                    }
                     // such an X is about the spell, which this does not look at
                     if amount == Amount::Count(Box::new(Count::XPaid)) {
                         return Err(r.bad("Amount", text));
@@ -860,9 +881,14 @@ impl Lower<'_> {
                 None => SaBase::Any,
                 Some("Spell") => SaBase::Spell,
                 Some("Ability") => SaBase::Activated,
+                Some("Foretell") => SaBase::Special,
                 Some(t) => return Err(r.bad("Type", t)),
             },
-            first: r.flag("OnlyFirstSpell")? && r.get("Type") == Some("Spell"),
+            first: match r.get("Type") {
+                Some("Spell") => r.flag("OnlyFirstSpell")?,
+                Some("Foretell") => r.flag("FirstForetell")?,
+                _ => false,
+            },
             from: r.get("AffectedZone").map(|z| z.split(',').map(zone).collect()).transpose()?,
             target: filter("ValidTarget")?.map(|f| Ok::<_, String>((f, !r.flag("UnlessValidTarget")?))).transpose()?,
             zones: match r.get("EffectZone") {
@@ -897,6 +923,7 @@ impl Lower<'_> {
                 "EnchantedManaCost" => Kinds::Symbols { of: self.defined("Enchanted")?, generic: true },
                 "EachColoredManaSymbol" => Kinds::Symbols { of: self.defined(of)?, generic: false },
                 "DoubleManaInPool" => Kinds::Again,
+                "LastNotedType" => Kinds::Noted,
                 _ => return Err(bad()),
             });
         }
@@ -914,6 +941,8 @@ impl Lower<'_> {
             (_, Some("Any")) => Kinds::Each(ANY_COLOR),
             (_, Some("ColorIdentity")) => Kinds::Identity,
             (_, Some("AnyDifferent")) => Kinds::Different(ANY_COLOR),
+            // colors marked as the deck was built, or noted as the card was drafted: there are none without that
+            (_, Some("ColorID" | "NotedColors")) => Kinds::Each(0),
             (_, Some(list)) => Kinds::Each(mana_kinds(list).ok_or_else(bad)?),
             _ => {
                 let kinds = text.split(' ').map(|k| mana_kinds(k).map(|set| set.trailing_zeros() as u8));

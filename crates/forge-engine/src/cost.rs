@@ -336,6 +336,16 @@ impl Game {
                 owed.generic += (n - owed.mana_value()).max(0);
             }
         }
+        if cost.chosen_only {
+            // Java: `SpellAbility.allowsPayingWithShard`, which wants that color itself
+            let kinds = self.chosen_colors(bill.ctx);
+            let symbol =
+                [(1, "W"), (2, "U"), (4, "B"), (8, "R"), (16, "G")].into_iter().find(|(bit, _)| *bit == kinds.0);
+            if let Some(symbol) = symbol.and_then(|(_, name)| ManaSymbol::parse(name)) {
+                owed.symbols.extend(vec![symbol; usize::try_from(owed.generic).unwrap_or(0)]);
+                (owed.generic, owed.spend_as) = (0, SpendAs::default());
+            }
+        }
         owed
     }
 
@@ -371,6 +381,10 @@ impl Game {
     fn times(&self, id: CardId, times: &Times, cost: &Cost, bill: &Bill<'_>) -> i32 {
         let steps = bill.steps.unwrap_or_default();
         match times {
+            // what its player has named for a spell
+            Times::Fixed(a) if id == bill.source() => {
+                self.amount(a, &Ctx { extras: bill.ctx.extras, ..self.ctx(id) }, &[])
+            }
             Times::Fixed(a) => self.amount(a, &self.ctx(id), &[]),
             Times::AboutTarget(a) if bill.steps.is_none() => {
                 let each = self.stack.iter().map(|item| {
@@ -421,6 +435,7 @@ impl Game {
         }
         match (p.base, bill.of) {
             (SaBase::Spell, Of::Spell) | (SaBase::Activated, Of::Ability(_)) | (SaBase::Any, _) => {}
+            (SaBase::Special, Of::Special(Special::Foretell)) => {}
             _ => return false,
         }
         let mut ctx = self.ctx(id);
@@ -442,7 +457,11 @@ impl Game {
             && (p.sa.is_empty() || p.sa.iter().any(|f| wish && f.asks_targets() || self.sa_matches(f, bill, &ctx)))
             && p.from.as_ref().is_none_or(|zones| zones.contains(&self.cast_from(bill)))
             && self.all_hold(&p.conditions, &ctx);
-        if !holds || p.first && self.cast_one_before(p, bill.payer, &ctx) {
+        let not_first = || match p.base {
+            SaBase::Special => self.player(bill.payer).foretold > 0,
+            _ => self.cast_one_before(p, bill.payer, &ctx),
+        };
+        if !holds || p.first && not_first() {
             return false;
         }
         let Some((filter, wanted)) = &p.target else { return true };
@@ -615,6 +634,7 @@ fn about_targets(a: &Amount) -> bool {
             Count::Of(group, _) => targets_in(group),
             Count::Measured(Measured::Cards(amounts::Group::Of(d), _) | Measured::Players(d, ..)) => is_target(d),
             Count::Measured(Measured::Tally(crate::tallies::Tally::Targets { .. })) => true,
+            Count::Compare { a, .. } => about_targets(a),
             _ => false,
         },
         Amount::Math(a, _) => about_targets(a),

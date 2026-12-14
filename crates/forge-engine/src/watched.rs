@@ -8,6 +8,7 @@
 use std::sync::Arc;
 
 use forge_cards::TriggerType;
+use forge_cards::mana::ManaSymbol;
 
 use crate::effects::stickers::{StickerKind, sticker_kind};
 use crate::events::Happened;
@@ -21,10 +22,19 @@ pub enum Key {
     Activator,
     /// What let a land be played. No script can refer to it.
     Allowing,
+    /// What somebody gained life from.
+    LifeFrom,
     Card,
     Cards,
     /// What did it, where that is a spell or ability.
     Cause,
+    /// Who controls what destroyed something.
+    Causer,
+    Championed,
+    Fighter,
+    Fighters,
+    /// Players who do it for the first time this turn.
+    FirstTimers,
     Player,
     Source,
     Sources,
@@ -33,6 +43,8 @@ pub enum Key {
     Targets,
     Attacked,
     AttackedTarget,
+    /// The spells cast this turn until then, with the one that triggers.
+    CurrentCastSpells,
     Attacker,
     Attackers,
     AttackingPlayer,
@@ -54,6 +66,10 @@ impl Key {
             "Card" => Self::Card,
             "Cards" => Self::Cards,
             "Cause" => Self::Cause,
+            "Causer" => Self::Causer,
+            "Championed" => Self::Championed,
+            "Fighter" => Self::Fighter,
+            "Fighters" => Self::Fighters,
             "Player" => Self::Player,
             "Source" => Self::Source,
             "Sources" => Self::Sources,
@@ -62,6 +78,7 @@ impl Key {
             "Target" => Self::Target,
             "Targets" => Self::Targets,
             "AttackedTarget" => Self::AttackedTarget,
+            "CurrentCastSpells" => Self::CurrentCastSpells,
             "Attacker" => Self::Attacker,
             "Attackers" => Self::Attackers,
             "AttackingPlayer" => Self::AttackingPlayer,
@@ -81,6 +98,7 @@ impl Key {
         matches!(
             self,
             Self::Cards
+                | Self::Fighters
                 | Self::Sources
                 | Self::Targets
                 | Self::Attackers
@@ -180,6 +198,7 @@ enum SpellProp {
     TapCost,
     /// The last chapter ability of a Saga.
     LastChapter,
+    Kicked,
     /// Can only be activated once.
     Exhaust,
     PowerUp,
@@ -219,8 +238,15 @@ pub enum Flag {
     /// It was the library of whoever searched it.
     /// Or: the ability belongs to what made it trigger.
     Own,
+    /// Some of the cards went to the bottom of the library.
+    ToBottom,
     /// A land was played, which is no effect.
     LandPlay,
+    /// A spell reached the graveyard after it did what it does, or without a legal target.
+    Resolved,
+    Fizzled,
+    /// It is tapped because it attacks.
+    Attacks,
 }
 
 /// What a trigger can ask about a die.
@@ -277,6 +303,8 @@ pub enum Test {
     /// The kind of event that made another ability trigger, as scripts call it.
     TriggeredBy(Vec<String>),
     Spell(Key, SpellFilter),
+    /// Nothing at all is known under this name.
+    Without(Key),
     /// The same, but the filter is asked as if it were the spell's own.
     SpellOnItself(SpellFilter),
     /// It is a spell or an ability of a card that the trigger remembers.
@@ -292,6 +320,16 @@ pub enum Test {
     /// The player says so who did it.
     ByThatPlayer,
     Amount(Cmp, i32),
+    /// Compared with the toughness of what was dealt the damage.
+    AmountToToughness(Cmp),
+    /// The mana cost of the spell, or the cost of the ability, has an X.
+    AsksX,
+    /// No colored mana was spent on it.
+    NoColoredMana,
+    /// Snow mana of one of its colors was spent on it.
+    SnowOfItsColor,
+    /// It was not the first land that its player played this turn.
+    NotFirstLand,
     Flag(Flag, bool),
     Sticker(Vec<StickerKind>),
     /// One of these results, or anything if there are none.
@@ -327,7 +365,7 @@ pub enum Test {
 }
 
 /// Events that only exist in this form, and what Java lets their abilities refer to.
-fn keys(mode: TriggerType) -> Option<&'static [Key]> {
+pub(crate) fn keys(mode: TriggerType) -> Option<&'static [Key]> {
     use TriggerType as T;
     Some(match mode {
         T::AttackersDeclared | T::AttackersDeclaredOneTarget => {
@@ -349,7 +387,7 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         T::CounterAddedAll => &[Key::Objects],
         T::CounterTypeAddedAll => &[Key::Object],
         T::CounterPlayerAddedAll => &[Key::Source, Key::Object],
-        T::BecomeMonstrous | T::BecomeRenowned | T::Connives | T::Specializes => &[Key::Card],
+        T::Adapt | T::BecomeMonstrous | T::BecomeRenowned | T::Connives | T::Specializes => &[Key::Card],
         T::LosesGame | T::TurnBegin => &[Key::Player],
         T::ExcessDamage => &[Key::Target],
         T::ExcessDamageAll => &[Key::Targets],
@@ -362,7 +400,8 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         }
         T::DiscardedAll | T::MilledOnce => &[Key::Player, Key::Cards],
         T::PayLife => &[Key::Player],
-        T::LifeLost | T::RolledDie | T::RolledDieOnce | T::FlippedCoin | T::FlippedCoinOnce => &[Key::Player],
+        T::RolledDie => &[Key::Player, Key::SourceSA],
+        T::LifeLost | T::RolledDieOnce | T::FlippedCoin | T::FlippedCoinOnce => &[Key::Player],
         T::Clashed | T::Vote => &[],
         T::VisitAttraction | T::ClaimPrize | T::CrankContraption | T::StickerPlaced => &[Key::Player, Key::Card],
         T::DamageDoneOnceByController => &[Key::Source, Key::Target],
@@ -370,6 +409,19 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         T::DungeonCompleted | T::TakesInitiative => &[Key::Player],
         T::Countered => &[Key::Card, Key::Cause, Key::SpellAbility],
         T::Proliferate | T::Investigated | T::CommitCrime | T::FacesDilemma => &[Key::Player],
+        T::Discover | T::CollectEvidence | T::Forage | T::GiveGift | T::ElementalBend => &[Key::Player],
+        T::Destroyed => &[Key::Card, Key::Causer],
+        T::AbilityResolves => &[Key::Source, Key::SpellAbility],
+        T::TokenCreatedOnce | T::PhaseOutAll | T::ManifestDread => &[Key::Cards],
+        T::SacrificedOnce | T::UntapAll => &[Key::Player, Key::Cards],
+        T::PhaseOut | T::Evolved | T::Trains | T::PayEcho => &[Key::Card],
+        T::Milled => &[Key::Player, Key::Card],
+        T::AttackerBlockedOnce => &[Key::Attackers],
+        T::Fight => &[Key::Fighter],
+        T::FightOnce => &[Key::Fighters],
+        T::Mentored => &[Key::Card, Key::Source],
+        T::Championed => &[Key::Championed, Key::Card],
+        T::DamagePreventedOnce => &[Key::Target],
         _ => return None,
     })
 }
@@ -385,9 +437,9 @@ fn amount_name(mode: TriggerType) -> Option<&'static str> {
         | T::CounterRemovedOnce
         | T::DiscardedAll
         | T::MilledOnce => "Amount",
-        T::CounterPlayerAddedAll | T::BecomeMonstrous => "Amount",
+        T::CounterPlayerAddedAll | T::BecomeMonstrous | T::Discover | T::SacrificedOnce | T::UntapAll => "Amount",
         T::LifeLost | T::PayLife | T::AbilityCast => "LifeAmount",
-        T::ExcessDamage => "DamageAmount",
+        T::ExcessDamage | T::DamagePreventedOnce => "DamageAmount",
         T::RolledDie | T::RolledDieOnce => "Result",
         _ => return None,
     })
@@ -470,6 +522,7 @@ impl Lower<'_> {
             | T::Untaps
             | T::LandPlayed
             | T::BecomeMonstrous
+            | T::Adapt
             | T::BecomeRenowned
             | T::Connives
             | T::Specializes => {
@@ -479,6 +532,9 @@ impl Lower<'_> {
                 }
                 if mode == T::Cycled {
                     any(&mut tests, "ValidPlayer", Key::Player)?;
+                }
+                if mode == T::LandPlayed && r.get("NotFirstLand").is_some() {
+                    tests.push(Test::NotFirstLand);
                 }
                 if mode == T::LandPlayed
                     && let Some(how) = r.get("ValidSA")
@@ -641,6 +697,12 @@ impl Lower<'_> {
                     sides: number("ValidSides")?,
                     number: number("Number")?,
                 });
+                match (r.get("ValidSA"), r.get("InvertValidSA").is_some()) {
+                    (None, _) => {}
+                    (Some(f), false) => tests.push(Test::Spell(Key::SourceSA, self.spell_filter(f)?)),
+                    (Some("SpellAbility"), true) => tests.push(Test::Without(Key::SourceSA)),
+                    (Some(f), true) => return Err(r.bad("ValidSA", f)),
+                }
                 if r.get("RolledToVisitAttractions").is_some() {
                     tests.push(Test::Flag(Flag::Visiting, true));
                 }
@@ -667,6 +729,76 @@ impl Lower<'_> {
             | T::CommitCrime
             | T::FacesDilemma => {
                 any(&mut tests, "ValidPlayer", Key::Player)?;
+            }
+            T::Discover | T::CollectEvidence | T::Forage | T::GiveGift | T::ManifestDread | T::ElementalBend => {
+                any(&mut tests, "ValidPlayer", Key::Player)?;
+            }
+            T::Destroyed => {
+                any(&mut tests, "ValidCauser", Key::Causer)?;
+                any(&mut tests, "ValidCard", Key::Card)?;
+            }
+            T::AbilityResolves => {
+                if let Some(f) = r.get("ValidSpellAbility") {
+                    tests.push(Test::Spell(Key::SpellAbility, self.spell_filter(f)?));
+                }
+                any(&mut tests, "ValidSource", Key::Source)?;
+            }
+            T::TokenCreatedOnce => {
+                only(&mut tests, "ValidToken", Key::Cards)?;
+                any(&mut tests, "OnlyFirst", Key::FirstTimers)?;
+            }
+            T::SacrificedOnce => {
+                any(&mut tests, "ValidPlayer", Key::Player)?;
+                only(&mut tests, "ValidCard", Key::Cards)?;
+            }
+            T::UntapAll => {
+                // only what untaps in an untap step is noticed here
+                if r.peek("Phase") != Some("Untap") {
+                    return Err("trigger UntapAll by effects".to_owned());
+                }
+                any(&mut tests, "ValidPlayer", Key::Player)?;
+                only(&mut tests, "ValidCards", Key::Cards)?;
+            }
+            T::PhaseOut | T::PhaseOutAll => {
+                let (param, key) =
+                    if mode == T::PhaseOut { ("ValidCard", Key::Card) } else { ("ValidCards", Key::Cards) };
+                // without that, nothing that is phased out matches: `CardProperty.cardHasProperty`
+                let text = r.need(param)?;
+                if !text.split(',').all(|f| f.contains("phasedOut")) {
+                    return Err(r.bad(param, text));
+                }
+                tests.push(Test::Only(key, self.filter(&text.replace("phasedOut", ""))?));
+            }
+            T::Evolved | T::Trains => any(&mut tests, "ValidCard", Key::Card)?,
+            T::PayEcho => {
+                any(&mut tests, "ValidCard", Key::Card)?;
+                if let Some(paid) = r.get("Paid") {
+                    tests.push(Test::Flag(Flag::Paid, paid == "True"));
+                }
+            }
+            T::Milled => {
+                any(&mut tests, "ValidPlayer", Key::Player)?;
+                any(&mut tests, "ValidCard", Key::Card)?;
+            }
+            T::AttackerBlockedOnce => any(&mut tests, "ValidCard", Key::Attackers)?,
+            T::Fight => any(&mut tests, "ValidCard", Key::Fighter)?,
+            T::FightOnce => any(&mut tests, "ValidCard", Key::Fighters)?,
+            T::Mentored => {
+                any(&mut tests, "ValidCard", Key::Card)?;
+                any(&mut tests, "ValidSource", Key::Source)?;
+            }
+            T::Championed => {
+                any(&mut tests, "ValidCard", Key::Championed)?;
+                any(&mut tests, "ValidSource", Key::Card)?;
+            }
+            T::DamagePreventedOnce => {
+                any(&mut tests, "ValidTarget", Key::Target)?;
+                if let Some(c) = r.get("CombatDamage") {
+                    tests.push(Test::Combat(c == "True"));
+                }
+                if let Some((cmp, n)) = fixed("DamageAmount")? {
+                    tests.push(Test::Amount(cmp, n));
+                }
             }
             // only says which opponents people get to see
             T::Vote => drop(r.get("List")),
@@ -731,8 +863,13 @@ impl Lower<'_> {
                 if r.flag("IsSingleTarget")? {
                     tests.push(Test::SingleTarget);
                 }
-                if r.get("HasXManaCost").is_some() {
-                    tests.push(Test::CostsX);
+                // Java only looks whether these are there
+                for (key, test) in [
+                    ("HasXManaCost", Test::AsksX),
+                    ("NoColoredMana", Test::NoColoredMana),
+                    ("SnowSpentForCardsColor", Test::SnowOfItsColor),
+                ] {
+                    tests.extend(r.get(key).map(|_| test));
                 }
                 if let Some(f) = r.get("CanTargetOtherCondition") {
                     tests.push(Test::OtherTarget(self.filter(f)?));
@@ -803,7 +940,7 @@ impl Lower<'_> {
                     tests.push(Test::Flag(Flag::Helping, true));
                 }
                 if let Some(f) = r.get("ValidSource").filter(|_| mode == T::LifeGained) {
-                    tests.push(Test::Any { key: Key::Source, filter: self.filter(f)?, inverted: false });
+                    tests.push(Test::Any { key: Key::LifeFrom, filter: self.filter(f)?, inverted: false });
                 }
                 if mode == T::LifeGained && r.flag("Spell")? {
                     tests.push(Test::Flag(Flag::BySpell, true));
@@ -815,8 +952,16 @@ impl Lower<'_> {
                     tests.push(Test::Flag(Flag::FirstTime, true));
                 }
             }
+            T::Scry => {
+                if r.get("ToBottom").is_some() {
+                    tests.push(Test::Flag(Flag::ToBottom, true));
+                }
+            }
             T::DamageDone => {
-                if let Some(text) = r.get("DamageAmount") {
+                if let Some(cmp) = r.peek("DamageAmount").and_then(|t| t.strip_suffix("TargetToughness")) {
+                    r.get("DamageAmount");
+                    tests.push(Test::AmountToToughness(self.compare(&format!("{cmp}0"))?.0));
+                } else if let Some(text) = r.get("DamageAmount") {
                     let (cmp, Amount::Fixed(n)) = self.compare(text)? else { return Err(r.bad("DamageAmount", text)) };
                     tests.push(Test::Amount(cmp, n));
                 }
@@ -902,7 +1047,14 @@ impl Lower<'_> {
                         SpellProp::Targeting(self.defined(&name["IsTargeting ".len()..].replace('~', "+"))?)
                     }
                     "Teamwork" => SpellProp::Source(self.filter("Card.Teamwork")?),
+                    "wasCastByYou" => SpellProp::Source(self.filter("Card.wasCastByYou")?),
+                    "Kicked" => SpellProp::Kicked,
+                    "Eternalize" => SpellProp::Tag(Tag::Eternalize),
+                    "Embalm" => SpellProp::Tag(Tag::Embalm),
                     "MayPlaySource" => SpellProp::Source(thanks_to_source.clone()),
+                    _ if name.starts_with("sharesNameWith ") => {
+                        SpellProp::Source(self.filter(&format!("Card.{name}"))?)
+                    }
                     _ if name.starts_with("numTargets ") => match self.compare(&name[11..])? {
                         (cmp, Amount::Fixed(n)) => SpellProp::NumTargets(cmp, n),
                         _ => return Err(format!("spell filter {name}")),
@@ -956,6 +1108,9 @@ impl Lower<'_> {
         if text == "TriggeredTargetHostCard" && mode == TriggerType::BecomesTarget {
             // a spell is known by its card here
             return Some(Ok(Defined::Event(Key::Target)));
+        }
+        if mode == TriggerType::SpellCast && text == "TriggeredCurrentCastSpells" {
+            return Some(Ok(Defined::Event(Key::CurrentCastSpells)));
         }
         if text == "TriggeredSourceSAController"
             && matches!(mode, TriggerType::BecomesTarget | TriggerType::BecomesTargetOnce)
@@ -1019,7 +1174,10 @@ impl Cause {
     /// Everything that is not in a list, and the only one who was attacked, to tell similar triggers apart.
     pub(crate) fn singles(&self) -> impl Iterator<Item = Target> {
         let alone = |k: &Key, list: &Vec<_>| !k.is_list() || list.len() == 1 && *k == Key::AttackedTarget;
-        let singles = self.objects.iter().filter(move |(k, list)| alone(k, list)).flat_map(|(_, list)| list);
+        // these are only tested. Java: `setTriggeringObjects` of `TriggerLandPlayed` and `TriggerLifeGained`
+        let told = |k: &Key| !matches!(k, Key::Allowing | Key::LifeFrom);
+        let singles = self.objects.iter().filter(move |(k, list)| told(k) && alone(k, list));
+        let singles = singles.flat_map(|(_, list)| list);
         singles.filter_map(|(t, _)| match t {
             Thing::Card(s) => Some(Target::Card(s.obj)),
             Thing::Player(p) => Some(Target::Player(*p)),
@@ -1041,8 +1199,8 @@ impl Spell {
             effect: Arc::clone(e),
             targets: Vec::new(),
             controllers: Vec::new(),
-            shares: Vec::new(),
             chooser: None,
+            shares: Vec::new(),
         };
         let parts = std::iter::successors(Some(&t.trigger.effect), |e| e.next.as_ref());
         let item = StackItem {
@@ -1161,6 +1319,7 @@ impl Game {
                         chapter.is_some_and(|n| n == s.source.rules.chapters)
                     }
                     SpellProp::Exhaust => s.item.exhaust,
+                    SpellProp::Kicked => s.item.ctx.extras.times_kicked() > 0,
                     SpellProp::Modular => s.item.trigger.as_ref().is_some_and(|t| t.text.starts_with("Modular")),
                     SpellProp::PowerUp => s.item.power_up,
                     SpellProp::Craft => s.item.text == "Craft",
@@ -1212,6 +1371,7 @@ impl Game {
                     let mode = s.item.trigger.as_ref().map(|t| t.event.mode());
                     modes.iter().any(|m| mode == Some(m.as_str()))
                 }),
+                Test::Without(key) => cause.under(*key).next().is_none(),
                 Test::Spell(key, f) => cause.under(*key).any(|t| match t {
                     Thing::Spell(s) => self.spell_matches(f, s, ctx),
                     _ => false,
@@ -1245,6 +1405,9 @@ impl Game {
                     .is_some_and(|i| self.spell_matches(f, &Spell::of(i, Arc::clone(&i.ctx.source)), ctx)),
                 Test::ByThatPlayer => doer(&cause).is_some_and(|s| Some(s.you) == cause.player),
                 Test::Amount(cmp, n) => cmp.test(cause.amount, *n),
+                Test::AmountToToughness(cmp) => {
+                    cause.target_snap.as_ref().is_some_and(|t| cmp.test(cause.amount, t.now.toughness))
+                }
                 Test::Flag(flag, on) => cause.flags.contains(flag) == *on,
                 Test::Sticker(kinds) => cause.sticker.is_some_and(|k| kinds.contains(&k)),
                 Test::Rolled { natural, wishes, sides, number } => {
@@ -1345,6 +1508,23 @@ impl Game {
                     })
                 }
                 Test::SingleTarget => spell(&cause).is_some_and(|s| distinct(&s.targets) == 1),
+                Test::AsksX => spell(&cause).is_some_and(|s| {
+                    let cost = match &s.item.ctx.root {
+                        Some(Root::Activated(a)) => Some(&a.cost.mana),
+                        _ => s.source.rules.mana_cost.as_ref(),
+                    };
+                    cost.is_some_and(|c| c.symbols.contains(&ManaSymbol::X))
+                }),
+                Test::NoColoredMana => spell(&cause).is_some_and(|s| s.mana().iter().all(|m| m.kind >= COLORS)),
+                Test::SnowOfItsColor => spell(&cause).is_some_and(|s| {
+                    let colors = s.source.rules.colors.0;
+                    s.mana().iter().any(|m| m.snow && m.kind < COLORS && colors & 1 << m.kind != 0)
+                }),
+                // Java counts the land only after this
+                Test::NotFirstLand => {
+                    let mut lands = cause.under(Key::Card);
+                    lands.any(|t| matches!(t, Thing::Card(c) if self.player(c.controller).lands_played > 1))
+                }
                 Test::LikeCause(f) => {
                     let by = cause.under(Key::Cause).find_map(|t| if let Thing::Spell(s) = t { Some(s) } else { None });
                     by.is_some_and(|s| {
@@ -1460,6 +1640,9 @@ pub(crate) fn zones_of(r: &Reader<'_>, key: &str) -> Lowered<Option<Vec<Zone>>> 
             .map(Some),
     }
 }
+
+/// Mana of a smaller kind is colored.
+const COLORS: usize = 5;
 
 fn distinct(targets: &[Target]) -> i32 {
     let mut seen: Vec<Target> = Vec::new();

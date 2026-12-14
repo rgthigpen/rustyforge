@@ -1,8 +1,9 @@
 //! Resolving spells and abilities.
 
+use crate::watched::{Key, Spell, Thing};
 use std::sync::Arc;
 
-use forge_cards::{ApiType, CoreType};
+use forge_cards::{ApiType, CoreType, TriggerType};
 
 use crate::cost::{Bill, Of};
 use crate::decide::{Agent, Choice, Question};
@@ -13,7 +14,7 @@ use crate::replace::{self, Attempt, Outcome};
 use crate::rules::{
     AbilityChange, Alt, Amount, CardRules, Deed, Defined, Effect, Face, Op, Produced, Tag, Trigger, Zone,
 };
-use crate::state::{CardId, Ctx, Game, Obj, PlayerId, Root, StackItem, Step, Target};
+use crate::state::{CardId, Cause, Ctx, Game, Moved, Obj, PlayerId, Root, StackItem, Step, Target};
 use crate::turn::Stop;
 
 mod actions;
@@ -44,6 +45,7 @@ mod entering;
 mod exchange_text;
 mod exchange_zone;
 mod fight;
+mod flip_onto;
 mod gain_control;
 mod gone;
 pub(crate) mod haunt;
@@ -52,6 +54,7 @@ mod life;
 mod make_card;
 mod mana_change;
 mod manifest;
+mod many_piles;
 pub(crate) mod merge;
 pub(crate) mod named;
 mod notes;
@@ -74,11 +77,11 @@ mod shield;
 mod small;
 mod stack;
 pub(crate) mod stickers;
+mod text;
 pub(crate) mod tokens;
 mod turns;
 pub(crate) mod upkeep;
 
-pub(crate) use chance::coin_of;
 pub(crate) use contraptions::Sprocket;
 pub(crate) use control::stored_for;
 pub(crate) use dying::then_dying;
@@ -205,6 +208,9 @@ const FAMILIES: &[Family] = &[
     set_state::lower,
     stack::lower,
     stickers::lower,
+    text::lower,
+    flip_onto::lower,
+    many_piles::lower,
     tokens::lower,
     poison::lower,
     named::lower,
@@ -212,7 +218,7 @@ const FAMILIES: &[Family] = &[
     plain::lower,
     lessen::lower,
     retarget::lower,
-    |_, api, r, aim| rooms::lower(api, r, aim),
+    rooms::lower,
     protect::lower,
     earthbend::lower,
     crate::at_end::effect,
@@ -261,11 +267,14 @@ impl Game {
         }
         self.resolving = before;
         self.refresh();
+        // Java: `resolveStack` ends with `checkStaticAbilities`, which runs `TriggerType.Always`
+        self.bless();
         self.reset_triggers();
         if let Some(id) = item.spell
             && self.card(id).zone == Zone::Stack
         {
-            let how = Arrival { fizzled: Some(fizzled), ..Arrival::default() };
+            let reached = if fizzled { Moved::Fizzled } else { Moved::Resolved };
+            let how = Arrival { fizzled: Some(fizzled), how: Some(reached), ..Arrival::default() };
             if self.card(id).token {
                 self.end_spell_copy(id);
             } else {
@@ -369,7 +378,16 @@ impl Game {
         if let Some(gift) = item.spell.and_then(|id| self.card(id).rules.gift.clone())
             && item.ctx.source.marks.gift.is_some()
         {
+            self.player_event(TriggerType::GiveGift, item.ctx.you, 0, None);
             self.run_now(io, &gift, item.ctx.clone())?;
+        }
+        // a permanent gives it as it enters
+        let gives = |t: &Arc<Trigger>| {
+            let gift = item.ctx.source.rules.gift.as_ref();
+            gift.is_some_and(|gift| Arc::ptr_eq(gift, &t.effect))
+        };
+        if item.trigger.as_ref().is_some_and(gives) {
+            self.player_event(TriggerType::GiveGift, item.ctx.you, 0, None);
         }
         if item.spell.is_none()
             && let Some(first) = item.steps.first()
@@ -381,6 +399,11 @@ impl Game {
         self.run_steps(io, &mut item.ctx, &item.steps, 0, &item.text)?;
         self.settle_attached(io)?;
         self.resolving_item = None;
+        let source = self.known(item.ctx.source.obj).unwrap_or_else(|| Arc::clone(&item.ctx.source));
+        let cause = Cause { player: Some(item.ctx.you), ..Cause::default() }
+            .with(Key::SpellAbility, [Thing::Spell(Arc::new(Spell::of(item, Arc::clone(&source))))])
+            .with(Key::Source, [Thing::Card(source)]);
+        self.happen_watched(TriggerType::AbilityResolves, cause);
         Ok(false)
     }
 
@@ -444,8 +467,8 @@ impl Game {
                 effect: Arc::clone(e),
                 targets: Vec::new(),
                 controllers: Vec::new(),
-                shares: Vec::new(),
                 chooser: None,
+                shares: Vec::new(),
             });
             next = e.next.as_ref();
         }
@@ -504,6 +527,7 @@ impl Game {
             } else if i > from {
                 self.reset_triggers();
             }
+            ctx.this.clone_from(&steps[i].targets);
             // what filters in this part mean by `ParentTarget`
             if let Some(before) = all[..i].iter().rev().find(|s| s.effect.target.is_some()) {
                 ctx.parent.clone_from(&before.targets);
@@ -523,6 +547,13 @@ impl Game {
                 }
                 let targets = steps[i].targets.clone();
                 self.remember(ctx, targets);
+            }
+            if let Some((fixed, per_x)) = effect.remember_mana {
+                self.change_memory(ctx, |remembered, _| remembered.clear());
+                // even if it cost more than usual. Forge takes the first of it
+                let n = usize::try_from(fixed + per_x * ctx.x).unwrap_or(0);
+                let spent = ctx.spent.iter().take(n).map(|m| m.kind as u8).collect();
+                self.chosen_mut(ctx).mana = spent;
             }
             if !self.all_hold_in(&effect.conditions, ctx, steps) {
                 continue;
@@ -552,6 +583,13 @@ impl Game {
                         {
                             paid = true;
                             // what follows can be about what was given up
+                            if unless.remember {
+                                // Java: `Player.discard` asks the ability that is being paid for
+                                let discarded =
+                                    receipt.cards.iter().filter(|(how, _)| *how == crate::state::Paid::Discarded);
+                                let cards: Vec<_> = discarded.map(|(_, c)| Target::Card(self.obj(c.obj.id))).collect();
+                                self.remember(ctx, cards);
+                            }
                             ctx.paid.extend(receipt.cards);
                         }
                     }
@@ -685,12 +723,12 @@ impl Game {
             Op::Destroy { what, regenerate } => {
                 let cards = self.on_battlefield_only(self.defined_cards(what, ctx, steps));
                 let cards = self.in_graveyard_order(io, &cards);
-                self.destroy(io, &cards, *regenerate)?;
+                self.destroy(io, &cards, *regenerate, Some(ctx.you))?;
             }
             Op::DestroyAll { whose, filter, regenerate } => {
                 let cards = self.find_of_any(Zone::Battlefield, whose, filter, ctx, steps);
                 let cards = self.in_graveyard_order(io, &cards);
-                self.destroy(io, &cards, *regenerate)?;
+                self.destroy(io, &cards, *regenerate, Some(ctx.you))?;
             }
             Op::SacrificeSource => {
                 let o = ctx.source.obj;
@@ -765,10 +803,17 @@ impl Game {
     fn make(&mut self, io: Io<'_, '_>, made: &Produced, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let mut kinds = 0;
         for p in self.defined_players(&made.who, ctx, steps) {
-            kinds |= self.add_mana(io, made, p, ctx, steps)?;
+            let these = self.add_mana(io, made, p, ctx, steps)?;
+            kinds |= these;
+            if these != 0 {
+                self.mana_added(io, ctx, p, these)?;
+            }
         }
         if ctx.tapped_for_mana && kinds != 0 {
             self.tapped_for_mana(io, ctx, kinds)?;
+        }
+        if made.firebends {
+            self.bent(ctx.you, crate::annals::Bend::Fire);
         }
         Ok(())
     }
@@ -780,17 +825,32 @@ impl Game {
         p: PlayerId,
         list: Vec<(Arc<CardRules>, PlayerId, i32)>,
     ) -> Result<Vec<CardId>, Stop> {
+        let list = self.tokens_instead(io, p, list)?;
+        Ok(self.new_tokens(list))
+    }
+
+    /// What replacement effects leave of the tokens that a player would create.
+    pub(crate) fn tokens_instead(
+        &mut self,
+        io: Io<'_, '_>,
+        p: PlayerId,
+        list: Vec<(Arc<CardRules>, PlayerId, i32)>,
+    ) -> Result<Vec<(Arc<CardRules>, PlayerId, i32)>, Stop> {
         let mut event = Attempt::about_player(p, replace::What::Tokens(list));
         if self.replace(io, &mut event)?.is_some_and(|o| o != Outcome::Updated) {
             return Ok(Vec::new());
         }
-        let replace::What::Tokens(list) = event.what else { return Ok(Vec::new()) };
+        Ok(if let replace::What::Tokens(list) = event.what { list } else { Vec::new() })
+    }
+
+    /// Tokens that are still nowhere.
+    pub(crate) fn new_tokens(&mut self, list: Vec<(Arc<CardRules>, PlayerId, i32)>) -> Vec<CardId> {
         let mut made = Vec::new();
         for (token, p, n) in list {
             self.say(|g| format!("{} creates {n} {}", g.player(p).name, token.name));
             made.extend((0..n).map(|_| self.create(Arc::clone(&token), p, Zone::Nowhere, true)));
         }
-        Ok(made)
+        made
     }
 
     /// False if it can't be countered. Java: `CounterEffect.removeFromStack`.

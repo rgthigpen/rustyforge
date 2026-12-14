@@ -1,8 +1,9 @@
 //! The flow of a game: turns, priority and state-based actions.
 
+use crate::watched::{Key, Thing};
 use std::sync::Arc;
 
-use forge_cards::{CoreType, Supertype};
+use forge_cards::{CoreType, Supertype, TriggerType};
 
 use crate::decide::{Agent, Choice, Decision, Question, Wanted};
 use crate::effects::Sprocket;
@@ -11,7 +12,7 @@ use crate::poison::{DEADLY, poison};
 use crate::quirks::Quirk;
 use crate::replace::{Attempt, Loss, What};
 use crate::rules::{CounterKind, Kw, Phase, UntapLimit, Way, Zone};
-use crate::state::{CardId, Ctx, Game, PlayerId, Target, Winner};
+use crate::state::{CardId, Cause, Ctx, Game, PlayerId, Target, Winner};
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
 
@@ -200,6 +201,7 @@ impl Game {
         for p in &mut self.players {
             (p.lands_played, p.damage_taken, p.life_lost, p.expended) = (0, 0, 0, 0);
             (p.drawn, p.drawn_in_step, p.crimes, p.ventured) = (0, 0, 0, 0);
+            (p.drawn_extra, p.foretold) = (0, 0);
             (p.attractions_visited, p.rolls) = (0, 0);
             (p.discarded, p.surveilled, p.life_gained_this_turn) = (0, 0, 0);
             p.scried = 0;
@@ -256,13 +258,17 @@ impl Game {
         let mut attacked = false;
         // it goes on after the last cleanup step. Java: `PhaseHandler.advanceToNextPhase`
         let mut phase = self.after(Phase::Cleanup);
+        // Java: `PhaseHandler.endCombatPhaseByEffect`. What comes after it does not begin, but is just there
+        let mut quiet = false;
         let mut triggers = Vec::new();
         loop {
             self.phase = phase;
             let begins = &mut Attempt::about_player(p, What::Phase(phase));
             // Java makes an effect that skips it (`SkipPhaseEffect.createSkipPhaseEffect`)
             let skipped = phase == Phase::Untap && std::mem::take(&mut self.no_untap_step);
-            if skipped || self.replace(io, begins)?.is_some() {
+            if std::mem::take(&mut quiet) {
+                self.priority(io)?;
+            } else if skipped || self.replace(io, begins)?.is_some() {
                 if phase == Phase::BeginCombat {
                     phase = Phase::EndCombat;
                 }
@@ -279,9 +285,12 @@ impl Game {
             if self.winner.is_some() || phase == Phase::Cleanup {
                 return Ok(());
             }
+            if std::mem::take(&mut self.combat_over) {
+                (phase, quiet) = (Phase::EndCombat, true);
+            }
             if std::mem::take(&mut self.turn_over) {
                 self.extra_phases.clear();
-                phase = Phase::Cleanup;
+                (phase, quiet) = (Phase::Cleanup, false);
                 continue;
             }
             let extra = self.extra_phases.iter().rposition(|(after, ..)| *after == phase);
@@ -372,7 +381,11 @@ impl Game {
             }
             Phase::CombatDamage if *attacked => {
                 for first_strike in [true, false] {
-                    if self.winner.is_none() && !self.turn_over && self.combat_damage(io, first_strike)? {
+                    if self.winner.is_none()
+                        && !self.turn_over
+                        && !self.combat_over
+                        && self.combat_damage(io, first_strike)?
+                    {
                         self.priority(io)?;
                     }
                 }
@@ -381,7 +394,12 @@ impl Game {
             Phase::EndCombat => {
                 self.step(io, phase)?;
                 for id in self.battlefield.clone() {
-                    self.card_mut(id).marks.must_block.retain(|(_, this_combat)| !this_combat);
+                    let card = self.card_mut(id);
+                    card.marks.must_block.retain(|(_, this_combat)| !this_combat);
+                    // Java: `Card.onEndOfCombat`
+                    if card.controller == p {
+                        card.combat_modes = [std::mem::take(&mut card.combat_modes[1]), Vec::new()];
+                    }
                 }
                 let (active, now) = (self.active, self.turn);
                 self.end(|u| match u {
@@ -427,6 +445,7 @@ impl Game {
         // decided for all of them before any untaps
         let able = |id: &CardId| !self.card(*id).exerted_by.contains(&p) && self.can_untap(*id, Some(p));
         let able: Vec<_> = own.iter().copied().filter(able).collect();
+        let mut untapped = Vec::new();
         for id in self.within_untap_limits(io, p, able)? {
             if !self.has(id, Kw::MayStayTapped) || self.ask_yes(io, p, Question::Untap, Some(id))? {
                 // only in this step does anything happen instead
@@ -437,18 +456,31 @@ impl Game {
                         continue;
                     }
                 }
-                self.untap(id, Some(p));
+                if self.untap(id, Some(p)) {
+                    untapped.push(id);
+                }
             }
         }
         for id in self.battlefield.clone() {
             let card = self.card(id);
             if card.controller != p && card.tapped && !card.exerted_by.contains(&p) && self.untaps_with(id, p) {
-                self.untap(id, Some(p));
+                let untaps = self.untap(id, Some(p));
+                untapped.extend(untaps.then_some(id));
             }
         }
         self.untapped(p);
         for id in self.battlefield.clone() {
             self.card_mut(id).exerted_by.retain(|by| *by != p);
+        }
+        // Java keeps the cards apart by who controls them, and who does that is the one who untaps them
+        for q in self.alive() {
+            let own: Vec<_> = untapped.iter().map(|id| self.snap(*id)).filter(|s| s.controller == q).collect();
+            if !own.is_empty() {
+                let cause = Cause { player: Some(q), amount: own.len() as i32, ..Cause::default() }
+                    .with(Key::Player, [Thing::Player(q)])
+                    .with(Key::Cards, own.into_iter().map(Thing::Card));
+                self.happen_watched(TriggerType::UntapAll, cause);
+            }
         }
         Ok(())
     }
@@ -619,7 +651,7 @@ impl Game {
                         return Err(Stop::Endless);
                     }
                     self.resolve_top(io)?;
-                    if self.turn_over {
+                    if self.turn_over || self.combat_over {
                         self.empty_pools(io)?;
                         return Ok(());
                     }
@@ -799,7 +831,7 @@ impl Game {
             for id in &destroyed {
                 self.card_mut(*id).deathtouched = false;
             }
-            self.destroy(io, &destroyed, true)?;
+            self.destroy(io, &destroyed, true, None)?;
             self.close_batch(opened);
             changed = true;
         }
@@ -908,7 +940,16 @@ impl Game {
     pub(crate) fn check_over(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
         let alive = self.alive();
         if alive.len() <= 1 && self.winner.is_none() {
+            // Java: `Game.onPlayerLost` still finds the next monarch
+            if let (Some(&last), true) = (alive.first(), self.monarch.is_some_and(|p| self.player(p).lost)) {
+                self.become_monarch(last);
+            }
             self.winner = Some(alive.first().copied());
+            // Java: `Game.onPlayerLost` hands these on before it looks whether anybody is left to play
+            if !alive.is_empty() {
+                self.replace_lost_monarch();
+                self.replace_lost_initiative();
+            }
         } else if alive.len() < self.players.len() && self.winner.is_none() {
             self.remove_losers(io)?;
         }

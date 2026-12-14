@@ -172,6 +172,9 @@ What is not yet as in Java, and what it would take to see it.
 | Every token has a black border (Ass Whuppin', Border Guardian, Spatula of the Ages) | `TokenInfo.getProtoType` finds an edition for it, beginning with that of the card that made it, and takes its border |
 | A card has the border of its newest edition, whatever the deck list says | `Card.borderColor` takes the printing that is in the deck |
 | Karn Liberated's new game gives back Attractions and Contraptions as they were, in a new order | `Player.initVariantsZones` makes new ones |
+| A card is picked at random out of all cards (Rootha, Ardent Artisan; Change the Narrative), and the engine cannot play it yet: another one is picked. This shrinks with every card that becomes playable | `ChooseCardNameEffect` takes any face of any card, `CardDb.streamAllFaces` |
+| The text of a card stays as it is, and the log says so, if it cannot be translated with the changed words (Magical Hack and the like). That is so for 191 of 86,050 changes that were tried on all playable cards: colours, basic land types and the creature types of each card | `AbilityUtils.applyTextChangeEffects` writes whatever comes out into the parameters, see the next table |
+| A person who has no legal block at all can go on with any that breaks no restriction (`Game::allow_blocks`). It happens to a creature that has to block and cannot do so without two others, or that has to block what attacks another player | It refuses every declaration, also none at all, so nobody could go on there. This is on purpose, `tools/combats.sh` counts such boards |
 | "With the same name as the targeted creature" is about the name it had when it left, also if it was a copy only for as long as something was attached to it: Eradicate on a creature with Dinosaur Headdress (seed 3111000, game 60) | What is attached comes off as the creature leaves, which ends the copy, and then the name counts that is printed on it |
 | A static triggered ability of a spell belongs to whoever cast it, even if the spell has left the stack before the ability runs: Approach of the Second Sun, cast with Talent of the Telepath and put into the graveyard with the other revealed cards (seed 3110000, game 168) | `TriggerHandler.runWaitingTrigger` asks who controls the card by then, and in a graveyard that is its owner |
 
@@ -195,6 +198,9 @@ enough: one entry that came from reading alone turned out to be wrong.
 | Paradox Haze never triggers | `PhaseHandler` counts an upkeep before its triggers run, and `isFirstUpkeep` asks whether none has been counted yet | Read in Java |
 | Triggers of a player who has lost, from an effect that goes on without them, wait for ever | `MagicStack.chooseOrderOfSimultaneousStackEntry` | Read in Java |
 | AWOL only exiles the creature and does not remove it from the game | `RemoveFromGameEffect` is given the target as it was on the battlefield. `GameAction.changeZone` has made another `Card` for exile, and that one stays there | Seed 8140000, game 328 |
+| Replacing the creature type Bat also changes "Battlefield" in the scripts. Wingnut, Bat on the Belfry gets triggers that work in the zone "Elftlefield", which is none | `AbilityUtils.getReplacedText` only asks that a word begins there, not that it ends | Shown by calling `Card.addChangedTextTypeWord` in Java |
+| A card that asks for one of several additional costs is cast without any of them if it is face down in exile. Disruption Protocol then costs only its mana | `PlaySpellAbility.playSpellAbility` turns the card up after `GameActionUtil.getAdditionalCostSpell` has asked it for its keywords | Seed 7400000, game 187: cast from exile with Gonti, Night Minister, with {U}{U} paid and nothing tapped |
+| Tempt with Mayhem copies nothing if every opponent declines, although it says that you copy the spell once anyway | `AbilityUtils.playerXCount` returns 0 if there are no players, before the `/Plus.1` of the script | Seed 7400000, game 56: the opponent says no, and the stack has only the first spell |
 
 ## Refused for a reason
 
@@ -233,6 +239,16 @@ Read this before you try these again.
   lets one play cards from all graveyards as if they were the player's own (`SpellAbilityRestriction`, and two places in
   `StaticAbilityContinuous`). Whose land or card it is counts in many places here: the planner in `mana.rs`,
   `Game::ways`, and every permission to play something from a graveyard. That is much work for one card each.
+- Psychic Rebuttal and Ertai's Meddling copy a spell that is no longer on the stack (`CopySpellAbility` with
+  `Defined$ Remembered`). From reading `AbilityUtils.getDefinedSpellAbilities`: for a remembered card, as with Psychic
+  Rebuttal, Java takes every spell ability that the card has, not the one that was countered, so its targets and X
+  are gone and a card with two ways to be cast is copied twice. Ertai's Meddling keeps the ability itself and puts
+  the exiled card back onto the stack as the copy (`UseOriginalHost$`), which nothing else does. What comes of either
+  has to be seen in a recording with players that choose at random, before it is worth to build it.
+- Word of Command lets a player play a card while another one decides, and only that way to pay is open which uses
+  mana from lands for this card (`SpellAbilityProperty` with `ManaAbilityCantPaidFor`). That is asked of the cost that
+  is being paid, in the middle of paying it. Here a payment is planned as a whole before anything is tapped, so it
+  would need a second way to pay, for one card.
 
 ## Done
 

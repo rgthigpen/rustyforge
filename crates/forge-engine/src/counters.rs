@@ -2,6 +2,8 @@
 
 use std::sync::{Arc, LazyLock};
 
+use forge_cards::compile::compile;
+use forge_cards::script::RawCard;
 use forge_cards::types::{TypeChange, TypeLists};
 use forge_cards::{CoreType, TriggerType};
 
@@ -11,8 +13,8 @@ use crate::layers::What;
 use crate::lower::{activated, simple};
 use crate::replace::{self, Attempt, Occasion, Outcome, Replacement};
 use crate::rules::{
-    AbilityChange, Activated, Alternative, Amount, Base, Cost, CounterKind, Defined, Filter, Gained, Kinds, KwSet,
-    Like, Losing, Op, Produced, Prop, Valid, Zone,
+    AbilityChange, Activated, Alternative, Amount, Base, CardRules, Cost, CounterKind, Defined, Filter, Gained, Kinds,
+    KwSet, Like, Losing, Op, Produced, Prop, Valid, Zone,
 };
 use crate::state::{CardId, Cause, Ctx, Game, PlayerId, Snap, Step, Target};
 use crate::turn::Stop;
@@ -22,11 +24,18 @@ use crate::watched::{Flag, Key, Thing};
 pub(crate) type Puts = Vec<(Target, CounterKind, i32)>;
 
 /// What a kind of counter makes of what it is on, apart from its size. Java: `Card.createCounterStatic`.
-fn effects_of(kind: &CounterKind) -> Vec<What> {
+fn effects_of(kind: &CounterKind, n: i32) -> Vec<What> {
     match kind {
+        // unlike the other keywords that counters give, this one counts each time
+        CounterKind::Named(name) if &**name == "Exalted" => {
+            let gain =
+                Gained { named: vec![EXALTED.named[0].clone(); usize::try_from(n).unwrap_or(0)], ..Gained::default() };
+            vec![What::Abilities(Arc::new(AbilityChange { gain, ..AbilityChange::default() }))]
+        }
         CounterKind::Keyword(k) => {
             vec![What::Abilities(Arc::new(AbilityChange::keywords(KwSet::EMPTY.with(*k))))]
         }
+        CounterKind::Named(name) if &**name == "Decayed" => vec![What::Abilities(Arc::clone(&DECAYED))],
         // a land with no abilities but mana of its colours
         CounterKind::Named(name) if &**name == "MANABOND" => {
             let mut types = TypeChange::new(&TypeLists::default());
@@ -40,10 +49,36 @@ fn effects_of(kind: &CounterKind) -> Vec<What> {
     }
 }
 
+/// The keyword, which is more than a yes or no.
+static DECAYED: LazyLock<Arc<AbilityChange>> = LazyLock::new(|| {
+    let types = TypeLists::default();
+    let (raw, _) = forge_cards::script::RawCard::parse("Name:Decayed\nTypes:Creature\nK:Decayed\n");
+    let (card, _) = forge_cards::compile::compile(&raw, &types, |_| None);
+    let rules =
+        crate::lower::lower(&card, &types, &|name| Err(format!("token {name}"))).expect("it is a known keyword");
+    let gain = Gained { named: rules.named.clone(), ..Gained::default() };
+    Arc::new(AbilityChange { gain, ..AbilityChange::default() })
+});
+
+static EXALTED: LazyLock<CardRules> = LazyLock::new(|| {
+    let types = TypeLists::default();
+    let (raw, _) = RawCard::parse("Name:Exalted\nTypes:Creature\nPT:0/0\nK:Exalted\n");
+    let (card, _) = compile(&raw, &types, |_| None);
+    crate::lower::lower(&card, &types, &|name: &str| Err(format!("token {name}"))).expect("a keyword of Forge's")
+});
+
 /// Mana of any color that the card has by then.
 static BONDED: LazyLock<Arc<Activated>> = LazyLock::new(|| {
     let kinds = Kinds::Like(Like::ColorOf(Valid::Defined(Defined::Source)));
-    let mana = Op::Mana(Produced { kinds, amount: Amount::Fixed(1), each: None, who: Defined::You, spec: None });
+    let mana = Op::Mana(Produced {
+        kinds,
+        amount: Amount::Fixed(1),
+        each: None,
+        who: Defined::You,
+        chooser: None,
+        firebends: false,
+        spec: None,
+    });
     let text = "Add one mana of any of this card's colors.".to_owned();
     Arc::new(Activated { is_mana: true, ..activated(Cost::tap(), simple(mana), text) })
 });
@@ -112,7 +147,7 @@ impl Game {
             let times = self.card(id).counter_times.clone();
             for (kind, n) in self.card(id).counters.clone() {
                 let since = times.iter().find(|(k, _)| *k == kind).map_or(0, |(_, t)| *t);
-                for what in effects_of(&kind) {
+                for what in effects_of(&kind, n) {
                     self.card_mut(id).change(since, what);
                 }
                 let equipment = self.card(id).base().types.has_subtype("Equipment");

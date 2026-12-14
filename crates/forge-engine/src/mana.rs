@@ -582,6 +582,7 @@ impl Game {
                 }
                 out
             }
+            Kinds::Each(0) => Vec::new(),
             Kinds::Each(set) | Kinds::Different(set) => vec![vec![*set; n]],
             Kinds::Identity => vec![vec![self.identity_mana(ctx.you); n]].into_iter().filter(|o| o[0] != 0).collect(),
             Kinds::Fixed(kinds) => vec![kinds.iter().cycle().take(n * kinds.len()).map(|k| 1 << k).collect()],
@@ -594,6 +595,10 @@ impl Game {
             Kinds::ColorsOf(cards) => {
                 let colors = self.colors_among(cards, ctx);
                 vec![(0..5).map(|k| 1 << k).filter(|k| colors & k != 0).collect()]
+            }
+            Kinds::Noted => {
+                let noted: Vec<_> = self.chosen(ctx).mana.iter().map(|k| 1 << k).collect();
+                if noted.is_empty() { Vec::new() } else { vec![noted] }
             }
             // how much there will be by then is not known
             Kinds::Again => Vec::new(),
@@ -688,16 +693,28 @@ impl Game {
         let made = output.iter().fold(0, |set, k| set | k);
         let mut out = Vec::new();
         let card = self.snap(tapped);
-        for id in self.static_sources() {
+        // in the order in which they happen later
+        let made_at_all =
+            |e: &Event| matches!(e, Event::ManaAdded { by_mana_ability, .. } if *by_mana_ability != Some(false));
+        let tapped_for_it = |e: &Event| matches!(e, Event::TappedForMana { .. });
+        let sources: Vec<_> = self.static_sources().collect();
+        let both = sources.iter().map(|id| (*id, true)).chain(sources.iter().map(|id| (*id, false)));
+        for (id, at_all) in both {
             let zone = self.card(id).zone;
             for t in self.card(id).rules.triggers.iter().filter(|t| t.immediate && t.works_in(zone)) {
-                let Event::TappedForMana { .. } = &t.event else { continue };
+                if !(if at_all { made_at_all(&t.event) } else { tapped_for_it(&t.event) }) {
+                    continue;
+                }
                 let mut ctx = self.ctx(id);
-                if self.tapped_for_mana_matches(&t.event, &card, p, made, &ctx) && self.all_hold(&t.conditions, &ctx) {
+                if self.mana_event_matches(&t.event, &card, p, made, &ctx) && self.all_hold(&t.conditions, &ctx) {
                     let cause = Arc::new(self.tapped_for_mana_cause(&card, p, made));
                     ctx.cause = Some(Arc::clone(&cause));
-                    let event =
-                        Happened::TappedForMana { card: Arc::clone(&card), player: p, made, attached: Vec::new() };
+                    let card = Arc::clone(&card);
+                    let event = if at_all {
+                        Happened::ManaAdded { card, player: p, made, by_mana_ability: true }
+                    } else {
+                        Happened::TappedForMana { card, player: p, made, attached: Vec::new() }
+                    };
                     let times = 1 + self.trigger_counts(t, &ctx, (&event, &cause), &[], &mut None).1;
                     for e in (0..times).flat_map(|_| t.effect.chain()) {
                         if let Op::Mana(m) = &e.op
@@ -731,11 +748,17 @@ impl Game {
             return Ok(0);
         }
         let id = ctx.source.obj.id;
+        let chooser =
+            made.chooser.as_ref().and_then(|d| self.defined_players(d, ctx, steps).first().copied()).unwrap_or(p);
         let planned = ctx.choose.clone();
         let mut kinds = Vec::new();
         match &made.kinds {
             Kinds::Fixed(list) => {
                 kinds.extend(list.iter().cycle().take(n * list.len()).map(|k| usize::from(*k)));
+                ctx.choose.drain(..kinds.len().min(ctx.choose.len()));
+            }
+            Kinds::Noted => {
+                kinds.extend(self.chosen(ctx).mana.iter().map(|k| usize::from(*k)));
                 ctx.choose.drain(..kinds.len().min(ctx.choose.len()));
             }
             Kinds::ColorsOf(_) | Kinds::Again => {
@@ -753,7 +776,7 @@ impl Game {
                 for s in symbols {
                     // CR 106.8: one that is also two generic mana can be that
                     let two = if *generic && s.mana_value() == 2 { COLORLESS_MANA } else { 0 };
-                    match self.choose_kind(io, p, s.kinds() & ANY_COLOR | two, id, ctx)? {
+                    match self.choose_kind(io, chooser, s.kinds() & ANY_COLOR | two, id, ctx)? {
                         Some(5) => more += 2,
                         kind => kinds.extend(kind),
                     }
@@ -767,7 +790,7 @@ impl Game {
                     Kinds::Chosen { or, .. } => or | self.chosen_colors(ctx).0,
                     _ => 0,
                 };
-                let chosen = self.choose_kind(io, p, set, id, ctx)?;
+                let chosen = self.choose_kind(io, chooser, set, id, ctx)?;
                 ctx.choose.drain(..(n - 1).min(ctx.choose.len()));
                 kinds.extend(chosen.iter().cycle().take(if chosen.is_some() { n } else { 0 }));
             }
@@ -780,7 +803,7 @@ impl Game {
                     _ => 0,
                 };
                 for _ in 0..n {
-                    let Some(kind) = self.choose_kind(io, p, set, id, ctx)? else { break };
+                    let Some(kind) = self.choose_kind(io, chooser, set, id, ctx)? else { break };
                     let each = made.each.as_ref().map_or(1, |n| self.amount(n, ctx, steps));
                     let each = usize::try_from(each).unwrap_or(0);
                     ctx.choose.drain(..each.saturating_sub(1).min(ctx.choose.len()));
@@ -801,6 +824,7 @@ impl Game {
         let one =
             |kind: &usize| Mana { kind: *kind, snow, source: Arc::clone(&source), spec: made.spec.clone(), by: p };
         let mana = kinds.iter().map(one);
+        ctx.mana_made += i32::try_from(mana.len()).unwrap_or(0);
         self.player_mut(p).pool.extend(mana);
         Ok(kinds.iter().fold(0, |set, k| set | 1 << k))
     }

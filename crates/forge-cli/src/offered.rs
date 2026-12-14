@@ -140,6 +140,7 @@ struct Around {
     hand: Vec<Arc<CardRules>>,
     graveyard: Vec<Arc<CardRules>>,
     lands: Vec<Arc<CardRules>>,
+    all: Library,
 }
 
 impl Around {
@@ -147,13 +148,20 @@ impl Around {
         let find = |names: &[&str]| -> io::Result<Vec<_>> {
             names.iter().map(|n| library.find(n).map_err(|e| io::Error::other(format!("{n}: {e:?}")))).collect()
         };
-        Ok(Self { field: find(FIELD)?, hand: find(HAND)?, graveyard: find(GRAVEYARD)?, lands: find(LANDS)? })
+        Ok(Self {
+            all: library.clone(),
+            field: find(FIELD)?,
+            hand: find(HAND)?,
+            graveyard: find(GRAVEYARD)?,
+            lands: find(LANDS)?,
+        })
     }
 
     /// Plays one game with the card in this zone and adds what was offered.
     fn look(&self, rules: &Arc<CardRules>, zone: Zone, seed: i64, offered: &Rc<RefCell<Offered>>) {
         let library = || self.lands.iter().chain(&self.hand).cloned().cycle().take(40).collect::<Vec<_>>();
-        let mut game = Game::new(vec![("a".to_owned(), library()), ("b".to_owned(), library())], seed, false);
+        let mut game =
+            Game::new(self.all.clone(), vec![("a".to_owned(), library()), ("b".to_owned(), library())], seed, false);
         for p in [PlayerId(0), PlayerId(1)] {
             for (cards, to) in
                 [(&self.field, Zone::Battlefield), (&self.hand, Zone::Hand), (&self.graveyard, Zone::Graveyard)]

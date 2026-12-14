@@ -97,6 +97,17 @@ const UNREAD: &[(&str, &str)] = &[
     ("", "Ultimate"),
     // keeps effects that change words away from this one, and none of those are known here
     ("", "LockInText"),
+    // `Charm` reads what each of its modes costs
+    ("", "Pawprint"),
+    // `TokenEffect` and `ImmediateTriggerEffect` never ask for these
+    ("Token", "Destination"),
+    ("Token", "EffectZone"),
+    ("ImmediateTrigger", "Defined"),
+    ("Play", "Mandatory"),
+    ("DealDamage", "CounterNum"),
+    // only for the text that people see
+    ("ChooseCard", "ChoiceTitleAppend"),
+    ("ChooseCard", "OrString"),
     ("AttackerBlockedByCreature", "ValidBlocked"),
     ("Attacks", "Mandatory"),
     ("Attacks", "TargetMin"),
@@ -412,6 +423,8 @@ impl<'a> Lower<'a> {
             cast_only: Vec::new(),
             extra_cost: Cost::default(),
             optional: Vec::new(),
+            announced: Vec::new(),
+            chooses: None,
             one_of: Vec::new(),
             gift: None,
             activated: Vec::new(),
@@ -480,10 +493,6 @@ impl<'a> Lower<'a> {
             });
             note(lowered);
         }
-        // what it says about its own cost can be about a number that is named as it is cast
-        let spell = f.abilities.iter().find(|a| a.kind == AbilityKind::Spell);
-        let name = spell.and_then(|a| self.announced(a));
-        let named = Lower { x_names: name.as_slice(), ..self };
         for s in &f.statics {
             if s.modes[..] == [StaticMode::OptionalCost] && s.params.get("ValidCard") == Some("Card.Self") {
                 note(self.optional_cost(s, &mut rules));
@@ -497,7 +506,7 @@ impl<'a> Lower<'a> {
                     note(self.filter(f).map(|f| rules.statics.push(Arc::new(only(f)))));
                 }
             } else {
-                note(named.static_ability(s).map(|s| rules.statics.extend(s.into_iter().map(Arc::new))));
+                note(self.static_ability(s).map(|s| rules.statics.extend(s.into_iter().map(Arc::new))));
             }
         }
         for r in &f.replacements {
@@ -585,6 +594,13 @@ impl<'a> Lower<'a> {
         })
     }
 
+    /// The numbers besides X that its player names before they cast the spell.
+    pub(crate) fn announced(&self) -> Vec<&'a str> {
+        let spells = self.face.abilities.iter().filter(|a| a.kind == AbilityKind::Spell);
+        let names = spells.filter_map(|a| a.params.get("Announce")).flat_map(|names| names.split(','));
+        names.filter(|name| *name != "X").collect()
+    }
+
     pub(crate) fn amount(self, text: &str) -> Lowered<Amount> {
         if let Some(rest) = text.strip_prefix('-') {
             return Ok(match self.amount(rest)? {
@@ -599,6 +615,10 @@ impl<'a> Lower<'a> {
         if self.x_names.contains(&text) {
             return Ok(Amount::Count(Box::new(Count::XPaid)));
         }
+        if let Some(i) = self.announced().iter().position(|name| *name == text) {
+            let i = u8::try_from(i).ok().filter(|i| *i < 2).ok_or("param Announce of many")?;
+            return Ok(Amount::Count(Box::new(Count::Extra(Extra::Announced(i)))));
+        }
         if text == "CostCountersRemoved" {
             return Ok(Amount::Count(Box::new(Count::CountersPaid)));
         }
@@ -611,7 +631,7 @@ impl<'a> Lower<'a> {
         if text == "AFLifeLost" {
             return Ok(Amount::Count(Box::new(Count::LifeLostThisWay)));
         }
-        let counted = ["EvenResults", "OddResults", "DifferentResults", "Doubles"];
+        let counted = ["EvenResults", "OddResults", "DifferentResults", "Doubles", "MaxRolls"];
         if matches!(text, "Wins" | "Losses" | "VoteNum" | "Votes") || counted.contains(&text) {
             return Ok(Amount::Count(Box::new(Count::Var(text.to_owned(), None))));
         }
@@ -712,6 +732,10 @@ impl<'a> Lower<'a> {
             && let Some(amount) = self.measure_of(Defined::PaidWhenCast(how), &e.body)
         {
             return amount;
+        }
+        // whether the spell that it was is asked about that, or the card, is the same here
+        if e.scope.as_deref() == Some("CastSA") && e.body.starts_with("OptionalGenericCostPaid.") {
+            return self.expr(&Expr { scope: None, ..e.clone() });
         }
         if e.scope.is_some() || e.operators.len() > 1 {
             return Err(missing());
@@ -862,6 +886,18 @@ impl<'a> Lower<'a> {
                     Err(missing())
                 }
             }
+            // the players among all that were attacked
+            "TriggeredPlayersDefenders" if self.trigger == Some(TriggerType::Attacks) && e.body == "Amount" => {
+                count(Count::TriggerAmount)
+            }
+            "TriggeredSpellAbility"
+                if self.trigger == Some(TriggerType::AbilityResolves) && e.body == "AmountManaProduced" =>
+            {
+                count(Count::TriggerAmount)
+            }
+            "TriggerCount" if self.trigger == Some(TriggerType::Scry) && e.body == "ScryBottom" => {
+                count(Count::ScriedAway)
+            }
             "TriggerCount" if matches!(e.body.as_str(), "DamageAmount" | "LifeAmount") => count(Count::TriggerAmount),
             "TriggerCount"
                 if matches!(
@@ -954,6 +990,13 @@ impl<'a> Lower<'a> {
         };
         match e.operators.first() {
             None => Ok(value),
+            // Java: `AbilityUtils.playerXCount`, which is nothing at all without any players, whatever is added to it
+            Some(op) if e.source.starts_with("PlayerCountRemembered") => {
+                let players = self.expr(&Expr { body: "Amount".to_owned(), operators: Vec::new(), ..e.clone() })?;
+                let yes = Amount::Math(Box::new(value), vec![self.math(op)?]);
+                let (no, b) = (Amount::Fixed(0), Amount::Fixed(1));
+                Ok(Amount::Count(Box::new(Count::Compare { a: players, cmp: Cmp::Ge, b, yes, no })))
+            }
             Some(op) => Ok(Amount::Math(Box::new(value), vec![self.math(op)?])),
         }
     }
@@ -1088,6 +1131,7 @@ impl<'a> Lower<'a> {
                 self.filter(&body["SecondMostProminentColor ".len()..]).and_then(|f| count(Count::SecondColor(f)))
             }
             "Blessing" => either(Milestone::Blessing, rest),
+            "AllFourBend" => either(Milestone::AllBent, rest),
             "MaxSpeed" => either(Milestone::MaxSpeed, rest),
             "Night" => either(Milestone::Night, rest),
             "YourSpeed" if rest.is_empty() => {
@@ -1280,6 +1324,7 @@ impl<'a> Lower<'a> {
             ("TargetedCard", Defined::TargetedCards),
             ("Targeted", Defined::TargetedCards),
             ("TriggeredCard", Defined::TriggerCard),
+            ("TriggeredAttacker", Defined::TriggerCard),
             ("Triggered", Defined::TriggerCard),
         ];
         let Some((name, mut about)) = found.into_iter().find(|(name, _)| begins(name)) else {
@@ -1287,7 +1332,11 @@ impl<'a> Lower<'a> {
         };
         if about == Defined::TriggerCard {
             // where it is kept depends on the event
-            about = self.defined("TriggeredCard")?;
+            about = self.defined(if name == "TriggeredAttacker" { name } else { "TriggeredCard" })?;
+            // and for a move it is the card as it was, for example face down
+            if self.trigger == Some(TriggerType::ChangesZone) && name != "TriggeredAttacker" {
+                about = Defined::TriggerCard;
+            }
             if text.contains("Attached") {
                 return Err("filter about what was attached to it".to_owned());
             }
@@ -1298,7 +1347,9 @@ impl<'a> Lower<'a> {
         if about == Defined::TargetedCards && targeting > 1 {
             return Err(format!("filter {name} with several targets"));
         }
-        let inner = self.filter(&text.replace(name, "Card"))?;
+        // alone it means just that card
+        let itself = text == name && name.starts_with("Triggered");
+        let inner = if itself { self.filter("Card.Self")? } else { self.filter(&text.replace(name, "Card"))? };
         Ok(Filter(vec![Alternative { props: vec![(false, Prop::About(about, inner))], ..alternative(Base::Card) }]))
     }
 
@@ -1306,6 +1357,7 @@ impl<'a> Lower<'a> {
         let base = match a.base.as_str() {
             "Card" | "card" => Base::Card,
             "Emblem" => Base::Emblem,
+            "Boon" => Base::Boon,
             "Effect" => Base::Effect,
             "Permanent" => Base::Permanent,
             "Spell" => Base::Spell,
@@ -1345,7 +1397,8 @@ impl<'a> Lower<'a> {
         let no = |p| Ok((true, p));
         match name {
             "Self" => return yes(Prop::SelfCard),
-            "Other" => return yes(Prop::Other),
+            // Java only looks how it begins, as in `Aura.Other.YouOwn`
+            _ if name == "Other" || name.starts_with("Other.") => return yes(Prop::Other),
             "StrictlyOther" => return no(Prop::Strictly),
             "YouCtrl" | "YourTeamCtrl" => return yes(Prop::YouControl),
             "StrictlySelf" => return yes(Prop::Strictly),
@@ -1368,6 +1421,8 @@ impl<'a> Lower<'a> {
             // copies of permanent spells become tokens without having been created as such
             "tokenCreated" => return yes(Prop::Fact(Fact::CreatedToken)),
             "token" => return yes(Prop::Token),
+            "copiedSpell" => return yes(Prop::CopiedSpell),
+            "nonCopiedSpell" => return no(Prop::CopiedSpell),
             "nonToken" => return no(Prop::Token),
             "attacking" => return yes(Prop::Attacking),
             // not a number to compare the power with
@@ -1424,6 +1479,7 @@ impl<'a> Lower<'a> {
             "nonChosenCard" => return no(Prop::ChosenCard(false)),
             "ChosenType" => return yes(Prop::ChosenType),
             "IsNotChosenType" => return no(Prop::ChosenType),
+            _ if name.starts_with("ChosenMode") => return yes(Prop::ChosenMode(name["ChosenMode".len()..].to_owned())),
             "ChosenColor" => return yes(Prop::ChosenColor(false)),
             "AnyChosenColor" => return yes(Prop::ChosenColor(true)),
             "AssociatedWithChosenColor" => return yes(Prop::ChosenLand),
@@ -1526,6 +1582,7 @@ impl<'a> Lower<'a> {
                 None if rest.is_empty() => Prop::Shares(what, None),
                 None => break,
                 Some("MostProminentColor") if what == Shared::Color => Prop::SharesMostCommonColor,
+                Some("TriggeredProduced") if what == Shared::Color => Prop::SharesMadeColor,
                 Some("YourGraveyard") => Prop::SharesWithAny(what, Zone::Graveyard, self.filter("Card.YouOwn")?),
                 Some("Graveyard") => Prop::SharesWithAny(what, Zone::Graveyard, card()),
                 Some("Battlefield") => Prop::SharesWithAny(what, Zone::Battlefield, card()),
@@ -1538,6 +1595,9 @@ impl<'a> Lower<'a> {
                 Some(text) => Prop::Shares(what, Some(self.defined_in_filter(text)?)),
             };
             return Ok((negated, prop));
+        }
+        if let Some(d @ ("TriggeredSpellAbility" | "TriggeredSourceSA")) = name.strip_prefix("CanBeTargetedBy") {
+            return yes(Prop::FitsSpell(self.defined(d)?));
         }
         if let Some(who) = name.strip_prefix("ControlledBy ") {
             return yes(Prop::ControlledBy(self.whose(who)?));
@@ -1639,9 +1699,11 @@ impl<'a> Lower<'a> {
 
     pub(crate) fn player_prop(self, name: &str) -> Lowered<Prop> {
         if let Some(what) = name.strip_prefix("controls") {
-            let (filter, compare) = what.split_once('_').unwrap_or((what, "GE1"));
+            // Java: `PlayerProperty`, where a `\\` before a `_` keeps it in the filter
+            let end = what.match_indices('_').map(|(i, _)| i).find(|i| !what[..*i].ends_with('\\'));
+            let (filter, compare) = end.map_or((what, "GE1"), |i| (&what[..i], &what[i + 1..]));
             let (cmp, n) = self.compare(compare)?;
-            return Ok(Prop::Controls(self.filter(filter)?, cmp, n));
+            return Ok(Prop::Controls(self.filter(&filter.replace("\\_", "_"))?, cmp, n));
         }
         if let Some(compare) = name.strip_prefix("life") {
             let (cmp, n) = self.compare(compare)?;
@@ -1662,6 +1724,10 @@ impl<'a> Lower<'a> {
             "descended" => Prop::Descended,
             "EnchantedController" => Prop::Is(Box::new(Defined::ControllerOf(Box::new(Defined::AttachedTo)))),
             "Chosen" => Prop::ChosenPlayer,
+            _ if name.starts_with("PlayerUID_") => {
+                let seat = name["PlayerUID_".len()..].parse().map_err(|_| format!("filter {name}"))?;
+                Prop::Seat(seat)
+            }
             "LostLifeThisTurn" => Prop::Fact(Fact::LostLife),
             "wasDealtDamageThisTurn" => Prop::Fact(Fact::DealtDamageThisTurn),
             "committedCrimeThisTurn" => Prop::Fact(Fact::Criminal),
@@ -1758,6 +1824,26 @@ impl<'a> Lower<'a> {
         {
             return self.defined_with(rest, targets);
         }
+        if let Some(rest) = text.strip_prefix("Spawner>")
+            && self.spawner.is_some()
+        {
+            let then = Lower { trigger: self.spawner, spawner: None, recalls: false, ..self };
+            return Ok(Defined::Spawned(Box::new(then.defined_with(rest, false)?)));
+        }
+        if let Some(how) = text.strip_prefix("TriggeredSpellAbility>").and_then(paid)
+            && self
+                .trigger
+                .and_then(crate::watched::keys)
+                .is_some_and(|k| k.contains(&crate::watched::Key::SpellAbility))
+        {
+            return Ok(Defined::PaidForEvent(how));
+        }
+        // Java: the end of `AbilityUtils.getDefinedPlayers`
+        if let Some(them) = text.strip_suffix("AndYou")
+            && text.starts_with("Triggered")
+        {
+            return Ok(Defined::All(vec![Defined::You, self.defined_with(them, targets)?]));
+        }
         let controller = |d| Defined::ControllerOf(Box::new(d));
         let owner = |d| Defined::OwnerOf(Box::new(d));
         let now = |d| Defined::Now(Box::new(d));
@@ -1775,6 +1861,10 @@ impl<'a> Lower<'a> {
             "ThisTargetedPlayer" | "ThisTargetedCard" if targets => Defined::Targets,
             "ThisTargetedController" if targets => controller(Defined::Targets),
             "ThisTargetedOwner" if targets => owner(Defined::Targets),
+            // in a filter, which does not know the parts
+            "ThisTargetedPlayer" | "ThisTargetedCard" => Defined::ThisTargets,
+            "ThisTargetedController" => controller(Defined::ThisTargets),
+            "ThisTargetedOwner" => owner(Defined::ThisTargets),
             "ParentTarget" => Defined::ParentTargets,
             "TargetedSource" => Defined::TargetedSources,
             "ParentTargetedController" => controller(Defined::ParentTargets),
@@ -1792,7 +1882,6 @@ impl<'a> Lower<'a> {
             "Convoked" => Defined::Convoked,
             "CardOwner" => owner(Defined::Source),
             "CorrectedSelf" => now(Defined::Source),
-            "ThisTargetedCard" if targets => Defined::Targets,
             "ImprintedController" => controller(Defined::ImprintedLki),
             "ImprintedOwner" => owner(Defined::Imprinted),
             "ExiledWith" => Defined::ExiledWith,
@@ -1824,10 +1913,12 @@ impl<'a> Lower<'a> {
             "ChosenPlayer" | "Player.Chosen" => Defined::ChosenPlayer,
             "ChoosingPlayer" => Defined::ModeChooser,
             "ActivePlayer" | "Player.Active" => Defined::ActivePlayer,
+            // there are no teams, and it is only asked about damage in combat
+            "AttackingPlayer" if matches!(self.trigger, Some(T::DamageDoneOnce | T::DamageDone)) => {
+                Defined::ActivePlayer
+            }
             "EffectSource" if self.in_effect => Defined::EffectSource,
             "Caster" => Defined::Caster,
-            "FlippedHeads" => Defined::Flipped { heads: true },
-            "FlippedTails" => Defined::Flipped { heads: false },
             "OriginalHost" => Defined::OriginalHost,
             "OriginalHostController" => controller(Defined::OriginalHost),
             "RememberedFirst" => Defined::First(Box::new(Defined::Remembered)),
@@ -1900,6 +1991,10 @@ impl<'a> Lower<'a> {
             _ if text.starts_with("Opponent.HasCardsIn") => {
                 Defined::Where(Box::new(Defined::Opponents), self.filter(text)?)
             }
+            // a seat
+            _ if text.starts_with("PlayerUID_") => {
+                Defined::Where(Box::new(Defined::Players), self.filter(&format!("Player.{text}"))?)
+            }
             // players by what is true of them, even if that is about other players
             _ if ["Player.", "Opponent.", "You."].iter().any(|b| text.starts_with(b))
                 && text.contains(' ')
@@ -1910,6 +2005,9 @@ impl<'a> Lower<'a> {
             _ if let Some((all, some)) = all_but(text) => {
                 Defined::Except(Box::new(all), Box::new(self.defined_with(some, targets)?))
             }
+            // Decaying Soil gives itself the ability of its trigger as one to activate, which then finds nothing
+            "TriggeredNewCardLKICopy" if self.trigger.is_none() => Defined::All(Vec::new()),
+            _ if text.starts_with("Flipped") => Defined::Flipped { heads: text == "FlippedHeads" },
             _ if self.trigger.is_none() => return Err(format!("defined {text}")),
             _ if let Some(d) = self.trigger.and_then(|t| self.watched_object(t, text)) => d?,
             "TriggeredCardLKILKICopy" if self.trigger == Some(T::ChangesZone) => Defined::TriggerCardBefore,
@@ -1933,6 +2031,10 @@ impl<'a> Lower<'a> {
             "TriggeredAttacker" | "TriggeredSource" => now(Defined::TriggerCard),
             "TriggeredBlockerLKICopy" if blocks => Defined::TriggerCard,
             "TriggeredBlocker" if blocks => now(Defined::TriggerCard),
+            "TriggeredBlockersLKICopy" if self.trigger == Some(T::AttackerBlocked) => Defined::Event(Key::Blockers),
+            "TriggeredBlockers" if self.trigger == Some(T::AttackerBlocked) => now(Defined::Event(Key::Blockers)),
+            "TriggeredAttackersLKICopy" if blocks => Defined::Event(Key::Attackers),
+            "TriggeredAttackers" if blocks => now(Defined::Event(Key::Attackers)),
             "TriggeredSourceController" => controller(Defined::TriggerCard),
             "TriggeredTargetLKICopy" => Defined::TriggerTarget,
             "TriggeredObjectLKICopy" if self.trigger == Some(TriggerType::Unattached) => Defined::TriggerTarget,
@@ -1943,8 +2045,13 @@ impl<'a> Lower<'a> {
             "DefendingPlayer" => Defined::AttackedBySource,
             "TriggeredAttackerController" if blocks => controller(Defined::TriggerTarget),
             "TriggeredAttackerController" => controller(Defined::TriggerCard),
+            "TriggeredAttackerOwner" if !blocks => owner(Defined::TriggerCard),
+            "TriggeredEnlisted" if self.trigger == Some(T::Enlisted) => now(Defined::TriggerTarget),
             "TriggeredBlockerController" if blocks => controller(Defined::TriggerCard),
-            "TriggeredDefender" if self.trigger == Some(T::Attacks) => now(Defined::TriggerTarget),
+            "TriggeredCards" if self.trigger == Some(T::SeekAll) => now(Defined::Event(Key::Cards)),
+            "TriggeredDefender" if matches!(self.trigger, Some(T::Attacks | T::AttackerBlocked)) => {
+                now(Defined::TriggerTarget)
+            }
             _ => return Err(format!("defined {text}")),
         })
     }
@@ -2063,6 +2170,10 @@ impl<'a> Lower<'a> {
 
     pub(crate) fn effect_from(self, a: &Ability, r: &Reader<'_>) -> Lowered<Arc<Effect>> {
         r.get(a.kind.prefix());
+        // Java: `AbilityFactory.parseAbilityCost`. What belongs to another ability has no cost, whatever it says
+        if a.kind == AbilityKind::Sub {
+            r.get("Cost");
+        }
         if self.face.types.core.contains(&CoreType::Dungeon) {
             // see `Lower::rooms`
             r.get("RoomName");
@@ -2081,7 +2192,8 @@ impl<'a> Lower<'a> {
         }
         let op = self.op(a.api, r, target.is_some())?;
         let mut conditions = self.conditions(r, "Condition")?;
-        if let Some(name) = r.get("Condition") {
+        // Java only looks for names that it knows, and one script has its text there
+        if let Some(name) = r.get("Condition").filter(|name| !name.starts_with("Add one mana")) {
             let mut condition = self.named_condition(name)?;
             if name == "OptionalCost" && !r.flag("ConditionOptionalPaid")? {
                 condition.cmp = Cmp::Lt;
@@ -2113,7 +2225,14 @@ impl<'a> Lower<'a> {
                     Some("WhenNotPaid") => Some(false),
                     Some(w) => return Err(r.bad("UnlessResolveSubs", w)),
                 };
-                Some(Unless { cost, cost_of, payer, switched: r.flag("UnlessSwitched")?, then })
+                Some(Unless {
+                    cost,
+                    cost_of,
+                    payer,
+                    switched: r.flag("UnlessSwitched")?,
+                    then,
+                    remember: r.get("RememberDiscarded").is_some(),
+                })
             }
         };
         let next = r.get("SubAbility").map(|name| self.sub(name)).transpose()?;
@@ -2121,7 +2240,17 @@ impl<'a> Lower<'a> {
         let next = next.filter(|_| !matches!(op, Op::Charm { .. }));
         let remember_targets = r.flag("RememberTargets")?;
         let forget_others = r.flag("ForgetOtherTargets")?;
-        let effect = Arc::new(Effect { op, target, conditions, unless, remember_targets, forget_others, next });
+        let mana = a.cost.as_ref().and_then(|c| c.mana.as_ref());
+        let remember_mana = match (r.flag("RememberCostMana")?, mana) {
+            (false, _) => None,
+            (true, None) => return Err(format!("param {} RememberCostMana", a.api)),
+            (true, Some(mana)) => {
+                let xs = mana.symbols.iter().filter(|s| **s == ManaSymbol::X).count() as i32;
+                Some((mana.mana_value(), xs))
+            }
+        };
+        let effect = Effect { op, target, conditions, unless, remember_targets, remember_mana, forget_others, next };
+        let effect = Arc::new(effect);
         if a.kind == AbilityKind::Sub {
             r.finish()?;
         }
@@ -2156,7 +2285,9 @@ impl<'a> Lower<'a> {
         // Java: `EarthbendEffect.buildSpellAbility`
         let own = (api == ApiType::Earthbend).then_some("Land.YouCtrl");
         let Some(filter) = r.get("ValidTgts").or(own) else { return Ok(None) };
-        let filter = self.filter(filter)?;
+        // Java: `CardProperty`, `NotDefined`, where only this one is in any script
+        let other = filter.contains(".NotDefinedParentTarget");
+        let filter = self.filter(&filter.replace(".NotDefinedParentTarget", ""))?;
         let moves = matches!(api, ApiType::ChangeZone | ApiType::ChangeZoneAll);
         let players = filter.0.iter().any(|a| matches!(a.base, Base::Player | Base::You | Base::Opponent | Base::Any));
         let zones = match (r.get("TgtZone"), r.get("Origin")) {
@@ -2221,6 +2352,9 @@ impl<'a> Lower<'a> {
         }
         if let Some(n) = r.get("MaxTotalTargetPower") {
             limits.push(TargetLimit::TotalPower(self.amount(n)?));
+        }
+        if other {
+            limits.push(TargetLimit::NoneOf(seen_before("ParentTarget")?));
         }
         if moves && let Some(kind) = r.get("TargetType") {
             limits.push(TargetLimit::Kind(self.filter(kind)?));
@@ -2371,7 +2505,8 @@ impl<'a> Lower<'a> {
                         Op::SacrificeSource
                     }
                     Some(f) => {
-                        Op::Sacrifice { who: who("You")?, filter: self.filter(f)?, amount: amount("Amount", "1")? }
+                        let filter = self.filter_by_type(f)?;
+                        Op::Sacrifice { who: who("You")?, filter, amount: amount("Amount", "1")? }
                     }
                     None => return Err("param Sacrifice without SacValid".to_owned()),
                 }
@@ -2398,6 +2533,7 @@ impl<'a> Lower<'a> {
                     "RememberCountered",
                     "RememberForCounter",
                     "RememberCounteredCMC",
+                    "RememberSplicedOntoCounteredSpell",
                     "RememberCounteredSA",
                     "ConditionWouldDestroy",
                     "DestroyPermanent",
@@ -2425,6 +2561,7 @@ impl<'a> Lower<'a> {
                     None => None,
                     Some("ThisTurn") => Some(Fresh::ThisTurn),
                     Some("ThisGame") => Some(Fresh::EverSince),
+                    Some("YourLastCombat") => Some(Fresh::LastCombat),
                     Some(other) => return Err(r.bad("ChoiceRestriction", other)),
                 };
                 let repeat = r.flag("CanRepeatModes")?;
@@ -2461,6 +2598,7 @@ impl<'a> Lower<'a> {
                     repeat,
                     fresh,
                     random,
+                    optional: r.flag("Optional")?,
                     // Java: `CharmEffect.makeChoices` only knows opponents
                     by_opponent: match r.get("Chooser") {
                         None => false,
@@ -2575,8 +2713,17 @@ impl<'a> Lower<'a> {
             out.push(Condition { value, cmp: Cmp::Eq, to: Amount::Fixed(1) });
         }
         if prefix.is_empty() {
-            for name in ["Threshold", "Metalcraft", "Delirium", "Hellbent", "Revolt", "Monarch", "Blessing", "MaxSpeed"]
-            {
+            for name in [
+                "Threshold",
+                "Metalcraft",
+                "Delirium",
+                "Hellbent",
+                "Revolt",
+                "Monarch",
+                "Blessing",
+                "EnduringStory",
+                "MaxSpeed",
+            ] {
                 if let Some(value) = r.get(name) {
                     // nobody at all, which is more than not you
                     let none = value.eq_ignore_ascii_case("None");
@@ -2708,6 +2855,10 @@ impl<'a> Lower<'a> {
         {
             let (cmp, to) = self.compare(r.get("SecondSVarCompare").unwrap_or("GE1"))?;
             out.push(Condition { value: self.amount(value)?, cmp, to });
+            if let Some(value) = r.get("CheckThirdSVar") {
+                let (cmp, to) = self.compare(r.get("ThirdSVarCompare").unwrap_or("GE1"))?;
+                out.push(Condition { value: self.amount(value)?, cmp, to });
+            }
         }
         Ok(out)
     }
@@ -2785,6 +2936,13 @@ impl<'a> Lower<'a> {
             "Solved" => {
                 (Count::SourceIs(self.filter("Card.IsSolved")?, Amount::Fixed(1), Amount::Fixed(0)), Cmp::Ge, 1)
             }
+            "Kicked" => {
+                return Ok(Condition {
+                    value: Amount::Count(Box::new(Count::TimesKicked)),
+                    cmp: Cmp::Ge,
+                    to: Amount::Fixed(1),
+                });
+            }
             _ => return Err(format!("condition {name}")),
         };
         Ok(Condition { value: Amount::Count(Box::new(value)), cmp, to: Amount::Fixed(to) })
@@ -2792,18 +2950,17 @@ impl<'a> Lower<'a> {
 
     // --- abilities ---
 
-    /// The number that the player names as this is cast or activated, under the name that the script has for it.
-    fn announced(self, a: &'a Ability) -> Option<&'a str> {
+    pub(crate) fn ability(self, a: &Ability, rules: &mut CardRules) -> Lowered<()> {
+        // the number that the player names as it is activated, under the name that the script has for it
         let number = |n: &&str| match self.face.svars.get(n) {
             Some(SVar::Number(_)) => true,
             Some(SVar::Expr(e)) => e.source == "Number",
             _ => false,
         };
-        a.params.get("Announce").filter(|n| *n != "X").filter(number)
-    }
-
-    pub(crate) fn ability(self, a: &Ability, rules: &mut CardRules) -> Lowered<()> {
-        if let Some(name) = self.announced(a).filter(|_| self.x_names.is_empty()) {
+        let named = a.params.get("Announce").filter(|n| *n != "X" && self.x_names.is_empty()).filter(number);
+        // that of a spell is something that is said as it is cast
+        let named = named.filter(|_| a.kind != AbilityKind::Spell);
+        if let Some(name) = named {
             return Lower { x_names: &[name], ..self }.ability(a, rules);
         }
         let r = Reader::new(a.api.name(), &a.params);
@@ -2845,7 +3002,8 @@ impl<'a> Lower<'a> {
             AbilityKind::Activated | AbilityKind::Static => {
                 let ability = self.activated_ability(a, &r, effect)?;
                 // Java: `MagicStack.add` resolves an `AbilityStatic` at once
-                let ability = Activated { immediate: a.kind == AbilityKind::Static, ..ability };
+                let immediate = a.kind == AbilityKind::Static;
+                let ability = Activated { immediate, chooses: self.chosen_first(&r)?, ..ability };
                 // Forge offers it once for each cost
                 if let Some(text) = r.get("AlternateCost") {
                     let cost = self.cost(&ScriptCost::parse(text).map_err(|e| format!("cost {e}"))?)?;
@@ -2860,14 +3018,36 @@ impl<'a> Lower<'a> {
         Ok(())
     }
 
+    /// `AnnounceType$`: what its player chooses before the targets. Java: `PlaySpellAbility.announceType`.
+    fn chosen_first(self, r: &Reader<'_>) -> Lowered<Option<Arc<Effect>>> {
+        let (api, params) = match r.get("AnnounceType") {
+            None => return Ok(None),
+            Some("CreatureType") => (ApiType::ChooseType, "Defined$ You | Type$ Creature".to_owned()),
+            Some("ChooseNumber") => {
+                let (min, max) = (r.need("Min")?, r.need("Max")?);
+                (ApiType::ChooseNumber, format!("Defined$ You | Min$ {min} | Max$ {max}"))
+            }
+            Some("Opponent") => (ApiType::ChoosePlayer, "Defined$ You | Choices$ Opponent".to_owned()),
+            Some(other) => return Err(r.bad("AnnounceType", other)),
+        };
+        self.scripted_effect(api, &params).map(Some)
+    }
+
     /// What an `SP$` line says about the cost of its spell.
     fn spell_cost(self, a: &Ability, r: &Reader<'_>, rules: &mut CardRules) -> Lowered<()> {
+        rules.chooses = self.chosen_first(r)?;
+        if !self.announced().is_empty() {
+            // only the words of the question
+            r.get("AnnounceTitle");
+            let most = r.get("AnnounceMax").map(|n| self.amount(n)).transpose()?;
+            rules.announced = vec![most; self.announced().len()];
+        }
         let Some(c) = &a.cost else { return self.own_changes(r, &mut rules.extra_cost) };
         let mut cost = self.cost(c)?;
         self.own_changes(r, &mut cost)?;
         // the script repeats the mana cost
         if c.mana.is_some() && c.mana != self.face.mana_cost {
-            return Err("cost differs from mana cost".to_owned());
+            rules.cast_for.clone_from(&c.mana);
         }
         cost.mana = Default::default();
         cost.x = cost.x.or_else(|| rules.extra_cost.x.take());
@@ -2952,6 +3132,11 @@ impl<'a> Lower<'a> {
                     Some(_) => cx.filter("Card")?,
                     None => need("ValidCard")?,
                 };
+                match r.get("Fizzle") {
+                    None => {}
+                    Some("True") => tests.push(crate::watched::Test::Flag(crate::watched::Flag::Fizzled, true)),
+                    Some(_) => tests.push(crate::watched::Test::Flag(crate::watched::Flag::Resolved, true)),
+                }
                 Event::ZoneChange { from, to, card }
             }
             T::Exiled => {
@@ -3073,7 +3258,13 @@ impl<'a> Lower<'a> {
             T::CaseSolved => Event::Solved { card: filter("ValidCard")?, player: filter("ValidPlayer")? },
             T::DayTimeChanges => Event::Did { deed: Deed::ChangeTime, player: None, card: None, first: false },
             T::Explores => Event::Explored { explorer: filter("ValidCard")?, found: filter("ValidExplored")? },
-            T::Taps => Event::Tapped { card: filter("ValidCard")?.unwrap_or_else(Filter::any_card) },
+            T::Taps => {
+                if let Some(attacks) = r.get("Attacker") {
+                    let attacks = attacks.eq_ignore_ascii_case("True");
+                    tests.push(crate::watched::Test::Flag(crate::watched::Flag::Attacks, attacks));
+                }
+                Event::Tapped { card: filter("ValidCard")?.unwrap_or_else(Filter::any_card) }
+            }
             T::Mutates => Event::Mutated { card: need("ValidCard")? },
             T::ManaExpend => {
                 let n = r.need("Amount")?;
@@ -3081,6 +3272,21 @@ impl<'a> Lower<'a> {
                 Event::Expended { player: filter("Player")?, amount }
             }
             T::Exerted => Event::Exerted { card: filter("ValidCard")?, player: filter("ValidPlayer")? },
+            T::ManaAdded => Event::ManaAdded {
+                card: filter("ValidSource")?,
+                player: filter("Player")?,
+                made: match r.get("Produced") {
+                    None => Some(63),
+                    Some("ChosenColor") => None,
+                    Some(text) => Some(mana_kinds(text).ok_or_else(|| r.bad("Produced", text))?),
+                },
+                by_mana_ability: match r.get("ValidSA") {
+                    None => None,
+                    Some("SpellAbility.ManaAbility") => Some(true),
+                    Some("SpellAbility.!ManaAbility") => Some(false),
+                    Some(text) => return Err(r.bad("ValidSA", text)),
+                },
+            },
             T::TapsForMana => Event::TappedForMana {
                 card: filter("ValidCard")?,
                 player: filter("Activator")?,
@@ -3174,7 +3380,7 @@ impl<'a> Lower<'a> {
                 cmp: Cmp::Eq,
                 to: Amount::Fixed(1),
             }),
-            Some(c) => return Err(format!("condition {c}")),
+            Some(c) => conditions.push(cx.named_condition(c)?),
         }
         let controller = r.get("TriggerController").map(|d| cx.defined(d)).transpose()?;
         // they are about who controls the source, and are checked again as the ability resolves
@@ -3460,13 +3666,19 @@ impl<'a> Lower<'a> {
                 let (itself, text) = (self.filter("Card.Self")?, format!("Bloodthirst {}", k.details));
                 rules.replacements.push(Arc::new(Replacement::entering(itself, put, vec![condition], text)));
             }
+            (Keyword::Bloodthirst, _) if k.details == "X" => {
+                let damaged = Amount::Count(Box::new(Count::DamageTaken(Defined::Opponents)));
+                let put = simple(Op::Act(crate::effects::enters_with(vec![CounterKind::P1P1], damaged)));
+                let (itself, text) = (self.filter("Card.Self")?, "Bloodthirst X".to_owned());
+                rules.replacements.push(Arc::new(Replacement::entering(itself, put, Vec::new(), text)));
+            }
             (Keyword::Dredge, _) => {
                 let n = Amount::Fixed(k.details.parse().map_err(|_| "keyword Dredge")?);
                 let mill = self.scripted_effect(ApiType::Mill, &format!("Defined$ You | NumCards$ {}", k.details))?;
                 let back = "Origin$ Graveyard | Destination$ Hand | Defined$ Self";
                 let back = self.scripted_effect(ApiType::ChangeZone, back)?;
                 let library = Count::Cards(Zone::Library, self.filter("Card.YouOwn")?);
-                let on = Occasion::Draws { player: Some(self.filter("You")?), not_first: false };
+                let on = Occasion::Draws { player: Some(self.filter("You")?), not_first: false, first_extra: false };
                 rules.replacements.push(Arc::new(Replacement {
                     optional: Some(Defined::Players),
                     zones: Some(vec![Zone::Graveyard]),
@@ -3534,7 +3746,7 @@ impl<'a> Lower<'a> {
                 types.every_creature = true;
                 let changeling = keyword == Keyword::Changeling;
                 let modifiers = Modifiers {
-                    chosen_type: false,
+                    chosen_type: None,
                     chosen_name: false,
                     imprinted_types: false,
                     types: changeling.then(|| Arc::new(types)),
@@ -3738,6 +3950,7 @@ impl Effect {
             conditions: Vec::new(),
             unless: None,
             remember_targets: false,
+            remember_mana: None,
             forget_others: false,
             next: None,
         }
@@ -3772,6 +3985,7 @@ pub(crate) fn activated(cost: Cost, effect: Arc<Effect>, text: String) -> Activa
         activator: None,
         not_while_paying: false,
         with_creatures: false,
+        chooses: None,
         conditions: Vec::new(),
         cost_text: String::new(),
         text,
@@ -3788,6 +4002,7 @@ fn depends_on_step(d: &Defined) -> bool {
         // only filters for targets refer to the part before, which is known when they are asked
         Defined::Targets => true,
         Defined::Now(d)
+        | Defined::Spawned(d)
         | Defined::ControllerOf(d)
         | Defined::OwnerOf(d)
         | Defined::HostOf(d)
@@ -3866,6 +4081,7 @@ pub(crate) fn milestone(name: &str) -> Option<Milestone> {
         "Hellbent" => Milestone::Hellbent,
         "Monarch" => Milestone::Monarch,
         "Blessing" => Milestone::Blessing,
+        "EnduringStory" => Milestone::EnduringStory,
         "MaxSpeed" => Milestone::MaxSpeed,
         "Night" => Milestone::Night,
         "Revolt" => Milestone::Revolt,
@@ -3919,9 +4135,11 @@ fn paid(name: &str) -> Option<Paid> {
         "Exiled" => Paid::Exiled,
         "Collected" => Paid::Collected,
         "Returned" => Paid::Returned,
+        "Milled" | "MilledCards" => Paid::Milled,
         "Revealed" | "RevealedCards" => Paid::Revealed,
         "Tapped" | "TappedCards" => Paid::Tapped,
         "Untapped" | "UntappedCards" => Paid::Untapped,
+        "CounterPutCards" => Paid::Countered,
         _ => return None,
     })
 }
@@ -4022,6 +4240,8 @@ pub(crate) fn counter_kind(name: &str) -> Lowered<CounterKind> {
         _ if name.contains(',') => return Err(format!("counter {name}")),
         // Java does not care how they are written
         "Verse" | "Quest" | "Time" | "Dread" | "Contract" => CounterKind::Named(name.to_uppercase().into()),
+        "Decayed" => CounterKind::Named(name.into()),
+        "Exalted" => CounterKind::Named(name.into()),
         _ if name.chars().any(|c| c.is_ascii_lowercase()) => {
             return evergreen(name).map(CounterKind::Keyword).ok_or_else(|| format!("counter {name}"));
         }

@@ -78,7 +78,7 @@ impl Game {
         for id in self.cards_in(Zone::Stack) {
             self.card_mut(id).zone = Zone::Nowhere;
         }
-        let fresh = Self::new(Vec::new(), 0, false);
+        let fresh = Self::new(self.library.clone(), Vec::new(), 0, false);
         let old = std::mem::replace(self, fresh);
         self.cards = old.cards;
         self.battlefield = old.battlefield;

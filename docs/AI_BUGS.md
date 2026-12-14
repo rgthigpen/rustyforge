@@ -76,9 +76,11 @@ anything is tapped.
 |---|---|---|
 | With a blocker that is about to die, it uses any ability the blocker has: although its conditions are not met ("activate only during your turn": Goblin Firestarter, Wu Longbowman; without a Desert: Wall of Forgotten Pharaohs), it can only be used once and was (Exhaust: Selfless Germinator, Trackhand Trainer), or the discard it costs cannot be paid (Tonic Peddler) | `AiController.choosePostBlockValueAbility` only calls `canPlaySa`, never `SpellAbility.canPlay`, as every other way to play something does | Read in Java |
 | Chooses all modes of Season of the Bold and the like, worth six pawprints with a limit of five | `CharmAi.chooseOptionsAi` counts the pawprints while it looks for good modes, and not when it goes through the others once more for as many as it may have | Read in Java |
+| Pays for a trigger more often than that allows, as often as it has mana for, up to nine times: Hawkeye, Master Marksman ("up to three times") for {5} | `ComputerUtilMana.calculateManaCost` sets `NumTimes` itself and does not look at `AnnounceMax$` | Read in Java, and seen in recordings: seed 2235000, nine games of 150 |
 | Chooses more modes than it may, if it may choose none: Bumi, King of Three Trials without a Lesson in the graveyard | `CharmAi.chooseOptionsAi` stops once it has as many as it may, and looks only after it has taken one | Read in Java |
 | Casts a spell from a zone that nothing can be cast from, because of a card like Grafdigger's Cage | `StaticAbilityCantBeCast` asks `Card.getCastFrom`, which `AiController.canPlaySa` sets for it. Other places in the AI ask without setting it | Read in Java |
 | Casts a spell for free because one effect lets it, with the permission of another one that says nothing about the cost. The first allows that once a turn, but this is not counted: Grenzo, Crooked Jailer with a card he heisted, Dragon's Smile | `Card.getAllPossibleAbilities` lists every other cost already, and `ComputerUtilAbility.getOriginalAndAltCostAbilities` then applies every permission to those again | Read in Java |
+| Chooses all modes of Season of the Bold and the like, worth six pawprints with a limit of five | `CharmAi.chooseOptionsAi` counts the pawprints while it looks for good modes, and not when it goes through the others once more for as many as it may have | Read in Java |
 
 **In Rust:** only ever choose from what the engine offers. Cashing in a dying blocker is a good idea
 and worth keeping.
@@ -103,6 +105,7 @@ and worth keeping.
 | Explores with a creature that it cannot target, because it has shroud or protection from the card: Twists and Turns on a Retriever Phoenix with protection from green from Sanctuary Blade, Map Token on an Insect with shroud (seed 3111000, games 12 and 221) | `ExploreAi.canPlay` and `doTriggerNoCost` give `ComputerUtilCard.getBestCreatureAI` what is on the battlefield, or what `CardLists.getValidCards` says, and target it without asking `SpellAbility.canTarget` | Read in Java |
 | Casts a spell from its graveyard with a target that stops being legal as the card leaves it: Nibelheim Aflame on The Warring Triad, which is only a creature with eight cards in the graveyard, and had exactly eight | `ComputerUtil.handlePlayingSpellAbility` moves the card to the stack with the targets that were chosen before, and does not look at them again. People choose them after that (`PlaySpellAbility`) | Read in Java |
 | Targets the card of a spell instead of the spell, so whatever asks for the mana value of the targeted spell gets 0: Gale's Redirection on Concentrate (seed 6103000, game 210). The replayer cannot tell the two apart, so such a game counts as a difference | `ChangeZoneAi.doExileSpellLogic` only targets the spell if its effect is one of a few dangerous ones. Anything else is left to `isPreferredTarget`, which adds a `Card`, and `TargetChoices.getTargetSpells` leaves that out | Read in Java |
+| Lets a card haunt a creature that the card cannot target, such as a white creature with protection from white for Benediction of Moons | `HauntAi.doTriggerNoCost` takes the worst creature of all, without `canTarget` | Read in Java, and seen in a recording: seed 2235000, game 28 |
 
 **In Rust:** choose X, then modes, then targets, in the order the rules ask for them, and keep none of
 it afterwards.
@@ -152,6 +155,30 @@ bad choice has to be made.
   earlier turn, which would belong to section 4. Seeds 7130000, game 354. `DestroyAi` itself is not to
   blame: both its ways to decide clear the targets first. So the list of modes would have to be an old
   one, which `PlayerControllerAi.chooseModeForAbility` returns without looking at it again.
+
+## Speed: do not ask every card on the table
+
+Not a broken rule, but something the Rust AI has to do better from the start.
+
+To find out whether something may be cast, activated, attacked with or targeted, Java goes through everything
+on the battlefield, in graveyards, in exile, on the stack and in the command zone, and through all static
+abilities of each, every single time (`StaticAbilityCantBeCast.cantBeCastAbility` and some 60 classes like it).
+Forge's AI asks this for every card and ability that it considers, and again for each line that it plays out in its
+head. It works against a time limit (`Game.getAITimeout`), so on a full board it has less time left to think.
+
+Our rules engine had the same weakness, and worse: it made a copy of each permanent with a static ability before it
+looked at what that ability was about. In a game with about 150 Troubling Tribbles (which can't block, so each has one)
+a turn took seconds. Of the time, 62% went into "what may this player do now", and 41% into those copies. The game is
+`forge stress 1 1797209854` at 94250d5. A game with 50 and more tokens is normal in Commander.
+
+For the AI this means:
+
+- Ask the index of static abilities by kind ("is there anything that forbids casting?"), never all cards.
+- Equal tokens are one question, not fifty: evaluate, attack and block by groups of the same creature.
+- Work out what a player may do once for each state of the game and keep it, instead of asking again for each idea.
+- When it plays ahead, it must not copy the whole game for each step.
+- Measure it on boards with 50, 200 and 500 tokens before calling it done, and let it think longer on such boards
+  rather than worse.
 
 ## Adding to this list
 

@@ -13,7 +13,7 @@ use crate::replace::{Attempt, Rolling, What};
 use crate::rules::{Amount, Defined, Effect, Op};
 use crate::state::{CardId, Cause, Ctx, Game, PlayerId, Step, Target};
 use crate::turn::Stop;
-use crate::watched::{Die, Flag, Key, Thing};
+use crate::watched::{Die, Flag, Key, Spell, Thing};
 
 /// Java: `RollDiceEffect`.
 #[derive(Debug)]
@@ -36,12 +36,18 @@ struct Roll {
     /// whether some are the same.
     parity: bool,
     different: bool,
+    /// Counts the rolls that were as high as they can be.
+    count_highest: bool,
     doubles: bool,
     remember_highest: bool,
     /// How many of the lowest do not count.
     ignored: Amount,
     /// Its roller visits Attractions with the result.
     visits: bool,
+    /// The results are stored on the source.
+    stores: bool,
+    /// Stored results are rolled again, those that the player wants.
+    again: bool,
 }
 
 /// Java: `FlipCoinEffect`.
@@ -55,11 +61,11 @@ struct Flip {
     lost: Option<Arc<Effect>>,
     until_lost: bool,
     remember_winner: bool,
-    /// Writes down for each player what came up last. Java: `Card.addFlipResult`.
-    note: bool,
     remember_loser: bool,
     /// Remembers how many were won, or lost.
     remember_number: Option<bool>,
+    /// The source remembers how it came up.
+    remember_result: bool,
     /// The name of the number of heads or tails.
     named: Option<String>,
     /// One flip for each of these players, who are remembered while the effects happen.
@@ -100,6 +106,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 highest_only: r.get("UseHighestRoll").is_some(),
                 parity: r.get("EvenOddResults").is_some(),
                 different: r.get("DifferentResults").is_some(),
+                count_highest: r.get("MaxRollsResults").is_some(),
                 doubles: r.get("NoteDoubles").is_some(),
                 remember_highest: {
                     // Java never asks whether it is about something that enters
@@ -108,6 +115,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 },
                 ignored: l.amount(r.get("IgnoreLower").unwrap_or("0"))?,
                 visits: r.get("ToVisitYourAttractions").is_some(),
+                stores: r.get("StoreResults").is_some(),
+                again: r.get("RerollResults").is_some(),
             })
         }
         ApiType::FlipCoin => {
@@ -127,7 +136,6 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 until_lost: r.get("FlipUntilYouLose").is_some(),
                 remember_winner: r.get("RememberWinner").is_some(),
                 remember_loser: r.get("RememberLoser").is_some(),
-                note: no_call && r.get("RememberResult").is_some(),
                 remember_number: match r.get("RememberNumber") {
                     None => None,
                     Some("Wins") => Some(true),
@@ -135,6 +143,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                     Some(what) => return Err(r.bad("RememberNumber", what)),
                 },
                 named: (no_call && amount.is_some()).then(|| r.get("SaveNumFlipsToSVar").unwrap_or("X").to_owned()),
+                remember_result: no_call && r.get("RememberResult").is_some(),
                 each: r.get("ForEachPlayer").map(|d| l.defined(d)).transpose()?,
             })
         }
@@ -194,10 +203,12 @@ impl Game {
         // Java counts from how many there were to be at first
         let before = self.player(p).rolls + rolling.dice - n;
         self.player_mut(p).rolls += rolling.dice.max(0);
+        let by = self.resolving_item.as_ref().map(|i| Arc::new(Spell::of(i, Arc::clone(&i.ctx.source))));
         let mut happen = |mode, amount, die| {
             let flags = visits.then_some(Flag::Visiting).into_iter().collect();
             let cause = Cause { player: Some(p), amount, flags, die: Some(die), ..Cause::default() };
-            self.happen_watched(mode, cause.with(Key::Player, [Thing::Player(p)]));
+            let by = by.iter().cloned().map(Thing::Spell);
+            self.happen_watched(mode, cause.with(Key::Player, [Thing::Player(p)]).with(Key::SourceSA, by));
         };
         for (natural, number) in rolls.iter().copied().zip(before + 1..) {
             let die = Die { sides, natural, number, ..Die::default() };
@@ -261,14 +272,26 @@ impl Act for Roll {
         let (n, sides) = (g.amount(&self.amount, ctx, steps), g.amount(&self.sides, ctx, steps));
         let mut totals = Vec::new();
         for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
+            if self.again {
+                self.roll_again(g, io, ctx, p, sides)?;
+                continue;
+            }
             let modifier = g.amount(&self.modifier, ctx, steps);
             let ignored = g.amount(&self.ignored, ctx, steps);
             let rolls = g.roll_for(io, p, (n, sides, modifier), ignored, self.highest_only, self.visits)?;
             let modified: Vec<i32> = rolls.iter().map(|r| r + modifier).collect();
+            if self.stores && g.is_current(ctx.source.obj) {
+                let stored = &mut g.card_mut(ctx.source.obj.id).marks.rolls;
+                stored.extend(&modified);
+                stored.sort_unstable();
+            }
             let count = |odd: bool| modified.iter().filter(|r| (*r % 2 != 0) == odd).count() as i32;
             if self.parity {
                 ctx.set("EvenResults", count(false));
                 ctx.set("OddResults", count(true));
+            }
+            if self.count_highest {
+                ctx.set("MaxRolls", rolls.iter().filter(|r| **r == sides).count() as i32);
             }
             if self.different {
                 let mut different = modified.clone();
@@ -318,6 +341,35 @@ impl Act for Roll {
 }
 
 impl Roll {
+    /// Java: `RollDiceEffect.rerollDice`, which keeps the new results by the old ones. So only one of several that
+    /// were the same is replaced, by the last of their new results.
+    fn roll_again(&self, g: &mut Game, io: Io<'_, '_>, ctx: &Ctx, p: PlayerId, sides: i32) -> Result<(), Stop> {
+        let source = ctx.source.obj;
+        if !g.is_current(source) {
+            return Ok(());
+        }
+        let mut again = Vec::new();
+        for old in g.card(source.id).marks.rolls.clone() {
+            if g.ask_yes(io, p, Question::May(format!("roll the {old} again")), Some(source.id))? {
+                again.push(old);
+            }
+        }
+        let mut new = std::collections::BTreeMap::new();
+        for old in again {
+            let roll = g.roll_for(io, p, (1, sides, 0), 0, false, false)?;
+            new.insert(old, roll.iter().sum::<i32>());
+        }
+        let stored = &mut g.card_mut(source.id).marks.rolls;
+        for (old, roll) in new {
+            if let Some(at) = stored.iter().position(|r| *r == old) {
+                stored.remove(at);
+            }
+            stored.push(roll);
+        }
+        stored.sort_unstable();
+        Ok(())
+    }
+
     /// What the script wants to happen for these results.
     fn resolve(
         &self,
@@ -336,11 +388,6 @@ impl Roll {
         }
         Ok(())
     }
-}
-
-/// The name of what came up for a player.
-pub(crate) fn coin_of(p: PlayerId) -> String {
-    format!("coin of {}", p.0)
 }
 
 impl Act for Flip {
@@ -394,11 +441,8 @@ impl Act for Flip {
                 if remember {
                     g.remember(ctx, [Target::Player(p)]);
                 }
-                if self.note {
-                    let heads = name == "Wins";
-                    let vars = &mut g.chosen_mut(ctx).vars;
-                    vars.retain(|(k, _)| *k != coin_of(p));
-                    vars.push((coin_of(p), i32::from(heads)));
+                if self.remember_result {
+                    g.chosen_mut(ctx).flips.push((p, name == "Wins"));
                 }
                 if let Some(effect) = effect {
                     ctx.set(name, count);

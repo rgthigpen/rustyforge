@@ -55,7 +55,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                         lose_named.push(format!("Protection:Card.{capital}:{color}"));
                         others = Some(Gained::default());
                     }
-                    _ if name.starts_with("Protection") || name.starts_with("Prevent") => {
+                    _ if name.starts_with("Protection") => {
                         return Err("param Debuff Keywords of protection".to_owned());
                     }
                     _ => {}

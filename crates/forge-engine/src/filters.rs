@@ -28,6 +28,11 @@ pub enum Fact {
     /// Such counters can be put on it.
     Accepts(CounterKind),
     ExiledByYou,
+    /// It has a creature type that was noted for the source.
+    Noted,
+    /// Nothing keeps it from being turned face up.
+    CanTurnUp,
+    Never,
     BlockedThisTurn,
     SameController(Defined),
     /// The creature card that went to its owner's graveyard last.
@@ -195,6 +200,10 @@ impl Lower<'_> {
             _ if name.starts_with("EnteredUnder ") => Fact::EnteredUnder(of(&name["EnteredUnder ".len()..])?),
             _ if name.starts_with("CastSa ") => Fact::CastAs(self.spell_filter(&name["CastSa ".len()..])?),
             "NamedCard" => Fact::Named,
+            "NotedType" => Fact::Noted,
+            "canBeTurnedFaceUp" => Fact::CanTurnUp,
+            // nobody takes notes in a draft that did not happen
+            _ if name.starts_with("NotedName") => Fact::Never,
             "FullyUnlocked" => Fact::FullyUnlocked,
             "ExiledByYou" => Fact::ExiledByYou,
             _ if name.starts_with("canReceiveCounters ") => {
@@ -262,7 +271,8 @@ impl Lower<'_> {
                     Fact::DamagedBy(if d.is_empty() { Defined::Source } else { of(d)? })
                 } else if let Some(d) = name.strip_prefix("blocking").filter(|d| {
                     let others = ["Remembered", "Targeted", "Self", "Equipped", "Enchanted"];
-                    d.starts_with("Triggered") || others.contains(d)
+                    ["Triggered", "Remembered", "Targeted", "Valid "].iter().any(|s| d.starts_with(s))
+                        || others.contains(d)
                 }) {
                     Fact::Blocking(of(d)?)
                 } else if let Some(f) = name.strip_prefix("EnchantedBy ").filter(|f| f.starts_with("Aura")) {
@@ -342,7 +352,7 @@ impl Game {
             | Fact::Compared { .. }
             | Fact::HitBy { .. }
             | Fact::AttackedBySource => false,
-            Fact::CreatedToken => card.token && card.cast.is_none(),
+            Fact::CreatedToken => (card.token || self.card(card.obj.id).token_card) && card.cast.is_none(),
             Fact::Hit(f) => {
                 let hits = self.combat_damage_this_turn.iter().filter(|(s, ..)| s.obj == card.obj);
                 hits.into_iter().any(|(_, t, _)| self.target_matches(f, *t, ctx))
@@ -419,6 +429,9 @@ impl Game {
                 let mut creatures = grave.filter(|id| self.card(**id).rules.is(CoreType::Creature));
                 creatures.next() == Some(&card.obj.id)
             }
+            Fact::Noted => self.chosen(ctx).noted_types.iter().any(|t| card.types().has_subtype(t)),
+            Fact::CanTurnUp => self.can_turn_up(card.obj.id),
+            Fact::Never => false,
             Fact::FullyUnlocked => card.types().has_subtype("Room") && card.rules.face == Face::Original,
             Fact::Accepts(kind) => self.can_have_counters(Target::Card(card.obj), kind),
             Fact::ExiledByYou => {
