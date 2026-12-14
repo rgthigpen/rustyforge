@@ -15,12 +15,12 @@ use forge_engine::state::{Attack, CardId, Target};
 use forge_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
 
 const TYPES: &str = "[BasicTypes]\nForest\nMountain\nIsland\nPlains\nSwamp\n[LandTypes]\nGate\nUrza's\nMine\nPower-Plant\nTower\n\
-    [EnchantmentTypes]\nAura\nRoom\nSaga\nRole\nCurse\n[SpellTypes]\nArcane\nAdventure\nOmen\n[ArtifactTypes]\nEquipment\nBook\nFood\nTreasure\nIncubator\nCommunicator\nVehicle\nSpacecraft\n\
+    [EnchantmentTypes]\nAura\nRoom\nSaga\nRole\nCurse\n[SpellTypes]\nArcane\nLesson\nAdventure\nOmen\n[ArtifactTypes]\nEquipment\nBook\nFood\nTreasure\nPowerstone\nIncubator\nCommunicator\nVehicle\nSpacecraft\n\
     [CreatureTypes]\nCleric\nRigger\nRogue\nWarrior\nFrog\nHorror\nPhyrexian\nDemon\nWerewolf\nGoblin\nElf\nZombie\nBear\nBeast\nDinosaur\nWall\nBird\nTreefolk\nScarecrow\nGiant\nFaerie\nWizard\nHuman\nKnight\nDragon\nCat\nSamurai\nElemental\n\
     Skeleton\nTroll\nShaman\nDetective\nOtter\nAlly\nKithkin\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nImp\nSiren\nMerfolk\nArtificer\nFlagbearer\nCyclops\nEfreet\nVampire\nMinotaur\nInsect\nMutant\nWolf\nAvatar\nDog\nEldrazi\nFungus\nGargoyle\nAdvisor\nNoble\nDauthi\nKraken\nLeviathan\nOctopus\nSerpent\nGamma\nNightmare\nScientist\nHalfling\nMinion\nPegasus\nCitizen\nConstruct\nApe\nHomunculus\nTime\nVarmint\nBoar\nDevil\nMoonfolk\nWarlock\nBorg\nSpecter\nEye\nOgre\nSpider\nKavu\nOyster\nRebel\nHorse\nIllusion\nBerserker\nCentaur\nAssassin\nHydra\nMonger\nOctopus\nOrc\nPirate\nSymbiote\nUnicorn\nVillain\nDryad\nGoat\nKraken\nMercenary\nPhoenix\nSnake\nNinja\nOoze\nThopter\nTurtle\nRobot\nSphinx\nGolem\nBarbarian\nIncarnation\nMyr\nDruid\nAssembly-Worker\nCockatrice\nMouse\nShapeshifter\nSpike\nLhurgoyf\nDjinn\nElder\nBeholder\nWurm\nMonk\nScout\nGod\nHippogriff\nProcessor\nSorcerer\nSerpent\nTime Lord\nDoctor\nArcher\nCyberman\nGenasi\nDrake\nCrocodile\nRat\nScorpion\nTiefling\nTrilobite\nSurvivor\nNephilim\nElephant\nVedalken\nClown\nStarfish\nMite\nGlimmer\nLeech\nOx\nPlant\nRhino\n[WalkerTypes]\nBolas\nJace\nKaito\n[BattleTypes]\nSiege\n";
 
 /// Every card the tests use, as Forge scripts them.
-const CARDS: [&str; 17] = [
+const CARDS: [&str; 18] = [
     include_str!("last.txt"),
     include_str!("cards.txt"),
     include_str!("battles.txt"),
@@ -37,6 +37,7 @@ const CARDS: [&str; 17] = [
     include_str!("batch2.txt"),
     include_str!("share.txt"),
     include_str!("seldom.txt"),
+    include_str!("tail.txt"),
     include_str!("pieces.txt"),
 ];
 
@@ -104,6 +105,7 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             "c_a_map_sac_explore" => "Map Token",
             "ur_1_1_otter_prowess" => "Otter Token",
             "c_a_mutagen_sac" => "Mutagen Token",
+            "c_a_powerstone" => "Gold Token",
             // tokens in `pieces.txt` are named after their scripts
             other => other,
         }))

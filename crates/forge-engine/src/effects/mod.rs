@@ -11,7 +11,7 @@ use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::replace::{self, Attempt, Outcome};
 use crate::rules::{AbilityChange, Alt, Amount, CardRules, Deed, Defined, Effect, Face, Op, Tag, Trigger, Zone};
-use crate::state::{CardId, Ctx, Game, Obj, PlayerId, Root, StackItem, Step, Target};
+use crate::state::{CardId, Ctx, Game, Moved, Obj, PlayerId, Root, StackItem, Step, Target};
 use crate::turn::Stop;
 
 mod actions;
@@ -238,7 +238,8 @@ impl Game {
         if let Some(id) = item.spell
             && self.card(id).zone == Zone::Stack
         {
-            let how = Arrival { fizzled: Some(fizzled), ..Arrival::default() };
+            let reached = if fizzled { Moved::Fizzled } else { Moved::Resolved };
+            let how = Arrival { fizzled: Some(fizzled), how: Some(reached), ..Arrival::default() };
             if self.card(id).token {
                 self.end_spell_copy(id);
             } else {
@@ -477,6 +478,7 @@ impl Game {
             } else if i > from {
                 self.reset_triggers();
             }
+            ctx.this.clone_from(&steps[i].targets);
             // what filters in this part mean by `ParentTarget`
             if let Some(before) = all[..i].iter().rev().find(|s| s.effect.target.is_some()) {
                 ctx.parent.clone_from(&before.targets);

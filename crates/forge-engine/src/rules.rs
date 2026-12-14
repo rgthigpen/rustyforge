@@ -818,6 +818,8 @@ pub enum Extra {
     Teamwork,
     /// The cost of another card, to pay one mana of this color less.
     Reduce(Pip),
+    /// A number that is named before X, the first or the second one of the spell. Java: `Announce$`.
+    Announced(u8),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -849,6 +851,7 @@ impl Extra {
             Self::Reduce(Pip::B) => "ReduceB",
             Self::Reduce(Pip::R) => "ReduceR",
             Self::Reduce(Pip::G) => "ReduceG",
+            Self::Announced(_) => "Announced",
         }
     }
 
@@ -866,6 +869,7 @@ impl Extra {
             Self::Casualty => 9,
             Self::Teamwork => 10,
             Self::Reduce(pip) => 11 + pip as usize,
+            Self::Announced(n) => 16 + n as usize,
         }
     }
 
@@ -877,7 +881,7 @@ impl Extra {
 
 /// How often each [`Extra`] was paid.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Extras([u8; 16]);
+pub struct Extras([u8; 18]);
 
 impl Extras {
     pub fn get(self, e: Extra) -> i32 {
@@ -935,6 +939,8 @@ pub enum Defined {
     TargetedCards,
     /// Targets of the nearest effect before this one that has any.
     ParentTargets,
+    /// What the part itself targets that is carried out now, where a filter asks.
+    ThisTargets,
     Remembered,
     /// Remembered cards as they were, not wherever they are now.
     RememberedLki,
@@ -993,6 +999,8 @@ pub enum Defined {
     AttackedBySource,
     /// What the event has under this name.
     Event(Key),
+    /// The same, asked about the event that led to a delayed trigger. Java: `Spawner>`.
+    Spawned(Box<Defined>),
     ActivePlayer,
     ChosenCards,
     ChosenPlayer,
@@ -1395,6 +1403,8 @@ pub const ALL_MODES: i32 = i32::MAX;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fresh {
     ThisTurn,
+    /// In the last combat on a turn of its controller.
+    LastCombat,
     EverSince,
 }
 
@@ -1649,6 +1659,8 @@ pub enum Pay {
     /// It does not untap in its controller's next untap step.
     Exert(What),
     ChooseColor,
+    /// Carry out this effect, which chooses something for the source.
+    Choose(Arc<Effect>),
     /// Takes an Equipment off what it is attached to.
     Unattach(What),
     /// Flip this many coins.
@@ -1686,7 +1698,8 @@ impl Pay {
             Self::PutCounters(..) | Self::PlayerCounters(_) => 6,
             Self::Flip => 22,
             Self::HalfLife | Self::Life | Self::Energy => 7,
-            Self::Damage | Self::Counters(..) | Self::AnyCounters(..) | Self::ChooseColor => 8,
+            Self::Damage | Self::Counters(..) | Self::AnyCounters(..) => 8,
+            Self::ChooseColor | Self::Choose(_) => 8,
             Self::Discard(_) | Self::Return(_) | Self::ToLibrary { .. } => 10,
             Self::Exile { from, .. } if from.contains(&Zone::Library) => 20,
             Self::Sacrifice(_)
@@ -1823,6 +1836,8 @@ pub enum Tag {
     Outlast,
     Saddle,
     Station,
+    Embalm,
+    Eternalize,
 }
 
 /// Stands for the card that gives an ability, which is only known once it does. Java: `getOriginalHost`.
@@ -1885,6 +1900,8 @@ pub struct Activated {
     pub activator: Option<Filter>,
     /// A mana ability that cannot be used while paying for something.
     pub not_while_paying: bool,
+    /// What is chosen before its targets are.
+    pub chooses: Option<Arc<Effect>>,
     pub conditions: Vec<Condition>,
     /// The cost as the script has it.
     pub cost_text: String,
@@ -2619,6 +2636,10 @@ pub struct CardRules {
     pub named: Vec<Named>,
     /// What the card does as a spell. Auras have an attach effect here, other permanents nothing.
     pub spell: Option<Arc<Effect>>,
+    /// What is chosen before its targets are. Java: `AnnounceType$`.
+    pub chooses: Option<Arc<Effect>>,
+    /// Numbers to name before it is cast, each with its limit if it has one.
+    pub announced: Vec<Option<Amount>>,
     /// When it can be cast at all. Java: `SpellAbilityRestriction`.
     pub cast_only: Vec<Condition>,
     /// Paid in addition to the mana cost.

@@ -23,8 +23,8 @@ use forge_engine::decide::{Paying, Refusal, Then};
 use forge_engine::mana::ManaUse;
 use forge_engine::replace::Occasion;
 use forge_engine::rules::{
-    Activated, Alt, Amount, Cmp, Count, CounterKind, Event, Face, Kinds, Kw, Op, Pay, Permit, Phase, Prop, Trigger,
-    Way, What, Zone,
+    Activated, Alt, Amount, Cmp, Count, CounterKind, Event, Extra, Face, Kinds, Kw, Op, Pay, Permit, Phase, Prop,
+    Trigger, Way, What, Zone,
 };
 use forge_engine::state::{CardId, Obj, OnStack, PlayerId, StackItem, Target};
 use forge_engine::{Agent, Choice, Decision, Game, Library, Outcome, Payment, Question, Wanted};
@@ -303,7 +303,8 @@ impl Follower {
             let other = |id: &CardId| g.card(*id).commander || g.card(*id).rules.is(CoreType::Dungeon);
             let here = g.cards_in(Zone::Command).into_iter().filter(|id| !other(id) && !lies_with_loser(g, *id));
             let mut here: Vec<_> = here.map(|id| format!("{} of p{}", g.name(id), g.card(id).controller.0)).collect();
-            here.extend((0..g.cards.len()).filter_map(|i| self.kept_on_card(g, CardId(i as u32))));
+            let others = (0..g.cards.len()).map(|i| CardId(i as u32)).filter(|id| !lies_with_loser(g, *id));
+            here.extend(others.filter_map(|id| self.kept_on_card(g, id)));
             // `applyPayingManaEffects`: what mana does to the spell it was spent on waits there
             for s in &g.stack {
                 let Some(card) = s.spell.map(|id| g.card(id)) else { continue };
@@ -466,6 +467,15 @@ impl Follower {
                     _ => false,
                 }
             }
+            // `PlayerControllerAi.chooseContraptionsToCrank` asks itself whether it would use the trigger of each, also
+            // if that has no target then. What it cranks is written down and compared as a choice
+            "confirm" if r.get(2).starts_with("trigger ") => {
+                let card = r.get(2).rsplit(' ').next().and_then(|id| id.parse().ok());
+                let here = self.records[self.at.min(start)..start].iter().skip_while(|o| !std::ptr::eq(*o, r));
+                let chosen = |c: &Record| c.kind() == "choose" && c.get(3) == "entity";
+                let is_contraption = |id: &CardId| g.card(*id).rules.types.has_subtype("Contraption");
+                card.and_then(|id| self.ids.get(&id)).is_some_and(is_contraption) && here.into_iter().any(chosen)
+            }
             // `AiController` returns every way to play a land at once: the other side, or what another effect
             // allows. `PhaseHandler` tries them all, and by the second one the card is on the battlefield
             "act" if r.get(2) == "land" => {
@@ -577,6 +587,20 @@ impl Follower {
     fn forgot_extra(&self, g: &Game, d: &Decision) -> bool {
         let costs = self.find("costs", |r| Some(r.id(1)) == d.source.and_then(|id| self.java(id)));
         costs.is_some_and(|i| self.free_of_extra(g, i))
+    }
+
+    /// `ComputerUtilMana.calculateManaCost` pays a trigger as often as there is mana, up to nine times, and never
+    /// looks at `AnnounceMax$`.
+    fn paid_too_often(&self, g: &Game, d: &Decision) -> bool {
+        let most = d.choices.iter().filter_map(|c| if let Choice::Number(n) = c { Some(*n) } else { None }).max();
+        d.question == Question::X && self.paid_x(g, d).is_some_and(|x| most.is_some_and(|most| x > most))
+    }
+
+    /// `HauntAi` takes the worst creature without asking whether the card can target it.
+    fn haunts_anything(&self, d: &Decision) -> bool {
+        let source = d.source.and_then(|id| self.java(id));
+        matches!(d.question, Question::Target { .. })
+            && self.find("stack", |r| Some(r.id(2)) == source && r.get(7).starts_with("Haunt (")).is_some()
     }
 
     /// Whether this is what such a spell cost, and it was nothing.
@@ -1162,6 +1186,11 @@ impl Follower {
                         .into_iter()
                         .collect(),
                 )
+            }
+            Question::Times(Extra::Announced(_)) => {
+                // Forge's AI does not name any, which is the same as none
+                let i = self.find("announce", |r| Some(r.id(2)) == source);
+                number(i.map_or(Some(0), |i| self.records[i].get(4).parse().ok())?)
             }
             Question::Extra(extra) | Question::Times(extra) => {
                 let n = match self.find("costs", |r| Some(r.id(1)) == source) {
@@ -3436,6 +3465,12 @@ impl Agent for Seat {
                 Some(answer) if d.allows(&answer) => return answer,
                 _ if f.forgot_extra(g, d) => {
                     f.fail(format!("{AI_ODDITY}{NO_EXTRA}"));
+                }
+                _ if f.paid_too_often(g, d) => {
+                    f.fail(format!("{AI_ODDITY}it paid more often for a trigger than that allows"));
+                }
+                _ if f.haunts_anything(d) => {
+                    f.fail(format!("{AI_ODDITY}it let a card haunt a creature that it cannot target"));
                 }
                 answer => {
                     let card = d.source.map_or("", |id| g.name(id));

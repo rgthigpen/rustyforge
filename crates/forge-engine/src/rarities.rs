@@ -19,6 +19,8 @@ pub enum Rare {
     IdentityColors,
     /// What the spell or ability in the event targets, all its parts together.
     EventTargets,
+    /// The X of the spell or ability in the event.
+    EventX,
     /// How often this triggered ability has triggered, without this time if it does not use the stack.
     TimesTriggered,
     /// Creature types that were noted for one of these.
@@ -118,6 +120,14 @@ impl Lower<'_> {
                 }
                 Some(rare(Rare::EventTargets))
             }
+            Some("TriggeredSpellAbility") if e.source == "Count" && e.body.trim() == "xPaid" => {
+                let x = rare(Rare::EventX);
+                match &e.operators[..] {
+                    [] => Some(x),
+                    [op] => Some(Amount::Math(Box::new(x), vec![self.math(op)?])),
+                    _ => return Err(format!("count {}", e.head())),
+                }
+            }
             // of the spell itself, whatever is triggered
             Some("CastSA") if e.source == "Count" && e.body == "xPaid" => {
                 Some(Lower { trigger: None, ..self }.expr(&own())?)
@@ -177,6 +187,10 @@ impl Game {
                     item.steps.iter().map(|s| s.targets.len()).sum()
                 };
                 count(things.map(targets).sum())
+            }
+            Rare::EventX => {
+                let mut things = cause.into_iter().flat_map(|c| c.under(Key::SpellAbility));
+                things.find_map(|t| if let Thing::Spell(s) = t { Some(s.item.ctx.x) } else { None }).unwrap_or(0)
             }
             Rare::TimesTriggered => {
                 let source = ctx.source.obj;
