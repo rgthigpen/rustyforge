@@ -45,6 +45,8 @@ pub enum Look {
     PowerRaised,
     /// Turned face up this turn.
     TurnedUp,
+    /// Exiled because it was cast with warp.
+    Warped,
     /// It matches another filter as well.
     Fits(Filter),
     /// Attacked, blocked or was blocked since your last upkeep.
@@ -269,6 +271,7 @@ impl Lower<'_> {
             "hadToAttackThisCombat" => Look::HadToAttack,
             "enlistedThisCombat" => Look::EnlistedInCombat,
             "delved" => Look::Delved,
+            "warped" => Look::Warped,
             "isBlockedByRemembered" => Look::BlockedBy(Defined::Remembered),
             "DefenderCtrlForRemembered" => Look::DefenderOfRemembered,
             "ChosenColorSource" => Look::ChosenColorSource,
@@ -381,6 +384,7 @@ impl Game {
             }
             Look::PowerChanged => card.now.power != card.now.own_size.0,
             Look::TurnedUp => self.card(card.obj.id).marks.turned_up,
+            Look::Warped => self.card(card.obj.id).warped,
             Look::Fits(f) => self.matches(f, card, ctx),
             Look::FoughtSince(how) => {
                 let since = &self.card(card.obj.id).fought_since;

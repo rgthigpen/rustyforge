@@ -873,3 +873,151 @@ fn only_a_commander_is_protected_in_time() {
     p.run(1);
     assert!(!p.offered.borrow().contains(&(ME, "cast Timely Ward".to_owned())), "{}", p.log());
 }
+
+// --- costs that depend on something ---
+
+/// Java: `Overload` in `CardFactoryUtil.addSpellAbility`, with `TargetType$ Spell`.
+#[test]
+fn every_spell_of_the_others_is_countered() {
+    let mut p = with(&["Island", "Island", "Island", "Mountain"]);
+    p.field(YOU, &["Mountain", "Mountain"]);
+    p.hand(ME, &["Counterflux"]);
+    p.hand(YOU, &["Shock", "Shock"]);
+    p.run(1);
+    p.moves(YOU, &["cast Shock", "me", "cast Shock", "me"]);
+    p.moves(ME, &["respond", "cast Counterflux with Overload"]);
+    p.run(1);
+    assert!(p.life(ME) >= 18, "{}", p.log());
+    assert!(p.log().contains("Shock is countered"), "{}", p.log());
+}
+
+#[test]
+fn modular_can_count_the_colors_spent() {
+    let mut p = with(&["Island", "Mountain", "Forest", "Forest", "Forest", "Forest"]);
+    let golem = p.hand(ME, &["Arcbound Wanderer"])[0];
+    p.moves(ME, &["cast Arcbound Wanderer"]);
+    p.run(1);
+    assert_eq!(count(&p, golem, &CounterKind::P1P1), 3, "{}", p.log());
+}
+
+/// Java: `CostReveal` made from `ChooseCard<...>`.
+#[test]
+fn a_creature_is_chosen_for_its_power() {
+    let mut p = with(&["Forest", "Forest", "Craw Wurm"]);
+    let angel = p.field(YOU, &["Serra Angel"])[0];
+    p.hand(ME, &["Close Encounter"]);
+    p.moves(ME, &["cast Close Encounter", "Serra Angel", "Craw Wurm"]);
+    p.run(1);
+    assert_eq!(p.zone(angel), Zone::Graveyard, "{}", p.log());
+}
+
+/// Java: `ReduceCost` of `abilityTurnFaceUp`.
+#[test]
+fn it_costs_less_to_turn_it_up() {
+    let mut p = with(&["Mountain"; 4]);
+    let goblin = p.field(ME, &["Fugitive Codebreaker"])[0];
+    p.put(ME, Zone::Graveyard, &["Shock", "Shock", "Giant Growth"]);
+    p.game.card_mut(goblin).face = forge_engine::rules::Face::Cloaked;
+    p.game.refresh();
+    p.moves(ME, &["special TurnUp Fugitive Codebreaker"]);
+    p.run(1);
+    assert_eq!(p.game.player(ME).hand.len(), 3, "{}", p.log());
+}
+
+/// Java writes the mana value into the cost: `ConvertedManaCost`.
+#[test]
+fn creatures_help_to_pay_for_the_exiled_card() {
+    let mut p = with(&["Swamp", "Swamp", "Swamp", "Swamp", "Swamp"]);
+    p.field(ME, &["Grizzly Bears", "Grizzly Bears"]);
+    p.hand(ME, &["Hama, the Bloodbender"]);
+    // it mills these three
+    p.put(YOU, Zone::Library, &["Goblin War Drums"]);
+    p.game.player_mut(YOU).library.rotate_right(1);
+    p.moves(ME, &["cast Hama, the Bloodbender", "Goblin War Drums", "cast Goblin War Drums"]);
+    p.run(1);
+    assert!(p.board(ME).contains(&"Goblin War Drums"), "{}", p.log());
+}
+
+#[test]
+fn a_dragon_can_be_cast_for_any_mana() {
+    let mut p = with(&["Island"; 5]);
+    let walker = p.field(ME, &["Sarkhan, Wanderer to Shiv"])[0];
+    p.game.card_mut(walker).counters = vec![(CounterKind::Loyalty, 4)];
+    let dragon = p.hand(ME, &["Shivan Dragon"])[0];
+    // six without red mana, and one less
+    p.moves(ME, &["use Sarkhan, Wanderer to Shiv", "cast Shivan Dragon"]);
+    p.run(1);
+    assert_eq!(p.zone(dragon), Zone::Battlefield, "{}", p.log());
+}
+
+/// Java: `PlayRaiseCost`.
+#[test]
+fn two_more_red_mana_for_a_spell_from_the_graveyard() {
+    let mut p = with(&["Ogre Battlecaster", "Mountain", "Mountain", "Mountain"]);
+    let shock = p.put(ME, Zone::Graveyard, &["Shock"])[0];
+    p.moves(ME, &["attack Ogre Battlecaster", "then cast Shock", "you"]);
+    p.run(1);
+    assert_eq!((p.zone(shock), p.life(YOU)), (Zone::Exile, 20 - 2 - 3 - 1), "{}", p.log());
+    assert_eq!(p.game.battlefield.iter().filter(|id| p.game.card(**id).tapped).count(), 4, "{}", p.log());
+}
+
+/// Java: `CostExile` with `withTotalCMCGE`.
+#[test]
+fn historic_cards_are_exiled_for_an_emblem() {
+    for (n, able) in [(4, true), (3, false)] {
+        let mut p = with(&["The Capitoline Triad", "Grizzly Bears"]);
+        // ten each
+        p.put(ME, Zone::Graveyard, &["The Capitoline Triad"; 4][..n - 1]);
+        p.moves(ME, &["use The Capitoline Triad"][..usize::from(able)]);
+        p.run(1);
+        let bears = p.game.battlefield[1];
+        assert_eq!(p.game.card(bears).now.power, if able { 9 } else { 2 }, "{}", p.log());
+    }
+}
+
+#[test]
+fn colorless_mana_pays_for_every_color() {
+    let mut p = with(&["Plains", "Plains", "Swamp", "Swamp", "Sol Ring"]);
+    p.field(YOU, &["Goblin War Drums"]);
+    p.hand(ME, &["Abstruse Appropriation"]);
+    p.moves(ME, &["cast Abstruse Appropriation", "Goblin War Drums"]);
+    p.run(1);
+    assert!(!p.board(YOU).contains(&"Goblin War Drums"), "{}", p.log());
+    // {2}{R}: the red one only with the colorless mana of the ring, which is not enough for all three
+    let offered = p.offered.borrow().contains(&(ME, "cast Goblin War Drums".to_owned()));
+    assert!(!offered, "{}", p.log());
+    p.field(ME, &["Sol Ring"]);
+    p.moves(ME, &["cast Goblin War Drums"]);
+    p.run(2);
+    assert!(p.board(ME).contains(&"Goblin War Drums"), "{}", p.log());
+}
+
+/// Java: `RememberingAttacker`.
+#[test]
+fn attacking_costs_as_much_as_there_are_counters() {
+    for (lands, life) in [(2, 20 - 4), (1, 20)] {
+        let mut p = with(&["Mountain", "Mountain"][..lands]);
+        let bears = p.field(ME, &["Grizzly Bears"])[0];
+        p.game.card_mut(bears).counters.push((CounterKind::P1P1, 2));
+        p.field(YOU, &["Nils, Discipline Enforcer"]);
+        p.game.refresh();
+        p.moves(ME, &["attack Grizzly Bears", "yes"][..2 * usize::from(life < 20)]);
+        p.run(1);
+        assert_eq!(p.life(YOU), life, "{}", p.log());
+    }
+}
+
+/// Java: `Casualty` in `GameActionUtil.addOptionalKeywordCosts`, and `SetLoyalty` in `CardFactory`.
+#[test]
+fn the_copy_has_as_much_loyalty_as_was_named() {
+    let mut p = with(&["Swamp", "Mountain", "Mountain", "Hill Giant"]);
+    p.hand(ME, &["Ob Nixilis, the Adversary"]);
+    // three, and one more as nothing is nothing
+    p.moves(ME, &["cast Ob Nixilis, the Adversary", "4"]);
+    p.run(1);
+    let walkers = p.game.battlefield.iter().filter(|id| p.game.name(**id) == "Ob Nixilis, the Adversary");
+    let mut loyalty: Vec<_> = walkers.map(|id| count(&p, *id, &CounterKind::Loyalty)).collect();
+    loyalty.sort_unstable();
+    assert_eq!(loyalty, [3, 3], "{}", p.log());
+    assert!(!p.board(ME).contains(&"Hill Giant"), "{}", p.log());
+}

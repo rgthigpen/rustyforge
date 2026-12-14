@@ -70,7 +70,9 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             "b_1_1_bat_flying" | "u_1_1_faerie_flying" => "Bat Token",
             "w_1_1_cat_lifelink" => "Cat Token",
             "wu_2_2_detective" => "Detective Token",
-            "r_1_1_goblin" | "u_1_1_fish" | "r_3_3_ogre" | "g_1_1_saproling" | "w_1_1_soldier" => "Goblin Token",
+            "r_1_1_goblin" | "r_1_1_devil_burn" | "u_1_1_fish" | "r_3_3_ogre" | "g_1_1_saproling" | "w_1_1_soldier" => {
+                "Goblin Token"
+            }
             "r_1_1_elemental" => "Elemental Token",
             "g_3_3_beast" => "Beast Token",
             "w_2_2_knight_vigilance" | "w_2_2_knight" => "Knight Token",
