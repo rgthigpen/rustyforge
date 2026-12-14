@@ -221,6 +221,8 @@ enum Original {
     },
     /// A card that does not have to be in the game.
     Named(Arc<CardRules>),
+    /// Any creature card there is with this mana value, at random.
+    AnyCreature(Amount),
 }
 
 /// Whom a new creature attacks if there is an attack going on.
@@ -361,6 +363,14 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
 
 fn original(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Original> {
     let populate = r.flag("Populate")?;
+    if let Some(text) = r.get("ValidSupportedCopy") {
+        // only what is there: one at random
+        let value = text.strip_prefix("Creature.cmcEQ").ok_or_else(|| r.bad("ValidSupportedCopy", text))?;
+        if !r.flag("RandomCopied")? || r.get("RandomNum").unwrap_or("1") != "1" {
+            return Err("param CopyPermanent ValidSupportedCopy".to_owned());
+        }
+        return Ok(Original::AnyCreature(l.amount(value)?));
+    }
     if let Some(name) = r.get("DefinedName") {
         return Ok(Original::Named(l.card(name)?));
     }
@@ -400,6 +410,21 @@ impl Original {
         };
         let found = match self {
             Self::Named(rules) => return Ok(vec![(None, CardRules::clone(rules), Face::Original)]),
+            Self::AnyCreature(value) => {
+                let value = g.amount(value, ctx, steps);
+                let cost = |f: &forge_cards::compile::Face| {
+                    f.mana_cost.as_ref().map_or(0, forge_cards::mana::ManaCost::mana_value)
+                };
+                let mut names = g.library.fronts(|f| f.types.is(CoreType::Creature) && cost(f) == value);
+                names.sort_unstable();
+                let given = io[g.who_decides(ctx.you)].random_name(g, ctx.you, &names, 0);
+                let mut left: Vec<_> = (0..names.len()).collect();
+                let mut picked = given.and_then(|i| g.library.find(names[i]).ok());
+                while given.is_none() && picked.is_none() && !left.is_empty() {
+                    picked = g.library.find(names[left.swap_remove(g.rng.below(left.len()))]).ok();
+                }
+                return Ok(picked.into_iter().map(|c| (None, CardRules::clone(&c), Face::Original)).collect());
+            }
             Self::These(d) => known(d),
             Self::Chosen { among, zone, filter, by, optional, several } => {
                 let mut open = match among {

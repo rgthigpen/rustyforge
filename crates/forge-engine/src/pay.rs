@@ -176,6 +176,10 @@ impl Game {
                 self.payable_with(part, bill).iter().map(|id| self.counters_left(*id, kind)).sum::<i32>() >= n
             }
             Pay::PutCounters(..) => !self.payable_with(part, bill).is_empty(),
+            Pay::Exile { what: What::OneType(_), .. } => {
+                let cards = self.payable_with(part, bill);
+                CoreType::ALL.iter().any(|t| cards.iter().filter(|id| self.snap(**id).types().is(*t)).count() >= count)
+            }
             Pay::Exile { whose: Owners::OnePlayer, .. } | Pay::ToLibrary { whose: Owners::OnePlayer, .. } => {
                 let cards = self.payable_with(part, bill);
                 self.alive().into_iter().any(|p| cards.iter().filter(|id| self.card(**id).owner == p).count() >= count)
@@ -283,7 +287,9 @@ impl Game {
                     What::Cards(f) if asks_color(f) && self.card(source).chosen.colors.is_none() => {
                         hand.filter(|id| *id != source).collect()
                     }
-                    What::Cards(f) | What::OnTop(f) | What::Named(f, _) => fit(&mut hand.filter(|id| *id != source), f),
+                    What::Cards(f) | What::OnTop(f) | What::Named(f, _) | What::OneType(f) => {
+                        fit(&mut hand.filter(|id| *id != source), f)
+                    }
                 }
             }
             Pay::Reveal(from, what) => match what {
@@ -304,6 +310,8 @@ impl Game {
                     What::Source => all.filter(|id| *id == source).collect(),
                     // only ever the top cards, whatever they are
                     What::Cards(_) if from[..] == [Zone::Library] => all.collect(),
+                    // the source has been exiled by then
+                    What::OneType(f) => fit(&mut all.filter(|id| *id != source), f),
                     // the last ones that were put there come first. Java: `exileFromTopGraveType`
                     What::OnTop(f) => {
                         let mut all = fit(&mut all.filter(|_| true), f);
@@ -833,7 +841,7 @@ impl Game {
                             }
                         }
                     }
-                    What::Cards(_) | What::OnTop(_) => {
+                    What::Cards(_) | What::OnTop(_) | What::OneType(_) => {
                         cards = self.pick(io, bill, Question::Discard, cards, n, None)?;
                     }
                     What::Named(_, same) => {
@@ -847,6 +855,8 @@ impl Game {
                 let mut cards = self.payable_with(part, bill);
                 if from[..] == [Zone::Library] || matches!(what, What::OnTop(_)) {
                     cards.truncate(count);
+                } else if let What::OneType(_) = what {
+                    cards = self.pick_of_one_type(io, bill, cards, count)?;
                 } else if !matches!(what, What::Source | What::This(_) | What::All) {
                     let question = Question::Pay(Paying::Exile);
                     cards = self.pick_of(io, bill, question, cards, n, *whose)?;
@@ -1007,6 +1017,29 @@ impl Game {
     fn with_twins(&self, cards: Vec<CardId>) -> Vec<CardId> {
         let twin = |id: &CardId| cards.iter().any(|o| o != id && self.name(*o) == self.name(*id));
         cards.iter().copied().filter(twin).collect()
+    }
+
+    /// One after another, so that enough others with one of the types that they share are left.
+    fn pick_of_one_type(
+        &self,
+        io: Io<'_, '_>,
+        bill: &Bill<'_>,
+        mut open: Vec<CardId>,
+        n: usize,
+    ) -> Result<Vec<CardId>, Stop> {
+        let of = |t: CoreType, id: &CardId| self.snap(*id).types().is(t);
+        let mut types = CoreType::ALL.to_vec();
+        let mut picked: Vec<CardId> = Vec::new();
+        while picked.len() < n {
+            types.retain(|t| open.iter().filter(|id| of(*t, id)).count() + picked.len() >= n);
+            open.retain(|id| types.iter().any(|t| of(*t, id)));
+            let question = Question::Pay(Paying::Exile);
+            let Some(&id) = self.pick(io, bill, question, open.clone(), 1, None)?.first() else { break };
+            picked.push(id);
+            open.retain(|o| *o != id);
+            types.retain(|t| of(*t, &id));
+        }
+        Ok(picked)
     }
 
     /// One after another, each with the same name as the first one or with a name that none of them has.

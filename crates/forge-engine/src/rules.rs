@@ -1210,6 +1210,8 @@ pub struct Produced {
     /// Each choice is this much mana of that kind.
     pub each: Option<Amount>,
     pub who: Defined,
+    /// Who chooses its color, if not whoever gets it.
+    pub chooser: Option<Defined>,
     /// What is special about this mana, if anything.
     pub spec: Option<Arc<ManaSpec>>,
 }
@@ -1596,6 +1598,8 @@ pub enum What {
     OnTop(Filter),
     /// Cards like this that all have the same name, or none of them the same as another.
     Named(Filter, bool),
+    /// Cards that all have one of their card types in common.
+    OneType(Filter),
 }
 
 /// Owners cards a part of a cost can be paid with.
@@ -2697,6 +2701,8 @@ pub struct CardRules {
     pub oracle: String,
     /// The script of a token. Cards are found by their name.
     pub script: Option<Arc<str>>,
+    /// What a spell costs if its script says something else than the card. Java goes by the script.
+    pub cast_for: Option<ManaCost>,
     pub layout: Layout,
     /// The face this describes.
     pub face: Face,

@@ -782,6 +782,34 @@ PT:1/1
 T:Mode$ Attacks | ValidCard$ Card.Self | Execute$ TrigCopy | TriggerZones$ Battlefield | TriggerDescription$ Whenever CARDNAME attacks, you may blight 1. If you do, create a token that's a copy of that creature.
 SVar:TrigCopy:AB$ CopyPermanent | Cost$ Blight<1> | Defined$ CounterPutCards
 
+Name:Their Lotus
+ManaCost:1
+Types:Artifact
+A:AB$ Mana | Cost$ T | Chooser$ You | ValidTgts$ Player | Produced$ Any | Amount$ 3 | SpellDescription$ Choose a color. Target player adds three mana of that color.
+
+Name:Throw It
+ManaCost:1
+Types:Artifact
+A:AB$ FlipOntoBattlefield | Cost$ T | SubAbility$ DBDestroyTouched | SpellDescription$ Flip CARDNAME onto the battlefield. Destroy all nontoken permanents it touches.
+SVar:DBDestroyTouched:DB$ DestroyAll | ValidCards$ Card.IsRemembered+!token | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+
+Name:Growth Pool
+ManaCost:1
+Types:Artifact
+A:AB$ CopyPermanent | Cost$ X T | ValidSupportedCopy$ Creature.cmcEQX | RandomCopied$ True | RandomNum$ 1 | SpellDescription$ Create a token that's a copy of a random creature card with mana value X.
+SVar:X:Count$xPaid
+
+Name:Pair Of A Kind
+ManaCost:1
+Types:Artifact
+A:AB$ GainLife | Cost$ ExileCtrlOrGrave<2/Permanent.Other+withSharedCardType/permanent> | LifeAmount$ 6 | SpellDescription$ You gain 6 life.
+
+Name:Odd Price
+ManaCost:9
+Types:Sorcery
+A:SP$ GainLife | Cost$ 1 | LifeAmount$ 2 | SpellDescription$ You gain 2 life.
+
 Name:Rotting Soil
 ManaCost:1
 Types:Enchantment

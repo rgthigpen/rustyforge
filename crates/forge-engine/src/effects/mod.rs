@@ -41,6 +41,7 @@ mod earthbend;
 mod effect;
 mod entering;
 mod fight;
+mod flip_onto;
 mod gain_control;
 mod gone;
 pub(crate) mod haunt;
@@ -184,6 +185,7 @@ const FAMILIES: &[Family] = &[
     stack::lower,
     stickers::lower,
     text::lower,
+    flip_onto::lower,
     tokens::lower,
     poison::lower,
     named::lower,

@@ -92,6 +92,12 @@ impl Game {
         below(bound, || self.drawn.take(by).map_or_else(|| self.rng.next(31), |n| (n.cast_unsigned() >> 1) as i32))
     }
 
+    /// `MyRandom.getRandom().nextFloat()`, which is `next(24)` divided by 2^24.
+    pub(crate) fn roll_float(&self, by: &str) -> f32 {
+        let bits = self.drawn.take(by).map_or_else(|| self.rng.next(24), |n| (n.cast_unsigned() >> 8) as i32);
+        bits as f32 / (1u32 << 24) as f32
+    }
+
     /// `Aggregates.random(list)`.
     pub(crate) fn random_one<T: Copy>(&self, by: &str, from: &[T]) -> Option<T> {
         match from {

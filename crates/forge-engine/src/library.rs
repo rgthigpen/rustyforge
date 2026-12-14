@@ -91,6 +91,12 @@ impl Shelf {
         faces.filter(|(_, f)| fits(f)).map(|(_, f)| f.name.as_str()).collect()
     }
 
+    /// The names of all cards whose front fits.
+    pub fn fronts(&self, fits: impl Fn(&Face) -> bool) -> Vec<&str> {
+        let faces = self.cards.entries.iter().filter_map(|e| e.card.face(0));
+        faces.filter(|f| fits(f)).map(|f| f.name.as_str()).collect()
+    }
+
     /// The rules of a card, or everything that is missing to play it.
     pub fn rules(&self, entry: &Entry) -> Result<CardRules, Vec<Missing>> {
         lower(&entry.card, &self.types, &|name| self.token(name))

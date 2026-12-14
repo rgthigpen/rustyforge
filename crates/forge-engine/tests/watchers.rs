@@ -999,6 +999,65 @@ fn it_shares_a_type_with_what_the_card_was() {
     assert_eq!(zones, [Zone::Battlefield, Zone::Graveyard], "{}", p.log());
 }
 
+/// Java: `ManaEffect` with `Chooser$`, where somebody else gets the mana.
+#[test]
+fn mana_of_a_color_that_another_player_chooses() {
+    let mut p = Position::new();
+    p.field(ME, &["Their Lotus"]);
+    p.hand(YOU, &["Shock"]);
+    // one player chooses the color, and the other one can pay with it
+    p.moves(ME, &["use Their Lotus", "you", "then red"]);
+    p.moves(YOU, &["cast Shock", "me"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 18, "{}", p.log());
+}
+
+/// Java: `FlipOntoBattlefieldEffect`. It misses, or destroys one card or two next to each other.
+#[test]
+fn it_is_thrown_onto_the_battlefield() {
+    let mut seen = std::collections::BTreeSet::new();
+    for seed in 0..40 {
+        let mut p = Position::new();
+        p.field(ME, &["Throw It"]);
+        p.field(YOU, &["Hill Giant", "Grizzly Bears", "Goblin Piker"]);
+        p.game.rng = forge_engine::rng::JavaRandom::new(seed * 7_919_000_011);
+        p.moves(ME, &["use Throw It", "then Grizzly Bears"]);
+        p.run(1);
+        seen.insert(3 - p.board(YOU).len());
+        assert!(p.board(ME).contains(&"Throw It"));
+    }
+    assert_eq!(seen.into_iter().collect::<Vec<_>>(), [0, 1, 2]);
+}
+
+/// Java: `CopyPermanentEffect` with `RandomCopied$`.
+#[test]
+fn a_copy_of_a_random_creature() {
+    let mut p = watched("Fights", &["Growth Pool"], &[], &["use Growth Pool", "2"]);
+    p.game.library = common::library(&["Grizzly Bears", "Hill Giant", "Shock"]);
+    p.run(1);
+    let token = p.game.battlefield.iter().find(|id| p.game.card(**id).token).map(|id| p.game.name(*id));
+    assert_eq!(token, Some("Grizzly Bears"), "{}", p.log());
+}
+
+/// Java: `CostExile` with `withSharedCardType`.
+#[test]
+fn two_cards_with_a_type_in_common_pay() {
+    let mut p = Position::new();
+    p.field(ME, &["Pair Of A Kind", "Hill Giant"]);
+    let there = p.put(ME, Zone::Graveyard, &["Forest", "Grizzly Bears", "Shock"]);
+    p.moves(ME, &["use Pair Of A Kind"]);
+    p.run(1);
+    let zones: Vec<_> = there.iter().map(|id| p.zone(*id)).collect();
+    assert_eq!((p.life(ME), p.board(ME)), (26, vec!["Pair Of A Kind"]), "{}", p.log());
+    assert_eq!(zones, [Zone::Graveyard, Zone::Exile, Zone::Graveyard], "{}", p.log());
+}
+
+/// Java: `AbilityFactory` takes `Cost$` of a spell, whatever the card says.
+#[test]
+fn a_spell_costs_what_its_script_says() {
+    gains(watched("Fights", &[], &["Odd Price"], &["cast Odd Price"]), 2);
+}
+
 /// Java: `checkStaticAbilities` registers what a permanent has got from an event before
 /// `collectTriggerForWaiting` looks at that event. `checkStateEffects` holds it back until the dead are gone, and
 /// then it is too late.

@@ -2798,7 +2798,7 @@ impl<'a> Lower<'a> {
         self.own_changes(r, &mut cost)?;
         // the script repeats the mana cost
         if c.mana.is_some() && c.mana != self.face.mana_cost {
-            return Err("cost differs from mana cost".to_owned());
+            rules.cast_for.clone_from(&c.mana);
         }
         cost.mana = Default::default();
         cost.x = cost.x.or_else(|| rules.extra_cost.x.take());

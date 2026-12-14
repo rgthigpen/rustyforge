@@ -3791,7 +3791,8 @@ impl Agent for Seat {
     fn random_name(&mut self, g: &Game, _: PlayerId, names: &[&str], before: usize) -> Option<usize> {
         let mut f = self.0.borrow_mut();
         let made = f.records[f.at..f.until].iter().filter(|r| r.kind() == "move" && r.get(2) == "-");
-        let new = made.filter(|r| r.get(3) == "None" && !f.ids.contains_key(&r.id(1)));
+        // a token that is a copy of any card is on the battlefield at once
+        let new = made.filter(|r| ["None", "Battlefield"].contains(&r.get(3)) && !f.ids.contains_key(&r.id(1)));
         let picked = new.skip(before).filter_map(|r| names.iter().position(|n| *n == r.get(4))).next();
         if let Some(Err(why)) = picked.map(|i| g.library.find(names[i])) {
             f.fail(format!("{NOT_HERE}{why}"));
