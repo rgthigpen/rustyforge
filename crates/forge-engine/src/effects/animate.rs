@@ -161,6 +161,8 @@ impl Act for Animate {
         // Java: `AnimateEffect` asks `equalsWithGameTimestamp`, so not for a source that has moved since. Only what
         // enters the battlefield stays the same card (`GameAction.changeZone`)
         let there = g.card(ctx.source.obj.id).zone == Zone::Battlefield;
+        // what happens at the end of turn is for these all the same
+        let meant = cards.clone();
         if matches!(self.on, On::These(Defined::Source)) && !g.is_current(ctx.source.obj) && !there {
             cards.clear();
         }
@@ -212,8 +214,8 @@ impl Act for Animate {
         if self.remember {
             g.remember(ctx, cards.iter().copied().map(Target::Card));
         }
-        if !cards.is_empty() {
-            g.at_end(&self.at_end, &cards, ctx);
+        if !meant.is_empty() {
+            g.at_end(&self.at_end, &meant, ctx);
         }
         if self.duration == Duration::WhileFaceDown {
             for o in &cards {

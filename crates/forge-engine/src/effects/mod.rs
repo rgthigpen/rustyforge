@@ -80,7 +80,7 @@ pub(crate) mod upkeep;
 pub(crate) use contraptions::Sprocket;
 pub(crate) use dying::then_dying;
 pub(crate) use effect::effect_rules;
-pub(crate) use entering::{enters_tapped, enters_with};
+pub(crate) use entering::{enters_tapped, enters_with, riot};
 pub(crate) use named::Unattach;
 pub(crate) use replacing::shield_of;
 

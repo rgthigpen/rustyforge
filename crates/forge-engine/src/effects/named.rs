@@ -438,6 +438,8 @@ impl Game {
             marks.enchants = how.enchants.iter().find(|(c, _)| *c == id).map(|(_, p)| *p);
             let old = self.snap(id);
             let you = how.controller.unwrap_or(if old.zone == Zone::Stack { old.controller } else { old.owner });
+            // something that is there can take these abilities away before they do anything
+            let rules = if rules.enters.is_empty() { rules } else { self.rules_as_it_arrives(id, you, &rules, None) };
             self.choose_entry_of(io, ids, id, &rules, marks, you, how)?;
         }
         Ok(())
@@ -463,22 +465,6 @@ impl Game {
                 Enters::Day => {
                     if self.night.is_none() {
                         self.set_night(false);
-                    }
-                }
-                Enters::Riot => {
-                    // a counter is the price for not getting haste
-                    if self.ask_yes(
-                        io,
-                        you,
-                        Question::PayUnless {
-                            text: "Riot: haste unless you put a +1/+1 counter on it".to_owned(),
-                            paid: false,
-                        },
-                        Some(id),
-                    )? {
-                        counters(CounterKind::P1P1, 1);
-                    } else {
-                        how.haste.push(id);
                     }
                 }
                 Enters::Protector(opponent) => {

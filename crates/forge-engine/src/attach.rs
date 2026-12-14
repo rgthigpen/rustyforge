@@ -142,6 +142,12 @@ impl Game {
                 changed = true;
             }
             let c = self.card(id);
+            // what has become something else does not enchant anybody
+            if c.marks.enchants.is_some() && (c.rules.is(CoreType::Creature) || !c.rules.types.has_subtype("Aura")) {
+                self.card_mut(id).marks.enchants = None;
+                changed = true;
+            }
+            let c = self.card(id);
             let cursed = c.marks.enchants.is_some_and(|p| self.can_enchant(c.controller, id, None, p));
             if c.attached_to.is_none() && !cursed && c.rules.types.has_subtype("Aura") {
                 fallen.push(id);

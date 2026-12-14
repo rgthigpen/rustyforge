@@ -145,6 +145,10 @@ counters outside the battlefield, phased-out cards, what is attached to a player
 what each trigger is about, and out of how many something was chosen. Older ones match without any of that. What
 cards remember is written down (`keeps`) but not compared yet.
 
+A unit test shows that the code does what you meant, not that Java does. Paradox Haze was written down as a card
+that never triggers, with a test for it, because the counter in `PhaseHandler` was read without the order in which
+things happen. Five recorded games had the trigger. Record what you only know from reading.
+
 The replayer counts lines that it does not know instead of stopping, so a new line in the recorder needs no new
 version. `tools/lockstep/RecordTest.java` checks that the recorder writes down again what it has taken back.
 
@@ -191,7 +195,7 @@ enough: one entry that came from reading alone turned out to be wrong.
 | Brazen Bluff always exiles the spell, although its controller may say no | `ChangeZoneEffect.removeFromStack` does not look at `Optional$` | Seed 7380000, games 191 and 274 of the first run of 360: it resolves, nobody is asked, the spell is exiled |
 | What leaves the battlefield is turned to its front before replacement effects look at it. "If a creature would die" does nothing for a Dragon-Kami's Egg, whose front is a Saga, although the Egg is a creature | `GameAction.changeZone`, where `setState(CardStateName.Original)` comes before `ReplacementType.Moved` | In recordings |
 | A card that is discovered and must not be cast, for example because of Drannith Magistrate, is offered anyway. Whoever says yes leaves it in exile instead of getting it into the hand | `DiscoverEffect` | In recordings |
-| Paradox Haze never triggers | `PhaseHandler` counts an upkeep before its triggers run, and `isFirstUpkeep` asks whether none has been counted yet | Read in Java |
+| What was exiled with a card still counts after its owner has lost and it has left the game, for example for River Song's Diary | `Game.onPlayerLost` takes such cards out of what others remember, but not out of `Card.exiledCards` | In a recording |
 | Triggers of a player who has lost, from an effect that goes on without them, wait for ever | `MagicStack.chooseOrderOfSimultaneousStackEntry` | Read in Java |
 | Replacing the creature type Bat also changes "Battlefield" in the scripts. Wingnut, Bat on the Belfry gets triggers that work in the zone "Elftlefield", which is none | `AbilityUtils.getReplacedText` only asks that a word begins there, not that it ends | Shown by calling `Card.addChangedTextTypeWord` in Java |
 | A card that asks for one of several additional costs is cast without any of them if it is face down in exile. Disruption Protocol then costs only its mana | `PlaySpellAbility.playSpellAbility` turns the card up after `GameActionUtil.getAdditionalCostSpell` has asked it for its keywords | Seed 7400000, game 187: cast from exile with Gonti, Night Minister, with {U}{U} paid and nothing tapped |
