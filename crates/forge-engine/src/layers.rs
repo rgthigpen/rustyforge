@@ -914,6 +914,7 @@ impl Card {
 impl Game {
     /// Works out again what every card is.
     pub fn refresh(&mut self) {
+        let before = self.known_triggers();
         self.end_stale();
         // again if something changed sides, which can end other changes
         for _ in 0..10 {
@@ -926,6 +927,7 @@ impl Game {
         }
         self.part_pairs();
         self.follow_the_sun();
+        self.note_lost_triggers(before);
     }
 
     /// Everything as it is without static abilities.

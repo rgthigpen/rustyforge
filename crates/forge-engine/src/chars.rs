@@ -860,6 +860,10 @@ impl Game {
                     let last = self.known(source).unwrap_or_else(|| Arc::clone(&ctx.source));
                     return (vec![last], players);
                 }
+                // what dealt damage is a copy in Java, which a later change does not touch
+                if *d == Defined::TriggerCard && ctx.cause.as_ref().is_some_and(|c| c.copies) {
+                    return (self.as_they_were(d, ctx, steps), players);
+                }
                 for t in unique(self.defined(d, ctx, steps)) {
                     match t {
                         Target::Card(o) if *d == Defined::TargetedCards => cards.extend(self.targeted(o)),
