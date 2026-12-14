@@ -40,10 +40,10 @@ impl Format {
         Some(format)
     }
 
-    /// `aim` is the place of the card in the focus that the deck is about.
+    /// `aim` counts through the cards in the focus. The deck is about the one that it comes to.
     pub fn random_cards(self, pool: &Pool, aim: Option<usize>, rng: &mut JavaRandom) -> Cards {
         if self.commander {
-            commander_deck(pool, rng)
+            commander_deck(pool, aim, rng)
         } else {
             let main = random_deck(pool, aim, rng);
             Cards { commanders: Deck::new(), sideboard: sideboard(&main, &pool.all, rng), main }
@@ -77,18 +77,20 @@ fn can_lead_together(a: &CardRules, b: &CardRules) -> bool {
             || one("Doctor's companion", is_doctor))
 }
 
-/// A hundred different cards, with one or two commanders that decide the colours.
-fn commander_deck(pool: &Pool, rng: &mut JavaRandom) -> Cards {
+/// A hundred different cards, with one or two commanders that decide the colours. Those in the focus get a deck one
+/// after the other, as `aim` counts.
+fn commander_deck(pool: &Pool, aim: Option<usize>, rng: &mut JavaRandom) -> Cards {
     let one = |from: &Deck, rng: &mut JavaRandom, fits: &dyn Fn(&CardRules) -> bool| {
         let fit: Vec<_> = from.iter().filter(|c| fits(c)).collect();
         (!fit.is_empty()).then(|| Arc::clone(fit[rng.below(fit.len())]))
     };
-    let new = if rng.below(4) > 0 { one(&pool.focus, rng, &can_lead) } else { None };
+    let leaders: Deck = pool.focus.iter().filter(|c| can_lead(c)).cloned().collect();
+    let new = aim.and_then(|i| leaders.get(i % leaders.len().max(1))).cloned();
     let Some(first) = new.or_else(|| one(&pool.all, rng, &can_lead)) else { return Cards::default() };
     let mut commanders = vec![Arc::clone(&first)];
-    if let Some(second) = one(&pool.all, rng, &|c| (can_lead(c) || is_background(c)) && can_lead_together(&first, c)) {
-        commanders.push(second);
-    }
+    let with_it = |c: &CardRules| (can_lead(c) || is_background(c)) && can_lead_together(&first, c);
+    let second = one(&pool.focus, rng, &with_it).or_else(|| one(&pool.all, rng, &with_it));
+    commanders.extend(second);
     let mut allowed = commanders.iter().fold(Colors::NONE, |all, c| all.union(identity(c)));
     // Forge does not check the deck, and with only one colour few cards fit
     while allowed.count() < 2 {

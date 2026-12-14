@@ -135,7 +135,7 @@ pub fn write_decks(
 ) -> io::Result<ExitCode> {
     let library = Library::load(res)?;
     let (all, basics) = playable(&library);
-    let focus: Deck = match known {
+    let mut focus: Deck = match known {
         None => Vec::new(),
         Some(file) => {
             let names = std::fs::read_to_string(file)?;
@@ -146,14 +146,15 @@ pub fn write_decks(
     if known.is_some() {
         println!("{} cards are new", focus.len());
     }
+    // with fewer decks than cards it is not always the same ones that get a deck about them
+    JavaRandom::new(seed).shuffle(&mut focus);
     std::fs::create_dir_all(dir)?;
     let pool = Pool { all, focus, basics, library };
     for game in 0..games {
         let mut rng = JavaRandom::new(seed + game);
         for player in 0..format.players {
             let aim = usize::try_from(game).map_or(0, |g| g * format.players + player);
-            let aim = (!pool.focus.is_empty()).then(|| aim % pool.focus.len());
-            let cards = format.random_cards(&pool, aim, &mut rng);
+            let cards = format.random_cards(&pool, Some(aim), &mut rng);
             let lines = |cards: &Deck, own: Option<Zone>| {
                 let cards = cards.iter().filter(|c| c.own_deck() == own);
                 cards.map(|c| format!("1 {}\n", c.name)).collect::<String>()
@@ -293,10 +294,10 @@ fn kin(card: &CardRules, pool: &[Arc<CardRules>]) -> Deck {
 }
 
 /// Two colours, 24 lands of which up to 4 are not basic, and 36 spells that they can pay for.
-/// With a `focus`, half of the deck comes from its cards. If one of them is named by `aim`, the deck is about that
-/// one: it has several copies of it, its colours, and cards of the kinds that it mentions.
+/// With a `focus`, half of the deck comes from its cards. `aim` counts through them, and the deck is about the one
+/// that it comes to: it has several copies of it, its colours, and cards of the kinds that it mentions.
 pub fn random_deck(Pool { all: pool, focus, basics, .. }: &Pool, aim: Option<usize>, rng: &mut JavaRandom) -> Deck {
-    let aimed = aim.and_then(|i| focus.get(i));
+    let aimed = aim.and_then(|i| focus.get(i % focus.len().max(1)));
     let wanted = match aimed {
         Some(card) => identity(card),
         None if focus.is_empty() => Colors::NONE,
