@@ -439,7 +439,7 @@ impl Game {
                 _ => self.payable_with(part, &bill).len() / n,
             }
         });
-        times.min().unwrap_or(3).min(10)
+        times.min().unwrap_or(3).min(40)
     }
 
     /// Everything but the cost (Java: `SpellAbilityRestriction`).
@@ -587,6 +587,7 @@ impl Game {
             }
             Kinds::Each(0) => Vec::new(),
             Kinds::Each(set) | Kinds::Different(set) => vec![vec![*set; n]],
+            Kinds::Marked => vec![vec![self.marked_mana(ctx); n]],
             Kinds::Identity => vec![vec![self.identity_mana(ctx.you); n]].into_iter().filter(|o| o[0] != 0).collect(),
             Kinds::Fixed(kinds) => vec![kinds.iter().cycle().take(n * kinds.len()).map(|k| 1 << k).collect()],
             Kinds::Like(like) => one(self.like(like, ctx)),
@@ -617,6 +618,12 @@ impl Game {
     /// The colours of a player's commanders. Java: `AbilityManaPart.getComboColors`.
     fn identity_mana(&self, p: PlayerId) -> u8 {
         self.commander_identity(p).map_or(0, |c| c.0)
+    }
+
+    /// Java: `Card.getMarkedColors`, which is `ColorSet.C` if there are none.
+    fn marked_mana(&self, ctx: &Ctx) -> u8 {
+        let marked = self.card(ctx.source.obj.id).marked.0;
+        if marked == 0 { COLORLESS_MANA } else { marked }
     }
 
     fn colors_among(&self, cards: &Valid, ctx: &Ctx) -> u8 {
@@ -797,12 +804,18 @@ impl Game {
                 ctx.choose.drain(..(n - 1).min(ctx.choose.len()));
                 kinds.extend(chosen.iter().cycle().take(if chosen.is_some() { n } else { 0 }));
             }
-            Kinds::Identity | Kinds::Each(_) | Kinds::Different(_) | Kinds::Chosen { .. } | Kinds::LikeEach(_) => {
+            Kinds::Identity
+            | Kinds::Marked
+            | Kinds::Each(_)
+            | Kinds::Different(_)
+            | Kinds::Chosen { .. }
+            | Kinds::LikeEach(_) => {
                 let mut set = match &made.kinds {
                     Kinds::Each(set) | Kinds::Different(set) => *set,
                     Kinds::Chosen { or, .. } => or | self.chosen_colors(ctx).0,
                     Kinds::Identity => self.identity_mana(ctx.you),
                     Kinds::LikeEach(like) => self.like(like, ctx),
+                    Kinds::Marked => self.marked_mana(ctx),
                     _ => 0,
                 };
                 for _ in 0..n {

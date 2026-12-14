@@ -135,7 +135,8 @@ impl Shelf {
         rules
     }
 
-    fn token(&self, name: &str) -> Result<Arc<CardRules>, Missing> {
+    /// The rules of a token by the name of its script, or of a card that effects make.
+    pub fn token(&self, name: &str) -> Result<Arc<CardRules>, Missing> {
         if let Some(known) = self.lowered_tokens.read().ok().and_then(|l| l.get(name).cloned()) {
             return known;
         }

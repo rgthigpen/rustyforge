@@ -368,7 +368,7 @@ impl Game {
                 out = out.and(*how);
             }
         };
-        self.each_law(|rule| matches!(rule, Rule::SpendAs { .. }), &mut apply);
+        self.each_law(|rule| matches!(rule, Rule::SpendAs { .. }), |rule, ctx| apply(rule, ctx));
         let source = self.card(bill.source());
         if bill.is_spell() && source.zone != Zone::Stack {
             // the card's own ability works once it is there

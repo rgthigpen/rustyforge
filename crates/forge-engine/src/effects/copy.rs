@@ -570,6 +570,13 @@ impl Act for CopyTokens {
                 made_for.push(other);
             }
             let moved = g.arrive(io, &made, Zone::Battlefield, how)?;
+            moved
+                .iter()
+                .filter(|o| g.is_current(**o))
+                .map(|o| o.id)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .for_each(|id| g.share_rules(id));
             if *self.pump != AbilityChange::default()
                 && let Some(until) = g.until(self.pump_until, ctx)
             {

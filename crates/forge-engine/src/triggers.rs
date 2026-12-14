@@ -4,6 +4,8 @@
 //! the abilities that trigger on them are looked for ([`Game::collect_triggers`]), and once the
 //! stack is free again they get in line for it ([`Game::run_waiting`]).
 
+use std::cell::OnceCell;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use forge_cards::TriggerType;
@@ -27,8 +29,6 @@ pub struct Waiting {
     /// What the same effect put onto the battlefield, which does not look back at it. Java:
     /// `CardZoneTable.triggerChangesZoneAll`.
     newcomers: Arc<Vec<Obj>>,
-    /// What does not use the stack has happened.
-    ran: bool,
     /// The abilities that trigger, once that is settled.
     found: Option<Vec<PendingTrigger>>,
     /// It happened while something was resolving.
@@ -64,6 +64,9 @@ pub enum Starts {
     NextTurnOf(PlayerId),
 }
 
+/// Where each card is in [`Waiting::before`], once that is asked.
+type Then = OnceCell<HashMap<Obj, usize>>;
+
 /// Everything that decides whether it triggers said yes.
 fn noticed(source: &Snap, trigger: &Trigger) {
     crate::seen::fired(&source.rules.name, trigger);
@@ -96,7 +99,6 @@ impl Game {
             cause: Arc::new(cause),
             before,
             newcomers,
-            ran: false,
             found: None,
             resolving: self.resolving.is_some(),
         });
@@ -110,7 +112,6 @@ impl Game {
             cause: Arc::new(cause),
             before,
             newcomers,
-            ran: false,
             found: None,
             resolving: self.resolving.is_some(),
         };
@@ -201,22 +202,10 @@ impl Game {
         Ok(())
     }
 
-    /// What triggers without using the stack, at once and not when the next player gets priority. Java:
-    /// `TriggerHandler.runTrigger`.
-    pub(crate) fn run_static_triggers(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
-        let mut waiting = std::mem::take(&mut self.waiting);
-        for w in &mut waiting {
-            self.run_static(io, w)?;
-        }
-        self.waiting.splice(0..0, waiting);
-        Ok(())
-    }
-
-    fn run_static(&mut self, io: Io<'_, '_>, w: &mut Waiting) -> Result<bool, Stop> {
+    /// What triggers without using the stack.
+    fn run_static(&mut self, io: Io<'_, '_>, w: &Waiting) -> Result<bool, Stop> {
         // those for mana did not wait
-        if matches!(w.event, Happened::TappedForMana { .. } | Happened::ManaAdded { .. })
-            || std::mem::replace(&mut w.ran, true)
-        {
+        if matches!(w.event, Happened::TappedForMana { .. } | Happened::ManaAdded { .. }) {
             return Ok(false);
         }
         let mut changed = false;
@@ -240,7 +229,7 @@ impl Game {
             changed |= w.event.is_entering();
             // what triggers at once can still change which there are. Java: `delayedTriggersWorkingCopy`
             let delayed = self.delayed.clone();
-            changed |= self.run_static(io, &mut w)?;
+            changed |= self.run_static(io, &w)?;
             let found = w.found.take().unwrap_or_else(|| self.find_triggers(&w, false));
             for t in found {
                 if self.use_trigger(&t) {
@@ -343,7 +332,6 @@ impl Game {
             cause: Arc::new(cause.clone()),
             before: Arc::default(),
             newcomers: Arc::default(),
-            ran: false,
             found: None,
             resolving: self.resolving.is_some(),
         };
@@ -355,15 +343,21 @@ impl Game {
         let wanted = |t: &Trigger| t.immediate == immediate && t.event.is_about(&w.event);
         let any =
             |id: CardId, list: &[Arc<Trigger>]| list.iter().any(|t| wanted(t) && t.event.could_be_for(id, &w.event));
-        let had = |id: CardId| w.before.iter().any(|s| s.obj.id == id && any(id, &s.rules.triggers));
-        let active = |id: CardId| any(id, &self.card(id).rules.triggers) || had(id);
+        let had: HashSet<CardId> =
+            w.before.iter().filter(|s| any(s.obj.id, &s.rules.triggers)).map(|s| s.obj.id).collect();
+        let then = Then::default();
+        let active = |id: CardId| any(id, &self.card(id).rules.triggers) || had.contains(&id);
         let others = (0..self.cards.len()).map(|i| CardId(i as u32));
-        let others = others.filter(|id| !matches!(self.card(*id).zone, Zone::Battlefield | Zone::Nowhere));
+        // Java: `Game.forEachCardInGame`
+        let elsewhere = |zone| !matches!(zone, Zone::Battlefield | Zone::Nowhere | Zone::Sideboard);
+        let others = others.filter(|id| elsewhere(self.card(*id).zone));
         for id in self.battlefield.iter().copied().chain(others).filter(|id| active(*id)) {
-            self.triggers_of(&self.snap(id), w, false, &wanted, (&mut left, &mut out));
+            self.triggers_of(&self.snap(id), w, &then, false, &wanted, (&mut left, &mut out));
         }
-        for gone in &self.departed {
-            self.triggers_of(gone, w, true, &wanted, (&mut left, &mut out));
+        // hundreds can have left, and most of them never had any
+        let able: HashSet<Obj> = w.before.iter().filter(|s| !s.rules.triggers.is_empty()).map(|s| s.obj).collect();
+        for gone in self.departed.iter().filter(|s| !s.rules.triggers.is_empty() || able.contains(&s.obj)) {
+            self.triggers_of(gone, w, &then, true, &wanted, (&mut left, &mut out));
         }
         out
     }
@@ -372,11 +366,13 @@ impl Game {
         &self,
         now: &Arc<Snap>,
         w: &Waiting,
+        places: &Then,
         gone: bool,
         wanted: &impl Fn(&Trigger) -> bool,
         (moves, out): (&mut Option<Vec<MovedTogether>>, &mut Vec<PendingTrigger>),
     ) {
-        let then = w.before.iter().find(|s| s.obj == now.obj);
+        let places = places.get_or_init(|| w.before.iter().enumerate().rev().map(|(i, s)| (s.obj, i)).collect());
+        let then = places.get(&now.obj).map(|i| &w.before[*i]);
         // `GameAction.moveTo` forgets what moved together for the command zone, and so Java does not
         // look at what a card that went there could do on the battlefield, unless something else moved as well
         let to_command = gone && self.card(now.obj.id).zone == Zone::Command;

@@ -1683,7 +1683,9 @@ fn turns_since_it_was_foretold_are_counted() {
     p.run(4);
     p.moves(ME, &["cast Lupine Harbingers with Foretold"]);
     p.run(1);
-    assert_eq!((p.zone(wolf), size(&p, wolf)), (Zone::Battlefield, (6, 6)), "{}", p.log());
+    // Java notes the number for a card without a name, as it is face down by then, and never finds it again. So these
+    // are all turns that I have begun, in recorded games as well
+    assert_eq!((p.zone(wolf), size(&p, wolf)), (Zone::Battlefield, (7, 7)), "{}", p.log());
 }
 
 #[test]
@@ -1763,14 +1765,39 @@ fn a_name_that_nobody_noted_fits_nothing() {
     assert_eq!((named(&p, "Aether Searcher"), p.zone(held)), (1, Zone::Hand), "{}", p.log());
 }
 
+/// Java: `Card.getMarkedColors`.
+#[test]
+fn spires_make_the_marked_colors_or_colorless() {
+    use forge_cards::mana::Colors;
+    for (marked, card) in [(Colors::NONE, "Sol Ring"), (Colors(0b10001), "Llanowar Elves")] {
+        let mut p = Position::new();
+        let land = p.field(ME, &["Cryptic Spires"])[0];
+        p.game.card_mut(land).marked = marked;
+        let cast = p.hand(ME, &[card])[0];
+        p.moves(ME, &[&format!("cast {card}")]);
+        p.run(1);
+        assert_eq!(p.zone(cast), Zone::Battlefield, "{}", p.log());
+    }
+}
+
 #[test]
 #[should_panic(expected = "never happened")]
-fn spires_without_marked_colors_make_no_mana() {
+fn spires_without_marked_colors_make_no_green() {
     let mut p = Position::new();
     p.field(ME, &["Cryptic Spires"]);
     p.hand(ME, &["Llanowar Elves"]);
     p.moves(ME, &["cast Llanowar Elves"]);
     p.run(1);
+}
+
+/// Java: `GameAction.runPreOpeningHandActions`.
+#[test]
+fn colors_are_marked_before_the_game() {
+    let deck = || (String::new(), vec![common::rules("Cryptic Spires"); 20]);
+    let mut game = forge_engine::Game::new(common::library(&[]), vec![deck(), deck()], 1, false);
+    let simple = || Box::new(forge_engine::agents::Simple::default()) as Box<dyn forge_engine::Agent>;
+    game.play(&mut [simple(), simple()], 1).unwrap();
+    assert!(game.cards.iter().all(|c| c.marked.count() == 2));
 }
 
 #[test]
@@ -1865,4 +1892,41 @@ fn an_opponent_chooses_two_of_four_legends() {
     p.run(1);
     let there: Vec<_> = outside.iter().chain(&library).map(|id| p.zone(*id)).collect();
     assert_eq!(there, [Zone::Hand, Zone::Library, Zone::Library, Zone::Hand], "{}", p.log());
+}
+
+/// Java: `Game.forEachCardInGame`, which leaves out the sideboard.
+#[test]
+fn what_is_in_the_sideboard_prevents_nothing() {
+    for zone in [Zone::Battlefield, Zone::Sideboard] {
+        let mut p = Position::new();
+        let bear = p.field(ME, &["Grizzly Bears"])[0];
+        let masako = p.field(YOU, &["Masako the Humorless"])[0];
+        p.game.card_mut(masako).tapped = true;
+        p.put(ME, zone, &["New Master of Arms"]);
+        p.moves(ME, &["attack Grizzly Bears"]);
+        p.moves(YOU, &["Masako the Humorless blocks Grizzly Bears"]);
+        p.run(1);
+        assert_eq!(p.zone(bear) == Zone::Graveyard, zone == Zone::Sideboard, "{}", p.log());
+    }
+}
+
+/// Java: `MagicStack.hasFizzled` judges each target while all of the others are still there.
+#[test]
+fn a_target_stays_legal_if_the_one_it_is_compared_with_is_gone() {
+    let mut p = Position::new();
+    p.field(ME, &["Puca's Mischief", "Viscera Seer", "Grizzly Bears"]);
+    p.field(YOU, &["Glory Seeker"]);
+    p.moves(ME, &["Grizzly Bears", "Glory Seeker", "respond", "use Viscera Seer", "Grizzly Bears", "then no"]);
+    p.run(1);
+    assert!(!p.log().contains("no legal target left"), "{}", p.log());
+}
+
+#[test]
+fn life_can_pay_for_a_large_x() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest", "Forest", "Mountain"]);
+    p.hand(ME, &["Channel", "Blaze"]);
+    p.moves(ME, &["cast Channel", "cast Blaze", "then 16", "you"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (4, 4), "{}", p.log());
 }

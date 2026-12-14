@@ -57,6 +57,10 @@ impl Game {
 
     /// Everything `p` can do with priority, passing first. Mana abilities only if `offer_mana`.
     pub(crate) fn actions(&self, p: PlayerId, offer_mana: bool) -> Vec<Choice> {
+        self.at_rest(|g| g.actions_now(p, offer_mana))
+    }
+
+    fn actions_now(&self, p: PlayerId, offer_mana: bool) -> Vec<Choice> {
         let mut out = vec![Choice::Pass];
         let player = self.player(p);
         let split_second = self.split_second();
@@ -283,7 +287,15 @@ impl Game {
         // CR 601.3e: it can be cast as what it will be. Java: the end of `GameActionUtil.getAlternativeCosts`.
         let cast = Cast { way: Way::default(), alt: None, from: card.zone, by: card.owner, copied: false };
         let mut spell = None;
-        for source in self.battlefield.iter().copied().chain(self.cards_in(Zone::Command)) {
+        let gives = |s: &Arc<Static>| {
+            matches!(&**s, Static::Continuous { affected: Affected::Filter(_), modifiers, affected_zones, .. }
+                if modifiers.abilities.is_some() && affected_zones.contains(&Zone::Stack))
+        };
+        let sources = self.kept_sources(1, || {
+            let all = self.battlefield.iter().copied().chain(self.cards_in(Zone::Command));
+            all.filter(|id| self.card(*id).rules.statics.iter().any(gives)).collect()
+        });
+        for source in sources.iter().copied() {
             for s in &self.card(source).rules.statics {
                 let Static::Continuous {
                     affected: Affected::Filter(f),

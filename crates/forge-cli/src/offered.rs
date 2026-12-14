@@ -162,6 +162,7 @@ impl Around {
         let library = || self.lands.iter().chain(&self.hand).cloned().cycle().take(40).collect::<Vec<_>>();
         let mut game =
             Game::new(self.all.clone(), vec![("a".to_owned(), library()), ("b".to_owned(), library())], seed, false);
+        game.guarded = true;
         for p in [PlayerId(0), PlayerId(1)] {
             for (cards, to) in
                 [(&self.field, Zone::Battlefield), (&self.hand, Zone::Hand), (&self.graveyard, Zone::Graveyard)]

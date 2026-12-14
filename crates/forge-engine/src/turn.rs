@@ -2,7 +2,9 @@
 
 use crate::watched::{Key, Thing};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
+use forge_cards::mana::Colors;
 use forge_cards::{CoreType, Supertype, TriggerType};
 
 use crate::decide::{Agent, Choice, Decision, Question, Wanted};
@@ -12,7 +14,7 @@ use crate::poison::{DEADLY, poison};
 use crate::quirks::Quirk;
 use crate::replace::{Attempt, Loss, What};
 use crate::rules::{CounterKind, Kw, Phase, UntapLimit, Way, Zone};
-use crate::state::{CardId, Cause, Ctx, Game, PlayerId, Target, Winner};
+use crate::state::{Card, CardId, Cause, Ctx, Game, PlayerId, Target, Winner};
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
 
@@ -27,6 +29,8 @@ pub enum Stop {
     Endless,
     /// The game has begun again, which ends this turn. Nobody outside of the engine gets to see that.
     Restarted,
+    /// Somebody has set [`Game::leave`].
+    Left,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,7 +38,7 @@ pub enum Outcome {
     /// `None` is a draw.
     Finished(Winner),
     TurnLimit,
-    /// One turn went on for [`LONGEST_TURN`] resolutions, or made [`MOST_PERMANENTS`].
+    /// One turn went on for [`LONGEST_TURN`] resolutions, or made [`MOST_PERMANENTS`]. Only if [`Game::guarded`].
     EndlessTurn,
 }
 
@@ -73,6 +77,11 @@ impl Game {
         self.resume(io, max_turns)
     }
 
+    /// Whether nobody has left. Asked before anything resolves, and each time that something repeats itself.
+    pub(crate) fn may_go_on(&self) -> Result<(), Stop> {
+        if self.leave.load(Ordering::Relaxed) { Err(Stop::Left) } else { Ok(()) }
+    }
+
     /// Plays on from a prepared position, beginning with the active player's next turn.
     pub fn resume(&mut self, io: Io<'_, '_>, max_turns: u32) -> Result<Outcome, Stop> {
         assert_eq!(io.len(), self.players.len(), "one agent per player");
@@ -109,6 +118,7 @@ impl Game {
     fn begin(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
         self.active = PlayerId(self.rng.below(self.players.len()) as u8);
         self.say(|g| format!("{} goes first", g.player(g.active).name));
+        self.mark_colors(io)?;
         self.opening_hands(io, true)
     }
 
@@ -149,6 +159,20 @@ impl Game {
             for id in bottom {
                 let how = crate::events::Arrival { position: -1, ..Default::default() };
                 self.move_cards_with(io, &[id], Zone::Library, &how)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Each player circles two colors on every Cryptic Spires, if that was not done as the deck was built. Java:
+    /// `GameAction.runPreOpeningHandActions`, which asks only computer players.
+    fn mark_colors(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
+        for p in self.alive() {
+            let open = |c: &Card| c.owner == p && c.marked == Colors::NONE && *c.whole.name == *"Cryptic Spires";
+            for id in (0..self.cards.len() as u32).map(CardId) {
+                if open(self.card(id)) {
+                    self.card_mut(id).marked = self.ask_colors(io, p, id, 2)?;
+                }
             }
         }
         Ok(())
@@ -621,6 +645,7 @@ impl Game {
         let (mut player, mut passes) = (self.active, 0);
         let mut failed: Vec<Choice> = Vec::new();
         loop {
+            self.may_go_on()?;
             self.settle(io)?;
             if self.winner.is_some() {
                 return Ok(());
@@ -651,7 +676,7 @@ impl Game {
                         return Ok(());
                     }
                     self.resolved += 1;
-                    if self.resolved > LONGEST_TURN {
+                    if self.guarded && self.resolved > LONGEST_TURN {
                         return Err(Stop::Endless);
                     }
                     self.resolve_top(io)?;
@@ -718,7 +743,7 @@ impl Game {
             }
             self.state_triggers();
             self.effect_state_triggers(io)?;
-            if self.battlefield.len() > MOST_PERMANENTS {
+            if self.guarded && self.battlefield.len() > MOST_PERMANENTS {
                 return Err(Stop::Endless);
             }
             self.leave_combat();

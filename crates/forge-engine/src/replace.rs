@@ -3,6 +3,8 @@
 //! Before something happens it is an [`Attempt`]. Every replacement effect that applies to it gets
 //! one chance to change it, or to do something else instead ([`Game::replace`]).
 
+use std::cell::OnceCell;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock};
 
 use forge_cards::ability::Replacement as Script;
@@ -15,7 +17,7 @@ use crate::effects::Io;
 use crate::events::{Arrival, By};
 use crate::lower::{Lower, Lowered, Reader, any_counter_kind, any_zones, phases};
 use crate::rules::{Amount, CardRules, Cmp, Condition, CounterKind, Defined, Effect, Filter, Phase, Prop, Zone};
-use crate::state::{Card, CardId, Chars, Ctx, Game, Moved, PlayerId, Snap, Target};
+use crate::state::{Card, CardId, Chars, Ctx, Game, Moved, Obj, PlayerId, Snap, Target};
 use crate::turn::Stop;
 
 /// In the order they are applied.
@@ -610,20 +612,30 @@ impl Game {
         let batch = self.open_batch.as_ref().filter(|_| matches!(event.what, What::Move { .. }));
         // what enters can be given some by what is there already
         let new = event.card.as_ref().filter(|c| !c.rules.replacements.is_empty()).map(|c| c.obj.id);
-        for (i, c) in self.cards.iter().enumerate() {
+        // Hundreds of cards can move together, and few of them have anything to do with it. Only for those that do is
+        // it looked up what was there, and as what
+        let field = || batch.iter().flat_map(|b| b.field.iter());
+        let able: HashSet<CardId> = field().filter(|s| !s.rules.replacements.is_empty()).map(|s| s.obj.id).collect();
+        let before: OnceCell<HashMap<CardId, &Arc<Snap>>> = OnceCell::new();
+        let before = || before.get_or_init(|| field().map(|s| (s.obj.id, s)).collect());
+        // Java: `LastStateBattlefield`, which is what one effect started with
+        let started = batch.map(|b| if self.table.moves.is_empty() { &b.there } else { &self.table.there });
+        let there: OnceCell<HashSet<Obj>> = OnceCell::new();
+        let there = || there.get_or_init(|| started.into_iter().flatten().copied().collect());
+        // Java: `Game.forEachCardInGame`, which leaves cards out that are no part of the game
+        let outside = matches!(event.affected, Target::Card(o) if self.card(o.id).zone == Zone::Sideboard);
+        for (i, c) in self.cards.iter().enumerate().filter(|(_, c)| outside || c.zone != Zone::Sideboard) {
             let id = CardId(i as u32);
-            let none = c.rules.replacements.is_empty() && new != Some(id);
-            if none && c.counters.is_empty() && batch.is_none_or(|b| b.field.is_empty()) {
+            let now = !c.rules.replacements.is_empty() || !c.counters.is_empty() || new == Some(id);
+            if !now && !able.contains(&id) {
                 continue;
             }
-            if let Some(batch) = batch {
-                if let Some(then) = batch.field.iter().find(|s| s.obj.id == id) {
+            if batch.is_some() {
+                if let Some(then) = before().get(&id) {
                     look(&|| Arc::clone(then), &then.rules.replacements, Zone::Battlefield);
                     continue;
                 }
-                // Java: `LastStateBattlefield`, which is what one effect started with
-                let there = if self.table.moves.is_empty() { &batch.there } else { &self.table.there };
-                if c.zone == Zone::Battlefield && !there.contains(&self.obj(id)) {
+                if c.zone == Zone::Battlefield && !there().contains(&self.obj(id)) {
                     continue;
                 }
             }
@@ -644,7 +656,9 @@ impl Game {
         if let What::Move { was, .. } = &event.what {
             // what the same effect has taken away before still counts
             let gone = self.table.moves.iter().filter(|(from, _, old, _)| {
-                *from == Zone::Battlefield && batch.is_none_or(|b| b.field.iter().all(|s| s.obj != old.obj))
+                *from == Zone::Battlefield
+                    && !old.rules.replacements.is_empty()
+                    && batch.is_none_or(|_| before().get(&old.obj.id).is_none_or(|s| s.obj != old.obj))
             });
             for (.., then, _) in gone {
                 look(&|| Arc::clone(then), &then.rules.replacements, Zone::Battlefield);

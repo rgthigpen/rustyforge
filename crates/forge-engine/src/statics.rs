@@ -14,6 +14,7 @@ use crate::rules::{
     Static, Trigger, Way, Zone,
 };
 use crate::state::{AbilityKind, CardId, Cast, Cause, Ctx, Game, MovedTogether, PlayerId, Snap, Target};
+use crate::still::{Host, Laws};
 use crate::watched::{Key, Test, Thing};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -659,7 +660,31 @@ impl Game {
     /// Whether any card has a rule of this kind. Most games have few, so this is asked before anything
     /// that takes longer.
     pub(crate) fn knows(&self, kind: impl Fn(&Rule) -> bool) -> bool {
-        self.cards.iter().any(|c| c.rules.statics.iter().any(|s| matches!(&**s, Static::Law(law) if kind(&law.rule))))
+        let is = |s: &Arc<Static>| matches!(&**s, Static::Law(law) if kind(&law.rule));
+        match self.laws_now() {
+            Some(laws) => laws.kinds.iter().any(is),
+            None => self.cards.iter().any(|c| c.rules.statics.iter().any(is)),
+        }
+    }
+
+    /// The rules of all cards, if something is being worked out: see [`Game::at_rest`].
+    fn laws_now(&self) -> Option<Arc<Laws>> {
+        self.kept_laws(|| {
+            let mut laws = Laws::default();
+            for (i, c) in self.cards.iter().enumerate() {
+                for s in &c.rules.statics {
+                    let Static::Law(law) = &**s else { continue };
+                    let id = CardId(i as u32);
+                    if !laws.kinds.iter().any(|k| Arc::ptr_eq(k, s)) {
+                        laws.kinds.push(Arc::clone(s));
+                    }
+                    if c.zone != Zone::Nowhere && law.works_in(c.zone) && !self.is_ignored(law, id) {
+                        laws.all.push((id, Arc::clone(s)));
+                    }
+                }
+            }
+            laws
+        })
     }
 
     /// How many cards of a library `p` gets to see when an effect of `you` says to search it. `None` if that is
@@ -670,7 +695,7 @@ impl Game {
                 && (!own || whose == you)
                 && !self.ignores(p, ctx))
         });
-        let top = |rule: &Rule, ctx: &Ctx| match rule {
+        let top = |rule: &Rule, ctx: &Host<'_>| match rule {
             Rule::SearchesTop(who, n) if self.fits_player(who, p, ctx) => Some(*n),
             _ => None,
         };
@@ -679,7 +704,7 @@ impl Game {
 
     /// Whether any rule that is in effect right now passes the test. `also` is a card whose own rules
     /// count wherever it is.
-    pub(crate) fn any_law(&self, also: Option<CardId>, test: impl Fn(&Rule, &Ctx) -> bool) -> bool {
+    pub(crate) fn any_law(&self, also: Option<CardId>, test: impl Fn(&Rule, &Host<'_>) -> bool) -> bool {
         self.laws(also, |rule, ctx| test(rule, ctx).then_some(())).is_some()
     }
 
@@ -709,7 +734,21 @@ impl Game {
     }
 
     /// Every rule of this kind that is in effect right now.
-    pub(crate) fn each_law(&self, kind: impl Fn(&Rule) -> bool, mut each: impl FnMut(&Rule, &Ctx)) {
+    pub(crate) fn each_law(&self, kind: impl Fn(&Rule) -> bool, mut each: impl FnMut(&Rule, &Host<'_>)) {
+        if let Some(laws) = self.laws_now() {
+            for (id, s) in &laws.all {
+                let Static::Law(law) = &**s else { continue };
+                if matches!(self.card(*id).zone, Zone::Library | Zone::Hand) || !kind(&law.rule) {
+                    continue;
+                }
+                let ctx = Host::new(self, *id);
+                if self.all_hold(&law.conditions, &ctx) {
+                    crate::seen::worked(law);
+                    each(&law.rule, &ctx);
+                }
+            }
+            return;
+        }
         let cards = self.cards.iter().enumerate().filter(|(_, c)| !c.rules.statics.is_empty());
         for (i, c) in cards.filter(|(_, c)| !matches!(c.zone, Zone::Nowhere | Zone::Library | Zone::Hand)) {
             for s in &c.rules.statics {
@@ -717,7 +756,7 @@ impl Game {
                 if !kind(&law.rule) || !law.works_in(c.zone) || self.is_ignored(law, CardId(i as u32)) {
                     continue;
                 }
-                let ctx = self.ctx(CardId(i as u32));
+                let ctx = Host::new(self, CardId(i as u32));
                 if self.all_hold(&law.conditions, &ctx) {
                     crate::seen::worked(law);
                     each(&law.rule, &ctx);
@@ -726,7 +765,19 @@ impl Game {
         }
     }
 
-    fn laws<T>(&self, also: Option<CardId>, test: impl Fn(&Rule, &Ctx) -> Option<T>) -> Option<T> {
+    fn laws<T>(&self, also: Option<CardId>, test: impl Fn(&Rule, &Host<'_>) -> Option<T>) -> Option<T> {
+        if let Some(laws) = self.laws_now() {
+            return laws.all.iter().find_map(|(id, s)| {
+                let Static::Law(law) = &**s else { return None };
+                if matches!(self.card(*id).zone, Zone::Library | Zone::Hand) && also != Some(*id) {
+                    return None;
+                }
+                let ctx = Host::new(self, *id);
+                let found = test(&law.rule, &ctx).filter(|_| self.all_hold(&law.conditions, &ctx))?;
+                crate::seen::worked(law);
+                Some(found)
+            });
+        }
         for (i, c) in self.cards.iter().enumerate() {
             if c.rules.statics.is_empty() || c.zone == Zone::Nowhere {
                 continue;
@@ -740,7 +791,7 @@ impl Game {
                 if !law.works_in(c.zone) || self.is_ignored(law, id) {
                     continue;
                 }
-                let ctx = self.ctx(id);
+                let ctx = Host::new(self, id);
                 if let Some(found) = test(&law.rule, &ctx)
                     && self.all_hold(&law.conditions, &ctx)
                 {
@@ -823,7 +874,7 @@ impl Game {
     }
 
     pub(crate) fn cant_block(&self, blocker: &Snap) -> bool {
-        let forbidden = |rule: &Rule, ctx: &Ctx| matches!(rule, Rule::CantBlock(c) if self.fits(c, blocker, ctx));
+        let forbidden = |rule: &Rule, ctx: &Host<'_>| matches!(rule, Rule::CantBlock(c) if self.fits(c, blocker, ctx));
         blocker.now.kws.has(Kw::CantBlock) || self.any_law(None, forbidden)
     }
 
@@ -833,7 +884,7 @@ impl Game {
             || self.guarded_from_blocks(attacker, blocker)
             || self.any_law(None, |rule, ctx| match rule {
                 Rule::CantBlockBy { attacker: a, blocker: b, relative, defender } => {
-                    let blocking = || Ctx { source: Arc::new(blocker.clone()), ..ctx.clone() };
+                    let blocking = || Ctx { source: Arc::new(blocker.clone()), ..Ctx::clone(ctx) };
                     self.fits(a, attacker, ctx)
                         && self.fits(b, blocker, ctx)
                         && (relative.is_none() || self.fits(relative, attacker, &blocking()))
@@ -883,9 +934,13 @@ impl Game {
 
     /// How much combat damage a creature assigns.
     pub(crate) fn combat_power(&self, card: &Snap) -> i32 {
-        if self.any_law(None, |r, ctx| matches!(r, Rule::NoCombatDamage(c) if self.fits(c, card, ctx))) {
+        if self.knows(|r| matches!(r, Rule::NoCombatDamage(_)))
+            && self.any_law(None, |r, ctx| matches!(r, Rule::NoCombatDamage(c) if self.fits(c, card, ctx)))
+        {
             0
-        } else if self.any_law(None, |r, ctx| matches!(r, Rule::DamageByToughness(c) if self.fits(c, card, ctx))) {
+        } else if self.knows(|r| matches!(r, Rule::DamageByToughness(_)))
+            && self.any_law(None, |r, ctx| matches!(r, Rule::DamageByToughness(c) if self.fits(c, card, ctx)))
+        {
             card.now.toughness
         } else if self.is_odd(Quirk::NegatesPower, Some(card), None) {
             -card.now.power
@@ -897,6 +952,9 @@ impl Game {
     /// Whether a creature assigns its damage as though it weren't blocked: always, or if its
     /// controller likes.
     pub(crate) fn as_unblocked(&self, card: &Snap) -> (bool, bool) {
+        if !self.knows(|r| matches!(r, Rule::AsUnblocked { .. })) {
+            return (false, false);
+        }
         let rule = |wanted: bool| {
             self.any_law(None, |rule, ctx| {
                 matches!(rule, Rule::AsUnblocked { card: c, optional } if *optional == wanted && self.fits(c, card, ctx))
@@ -920,7 +978,8 @@ impl Game {
 
     /// Whether it blocks each combat if able. Java: `StaticAbilityMustBlock.blocksEachCombatIfAble`.
     pub(crate) fn has_to_block(&self, blocker: &Snap) -> bool {
-        self.any_law(None, |rule, ctx| matches!(rule, Rule::MustBlock(c) if self.fits(c, blocker, ctx)))
+        self.knows(|r| matches!(r, Rule::MustBlock(_)))
+            && self.any_law(None, |rule, ctx| matches!(rule, Rule::MustBlock(c) if self.fits(c, blocker, ctx)))
     }
 
     /// `stays` is for something that is attached already.
@@ -1233,7 +1292,7 @@ impl Game {
             let there = |l: &&Law| l.zones.is_some() && l.works_in(Zone::Stack);
             laws.filter(there).any(|l| forbids(&l.rule, &ctx) && self.all_hold(&l.conditions, &ctx))
         };
-        self.any_law(Some(spell.obj.id), forbids) || own()
+        self.any_law(Some(spell.obj.id), |rule, ctx| forbids(rule, ctx)) || own()
     }
 
     /// Whether something says that this card can't be cast by `p` from the zone it is in, such as a graveyard.
@@ -1311,7 +1370,7 @@ impl Game {
     /// How many creatures can attack, or how many can attack this player or planeswalker. Java: `StaticAbilityAttackRestrict`.
     pub(crate) fn attack_limit(&self, whom: Option<Target>) -> Option<usize> {
         let mut limit: Option<usize> = None;
-        let mut note = |rule: &Rule, ctx: &Ctx| {
+        let mut note = |rule: &Rule, ctx: &Host<'_>| {
             let Rule::AttackLimit { defender, most } = rule else { return };
             let counts = match (defender, whom) {
                 (None, None) => true,

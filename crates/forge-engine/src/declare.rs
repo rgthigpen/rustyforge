@@ -361,13 +361,17 @@ impl Game {
     }
 
     /// Java: `CombatUtil.canBlock(Card)`.
+    ///
+    /// `card` has to be the card as it is now.
     pub(crate) fn blocks_at_all(&self, card: &Snap) -> bool {
-        card.types().is(CoreType::Creature)
-            && !card.types().is(CoreType::Battle)
-            && (!card.tapped || self.is_odd(Quirk::BlocksTapped, Some(card), None))
-            && !self.cant_block(card)
-            && (!card.now.kws.has(Kw::NotBlockingAlone) || self.creatures_of(card.controller) > 1)
-            && self.card(card.obj.id).detained.is_empty()
+        self.kept_blocks(card.obj.id, || {
+            card.types().is(CoreType::Creature)
+                && !card.types().is(CoreType::Battle)
+                && (!card.tapped || self.is_odd(Quirk::BlocksTapped, Some(card), None))
+                && !self.cant_block(card)
+                && (!card.now.kws.has(Kw::NotBlockingAlone) || self.creatures_of(card.controller) > 1)
+                && self.card(card.obj.id).detained.is_empty()
+        })
     }
 
     fn blocks<'a>(&'a self, p: PlayerId, combat: &'a Combat) -> Blocks<'a> {
@@ -376,7 +380,7 @@ impl Game {
 
     /// Why a person could not declare these blocks. Java: `CombatUtil.validateBlocks`.
     pub(crate) fn refuse_blocks(&self, p: PlayerId, combat: &Combat) -> Option<Refusal> {
-        self.blocks(p, combat).refuse()
+        self.at_rest(|g| g.blocks(p, combat).refuse())
     }
 
     /// Changes the blocks of this player's creatures until the rules allow them, and says what was wrong.
@@ -388,6 +392,10 @@ impl Game {
     /// cannot do so without two others, or has to block what attacks another player. Then anything goes that breaks no
     /// restriction.
     pub(crate) fn allow_blocks(&self, p: PlayerId, combat: &mut Combat) -> Option<Refusal> {
+        self.at_rest(|g| g.allow_blocks_now(p, combat))
+    }
+
+    fn allow_blocks_now(&self, p: PlayerId, combat: &mut Combat) -> Option<Refusal> {
         let why = self.refuse_blocks(p, combat)?;
         let mut kept = combat.clone();
         self.keep_blockers_with_company(p, &mut kept);

@@ -96,6 +96,10 @@ impl Game {
     // --- whether it can be paid ---
 
     pub(crate) fn can_pay(&self, cost: &Cost, bill: &Bill<'_>) -> bool {
+        self.at_rest(|g| g.can_pay_now(cost, bill))
+    }
+
+    fn can_pay_now(&self, cost: &Cost, bill: &Bill<'_>) -> bool {
         let cost = self.raised(cost, bill);
         let steps = bill.steps.unwrap_or_default();
         if cost.mana_of.as_ref().is_some_and(|(of, _)| self.defined_cards(of, bill.ctx, steps).is_empty()) {
@@ -409,6 +413,10 @@ impl Game {
     }
 
     fn plan_mana(&self, cost: &Cost, owed: &Owed, bill: &Bill<'_>, all: bool) -> Option<Plan> {
+        self.at_rest(|g| g.plan_mana_now(cost, owed, bill, all))
+    }
+
+    fn plan_mana_now(&self, cost: &Cost, owed: &Owed, bill: &Bill<'_>, all: bool) -> Option<Plan> {
         let mut avoid = Vec::new();
         if cost.uses_up_source() || cost.has(&Pay::Tap) {
             avoid.push((bill.source(), true));
@@ -869,11 +877,8 @@ impl Game {
             // only people learn something from it
             Pay::RevealChosen { .. } => {}
             Pay::ChooseColor => {
-                let colors = ["white", "blue", "black", "red", "green"];
-                let choices = colors.iter().map(|c| Choice::Text((*c).to_owned())).collect();
-                let picked = self.ask(io, p, Question::Choose(Wanted::Colors), Some(id), choices, count, count)?;
-                let mask = picked.iter().fold(0, |mask, i| mask | 1 << i);
-                self.card_mut(id).chosen.colors = (mask != 0).then_some(Colors(mask));
+                let colors = self.ask_colors(io, p, id, count)?;
+                self.card_mut(id).chosen.colors = (colors != Colors::NONE).then_some(colors);
             }
             Pay::Choose(effect) => {
                 let ctx = Ctx { you: p, ..self.ctx(id) };
@@ -1191,6 +1196,14 @@ impl Game {
         let twin =
             |id: &CardId| cards.iter().any(|o| o != id && self.card(*o).rules.shares_name(&self.card(*id).rules));
         cards.iter().copied().filter(twin).collect()
+    }
+
+    /// This many different colors.
+    pub(crate) fn ask_colors(&self, io: Io<'_, '_>, p: PlayerId, id: CardId, n: usize) -> Result<Colors, Stop> {
+        let colors = ["white", "blue", "black", "red", "green"];
+        let choices = colors.iter().map(|c| Choice::Text((*c).to_owned())).collect();
+        let picked = self.ask(io, p, Question::Choose(Wanted::Colors), Some(id), choices, n, n)?;
+        Ok(Colors(picked.iter().fold(0, |mask, i| mask | 1 << i)))
     }
 
     /// One after another, so that enough others with one of the types that they share are left.

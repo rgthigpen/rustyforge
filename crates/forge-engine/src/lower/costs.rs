@@ -942,8 +942,9 @@ impl Lower<'_> {
             (_, Some("Any")) => Kinds::Each(ANY_COLOR),
             (_, Some("ColorIdentity")) => Kinds::Identity,
             (_, Some("AnyDifferent")) => Kinds::Different(ANY_COLOR),
-            // colors marked as the deck was built, or noted as the card was drafted: there are none without that
-            (_, Some("ColorID" | "NotedColors")) => Kinds::Each(0),
+            (_, Some("ColorID")) => Kinds::Marked,
+            // colors noted as the card was drafted: there are none without that
+            (_, Some("NotedColors")) => Kinds::Each(0),
             (_, Some(list)) => Kinds::Each(mana_kinds(list).ok_or_else(bad)?),
             _ => {
                 let kinds = text.split(' ').map(|k| mana_kinds(k).map(|set| set.trailing_zeros() as u8));

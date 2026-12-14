@@ -428,6 +428,41 @@ pub struct Memory {
     pub imprinted: Vec<Target>,
 }
 
+/// What some cards became, for others that are the same and are changed in the same way: hundreds of tokens, for example.
+#[derive(Default)]
+struct Twins(Vec<Twin>);
+
+/// What it was, the changes to it and whether each defines the card itself, and what that makes of it.
+type Twin = (Arc<CardRules>, Vec<(bool, What)>, Arc<CardRules>);
+
+/// How many different ones are kept. There is nothing to gain if all are different.
+const MOST_TWINS: usize = 8;
+
+impl Twins {
+    /// The same as [`Card::changed_rules`].
+    fn rules_of(&mut self, card: &Card) -> Arc<CardRules> {
+        // these are not among the changes
+        if card.marks.ring_bearer || !card.stickers.is_empty() {
+            return card.changed_rules();
+        }
+        let base = card.worded();
+        let changes = || card.in_order().filter(|a| a.what.is_about_rules());
+        let like = |(of, then, _): &&Twin| {
+            let same = |(a, (cda, what)): (&Applied, &(bool, What))| a.cda == *cda && a.what.is_same(what);
+            Arc::ptr_eq(of, base) && changes().count() == then.len() && changes().zip(then).all(same)
+        };
+        if let Some((.., rules)) = self.0.iter().find(like) {
+            return Arc::clone(rules);
+        }
+        let rules = card.changed_rules();
+        if self.0.len() < MOST_TWINS {
+            let changes = changes().map(|a| (a.cda, a.what.clone())).collect();
+            self.0.push((Arc::clone(base), changes, Arc::clone(&rules)));
+        }
+        rules
+    }
+}
+
 /// One change to one card.
 #[derive(Clone, Debug)]
 pub enum What {
@@ -456,6 +491,25 @@ pub enum What {
     Blocks(i32),
     BlocksAny,
     Goad(PlayerId),
+}
+
+impl What {
+    /// Whether `Card::changed_rules` looks at it.
+    fn is_about_rules(&self) -> bool {
+        matches!(self, Self::Name(_) | Self::Mana(..) | Self::Types(_) | Self::Colors(_) | Self::Abilities(_))
+    }
+
+    /// Whether it surely does the same. Only for what is about rules, and whatever is shared is not looked into.
+    fn is_same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Name(a), Self::Name(b)) => a == b,
+            (Self::Mana(a, more), Self::Mana(b, others)) => more == others && Arc::ptr_eq(a, b),
+            (Self::Types(a), Self::Types(b)) => Arc::ptr_eq(a, b),
+            (Self::Colors(a), Self::Colors(b)) => a == b,
+            (Self::Abilities(a), Self::Abilities(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
 }
 
 /// A change together with its place in the order of changes.
@@ -712,7 +766,11 @@ impl Card {
     }
 
     pub(crate) fn apply_changes(&mut self) {
-        self.rules = self.changed_rules();
+        self.apply_changes_like(&mut Twins::default());
+    }
+
+    fn apply_changes_like(&mut self, twins: &mut Twins) {
+        self.rules = twins.rules_of(self);
         self.apply_keywords();
         self.apply_size();
     }
@@ -957,10 +1015,11 @@ impl Game {
             }
         }
         self.apply_counters();
+        let mut twins = Twins::default();
         for c in &mut self.cards {
             if c.zone == Zone::Battlefield {
                 c.apply_control();
-                c.apply_changes();
+                c.apply_changes_like(&mut twins);
             } else if c.altered || !c.changes.is_empty() || !c.counters.is_empty() {
                 // counters change the size of a card wherever it is. Java: `Card.getNetPower`
                 c.altered = !c.changes.is_empty() || !c.counters.is_empty();
@@ -1105,7 +1164,7 @@ impl Game {
                     Zone::Stack => on_stack().filter(|id| self.card(*id).zone == Zone::Stack).collect(),
                     z => self.cards_in(*z),
                 });
-                all.filter(|id| self.matches(f, &self.look(*id), &ctx)).collect()
+                all.filter(|id| !self.is_ruled_out(*id, f, &ctx) && self.matches(f, &self.look(*id), &ctx)).collect()
             }
         }
     }
@@ -1216,9 +1275,10 @@ impl Game {
                 }
                 let chosen = || self.chosen(&self.ctx(l.host)).names.last().map(|n| Arc::from(n.as_str()));
                 let Some(name) = m.name.clone().or_else(|| if m.chosen_name { chosen() } else { None }) else { return };
+                let mut twins = Twins::default();
                 for &id in affects {
                     self.card_mut(id).put(new(What::Name(Arc::clone(&name))));
-                    self.card_mut(id).apply_changes();
+                    self.card_mut(id).apply_changes_like(&mut twins);
                 }
             }
             Layer::Types => {
@@ -1240,18 +1300,20 @@ impl Game {
                 if (m.chosen_type.is_some() || m.imprinted_types) && change.add == TypeLine::default() {
                     Arc::make_mut(&mut change).clear = Default::default();
                 }
+                let mut twins = Twins::default();
                 for &id in affects {
                     self.card_mut(id).put(new(What::Types(Arc::clone(&change))));
-                    self.card_mut(id).apply_changes();
+                    self.card_mut(id).apply_changes_like(&mut twins);
                 }
             }
             Layer::Colors => {
                 let Some(change) = m.colors else { return };
                 // before one is chosen this does nothing
                 let Some(change) = self.with_chosen_color(change, &self.ctx(l.host)) else { return };
+                let mut twins = Twins::default();
                 for &id in affects {
                     self.card_mut(id).put(new(What::Colors(change)));
-                    self.card_mut(id).rules = self.card(id).changed_rules();
+                    self.card_mut(id).rules = twins.rules_of(self.card(id));
                 }
             }
             Layer::Abilities => {
@@ -1282,11 +1344,12 @@ impl Game {
                     }
                     None => change,
                 };
+                let mut twins = Twins::default();
                 for &id in affects {
                     let c = self.card_mut(id);
                     c.put(new(What::Abilities(Arc::clone(&change))));
                     if change.changes_rules() {
-                        c.rules = c.changed_rules();
+                        c.rules = twins.rules_of(c);
                     }
                     c.apply_keywords();
                 }
@@ -1394,10 +1457,11 @@ impl Game {
 
     /// Takes the changes in this layer back.
     fn unapply(&mut self, l: &Live, layer: Layer, affects: &[CardId]) {
+        let mut twins = Twins::default();
         for &id in affects {
             let c = self.card_mut(id);
             c.changes.retain(|a| a.order != l.order || a.what.layer(a.cda) != layer);
-            c.apply_changes();
+            c.apply_changes_like(&mut twins);
             c.apply_control();
         }
     }

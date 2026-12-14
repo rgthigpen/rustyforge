@@ -296,10 +296,11 @@ impl Game {
     fn resolve_item(&mut self, io: Io<'_, '_>, item: &mut StackItem) -> Result<bool, Stop> {
         // CR 608.2b: without a single legal target left, nothing happens
         let mut aimed = false;
-        for i in 0..item.steps.len() {
-            let (before, rest) = item.steps.split_at_mut(i);
-            let step = &mut rest[0];
-            if let Some(spec) = step.effect.target.clone() {
+        // they are all judged while the others are still there. Java: `MagicStack.hasFizzled`
+        let mut legal = vec![Vec::new(); item.steps.len()];
+        for (i, step) in item.steps.iter().enumerate() {
+            let before = &item.steps[..i];
+            if let Some(spec) = &step.effect.target {
                 // Java: `isZeroTargets`. A copy can be without targets that it has to have
                 aimed |= !step.targets.is_empty() || self.amount(&spec.min, &item.ctx, before) > 0;
                 let still = |t: &Target| {
@@ -307,15 +308,17 @@ impl Game {
                     let itself = item.trigger.is_some()
                         && matches!(t, Target::Ability(a) if a.item != 0 && a.item == item.ctx.item);
                     itself
-                        || self.is_legal(*t, &spec, &item.ctx, before, &step.targets)
-                            && self.kept_controller(*t, &spec, step)
+                        || self.is_legal(*t, spec, &item.ctx, before, &step.targets)
+                            && self.kept_controller(*t, spec, step)
                 };
-                let legal: Vec<_> = step.targets.iter().map(still).collect();
-                let mut keep = legal.iter();
-                step.targets.retain(|_| *keep.next().unwrap_or(&false));
-                let mut keep = legal.iter();
-                step.shares.retain(|_| *keep.next().unwrap_or(&false));
+                legal[i] = step.targets.iter().map(still).collect();
             }
+        }
+        for (step, legal) in item.steps.iter_mut().zip(legal).filter(|(step, _)| step.effect.target.is_some()) {
+            let mut keep = legal.iter();
+            step.targets.retain(|_| *keep.next().unwrap_or(&false));
+            let mut keep = legal.iter();
+            step.shares.retain(|_| *keep.next().unwrap_or(&false));
         }
         aimed &= !item.steps.iter().any(|s| matches!(&s.effect.op, Op::Act(a) if a.never_fizzles()));
         let lost = aimed && item.steps.iter().all(|s| s.targets.is_empty());
