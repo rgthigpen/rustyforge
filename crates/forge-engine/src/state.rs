@@ -249,6 +249,8 @@ pub struct Card {
     pub until: Vec<Until>,
     /// What was resolving when such an effect was made.
     pub made_during: Option<u64>,
+    /// A number that tokens have in common which were made at the same time from the same thing.
+    pub batch: Option<u64>,
     /// How much damage it can still take care of.
     pub shield: Option<i32>,
     /// An effect is over for cards that no longer have one of these counters.
@@ -1321,6 +1323,7 @@ impl Game {
             made_by: None,
             until: Vec::new(),
             made_during: None,
+            batch: None,
             shield: None,
             needs_counter: None,
             about_entered: false,

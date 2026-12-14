@@ -1253,3 +1253,25 @@ fn copies_of_cards_that_another_player_has() {
     let giants = p.game.player(ME).hand.iter().filter(|id| p.game.name(**id) == "Hill Giant").count();
     assert_eq!((giants, p.game.player(YOU).library.len()), (3, 5), "{}", p.log());
 }
+
+/// Java: `CardCopyService.copyCard` shares `getLeavesPlayCommands`. Seed 6106300, game 168.
+#[test]
+fn tokens_made_together_end_the_same_things() {
+    for (moves, name) in [(&[][..], "Hill Giant"), (&["end", "cast Break It", "Hill Giant #2"], "Body Print")] {
+        let first = ["cast Two Giants", "Hill Giant", "main2", "use Body Print", "Hill Giant #1"];
+        let mut p =
+            watched("Fights", &["Body Print", "Hill Giant"], &["Two Giants", "Break It"], &[&first, moves].concat());
+        let copy = find(&p, "Body Print");
+        p.run(1);
+        assert_eq!(p.game.name(copy), name, "{}", p.log());
+    }
+}
+
+/// Java: `PlayEffect` with `ValidZone$ None`. Seed 6106300, game 16.
+#[test]
+fn a_card_that_was_only_made_is_copied_and_cast() {
+    let mut p = watched("Fights", &[], &["Copy Out Of Nowhere"], &["cast Copy Out Of Nowhere"]);
+    p.run(1);
+    let token = p.game.battlefield.iter().find(|id| p.game.card(**id).token).map(|id| p.game.name(*id));
+    assert_eq!(token, Some("Grizzly Bears"), "{}", p.log());
+}

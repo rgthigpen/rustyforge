@@ -67,6 +67,8 @@ const RECORDER_FAULT: &str = "the recording is at fault: ";
 const TOO_MANY_MODES: &str = "Forge's AI broke the rules: it chose more modes than it may";
 /// See [`Follower::has_modes_twice`].
 const MODES_TWICE: &str = "each mode that it chose is there twice";
+/// `PlayerControllerAi.chooseCardName` ends with that name, whatever was asked for.
+const MORPHLING: &str = "it named Morphling because no card fits";
 /// `CharmAi.chooseOptionsAi` goes through all of them once more at the end, and counts no pawprints then.
 const TOO_MANY_PRINTS: &str = "it chose modes that are worth more pawprints than there are";
 /// `ComputerUtilCombat.getDamageToKill` is content with 1 for what has `DestroyWhenDamaged`.
@@ -205,6 +207,8 @@ impl Follower {
                 if what != MANA_GONE
                     // until `RandomPlayer` no longer leaves these spells to the AI
                     && what != TOO_MANY_PRINTS
+                    // nor does it know a name if there is none
+                    && what != MORPHLING
                     && self.acting.is_some_and(|p| self.is_random(p)) =>
             {
                 format!("{RANDOM_ODDITY}{what}")
@@ -261,6 +265,7 @@ impl Follower {
         if self.problem.is_some() {
             return;
         }
+        forge_engine::seen::there(g.turn, g.battlefield.iter().map(|id| g.name(*id)));
         let Some(start) = (self.at..self.records.len()).find(|i| self.records[*i].kind() == "state") else {
             let result = self.records.iter().find(|r| r.kind() == "over").map_or("no result", |r| r.get(1));
             self.fail(format!("{ALREADY_OVER}: {result}"));
@@ -403,11 +408,20 @@ impl Follower {
             self.fail(format!("{AI_ODDITY}it chose another X for a trigger that has one"));
         } else if self.animated_in_thought(g, start, &differences) {
             self.fail(format!("{AI_ODDITY}it counted what it only thought about among what it had animated"));
+        } else if self.named_anything(start) {
+            self.fail(format!("{AI_ODDITY}{MORPHLING}"));
         } else if self.left_equipment(g, start, end) {
             self.fail(format!("{AI_ODDITY}it did not choose what to attach an equipment to"));
         } else {
             self.fail(differences.join("\n"));
         }
+    }
+
+    /// Whether a card was named before this state although there was none that could be.
+    fn named_anything(&self, start: usize) -> bool {
+        let mut here = self.records[self.at..start].iter();
+        here.any(|r| r.kind() == "cardname" && r.get(2).is_empty())
+            && here.any(|r| r.kind() == "choose" && r.get(3) == "name" && r.get(4) == "Morphling")
     }
 
     /// Something that happened or was decided in Java before this state and that nobody here wanted to know,
@@ -2017,7 +2031,7 @@ impl Follower {
             }
             Wanted::Name => {
                 let named = find(&|c| *c == Choice::Text(text.to_owned()));
-                Some(vec![named.unwrap_or(d.choices.len() - 1)])
+                named.or_else(|| d.choices.len().checked_sub(1)).map(|i| vec![i])
             }
             Wanted::Colors => {
                 let mask: u8 = text.parse().ok()?;

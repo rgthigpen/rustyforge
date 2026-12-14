@@ -956,3 +956,15 @@ ManaCost:1
 Types:Sorcery
 A:SP$ ChooseCard | Defined$ Player | Amount$ 3 | AtRandom$ True | ChoiceZone$ Library | ControlledByPlayer$ Right | ChosenMap$ True | SubAbility$ DBConjure | SpellDescription$ Each player conjures a duplicate of each of three random cards from the library of the player to their right into their hand.
 SVar:DBConjure:DB$ MakeCard | Defined$ Player | DefinedName$ ChosenMap | Zone$ Hand | Conjure$ True
+
+Name:Two Giants
+ManaCost:1
+Types:Sorcery
+A:SP$ CopyPermanent | ValidTgts$ Creature | NumCopies$ 2 | SpellDescription$ Create two tokens that are copies of target creature.
+
+Name:Copy Out Of Nowhere
+ManaCost:1
+Types:Sorcery
+A:SP$ MakeCard | Name$ Grizzly Bears | Zone$ None | RememberMade$ True | SubAbility$ DBCopy | SpellDescription$ Create a copy of Grizzly Bears. You may cast the copy without paying its mana cost.
+SVar:DBCopy:DB$ Play | Valid$ Card.IsRemembered | ValidZone$ None | WithoutManaCost$ True | Amount$ All | CopyCard$ True | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True

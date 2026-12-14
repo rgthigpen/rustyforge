@@ -819,7 +819,12 @@ impl Game {
         let mut made = Vec::new();
         for (token, p, n) in list {
             self.say(|g| format!("{} creates {n} {}", g.player(p).name, token.name));
-            made.extend((0..n).map(|_| self.create(Arc::clone(&token), p, Zone::Nowhere, true)));
+            let batch = (n > 1).then(|| self.tick());
+            for _ in 0..n {
+                let id = self.create(Arc::clone(&token), p, Zone::Nowhere, true);
+                self.card_mut(id).batch = batch;
+                made.push(id);
+            }
         }
         made
     }
