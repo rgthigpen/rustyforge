@@ -94,14 +94,20 @@ struct Need {
     /// The kinds of mana that pay for it, and those that the symbol itself names.
     kinds: u8,
     named: u8,
+    /// The kinds of snow mana that do.
+    snow_kinds: u8,
     snow: bool,
     or: Or,
 }
 
 impl Need {
     /// Which of these kinds pay for it. What helps without being mana cannot be spent as another kind.
-    fn paid_by(&self, kinds: u8) -> u8 {
-        kinds & if kinds & GENERIC_ONLY != 0 { self.named } else { self.kinds }
+    fn paid_by(&self, kinds: u8, flags: usize) -> u8 {
+        kinds & if kinds & GENERIC_ONLY != 0 { self.named } else { self.kinds_with(flags) }
+    }
+
+    fn kinds_with(&self, flags: usize) -> u8 {
+        if flags & SNOW != 0 { self.snow_kinds } else { self.kinds }
     }
 }
 
@@ -894,15 +900,18 @@ fn most(w: &Way) -> i32 {
 fn could_pay(pool: &Slots, sources: &[Source], owed: &Owed, filters: bool) -> bool {
     // how many of each set of kinds there are
     let mut units: Vec<(u8, i32)> = Vec::new();
+    // snow mana can count as any color
+    let also = |flags: usize| if flags & SNOW != 0 && owed.spend_as.paying_snow(1) == 63 { 63 } else { 0 };
     for (at, n) in pool.iter().enumerate().filter(|(_, n)| **n > 0) {
-        units.push((1 << (at % KINDS), i32::from(*n)));
+        units.push((1 << (at % KINDS) | also(at / KINDS), i32::from(*n)));
     }
     let mut total = units.iter().map(|(_, n)| n).sum::<i32>();
     for s in sources {
         let ways = || s.ways.iter().filter(|w| filters || w.owed.is_none());
         let net = |w: &Way| most(w) - w.owed.as_ref().map_or(0, |o| o.mana_value());
         total += ways().map(net).max().unwrap_or(0).max(0);
-        let kinds = ways().flat_map(|w| &w.outputs).flatten().fold(0, |set, k| set | k);
+        let kinds =
+            ways().flat_map(|w| w.outputs.iter().flatten().map(|k| *k | also(w.flags))).fold(0, |set, k| set | k);
         units.push((kinds, ways().map(most).max().unwrap_or(0)));
     }
     let needs: Vec<u8> = owed
@@ -974,7 +983,14 @@ fn add_needs(owed: &Owed, stage: usize, needs: &mut Vec<Need>) {
             _ => Or::Nothing,
         };
         let named = if s.is_snow() { 63 } else { s.kinds() };
-        needs.push(Need { stage, kinds: owed.spend_as.paying(named), named, snow: s.is_snow(), or });
+        needs.push(Need {
+            stage,
+            kinds: owed.spend_as.paying(named),
+            named,
+            snow_kinds: owed.spend_as.paying_snow(named),
+            snow: s.is_snow(),
+            or,
+        });
     }
 }
 
@@ -1052,7 +1068,7 @@ fn spends_all(needs: &[Need], generic: i32, pool: &Slots, most_life: i32) -> Opt
     let Some((need, rest)) = needs.split_first() else { return (left() == generic).then_some(0) };
     let fits = |at: &usize| {
         let (kind, flags) = (at % KINDS, at / KINDS);
-        pool[*at] > 0 && kind < 6 && need.kinds & (1 << kind) != 0 && (!need.snow || flags & SNOW != 0)
+        pool[*at] > 0 && kind < 6 && need.kinds_with(flags) & (1 << kind) != 0 && (!need.snow || flags & SNOW != 0)
     };
     let one = (0..SLOTS).filter(fits).find_map(|at| {
         let mut pool = *pool;
@@ -1095,7 +1111,7 @@ impl Search<'_> {
             if !self.usable(flags, need.stage) || need.snow && flags & SNOW == 0 {
                 continue;
             }
-            for kind in (0..6).filter(|k| need.kinds & (1 << k) != 0) {
+            for kind in (0..6).filter(|k| need.kinds_with(flags) & (1 << k) != 0) {
                 let at = kind + KINDS * flags;
                 let Some(from) = (0..=need.stage).find(|s| state.pools[*s][at] > 0) else { continue };
                 let mut next = state.clone();
@@ -1109,7 +1125,7 @@ impl Search<'_> {
         let mut seen: Vec<(u8, usize, usize, usize)> = Vec::new();
         for i in 0..state.open.len() {
             let (kinds, flags, stage, pick, nth) = state.open[i];
-            let both = need.paid_by(kinds);
+            let both = need.paid_by(kinds, flags);
             if both == 0
                 || stage > need.stage
                 || !self.usable(flags, need.stage)
@@ -1146,12 +1162,12 @@ impl Search<'_> {
                     continue;
                 }
                 for (o, output) in way.outputs.iter().enumerate() {
-                    if !output.iter().any(|k| need.paid_by(*k) != 0) {
+                    if !output.iter().any(|k| need.paid_by(*k, way.flags) != 0) {
                         continue;
                     }
                     let mut seen = 0;
                     for (nth, kinds) in output.iter().enumerate() {
-                        for kind in (0..6).filter(|k| need.paid_by(*kinds) & (1 << k) != 0) {
+                        for kind in (0..6).filter(|k| need.paid_by(*kinds, way.flags) & (1 << k) != 0) {
                             if seen & (1 << kind) != 0 {
                                 continue;
                             }

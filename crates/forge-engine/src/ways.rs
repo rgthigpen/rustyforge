@@ -58,6 +58,11 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
         (_, Some((x, "XAlternative$ Number$ConvertedManaCost"))) if keyword == Keyword::Encore => {
             Ok(Cost { x: Some(Amount::Count(Box::new(Count::SourceManaValue))), ..l.cost(&paid(x, keyword)?)? })
         }
+        // Java asks that again before it is paid for (`ValidAfterStack`). It is what decides who is given this, so it
+        // is always true then.
+        (_, Some((first, "Spell.Legendary+nonColorless"))) if keyword == Keyword::WebSlinging => {
+            l.cost(&paid(first, keyword)?)
+        }
         // only how to describe it, or a hint for the AI
         (_, Some((first, _))) if matches!(keyword, Keyword::Craft | Keyword::Bestow) => l.cost(&paid(first, keyword)?),
         _ => Err(format!("keyword {keyword} with parameters")),
@@ -635,6 +640,8 @@ pub(crate) fn may_play(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>)
             SpendAs::read("AnyType->AnyType")
         } else if r.flag("MayPlayIgnoreColor")? {
             SpendAs::read("AnyType->AnyColor")
+        } else if r.flag("MayPlaySnowIgnoreColor")? {
+            Some(SpendAs::default().snow_as_any())
         } else {
             None
         },

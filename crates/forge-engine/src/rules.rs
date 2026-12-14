@@ -1383,11 +1383,13 @@ pub struct SpendAs {
     also: [u8; 6],
     /// The only thing that it can count as.
     only: [u8; 6],
+    /// Snow mana counts as every color, whatever kind it is. Java: `ManaConversionMatrix.snowForColor`.
+    snow: bool,
 }
 
 impl Default for SpendAs {
     fn default() -> Self {
-        Self { also: std::array::from_fn(|kind| 1 << kind), only: [63; 6] }
+        Self { also: std::array::from_fn(|kind| 1 << kind), only: [63; 6], snow: false }
     }
 }
 
@@ -1417,7 +1419,18 @@ impl SpendAs {
         Self {
             also: std::array::from_fn(|kind| self.also[kind] | other.also[kind]),
             only: std::array::from_fn(|kind| self.only[kind] & other.only[kind]),
+            snow: self.snow | other.snow,
         }
+    }
+
+    /// The same, and snow mana as mana of any color.
+    pub fn snow_as_any(self) -> Self {
+        Self { snow: true, ..self }
+    }
+
+    /// The kinds of snow mana that can pay for a symbol that asks for one of these.
+    pub fn paying_snow(&self, wanted: u8) -> u8 {
+        if self.snow && wanted & ANY_COLOR != 0 { 63 } else { self.paying(wanted) }
     }
 
     /// The kinds that can pay for a symbol that asks for one of these.

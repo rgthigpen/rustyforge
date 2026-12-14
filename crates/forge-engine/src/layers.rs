@@ -244,6 +244,8 @@ impl AbilityChange {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Modifiers {
     pub name: Option<Arc<str>>,
+    /// The whole text of this card, if it is one of these, and these abilities.
+    pub text: Option<(Defined, Filter, Arc<Gained>)>,
     /// Who controls it.
     pub control: Option<Defined>,
     pub types: Option<Arc<TypeChange>>,
@@ -393,7 +395,7 @@ impl Modifiers {
         match layer {
             Layer::Copy => false,
             Layer::Control => self.control.is_some(),
-            Layer::Names => self.name.is_some() || self.chosen_name,
+            Layer::Names => self.name.is_some() || self.chosen_name || self.text.is_some(),
             Layer::Types => self.types.is_some(),
             Layer::Colors => self.colors.is_some(),
             Layer::Abilities => self.abilities.is_some() || self.copies.is_some() || self.shared.is_some(),
@@ -430,6 +432,8 @@ pub enum What {
     Copy(Arc<CardRules>, Memory),
     Control(PlayerId),
     Name(Arc<str>),
+    /// Everything that another card says, which is nothing that a copy gets.
+    Text(Arc<CardRules>),
     /// A word in its text became another one.
     Words(Arc<crate::words::Reworded>),
     /// Another mana cost, or with `true` this in addition, which also adds its colors. Java: `PerpetualManaCost`
@@ -663,6 +667,10 @@ impl Card {
 
     /// The same with the words that were changed, which is nothing that a copy gets.
     fn worded(&self) -> &Arc<CardRules> {
+        let text = self.changes.iter().rev().find_map(|a| if let What::Text(t) = &a.what { Some(t) } else { None });
+        if let Some(text) = text {
+            return text;
+        }
         let base = self.base();
         match &self.reworded {
             Some((from, _, to)) if !self.face.is_down() && Arc::ptr_eq(from, self.original()) => {
@@ -980,8 +988,12 @@ impl Game {
                 }
                 self.apply_to_players(&live[next], layer);
                 self.apply_static(&live[next], layer, &affects);
-                let gives = |l: &Live| l.modifiers().abilities.as_ref().is_some_and(|a| gives_statics(&a.gain));
-                if layer != Layer::Abilities || added.is_empty() && !gives(&live[next]) {
+                let gives = |l: &Live| match layer {
+                    Layer::Names => l.modifiers().text.is_some(),
+                    Layer::Abilities => l.modifiers().abilities.as_ref().is_some_and(|a| gives_statics(&a.gain)),
+                    _ => false,
+                };
+                if added.is_empty() && !gives(&live[next]) {
                     continue;
                 }
                 for id in affects {
@@ -1167,6 +1179,18 @@ impl Game {
                 }
             }
             Layer::Names => {
+                if let Some((of, filter, gain)) = &m.text {
+                    let ctx = self.ctx(l.host);
+                    let found = self.defined_cards(of, &ctx, &[]).first().copied();
+                    let Some(card) = found.filter(|o| self.matches(filter, &self.snap(o.id), &ctx)) else { return };
+                    let mut rules = CardRules::clone(self.card(card.id).base());
+                    rules.gain(gain);
+                    let rules = Arc::new(rules);
+                    for &id in affects {
+                        self.card_mut(id).put(new(What::Text(Arc::clone(&rules))));
+                        self.card_mut(id).apply_changes();
+                    }
+                }
                 let chosen = || self.chosen(&self.ctx(l.host)).names.last().map(|n| Arc::from(n.as_str()));
                 let Some(name) = m.name.clone().or_else(|| if m.chosen_name { chosen() } else { None }) else { return };
                 for &id in affects {
@@ -1647,7 +1671,7 @@ impl What {
         match self {
             Self::Copy(..) => Layer::Copy,
             Self::Control(_) => Layer::Control,
-            Self::Name(_) | Self::Words(_) | Self::Mana(..) => Layer::Names,
+            Self::Name(_) | Self::Text(_) | Self::Words(_) | Self::Mana(..) => Layer::Names,
             Self::Types(_) => Layer::Types,
             Self::Colors(_) => Layer::Colors,
             Self::Abilities(_) => Layer::Abilities,

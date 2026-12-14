@@ -3,7 +3,7 @@
 mod common;
 
 use common::{ME, Position, THIRD, YOU};
-use forge_engine::rules::{CounterKind, Face, Zone};
+use forge_engine::rules::{CounterKind, Face, Kw, Zone};
 use forge_engine::state::CardId;
 
 /// Whether I was able to do this whenever I had priority so far.
@@ -1200,4 +1200,103 @@ fn what_the_saga_exiled_is_cast_with_any_mana() {
     p.moves(ME, &["main1", "cast Grizzly Bears"]);
     p.run(1);
     assert_eq!((p.zone(bears), p.game.card(bears).controller), (Zone::Battlefield, ME), "{}", p.log());
+}
+
+#[test]
+fn snow_mana_casts_what_is_frozen() {
+    for (land, cast) in [("Snow-Covered Swamp", true), ("Swamp", false)] {
+        let mut p = Position::new();
+        p.field(ME, &["Draugr Necromancer", land, land, "Mountain", "Prodigal Sorcerer"]);
+        let bears = p.field(YOU, &["Grizzly Bears"])[0];
+        p.hand(ME, &["Shock"]);
+        p.moves(ME, &["cast Shock", "Grizzly Bears"]);
+        p.run(1);
+        // it would have died
+        assert_eq!(p.zone(bears), Zone::Exile, "{}", p.log());
+        assert_eq!(p.game.snap(bears).counters(&CounterKind::named("ICE")), 1, "{}", p.log());
+        p.run(1);
+        p.offered.borrow_mut().clear();
+        if cast {
+            p.moves(ME, &["cast Grizzly Bears"]);
+        }
+        p.run(1);
+        assert_eq!(could(&p, "cast Grizzly Bears"), cast, "{}", p.log());
+        assert_eq!(p.zone(bears) == Zone::Battlefield, cast, "{}", p.log());
+    }
+}
+
+#[test]
+fn a_spell_is_cast_by_swinging_home() {
+    // Isamaru is legendary and white, Grizzly Bears are not legendary
+    let mut p = Position::new();
+    let peter = p.field(ME, &["Peter Parker"])[0];
+    p.field(ME, &["Forest", "Plains", "Island", "Forest", "Plains", "Island", "Plains", "Plains"]);
+    let sick = p.field(ME, &["Craw Wurm"])[0];
+    p.moves(ME, &["use Peter Parker", "attack Craw Wurm"]);
+    p.run(2);
+    assert_ne!(p.game.card(peter).face, Face::Original, "{}", p.log());
+    p.hand(ME, &["Isamaru, Hound of Konda", "Grizzly Bears"]);
+    p.offered.borrow_mut().clear();
+    p.moves(ME, &["attack Craw Wurm", "main2", "cast Isamaru, Hound of Konda with WebSlinging", "Craw Wurm"]);
+    p.run(1);
+    assert_eq!(p.zone(sick), Zone::Hand, "{}", p.log());
+    assert!(p.board(ME).contains(&"Isamaru, Hound of Konda"), "{}", p.log());
+    assert!(!could(&p, "cast Grizzly Bears with WebSlinging"));
+}
+
+#[test]
+fn a_shapeshifter_says_what_the_top_of_the_graveyard_says() {
+    let mut p = Position::new();
+    let shifter = p.field(ME, &["Volrath's Shapeshifter", "Island", "Island"])[0];
+    let angel = p.put(ME, Zone::Graveyard, &["Serra Angel"])[0];
+    p.hand(ME, &["Goblin Guide", "Island"]);
+    p.moves(ME, &["attack Serra Angel", "main2", "use Serra Angel", "Goblin Guide"]);
+    p.run(1);
+    // it flew for four, and now it is a Goblin with haste
+    assert_eq!(p.life(YOU), 16, "{}", p.log());
+    let card = p.game.card(shifter);
+    assert_eq!((card.rules.name.as_str(), card.now.power, card.now.kws.has(Kw::Haste)), ("Goblin Guide", 2, true));
+    assert!(!card.now.kws.has(Kw::Flying) && card.rules.types.has_subtype("Goblin"), "{:?}", card.rules.types);
+    // a copy of it is none of that
+    assert_eq!(card.original().name, "Volrath's Shapeshifter");
+    // without a creature on top it is only itself
+    p.put(ME, Zone::Graveyard, &["Island"]);
+    p.game.refresh();
+    assert_eq!((p.game.name(shifter), p.game.card(shifter).now.power), ("Volrath's Shapeshifter", 0));
+    assert_eq!(p.zone(angel), Zone::Graveyard);
+}
+
+#[test]
+fn the_text_of_another_card_can_help_others() {
+    let mut p = Position::new();
+    p.field(ME, &["Volrath's Shapeshifter"]);
+    let elves = p.field(ME, &["Llanowar Elves"])[0];
+    let before = p.game.card(elves).now.power;
+    p.put(ME, Zone::Graveyard, &["Elvish Archdruid"]);
+    p.game.refresh();
+    assert_eq!(p.game.card(elves).now.power, before + 1);
+}
+
+#[test]
+fn a_monster_is_made_of_others() {
+    for (cards, zone) in [(2, Zone::Battlefield), (1, Zone::Graveyard)] {
+        let mut p = Position::new();
+        p.field(ME, &["Swamp", "Swamp", "Swamp", "Swamp"]);
+        let parts = p.put(ME, Zone::Graveyard, &["Craw Wurm", "Grizzly Bears"][..cards]);
+        let monster = p.hand(ME, &["Frankenstein's Monster"])[0];
+        p.moves(ME, &["cast Frankenstein's Monster", "2"]);
+        if cards == 2 {
+            p.moves(ME, &["then Craw Wurm", "then Grizzly Bears", "then 1", "then 0"]);
+        }
+        p.run(1);
+        assert_eq!(p.zone(monster), zone, "{}", p.log());
+        let gone = parts.iter().filter(|id| p.zone(**id) == Zone::Exile).count();
+        // without enough of them none is taken. Java: `ConditionCheckSVar$ CheckYard`
+        assert_eq!(gone, if cards == 2 { 2 } else { 0 }, "{}", p.log());
+        if cards == 2 {
+            // 0/1, one +2/+0 and one +0/+2
+            let now = p.game.card(monster).now;
+            assert_eq!((now.power, now.toughness), (2, 3), "{}", p.log());
+        }
+    }
 }

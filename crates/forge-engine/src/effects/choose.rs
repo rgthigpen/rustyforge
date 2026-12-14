@@ -239,6 +239,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     let nested = |key: &str| r.get(key).map(|name| l.nested(name)).transpose();
     let op: Arc<dyn Act> = match api {
         ApiType::ChooseCard => {
+            // Java only looks at it to find the X of the spell, which is what X means here anyway
+            r.get("ETB");
             let who = match r.get("Defined") {
                 Some(d) => {
                     aim.mark();

@@ -18,6 +18,8 @@ enum Enters {
     Tapped(bool),
     /// With a +1/+1 counter, which is the price for not getting haste.
     Riot,
+    /// So many counters, of these kinds as the player likes.
+    Split(Vec<CounterKind>, Amount),
     /// Counters of each of these kinds, or of so many kinds that the player chooses, perhaps only if it
     /// is something like that.
     Counters {
@@ -55,6 +57,13 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>) -> Lowered<Optio
         ApiType::PutCounter => {
             let names = |list: &str| list.split(',').map(counter_kind).collect::<Lowered<Vec<_>>>();
             let (of, chosen) = match r.get("CounterTypes") {
+                Some(list) if r.flag("SplitAmount")? => {
+                    if only.is_some() {
+                        return Err(r.bad("SplitAmount", "for some cards"));
+                    }
+                    let split = Enters::Split(names(list)?, l.amount(r.get("CounterNum").unwrap_or("1"))?);
+                    return Ok(Some(Op::Act(Arc::new(split))));
+                }
                 Some(list) => (names(list)?, None),
                 None => {
                     let kinds = match r.get("ChooseDifferent") {
@@ -95,6 +104,29 @@ impl Act for Enters {
             }
             return Ok(());
         }
+        if let Self::Split(of, n) = self {
+            let mut left = g.amount(n, ctx, steps);
+            let mut all = Vec::new();
+            for (i, kind) in of.iter().enumerate() {
+                // what is left is of the last kind
+                let n = if i + 1 == of.len() {
+                    left
+                } else {
+                    g.choose_number(io, ctx.you, ctx.source.obj.id, (0..=left.max(0)).collect())?
+                };
+                left -= n;
+                all.extend((n > 0).then(|| (kind.clone(), n)));
+            }
+            if let Some(Attempt { what: What::Move { how, .. }, .. }) = ctx.attempt.as_deref_mut() {
+                for (kind, n) in all {
+                    match how.counters.iter_mut().find(|(k, _)| *k == kind) {
+                        Some((_, have)) => *have += n,
+                        None => how.counters.push((kind, n)),
+                    }
+                }
+            }
+            return Ok(());
+        }
         let n = match self {
             Self::Counters { of, chosen: several, n, only, up_to } => {
                 let card = ctx.attempt.as_ref().and_then(|e| e.card.clone());
@@ -116,11 +148,11 @@ impl Act for Enters {
                 let n = g.amount(n, ctx, steps);
                 if *up_to { g.choose_number(io, ctx.you, ctx.source.obj.id, (0..=n.max(0)).collect())? } else { n }
             }
-            Self::Tapped(_) | Self::Riot => 0,
+            Self::Tapped(_) | Self::Riot | Self::Split(..) => 0,
         };
         let Some(Attempt { what: What::Move { how, .. }, .. }) = ctx.attempt.as_deref_mut() else { return Ok(()) };
         match self {
-            Self::Riot => {}
+            Self::Riot | Self::Split(..) => {}
             Self::Tapped(tapped) => how.tapped = *tapped,
             Self::Counters { .. } => {
                 for kind in chosen.into_iter().filter(|_| n > 0) {

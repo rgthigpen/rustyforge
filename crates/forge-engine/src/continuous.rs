@@ -110,6 +110,17 @@ impl<'a> Lower<'a> {
                 name => name.map(Arc::from),
             },
             chosen_name: r.get("SetName") == Some("ChosenName"),
+            text: match r.get("GainTextOf") {
+                None => None,
+                Some(of) => {
+                    let (of, filter) = of.split_once('.').ok_or_else(|| r.bad("GainTextOf", of))?;
+                    let mut gain = Gained::default();
+                    for name in r.get("GainTextAbilities").into_iter().flat_map(|t| t.split(" & ")) {
+                        self.gain_ability(name, &mut gain)?;
+                    }
+                    Some((self.defined(of)?, self.filter(filter)?, Arc::new(gain)))
+                }
+            },
             control: r.get("GainControl").map(|who| self.defined(who)).transpose()?,
             types: self.type_change(r, "AddType", "RemoveType", " & ")?,
             chosen_type: adds_chosen_type(r, "AddType", " & "),

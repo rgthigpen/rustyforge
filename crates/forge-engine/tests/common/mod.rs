@@ -93,6 +93,7 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             "w_2_2_knight_vigilance" | "w_2_2_knight" => "Knight Token",
             "w_2_2_soldier" => "Soldier Token",
             "c_a_gold_sac" => "Gold Token",
+            "g_2_1_spider_reach" => "Spider Token",
             "rg_4_4_beast_trample" => "Beast Token",
             "gu_0_0_fractal" => "Fractal Token",
             "cordyceps_infected" => "Cordyceps Infected",
