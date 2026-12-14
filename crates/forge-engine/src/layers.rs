@@ -244,6 +244,8 @@ pub struct Modifiers {
     pub abilities: Option<Arc<AbilityChange>>,
     pub copies: Option<CopiedAbilities>,
     pub shared: Option<SharedKeywords>,
+    /// Instead one of these, by a number that is worked out each time. Java: `CalcKeywordN`.
+    pub by_number: Option<(Amount, Vec<Arc<AbilityChange>>)>,
     pub set_power: Option<Amount>,
     pub set_toughness: Option<Amount>,
     pub power: Option<Amount>,
@@ -256,6 +258,7 @@ pub struct Modifiers {
     /// More lands that affected players can play each turn.
     pub land_plays: Option<LandPlays>,
     pub untap_limit: Option<UntapLimit>,
+    pub untap_kinds: Vec<String>,
     pub votes: Votes,
     /// Who declares attacks and blocks for the affected players.
     pub declares_attackers: Option<Defined>,
@@ -268,6 +271,8 @@ pub struct Votes {
     pub more: i32,
     pub optional: i32,
     pub controls: bool,
+    /// How many more times they face a villainous choice.
+    pub villainous: i32,
 }
 
 /// Affected players untap only so many permanents of a kind in their untap step.
@@ -364,7 +369,9 @@ impl Modifiers {
             Layer::Names => self.name.is_some() || self.chosen_name,
             Layer::Types => self.types.is_some(),
             Layer::Colors => self.colors.is_some(),
-            Layer::Abilities => self.abilities.is_some() || self.copies.is_some() || self.shared.is_some(),
+            Layer::Abilities => {
+                self.abilities.is_some() || self.copies.is_some() || self.shared.is_some() || self.by_number.is_some()
+            }
             Layer::Characteristic => cda && (self.set_power.is_some() || self.set_toughness.is_some()),
             Layer::SetSize => !cda && (self.set_power.is_some() || self.set_toughness.is_some()),
             Layer::ChangeSize => self.power.is_some() || self.toughness.is_some(),
@@ -375,6 +382,7 @@ impl Modifiers {
                     || self.max_hand.is_some()
                     || self.land_plays.is_some()
                     || self.untap_limit.is_some()
+                    || !self.untap_kinds.is_empty()
                     || self.votes != Votes::default()
                     || self.declares_attackers.is_some()
                     || self.declares_blockers.is_some()
@@ -830,6 +838,7 @@ impl Game {
                 break;
             }
         }
+        self.twisted = self.is_odd(crate::quirks::Quirk::TurnsReversed, None, Some(self.active));
         self.part_pairs();
         self.follow_the_sun();
     }
@@ -873,6 +882,7 @@ impl Game {
             (p.kws, p.max_hand, p.land_plays) = (KwSet::EMPTY, Some(p.hand_size), Some(1));
             p.guards.clear();
             p.untap_limits.clear();
+            p.untap_kinds.clear();
             p.votes = Votes::default();
             (p.attacks_by, p.blocks_by) = (None, None);
         }
@@ -1051,6 +1061,7 @@ impl Game {
             let votes = &mut self.player_mut(p).votes;
             votes.more += m.votes.more;
             votes.optional += m.votes.optional;
+            votes.villainous += m.votes.villainous;
             // the newest one counts, and they come in that order
             if m.votes.controls {
                 self.players.iter_mut().for_each(|q| q.votes.controls = false);
@@ -1064,6 +1075,9 @@ impl Game {
             }
             if let Some(by) = who(self, &m.declares_blockers) {
                 self.player_mut(p).blocks_by = Some(by);
+            }
+            if !m.untap_kinds.is_empty() {
+                self.player_mut(p).untap_kinds.push(m.untap_kinds.clone());
             }
             if let Some(limit) = &m.untap_limit {
                 let limits = &mut self.player_mut(p).untap_limits;
@@ -1150,9 +1164,16 @@ impl Game {
                     }
                     None => match &m.abilities {
                         Some(change) => self.given_by(change, self.obj(l.host)),
-                        None if m.shared.is_some() => Arc::default(),
+                        None if m.shared.is_some() || m.by_number.is_some() => Arc::default(),
                         None => return,
                     },
+                };
+                let change = match &m.by_number {
+                    Some((n, each)) => {
+                        let n = usize::try_from(self.amount(n, &self.ctx(l.host), &[])).unwrap_or(0);
+                        Arc::clone(&each[n.min(each.len() - 1)])
+                    }
+                    None => change,
                 };
                 let change = match &m.shared {
                     Some(shared) => {

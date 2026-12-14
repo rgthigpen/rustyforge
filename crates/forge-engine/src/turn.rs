@@ -4,10 +4,11 @@ use std::sync::Arc;
 
 use forge_cards::{CoreType, Supertype};
 
-use crate::decide::{Agent, Choice, Decision, Question};
+use crate::decide::{Agent, Choice, Decision, Question, Wanted};
 use crate::effects::Sprocket;
 use crate::lasting::Until;
 use crate::poison::{DEADLY, poison};
+use crate::quirks::Quirk;
 use crate::replace::{Attempt, Loss, What};
 use crate::rules::{CounterKind, Kw, Phase, UntapLimit, Way, Zone};
 use crate::state::{CardId, Ctx, Game, PlayerId, Target, Winner};
@@ -253,7 +254,8 @@ impl Game {
         self.player_event(forge_cards::TriggerType::TurnBegin, p, 0, None);
         // whether anything attacked in the current combat
         let mut attacked = false;
-        let mut phase = Phase::Untap;
+        // it goes on after the last cleanup step. Java: `PhaseHandler.advanceToNextPhase`
+        let mut phase = self.after(Phase::Cleanup);
         let mut triggers = Vec::new();
         loop {
             self.phase = phase;
@@ -285,8 +287,25 @@ impl Game {
             let extra = self.extra_phases.iter().rposition(|(after, ..)| *after == phase);
             (phase, triggers) = match extra.map(|i| self.extra_phases.remove(i)) {
                 Some((_, next, triggers)) => (next, triggers),
-                None => (after(phase), Vec::new()),
+                None => (self.after(phase), Vec::new()),
             };
+        }
+    }
+
+    /// The phase that comes next in this turn. If they are reversed, the steps of each phase stay in their order, and
+    /// the cleanup step is still the last. Java: `PhaseType.getNext`.
+    pub(crate) fn after(&self, phase: Phase) -> Phase {
+        if !self.is_odd(Quirk::PhasesReversed, None, Some(self.active)) {
+            return after(phase);
+        }
+        match phase {
+            Phase::Cleanup => Phase::End,
+            Phase::End => Phase::Main2,
+            Phase::Main2 => Phase::BeginCombat,
+            Phase::EndCombat => Phase::Main1,
+            Phase::Main1 => Phase::Untap,
+            Phase::Draw => Phase::Cleanup,
+            _ => after(phase),
         }
     }
 
@@ -394,6 +413,17 @@ impl Game {
     /// Java: `Untap.doUntap`.
     fn untap_step(&mut self, io: Io<'_, '_>, p: PlayerId) -> Result<(), Stop> {
         let own: Vec<_> = self.battlefield.iter().copied().filter(|id| self.card(*id).controller == p).collect();
+        let (back, mut own): (Vec<_>, _) = own.into_iter().partition(|id| self.has(*id, Kw::ReturnsAsItUntaps));
+        if !back.is_empty() {
+            self.move_cards(io, &back, Zone::Hand)?;
+        }
+        for kinds in self.player(p).untap_kinds.clone() {
+            let choices = kinds.iter().map(|k| Choice::Text(k.clone())).collect();
+            let picked = self.ask(io, p, Question::Choose(Wanted::Type), None, choices, 1, 1)?;
+            if let Some(kind) = picked.first().map(|i| &kinds[*i]) {
+                own.retain(|id| self.snap(*id).types().has(kind));
+            }
+        }
         // decided for all of them before any untaps
         let able = |id: &CardId| !self.card(*id).exerted_by.contains(&p) && self.can_untap(*id, Some(p));
         let able: Vec<_> = own.iter().copied().filter(able).collect();
@@ -717,7 +747,10 @@ impl Game {
                     destroyed.push(id);
                 }
             }
-            if c.rules.is(CoreType::Planeswalker) && self.snap(id).counters(&CounterKind::Loyalty) <= 0 {
+            if c.rules.is(CoreType::Planeswalker)
+                && self.snap(id).counters(&CounterKind::Loyalty) <= 0
+                && !self.is_odd(Quirk::NeedsNoLoyalty, Some(&self.snap(id)), None)
+            {
                 walkers.push(id);
             }
             if self.card(id).rules.is(CoreType::Battle) {

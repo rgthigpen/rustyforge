@@ -226,6 +226,13 @@ Read this before you try these again.
 - North Star asks whether mana may be spent as if it were of any type each time Java looks whether something can be
   paid, not once (`StaticAbilityManaConvert`, which calls `confirmStaticApplication`). How often that is depends on how
   Java looks for payments, and the planner here looks in another way.
+- Swirl the Mists changes every color word in the text of all spells and permanents (`ChangeColorWordsTo`). Abilities are
+  translated once for each card here and no longer have words in them, so each of them would have to be translated again
+  for every color.
+- Piracy lets a player tap the lands of others for spells (`GameActionUtil.getAlternativeCosts`), and Shaman's Trance
+  lets one play cards from all graveyards as if they were the player's own (`SpellAbilityRestriction`, and two places in
+  `StaticAbilityContinuous`). Whose land or card it is counts in many places here: the planner in `mana.rs`,
+  `Game::ways`, and every permission to play something from a graveyard. That is much work for one card each.
 
 ## Done
 

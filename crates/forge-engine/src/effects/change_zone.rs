@@ -106,9 +106,29 @@ impl Hides {
 
 /// What cards are attached to as they enter: what the text refers to, or else anything that matches.
 #[derive(Debug)]
-enum Host {
+pub(super) enum Host {
     Defined(Defined),
     Matching(Filter),
+}
+
+impl Host {
+    pub(super) fn lower(l: Lower<'_>, r: &Reader<'_>) -> Lowered<Option<Self>> {
+        let Some(text) = r.get("AttachedTo") else { return Ok(None) };
+        Ok(Some(match l.defined(text) {
+            Ok(d) => Self::Defined(d),
+            Err(_) => Self::Matching(l.filter(text)?),
+        }))
+    }
+
+    /// Permanents that it means, whether or not something could be attached to them.
+    pub(super) fn find(&self, g: &Game, ctx: &Ctx, steps: &[Step]) -> Vec<CardId> {
+        let mut hosts: Vec<_> = match self {
+            Self::Defined(d) => g.defined_cards(d, ctx, steps).into_iter().map(|o| o.id).collect(),
+            Self::Matching(f) => g.find(Zone::Battlefield, f, ctx),
+        };
+        hosts.retain(|h| g.card(*h).zone == Zone::Battlefield);
+        hosts
+    }
 }
 
 /// A second place the cards can go to.
@@ -252,13 +272,7 @@ impl Landing {
             },
             counter_amount: l.amount(r.get("WithCountersAmount").unwrap_or("1"))?,
             hidden: false,
-            attach_to: match r.get("AttachedTo") {
-                None => None,
-                Some(text) => Some(match l.defined(text) {
-                    Ok(d) => Host::Defined(d),
-                    Err(_) => Host::Matching(l.filter(text)?),
-                }),
-            },
+            attach_to: Host::lower(l, r)?,
             attacking: attacking(l, r)?,
             attach_after: r.get("AttachAfter").map(|f| l.filter(f)).transpose()?,
             leaves: match r.get("LeaveBattlefield") {
@@ -547,14 +561,10 @@ impl Landing {
     }
 
     fn hosts(&self, g: &Game, ctx: &Ctx, steps: &[Step], id: CardId, control: Option<PlayerId>) -> Vec<CardId> {
-        let mut hosts: Vec<_> = match &self.attach_to {
-            None => Vec::new(),
-            Some(Host::Defined(d)) => g.defined_cards(d, ctx, steps).into_iter().map(|o| o.id).collect(),
-            Some(Host::Matching(f)) => g.find(Zone::Battlefield, f, ctx),
-        };
+        let mut hosts = self.attach_to.as_ref().map_or_else(Vec::new, |h| h.find(g, ctx, steps));
         let you = control.unwrap_or(g.card(id).owner);
         let face = self.transformed.then_some(Face::Backside);
-        hosts.retain(|h| g.card(*h).zone == Zone::Battlefield && g.can_attach_for(you, id, face, *h, false));
+        hosts.retain(|h| g.can_attach_for(you, id, face, *h, false));
         hosts
     }
 

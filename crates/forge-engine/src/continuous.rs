@@ -61,6 +61,10 @@ impl<'a> Lower<'a> {
         // such amounts are worked out for each affected card, not for the source
         let amount = |key: &str| {
             let Some(text) = r.get(key) else { return Ok(None) };
+            // put in for each card that gets this ability. Java: `StaticAbilityContinuous`
+            if text == "ConvertedManaCost" && self.giving > 0 {
+                return Ok(Some(Amount::Count(Box::new(Count::SourceManaValue))));
+            }
             let amount = if key.starts_with("Add") { self.change(text)? } else { self.amount(text)? };
             let each = text.contains("Affected");
             Ok::<_, Missing>(Some(if each { Amount::Count(Box::new(Count::ForAffected(amount))) } else { amount }))
@@ -100,6 +104,18 @@ impl<'a> Lower<'a> {
             abilities,
             copies,
             shared: self.shared_keywords(r, "AddKeyword")?,
+            by_number: match (r.get("CalcKeywordN"), r.peek("AddKeyword")) {
+                (None, _) => None,
+                // nothing that soulshift can find costs more than that
+                (Some(n), Some("Soulshift:N")) => {
+                    let each = (0..=20).map(|n| {
+                        let gain = self.granted(&format!("Soulshift:{n}"))?.gain;
+                        Ok(Arc::new(AbilityChange { gain, ..AbilityChange::default() }))
+                    });
+                    Some((self.amount(n)?, each.collect::<Lowered<_>>()?))
+                }
+                (Some(n), _) => return Err(r.bad("CalcKeywordN", n)),
+            },
             set_power: amount("SetPower")?,
             set_toughness: amount("SetToughness")?,
             power: amount("AddPower")?,
@@ -119,6 +135,10 @@ impl<'a> Lower<'a> {
                 Some("Unlimited") => Some(LandPlays::Any),
                 Some(n) => Some(LandPlays::More(self.amount(n)?)),
             },
+            untap_kinds: match r.get("AddKeyword").and_then(|k| k.strip_prefix("OnlyUntapChosen:")) {
+                None => Vec::new(),
+                Some(kinds) => kinds.split(',').map(str::to_owned).collect(),
+            },
             untap_limit: match r.get("AddKeyword").and_then(|k| k.strip_prefix("UntapAdjust:")) {
                 None => None,
                 Some(text) => {
@@ -131,6 +151,7 @@ impl<'a> Lower<'a> {
                 more: votes_of(r, "AdditionalVote")?,
                 optional: votes_of(r, "AdditionalOptionalVote")?,
                 controls: r.flag("ControlVote")?,
+                villainous: votes_of(r, "AdditionalVillainousChoice")?,
             },
             declares_attackers: declarer(self, r, "DeclaresAttackers")?,
             declares_blockers: declarer(self, r, "DeclaresBlockers")?,
@@ -179,7 +200,13 @@ impl<'a> Lower<'a> {
     fn static_abilities(self, r: &Reader<'_>) -> Lowered<Option<Arc<AbilityChange>>> {
         // limits for players are no keywords here
         let shared = r.get("SharedKeywordsZone").is_some();
-        let keywords = r.get("AddKeyword").filter(|k| !shared && !k.starts_with("UntapAdjust:"));
+        let by_number = r.peek("CalcKeywordN").is_some();
+        // nobody has noted anything while drafting here, so it is nothing that they give
+        let drafted = r.get("FromDraftNotes").is_some();
+        let keywords = r
+            .get("AddKeyword")
+            .filter(|_| !drafted)
+            .filter(|k| !shared && !by_number && !k.starts_with("UntapAdjust:") && !k.starts_with("OnlyUntapChosen:"));
         let granted = keywords.map(|text| self.granted(text)).transpose()?.unwrap_or_default();
         if granted.hidden != KwSet::EMPTY || granted.switches > 0 {
             // Java looks for the text with "HIDDEN" in it
@@ -274,6 +301,15 @@ impl<'a> Lower<'a> {
                 } else {
                     out.hidden = out.hidden.union(hidden_keywords(hidden)?);
                 }
+                continue;
+            }
+            // Bludgeon Brawl: X is the mana value of whatever gets it
+            if name == "Equip:X:::XAlternative$ Number$ConvertedManaCost" {
+                let mut equip = self.granted("Equip:X")?.gain;
+                for a in equip.named.iter_mut().flat_map(|n| &mut n.gain.activated) {
+                    Arc::make_mut(a).cost.x = Some(Amount::Count(Box::new(Count::SourceManaValue)));
+                }
+                out.gain.add(equip);
                 continue;
             }
             // "its mana cost" is a different one for every card that gets it
@@ -462,7 +498,12 @@ impl Gained {
 /// Whether these are all keywords that mean something for a player.
 pub(crate) fn fits_player(a: &AbilityChange) -> bool {
     // a player can have flying in Java, and nothing ever asks for it
-    let known = KwSet::EMPTY.with(Kw::Hexproof).with(Kw::Shroud).with(Kw::Flying);
+    let known = KwSet::EMPTY
+        .with(Kw::Hexproof)
+        .with(Kw::Shroud)
+        .with(Kw::Flying)
+        .with(Kw::AssignsDamageOfAttackers)
+        .with(Kw::PaysLifeForBlack);
     let safe =
         AbilityChange { gain: Gained { named: a.gain.named.clone(), ..Gained::default() }, ..Default::default() };
     a.gain.kws.without(known) == KwSet::EMPTY
@@ -493,6 +534,7 @@ fn check_players(affected: &Affected, m: &Modifiers) -> Lowered<()> {
         let for_player = m.max_hand.is_some()
             || m.land_plays.is_some()
             || m.untap_limit.is_some()
+            || !m.untap_kinds.is_empty()
             || m.votes != Votes::default()
             || m.declares_attackers.is_some()
             || m.declares_blockers.is_some();
@@ -506,6 +548,7 @@ fn check_players(affected: &Affected, m: &Modifiers) -> Lowered<()> {
         max_hand: None,
         land_plays: None,
         untap_limit: None,
+        untap_kinds: Vec::new(),
         votes: Votes::default(),
         declares_attackers: None,
         declares_blockers: None,

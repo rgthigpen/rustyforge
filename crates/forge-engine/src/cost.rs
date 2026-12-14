@@ -66,6 +66,8 @@ impl<'a> Bill<'a> {
 /// Mana that still has to be paid. Symbols keep Forge's order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Owed {
+    /// Two life can be paid instead of each black mana.
+    pub life_for_black: bool,
     pub generic: i32,
     pub symbols: Vec<ManaSymbol>,
     pub spend_as: SpendAs,
@@ -77,7 +79,14 @@ impl Owed {
         let mut symbols: Vec<_> = mana.symbols.iter().copied().filter(|s| *s != ManaSymbol::X).collect();
         symbols.sort_by_key(|s| s.rank());
         let generic = mana.generic.max(0) + x * i32::try_from(xs).unwrap_or(0);
-        Self { generic, symbols, spend_as: SpendAs::default() }
+        Self { life_for_black: false, generic, symbols, spend_as: SpendAs::default() }
+    }
+
+    /// Whether two life pay for it. Java: `payPhyrexian`, and `PayLifeInsteadOf:B` where mana is paid.
+    pub fn takes_life(&self, s: ManaSymbol) -> bool {
+        let black = s.mana_value() == 1 && s.kinds() & forge_cards::mana::Colors::BLACK.0 != 0;
+        // "2 or black" stays as it is, although Java could take life for it too
+        s.is_phyrexian() || self.life_for_black && black
     }
 
     pub fn mana_value(&self) -> i32 {
@@ -238,6 +247,7 @@ impl Game {
             owed.symbols.sort_by_key(|s| s.rank());
         }
         owed.spend_as = self.spend_as(cost, bill);
+        owed.life_for_black = self.player(bill.payer).kws.has(crate::rules::Kw::PaysLifeForBlack);
         if let Some((of, less)) = &cost.mana_of {
             let card = self.defined_cards(of, bill.ctx, bill.steps.unwrap_or_default()).first().copied();
             let card = card.and_then(|o| self.known(o));

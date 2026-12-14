@@ -84,6 +84,8 @@ struct Generic {
     choices: Vec<(Arc<Effect>, String, Vec<Condition>)>,
     fallback: Option<Arc<Effect>>,
     amount: Amount,
+    /// Some players choose more than once.
+    villainous: bool,
     at_random: bool,
     remember_chooser: bool,
     together: Together,
@@ -218,6 +220,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 choices: choices.collect::<Lowered<_>>()?,
                 fallback: nested("FallbackAbility")?,
                 amount: l.amount(r.get("ChoiceAmount").unwrap_or("1"))?,
+                villainous: api == ApiType::VillainousChoice,
                 at_random: match r.get("AtRandom") {
                     Some("Urza") => return Err(r.bad("AtRandom", "Urza")),
                     random => random.is_some(),
@@ -492,8 +495,14 @@ impl Act for Generic {
                 let picked = if self.at_random {
                     g.random_some("ChooseGenericEffect", &(0..open.len()).collect::<Vec<_>>(), n)
                 } else {
-                    let choices = open.iter().map(|(_, text, _)| Choice::Mode(text.clone())).collect();
-                    g.ask(io, p, Question::Choose(Wanted::Ability), source, choices, n, n)?
+                    let choices: Vec<_> = open.iter().map(|(_, text, _)| Choice::Mode(text.clone())).collect();
+                    let times = if self.villainous { 1 + g.player(p).votes.villainous } else { 1 };
+                    let mut picked = Vec::new();
+                    for _ in 0..times {
+                        let choices: Vec<_> = Vec::clone(&choices);
+                        picked.extend(g.ask(io, p, Question::Choose(Wanted::Ability), source, choices, n, n)?);
+                    }
+                    picked
                 };
                 let effects: Vec<_> = picked.into_iter().map(|i| &open[i].0).collect();
                 let effects = if effects.is_empty() { self.fallback.iter().collect() } else { effects };

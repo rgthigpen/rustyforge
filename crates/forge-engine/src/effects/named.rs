@@ -13,6 +13,7 @@ use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader, simple};
 use crate::mechanics::Marks;
 use crate::poison::rad;
+use crate::quirks::Quirk;
 use crate::replace::Doing;
 use crate::rules::{
     AbilityChange, CardRules, CounterKind, Deed, Defined, Enters, Event, Filter, Gained, Op, Phase, Trigger, Use, Zone,
@@ -224,7 +225,11 @@ impl Act for Irradiate {
         let n = usize::try_from(g.count_on(Target::Player(p), &rad())).unwrap_or(0);
         let milled = g.mill(io, p, n)?;
         let spells = milled.iter().filter(|c| !c.rules.is(CoreType::Land)).count() as i32;
-        g.lose_life(io, p, spells)?;
+        if g.is_odd(Quirk::LivesOnRadiation, None, Some(p)) {
+            g.gain_life(io, p, spells)?;
+        } else {
+            g.lose_life(io, p, spells)?;
+        }
         g.remove_player_counters(p, &rad(), spells);
         Ok(())
     }

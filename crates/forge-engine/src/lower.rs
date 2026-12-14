@@ -840,6 +840,11 @@ impl<'a> Lower<'a> {
             "TriggeredCard" | "TriggeredAttacker" if e.body == "CardPower" && !self.in_watched() => {
                 count(Count::TriggerCardPower)
             }
+            "TriggeredCard" if e.body.starts_with("AttachedTo ") => {
+                let was =
+                    Measured::Tally(crate::tallies::Tally::WasAttached(self.filter(&e.body["AttachedTo ".len()..])?));
+                count(Count::Measured(was))
+            }
             "TriggerCountMax" if self.trigger == Some(TriggerType::RolledDieOnce) && e.body == "Result" => {
                 count(Count::HighestRoll)
             }
@@ -1236,6 +1241,10 @@ impl<'a> Lower<'a> {
     }
 
     pub(crate) fn filter(self, text: &str) -> Lowered<Filter> {
+        // Musician's filter has a comma in it. What comes after that is never true. Java: `Card.isValid`
+        let text = text
+            .strip_suffix(", destroy this creature unless you pay {1} for each music counter on it")
+            .unwrap_or(text);
         let parsed = ScriptFilter::parse(text);
         if parsed.0.is_empty() {
             return Err("filter (empty)".to_owned());
@@ -1427,6 +1436,7 @@ impl<'a> Lower<'a> {
             "BorderColorBlack" => return yes(Prop::Border(Border::Black)),
             "BorderColorWhite" => return yes(Prop::Border(Border::White)),
             "BorderColorSilver" => return yes(Prop::Border(Border::Silver)),
+            "canBeBeamedUp" => return yes(Prop::CanBeBeamedUp),
             "setARN" | "setATQ" | "setHML" => return yes(Prop::FirstIn(name["set".len()..].to_owned())),
             "IsPrepared" => return yes(Prop::Prepared),
             "faceDown" => return yes(Prop::FaceDown),
@@ -1483,6 +1493,10 @@ impl<'a> Lower<'a> {
         }
         if let Some(look) = self.look(name)? {
             return yes(Prop::Look(Box::new(look)));
+        }
+        // Musician, whose text is found by how it begins
+        if name == "withoutAt the beginning of your upkeep" {
+            return no(Prop::Fact(Fact::Keyword(name["without".len()..].to_owned())));
         }
         for (prefix, negated) in [("without", true), ("with", false)] {
             let keyword = name.strip_prefix(prefix).and_then(|k| crate::ways::KEYWORDS.iter().find(|w| **w == k));
@@ -2327,7 +2341,18 @@ impl<'a> Lower<'a> {
                 aim.mark();
                 Op::AttachSource
             }
-            ApiType::Unattach => Op::Act(Arc::new(crate::effects::Unattach(who("Self")?))),
+            ApiType::Unattach => {
+                // Java: `getDefinedCardsOrTargeted`, and the creature that the spell targets is the target here
+                let what = match r.get("Defined") {
+                    Some("Valid Equipment.AttachedTo Card.targetedBy") if targets => {
+                        aim.mark();
+                        Defined::AttachmentsOf(Box::new(Defined::TargetedCards))
+                    }
+                    Some(d) if targets => return Err(r.bad("Defined", d)),
+                    _ => who("Self")?,
+                };
+                Op::Act(Arc::new(crate::effects::Unattach(what)))
+            }
             ApiType::Sacrifice if r.get("Echo").or_else(|| r.get("CumulativeUpkeep")).is_some() => {
                 r.get("SacValid");
                 let cumulative = r.get("Echo").is_none();
@@ -3285,24 +3310,30 @@ impl<'a> Lower<'a> {
         let r = Reader::new(names.join(","), &s.params);
         r.get("Mode");
         let mut conditions = self.static_conditions(&r)?;
-        if let Some(laws) = self.laws(&s.modes, &r, &conditions)? {
+        let ignore = |laws: &mut [Static]| {
+            let Some(text) = r.get("IgnoreEffectCost") else { return Ok::<_, String>(()) };
+            let who = match r.peek("AffectedDefined") {
+                None => Some(self.filter(r.need("Affected")?)?),
+                Some("Enchanted") => None,
+                Some(_) => return Err("param Continuous IgnoreEffectCost for anybody else".to_owned()),
+            };
+            let cost = self.cost(&ScriptCost::parse(text).map_err(|e| format!("cost {e}"))?)?;
+            for s in laws {
+                if let Static::Law(law) = s {
+                    law.ignore = Some(Box::new((cost.clone(), who.clone())));
+                }
+            }
+            Ok(())
+        };
+        if let Some(mut laws) = self.laws(&s.modes, &r, &conditions)? {
+            ignore(&mut laws)?;
             r.finish()?;
             return Ok(laws);
         }
         if s.modes.len() > 1 && s.modes.contains(&StaticMode::Continuous) {
             let others: Vec<_> = s.modes.iter().copied().filter(|m| *m != StaticMode::Continuous).collect();
             if let Some(mut out) = self.laws(&others, &r, &conditions)? {
-                if let Some(text) = r.get("IgnoreEffectCost") {
-                    if r.get("AffectedDefined") != Some("Enchanted") {
-                        return Err("param Continuous IgnoreEffectCost for anybody else".to_owned());
-                    }
-                    let cost = self.cost(&ScriptCost::parse(text).map_err(|e| format!("cost {e}"))?)?;
-                    for s in &mut out {
-                        if let Static::Law(law) = s {
-                            law.ignore = Some(Box::new(cost.clone()));
-                        }
-                    }
-                }
+                ignore(&mut out)?;
                 out.push(self.continuous(&r, conditions)?);
                 r.finish()?;
                 return Ok(out);
@@ -3637,6 +3668,18 @@ impl<'a> Lower<'a> {
                 }
                 rules.opening.push((effect, fields.next().is_some_and(|f| f.eq_ignore_ascii_case("!PlayFirst"))));
             }
+            "You assign combat damage of each creature attacking you." => {
+                rules.kws = rules.kws.with(Kw::AssignsDamageOfAttackers);
+            }
+            "PayLifeInsteadOf" if fields.clone().eq(["B"]) => rules.kws = rules.kws.with(Kw::PaysLifeForBlack),
+            // only there to be found by its name
+            "At the beginning of your upkeep, destroy this creature unless you pay {1} for each music counter on it" => {
+            }
+            name if name.starts_with("MustBeBlockedBy ") => {
+                let rule = Rule::LuresOne(self.filter(&name["MustBeBlockedBy ".len()..])?);
+                let law = Law { rule, conditions: Vec::new(), zones: None, ignore: None };
+                rules.statics.push(Arc::new(Static::Law(law)));
+            }
             name if prevention(name).is_some() => {
                 rules.statics.extend(prevention(name).map(|g| Arc::new(Static::Guard(g))));
             }
@@ -3934,6 +3977,10 @@ pub(crate) fn special_flags(text: &str) -> Option<KwSet> {
         "CARDNAME can't attack unless a black or green creature also attacks." => &[Kw::AttacksWithBlackOrGreen],
         "CARDNAME count as Flame Burst." => &[Kw::FlameBurst],
         "CARDNAME count as Muscle Burst." => &[Kw::MuscleBurst],
+        "During your next untap step, as you untap your permanents, return CARDNAME to its owner's hand." => {
+            &[Kw::ReturnsAsItUntaps]
+        }
+        "Damage that would be dealt to CARDNAME can't be redirected." => &[Kw::NotRedirected],
         _ => return None,
     };
     Some(flags.iter().fold(KwSet::EMPTY, |all, k| all.with(*k)))

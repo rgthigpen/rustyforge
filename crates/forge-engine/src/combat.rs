@@ -853,7 +853,13 @@ impl Game {
         }
         let ids: Vec<_> = blockers.iter().map(|b| b.id).collect();
         let band = blockers.first().filter(|_| self.is_band(&ids, 1));
-        let player = self.card(band.map_or(source.obj.id, |b| b.id)).controller;
+        let attacked =
+            self.combat.iter().flat_map(|c| &c.attacks).find(|a| a.attacker == source.obj).map(|a| a.defender);
+        let player = match attacked {
+            // not a planeswalker's controller. Java: `Combat.distributeAttackersDamage`
+            Some(Target::Player(p)) if self.player(p).kws.has(Kw::AssignsDamageOfAttackers) => p,
+            _ => self.card(band.map_or(source.obj.id, |b| b.id)).controller,
+        };
         let mut out = Vec::new();
         let mut all_lethal = true;
         for (i, b) in blockers.iter().enumerate() {

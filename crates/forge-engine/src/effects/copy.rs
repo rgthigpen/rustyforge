@@ -35,6 +35,8 @@ pub(super) struct Except {
     power: Option<Amount>,
     toughness: Option<Amount>,
     gain: Gained,
+    /// Only keywords that the card does not have in any form.
+    if_new: bool,
     lose_kws: KwSet,
     lose_named: Vec<String>,
     lists: TypeLists,
@@ -49,7 +51,9 @@ impl Except {
             }
             types.add(name);
         }
-        let mut gain = l.granted(r.get("AddKeywords").unwrap_or_default())?;
+        let keywords = r.get("AddKeywords").unwrap_or_default();
+        let if_new = keywords.strip_prefix("IfNew ");
+        let mut gain = l.granted(if_new.unwrap_or(keywords))?;
         if gain.hidden != KwSet::EMPTY || gain.switches > 0 {
             return Err("value Clone AddKeywords$ HIDDEN".to_owned());
         }
@@ -84,6 +88,7 @@ impl Except {
             power: r.get("SetPower").map(|n| l.amount(n)).transpose()?,
             toughness: r.get("SetToughness").map(|n| l.amount(n)).transpose()?,
             gain: gain.gain,
+            if_new: if_new.is_some(),
             lose_kws,
             lose_named,
             lists: l.types.clone(),
@@ -167,7 +172,14 @@ impl Except {
             }
             _ => true,
         });
-        rules.gain(&self.gain);
+        let mut gain = self.gain.clone();
+        if self.if_new {
+            fn kind(name: &str) -> &str {
+                name.split(':').next().unwrap_or_default()
+            }
+            gain.named.retain(|n| !rules.named.iter().any(|own| kind(&own.name) == kind(&n.name)));
+        }
+        rules.gain(&gain);
         rules.complete();
         rules
     }

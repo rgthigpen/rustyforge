@@ -47,7 +47,8 @@ pub(crate) const KEYWORDS: &[&str] = &[
 pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> Lowered<bool> {
     let Some(keyword) = k.keyword else { return Ok(false) };
     // "flashback" alone is for the mana cost
-    let own_cost = matches!(keyword, Keyword::Flashback | Keyword::Harmonize) && k.details.is_empty();
+    let own_cost =
+        matches!(keyword, Keyword::Flashback | Keyword::Harmonize | Keyword::BeamMeUp) && k.details.is_empty();
     let cost = || match (&k.args, k.details.split_once(':')) {
         _ if own_cost => Ok(Cost::default()),
         (KeywordArgs::Cost(KeywordCost::Paid(c)), None) => l.cost(c),
@@ -81,10 +82,9 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
             }
         }
         Keyword::BeamMeUp => {
-            // what can stop it are static abilities of a kind that is refused
-            let back = ScriptCost::parse("Return<1/Creature.YouCtrl/creature>");
-            let back = l.cost(&back.map_err(|_| "keyword Beam me up".to_owned())?)?;
-            way(Alt::BeamMeUp, cost()?.and(&back), Pays::WithExtras, Zone::Graveyard)
+            let back = Cost::default().with(Pay::Return(What::Cards(l.filter("Creature.YouCtrl+canBeBeamedUp")?)), 1);
+            let pays = if own_cost { Pays::Same } else { Pays::WithExtras };
+            way(Alt::BeamMeUp, cost()?.and(&back), pays, Zone::Graveyard)
         }
         Keyword::Escape => way(Alt::Escape, cost()?, Pays::WithExtras, Zone::Graveyard),
         Keyword::Evoke => {
@@ -959,7 +959,7 @@ impl Game {
         }
     }
 
-    fn special_cost(&self, id: CardId, kind: Special) -> Option<Cost> {
+    fn special_cost(&self, p: PlayerId, id: CardId, kind: Special) -> Option<Cost> {
         let rules = &self.card(id).whole;
         match kind {
             // Java: `CardState.getNonManaAbilities` of the front, which can have lost them
@@ -982,10 +982,7 @@ impl Game {
                 half.mana_cost.clone().map(|mana| Cost { mana, ..Cost::default() })
             }
             Special::Suspend => self.card(id).rules.suspend.as_ref().map(|(_, cost)| cost.clone()),
-            Special::Ignore => self.card(id).attached_to.and_then(|host| {
-                let p = self.card(host).controller;
-                self.cost_to_ignore(id, p).cloned()
-            }),
+            Special::Ignore => self.cost_to_ignore(id, p).cloned(),
         }
     }
 
@@ -1040,7 +1037,7 @@ impl Game {
         let payable = |id: CardId, kind| {
             let ctx = Ctx { you: p, ..self.ctx(id) };
             let bill = Bill { ctx: &ctx, payer: p, of: Of::Special(kind), steps: None };
-            let cost = self.special_cost(id, kind);
+            let cost = self.special_cost(p, id, kind);
             let cost = cost.as_ref().and_then(|c| self.full_cost(id, c));
             cost.is_some_and(|cost| self.can_pay(&cost, &bill))
         };
@@ -1058,7 +1055,7 @@ impl Game {
         id: CardId,
         kind: Special,
     ) -> Result<bool, Stop> {
-        let cost = self.special_cost(id, kind);
+        let cost = self.special_cost(p, id, kind);
         let Some(cost) = cost.and_then(|c| self.full_cost(id, &c).map(|c| c.into_owned())) else { return Ok(false) };
         let mut ctx = Ctx { you: p, ..self.ctx(id) };
         ctx.x = self.choose_x(io, p, &cost, Of::Special(kind), &ctx)?;
@@ -1075,10 +1072,11 @@ impl Game {
                 self.turn_up(io, id, p, false)?;
             }
             Special::Ignore => {
-                if let Some(host) = self.card(id).attached_to {
-                    self.ignoring.push((self.obj(id), self.obj(host)));
-                    self.say(|g| format!("{} ignores {} this turn", g.player(p).name, g.name(id)));
+                match self.card(id).attached_to {
+                    Some(host) => self.ignoring.push((self.obj(id), self.obj(host))),
+                    None => self.ignoring_players.push((self.obj(id), p)),
                 }
+                self.say(|g| format!("{} ignores {} this turn", g.player(p).name, g.name(id)));
             }
             Special::UnlockLeft => self.unlock(id, p, Face::LeftSplit),
             Special::UnlockRight => self.unlock(id, p, Face::RightSplit),

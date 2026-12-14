@@ -93,3 +93,248 @@ Name:Amphin Cutthroat
 ManaCost:3 U
 Types:Creature Salamander Rogue
 PT:2/4
+
+Name:Strong, the Brutish Thespian
+ManaCost:4 G G
+Types:Legendary Creature Mutant Berserker
+PT:7/7
+K:Ward:2
+T:Mode$ DamageDoneOnce | Execute$ TrigDamage | ValidTarget$ Card.Self | TriggerZones$ Battlefield | TriggerDescription$ Enrage — Whenever NICKNAME is dealt damage, you get three rad counters and put three +1/+1 counters on NICKNAME.
+SVar:TrigDamage:DB$ Radiation | Defined$ You | Num$ 3 | SubAbility$ DBP1P1
+SVar:DBP1P1:DB$ PutCounter | Defined$ Self | CounterType$ P1P1 | CounterNum$ 3
+S:Mode$ GainLifeRadiation | ValidPlayer$ You | Description$ You gain life rather than lose life from radiation.
+
+Name:Sanctum Lurker
+ManaCost:2 B
+Types:Creature Horror
+PT:3/2
+T:Mode$ ChangesZone | ValidCard$ Card.Self | Origin$ Any | Destination$ Battlefield | Execute$ DBToken | TriggerDescription$ When this creature enters, empower Jace 1.
+SVar:DBToken:DB$ Empower | Type$ Jace | Num$ 1
+S:Mode$ IgnorePlaneswalkerZeroLoyaltyRule | ValidCard$ Planeswalker.YouCtrl | Description$ Planeswalkers you control aren't put into their owners' graveyards for having 0 loyalty.
+S:Mode$ Continuous | Affected$ Planeswalker.YouCtrl | AddAbility$ PWLurker | Description$ Planeswalkers you control have "[+2]: This planeswalker deals 1 damage to each opponent and you gain 1 life."
+SVar:PWLurker:AB$ DamageAll | Cost$ AddCounter<2/LOYALTY> | Planeswalker$ True | ValidPlayers$ Player.Opponent | NumDmg$ 1 | SubAbility$ DBGainLife | SpellDescription$ CARDNAME deals 1 damage to each opponent and you gain 1 life.
+SVar:DBGainLife:DB$ GainLife | Defined$ You | LifeAmount$ 1
+
+Name:Lymph Sliver
+ManaCost:4 W
+Types:Creature Sliver
+PT:3/3
+S:Mode$ Continuous | Affected$ Creature.Sliver | AddKeyword$ Absorb:1 | Description$ All Sliver creatures have absorb 1. (If a source would deal damage to a Sliver, prevent 1 of that damage.)
+SVar:PlayMain1:TRUE
+
+Name:Kodama of the Center Tree
+ManaCost:4 G
+Types:Legendary Creature Spirit
+PT:*/*
+S:Mode$ Continuous | CharacteristicDefining$ True | SetPower$ X | SetToughness$ X | Description$ CARDNAME's power and toughness are each equal to the number of Spirits you control.
+S:Mode$ Continuous | AffectedDefined$ Self | AddKeyword$ Soulshift:N | CalcKeywordN$ X | Description$ CARDNAME has soulshift X, where X is the number of Spirits you control.
+SVar:X:Count$Valid Spirit.YouCtrl
+SVar:BuffedBy:Spirit
+SVar:NoZeroToughnessAI:True
+
+Name:Scotty, Miracle Worker
+ManaCost:1 U U
+Types:Legendary Creature Human Artificer
+PT:2/3
+S:Mode$ Continuous | Affected$ Instant.YouOwn,Sorcery.YouOwn | AffectedZone$ Graveyard | AddKeyword$ Beam me up | Condition$ PlayerTurn | Phases$ Main1,Main2 | Description$ During your main phase, each card in your graveyard has beam me up. The beam me up cost is equal to that spell's mana cost. NICKNAME can't be beamed up to cast a spell this way. (Only instant and sorcery spells can be cast this way. You may cast a card from your graveyard for its beam me up cost if you also return another creature you control to its owner's hand. Then exile that spell.)
+S:Mode$ CantBeBeamedUp | ValidCard$ Card.Self | ValidSA$ Spell.KeywordSource | Secondary$ True
+
+Name:Marooned
+ManaCost:U
+Types:Enchantment Aura
+K:Enchant:Artifact,Creature:artifact or creature
+SVar:AttachAILogic:Curse
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigTap | TriggerDescription$ When this Aura enters, you may pay {3}. If you do, tap enchanted permanent.
+SVar:TrigTap:AB$ Tap | Defined$ Enchanted | Cost$ 3
+R:Event$ Untap | ActiveZones$ Battlefield | ValidCard$ Permanent.EnchantedBy | ValidStepTurnToController$ You | Layer$ CantHappen | Description$ Enchanted permanent doesn't untap during its controller's untap step and can't be beamed up.
+S:Mode$ CantBeBeamedUp | ValidCard$ Permanent.EnchantedBy | Secondary$ True
+
+Name:Topsy Turvy
+ManaCost:2 U
+Types:Enchantment
+S:Mode$ PhaseReversed | ValidPlayer$ Player | Description$ The phases of each player's turn are reversed. (The phases are, in reverse order, ending, postcombat main, combat, precombat main, and beginning.)
+S:Mode$ TurnReversed | ValidPlayer$ Player | CheckSVar$ X | SVarCompare$ GT2 | Description$ As long as there are more than two players in the game, the turn order is reversed.
+SVar:X:PlayerCountPlayers$Amount
+
+Name:Ace's Baseball Bat
+ManaCost:2
+Types:Legendary Artifact Equipment
+S:Mode$ Continuous | AffectedDefined$ Equipped | Affected$ Creature | AddPower$ 3 | Description$ Equipped creature gets +3/+0.
+S:Mode$ Continuous | AffectedDefined$ Equipped | Affected$ Creature.attacking | AddKeyword$ First Strike & MustBeBlockedBy Creature.Dalek | Description$ As long as equipped creature is attacking, it has first strike and must be blocked by a Dalek if able.
+K:Equip:1:Creature.Legendary+YouCtrl:legendary creature
+K:Equip:3
+
+Name:Slayer's Cleaver
+ManaCost:3
+Types:Artifact Equipment
+S:Mode$ Continuous | AffectedDefined$ Equipped | Affected$ Creature | AddPower$ 3 | AddToughness$ 1 | AddKeyword$ MustBeBlockedBy Creature.Eldrazi | Description$ Equipped creature gets +3/+1 and must be blocked by an Eldrazi if able.
+K:Equip:4
+
+Name:The Masamune
+ManaCost:3
+Types:Legendary Artifact Equipment
+K:Equip:2
+S:Mode$ Continuous | AffectedDefined$ Equipped | Affected$ Creature.attacking | AddKeyword$ First Strike & MustBeBlockedBy Creature | Description$ As long as equipped creature is attacking, it has first strike and must be blocked if able.
+S:Mode$ Continuous | AffectedDefined$ Equipped | Affected$ Creature | AddStaticAbility$ Masarmonicon | Description$ Equipped creature has "If a creature dying causes a triggered ability of this creature or an emblem you own to trigger, that ability triggers an additional time."
+SVar:Masarmonicon:Mode$ Panharmonicon | ValidMode$ ChangesZone,ChangesZoneAll | ValidCard$ Card.Self,Emblem.YouOwn | ValidZone$ Battlefield,Command | ValidCause$ Creature | Origin$ Battlefield | Destination$ Graveyard | Description$ If a creature dying causes a triggered ability of this creature or an emblem you own to trigger, that ability triggers an additional time.
+
+Name:Undiscovered Paradise
+ManaCost:no cost
+Types:Land
+A:AB$ Mana | Cost$ T | Produced$ Any | SpellDescription$ Add one mana of any color. During your next untap step, as you untap your permanents, return CARDNAME to its owner's hand. | SubAbility$ DBReturn
+SVar:DBReturn:DB$ Pump | Defined$ Self | KW$ HIDDEN During your next untap step, as you untap your permanents, return CARDNAME to its owner's hand. | Duration$ Permanent
+
+Name:Whippoorwill
+ManaCost:G
+Types:Creature Bird
+PT:1/1
+A:AB$ Pump | Cost$ G G T | ValidTgts$ Creature | AILogic$ Curse | KW$ HIDDEN Damage that would be dealt to CARDNAME can't be redirected. | SubAbility$ DBEffect | StackDescription$ {c:Targeted} can't be regenerated this turn. Damage that would be dealt to that card this turn can't be prevented or dealt instead to another permanent or player. | SpellDescription$ Target creature can't be regenerated this turn. Damage that would be dealt to that creature this turn can't be prevented or dealt instead to another permanent or player. When the creature dies this turn, exile the creature.
+SVar:DBEffect:DB$ Effect | EffectOwner$ TargetedOwner | RememberObjects$ Targeted | ForgetOnMoved$ Battlefield | StaticAbilities$ NoRegen,NoPrevent | SubAbility$ DBDelayedTrigger | AILogic$ CantRegenerate
+SVar:NoRegen:Mode$ CantRegenerate | ValidCard$ Card.IsRemembered | Description$ Creature can't be regenerated this turn.
+SVar:NoPrevent:Mode$ CantPreventDamage | Affected$ Creature.IsRemembered | Description$ Damage that would be dealt to that creature this turn can't be prevented.
+SVar:DBDelayedTrigger:DB$ DelayedTrigger | Mode$ ChangesZone | RememberObjects$ Targeted | ValidCard$ Card.IsTriggerRemembered | Origin$ Battlefield | Destination$ Graveyard | ThisTurn$ True | Execute$ TrigExile | TriggerDescription$ When the creature dies this turn, exile the creature.
+SVar:TrigExile:DB$ ChangeZone | Defined$ TriggeredCard | Origin$ Graveyard | Destination$ Exile
+
+Name:Defensive Formation
+ManaCost:W
+Types:Enchantment
+S:Mode$ Continuous | Affected$ You | AddKeyword$ You assign combat damage of each creature attacking you. | Description$ Rather than the attacking player, you assign the combat damage of each creature attacking you. You can divide that creature's combat damage as you choose among any of the creatures blocking it.
+SVar:NonStackingEffect:True
+
+Name:Storage Matrix
+ManaCost:3
+Types:Artifact
+S:Mode$ Continuous | Affected$ Player | AddKeyword$ OnlyUntapChosen:Artifact,Creature,Land | IsPresent$ Card.Self+untapped | Description$ As long as CARDNAME is untapped, each player chooses artifact, creature, or land during their untap step. That player can untap only permanents of the chosen type this step.
+
+Name:Musician
+ManaCost:2 U
+Types:Creature Human Wizard
+PT:1/3
+K:Cumulative upkeep:1
+A:AB$ PutCounter | Cost$ T | ValidTgts$ Creature | IsCurse$ True | CounterType$ MUSIC | CounterNum$ 1 | SubAbility$ PayThePiper | SpellDescription$ Put a music counter on target creature. If it doesn't have "At the beginning of your upkeep, destroy this creature unless you pay {1} for each music counter on it," it gains that ability.
+SVar:PayThePiper:DB$ Animate | Defined$ Targeted | Duration$ Permanent | Keywords$ At the beginning of your upkeep, destroy this creature unless you pay {1} for each music counter on it | Triggers$ TrigMusicianPay | ConditionDefined$ Targeted | ConditionPresent$ Card.withoutAt the beginning of your upkeep, destroy this creature unless you pay {1} for each music counter on it | ConditionCompare$ GE1
+# The keyword added does nothing itself other than create a keyword string to check against in the conditional
+SVar:TrigMusicianPay:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ MusiciansSpite | Secondary$ True | TriggerDescription$ At the beginning of your upkeep, destroy this creature unless you pay 1 for each music counter on it.
+SVar:MusiciansSpite:DB$ Destroy | Defined$ Self | UnlessCost$ MusicX | UnlessPayer$ You
+SVar:MusicX:Count$CardCounters.MUSIC
+SVar:NeedsToPlayVar:Z GE5
+SVar:Z:Count$Valid Land.YouCtrl+inZoneBattlefield
+
+Name:Flesh Duplicate
+ManaCost:U U
+Types:Creature Shapeshifter Rebel
+PT:0/0
+K:ETBReplacement:Copy:DBCopy:Optional
+SVar:DBCopy:DB$ Clone | Choices$ Creature.Other | AddKeywords$ IfNew Vanishing:3 | SpellDescription$ You may have CARDNAME enter as a copy of any creature on the battlefield, except it has vanishing 3 if that creature doesn't have vanishing. (A permanent with vanishing 3 enters with three time counters on it. At the beginning of your upkeep, remove a time counter from it. When the last is removed, sacrifice it.)
+
+Name:Disarm
+ManaCost:U
+Types:Instant
+A:SP$ Unattach | ValidTgts$ Creature | Defined$ Valid Equipment.AttachedTo Card.targetedBy | SpellDescription$ Unattach all Equipment from target creature.
+
+Name:Rohirrim Chargers
+ManaCost:2 R W
+Types:Creature Human Knight
+PT:4/4
+S:Mode$ OptionalAttackCost | ValidCard$ Card.Self | Cost$ Exert<1/CARDNAME> | Description$ You may exert CARDNAME as it attacks. (It won't untap during your next untap step.)
+T:Mode$ Exerted | ValidCard$ Creature.YouCtrl | Execute$ TrigDig | TriggerZones$ Battlefield | TriggerDescription$ Whenever you exert a creature, reveal cards from the top of your library until you reveal an Equipment card. Put that card onto the battlefield attached to that creature, then put the rest on the bottom of your library in a random order.
+SVar:TrigDig:DB$ DigUntil | Defined$ You | Valid$ Equipment | FoundDestination$ Battlefield | RevealedDestination$ Library | RevealedLibraryPosition$ -1 | RevealRandomOrder$ True | AttachedTo$ TriggeredCardLKICopy
+
+Name:Perforator Crocodile
+ManaCost:3 B B B
+Types:Creature Crocodile
+PT:6/5
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigConjure | TriggerDescription$ When CARDNAME enters, for each creature your opponents control, conjure a card named Stab Wound onto the battlefield attached to that creature.
+SVar:TrigConjure:DB$ MakeCard | Conjure$ True | Name$ Stab Wound | AttachedTo$ Creature.OppCtrl
+K:Cycling:1 B
+
+Name:Stab Wound
+ManaCost:2 B
+Types:Enchantment Aura
+K:Enchant:Creature
+SVar:AttachAILogic:Curse
+S:Mode$ Continuous | AffectedDefined$ Enchanted | Affected$ Creature | AddPower$ -2 | AddToughness$ -2 | Description$ Enchanted creature gets -2/-2.
+T:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ Player.EnchantedController | TriggerZones$ Battlefield | Execute$ TrigLoseLife | TriggerDescription$ At the beginning of the upkeep of enchanted creature's controller, that player loses 2 life.
+SVar:TrigLoseLife:DB$ LoseLife | Defined$ TriggeredPlayer | LifeAmount$ 2
+
+Name:Hateful Eidolon
+ManaCost:B
+Types:Enchantment Creature Spirit
+PT:1/2
+K:Lifelink
+T:Mode$ ChangesZone | ValidCard$ Creature.enchanted | Origin$ Battlefield | Destination$ Graveyard | TriggerZones$ Battlefield | Execute$ TrigDraw | TriggerDescription$ Whenever an enchanted creature dies, draw a card for each Aura you controlled that was attached to it.
+SVar:TrigDraw:DB$ Draw | Defined$ You | NumCards$ X
+SVar:X:TriggeredCard$AttachedTo Aura.YouCtrl
+SVar:EnchantMe:Multiple
+
+Name:K'rrik, Son of Yawgmoth
+ManaCost:4 BP BP BP
+Types:Legendary Creature Phyrexian Horror Minion
+PT:2/2
+K:Lifelink
+S:Mode$ Continuous | Affected$ You | AddKeyword$ PayLifeInsteadOf:B | Description$ For each {B} in a cost, you may pay 2 life rather than pay that mana.
+T:Mode$ SpellCast | ValidCard$ Card.Black | ValidActivatingPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigPutCounter | TriggerDescription$ Whenever you cast a black spell, put a +1/+1 counter on CARDNAME.
+SVar:TrigPutCounter:DB$ PutCounter | Defined$ Self | CounterType$ P1P1 | CounterNum$ 1
+SVar:BuffedBy:Card.Black
+
+Name:Leonin Arbiter
+ManaCost:1 W
+Types:Creature Cat Cleric
+PT:2/2
+S:Mode$ Continuous | Affected$ Player | AddKeyword$ CantSearchLibrary | IgnoreEffectCost$ 2 | Description$ Players can't search libraries. Any player may pay {2} for that player to ignore this effect until end of turn.
+# TODO: The AI won't activate the effect yet, but then again, it won't activate it even if the human is playing with this card, so it doesn't affect specifically the AI playability of this card.
+
+Name:Damping Engine
+ManaCost:4
+Types:Artifact
+S:Mode$ Continuous,CantPlayLand,CantBeCast | Affected$ Player.withMostPermanentInPlay | ValidCard$ Artifact,Creature,Enchantment,Land | Caster$ Player.withMostPermanentInPlay | Player$ Player.withMostPermanentInPlay | IgnoreEffectCost$ Sac<1/Permanent> | Description$ A player who controls more permanents than each other player can't play lands or cast artifact, creature, or enchantment spells. That player may sacrifice a permanent for that player to ignore this effect until end of turn.
+
+Name:Bludgeon Brawl
+ManaCost:2 R
+Types:Enchantment
+S:Mode$ Continuous | Affected$ Artifact.nonCreature+nonEquipment | AddKeyword$ Equip:X:::XAlternative$ Number$ConvertedManaCost | AddType$ Equipment | RemoveArtifactTypes$ True | AddStaticAbility$ EquipPump | Description$ Each noncreature, non-Equipment artifact is an Equipment with equip {X} and "Equipped creature gets +X/+0," where X is that artifact's mana value.
+SVar:EquipPump:Mode$ Continuous | AffectedDefined$ Equipped | Affected$ Creature | AddPower$ ConvertedManaCost | Description$ Equipped creature gets +X/+0, where X is CARDNAME's mana value.
+
+Name:Animus of Predation
+ManaCost:4 G
+Types:Creature Avatar
+PT:4/4
+S:Mode$ Continuous | AffectedDefined$ Self | AddKeyword$ Flying & First Strike & Double Strike & Deathtouch & Haste & Hexproof & Indestructible & Lifelink & Menace & Reach & Vigilance | FromDraftNotes$ Animus of Predation | Description$ If you removed a creature card with flying from the draft with cards named Animus of Predation, CARDNAME has flying. The same is true for first strike, double strike, deathtouch, haste, hexproof, indestructible, lifelink, menace, reach, and vigilance.
+
+Name:The Valeyard
+ManaCost:2 U B R
+Types:Legendary Creature Time Lord Noble
+PT:4/5
+S:Mode$ Continuous | Affected$ Opponent | AdditionalVillainousChoice$ 1 | Description$ If an opponent would face a villainous choice, they face that choice an additional time. (They can make the same or different choices.)
+S:Mode$ Continuous | Affected$ You | AdditionalOptionalVote$ 1 | Description$ While voting, you may vote an additional time.
+
+Name:Rampant Growth
+ManaCost:1 G
+Types:Sorcery
+A:SP$ ChangeZone | Origin$ Library | Destination$ Battlefield | ChangeType$ Land.Basic | ChangeTypeDesc$ basic land | Tapped$ True | ChangeNum$ 1 | StackDescription$ Search your library for a basic land card, put that card onto the battlefield tapped, then shuffle. | SpellDescription$ Search your library for a basic land card, put that card onto the battlefield tapped, then shuffle.
+
+Name:Diabolic Tutor
+ManaCost:2 B B
+Types:Sorcery
+A:SP$ ChangeZone | Origin$ Library | Destination$ Hand | ChangeType$ Card | ChangeNum$ 1 | Mandatory$ True | SpellDescription$ Search your library for a card, put that card into your hand, then shuffle.
+# TODO: Improve the tutoring logic for the AI. Currently will generally look for the most expensive castable thing in the library (which can, of course, be used to advantage in properly constructed AI decks).
+
+Name:Great Intelligence's Plan
+ManaCost:4 U B
+Types:Sorcery
+A:SP$ Draw | NumCards$ 3 | Defined$ You | SubAbility$ DBDiscardOrFreeCast | SpellDescription$ Draw three cards. Then target opponent faces a villainous choice — They discard three cards, or you may cast a spell from your hand without paying its mana cost.
+SVar:DBDiscardOrFreeCast:DB$ VillainousChoice | Choices$ Discard,FreeCast | ValidTgts$ Opponent | StackDescription$ Then target opponent faces a villainous choice — They discard three cards, or you may cast a spell from your hand without paying its mana cost.
+SVar:Discard:DB$ Discard | Defined$ Targeted | NumCards$ 3 | Mode$ TgtChoose | SpellDescription$ Targeted opponent discards three cards.
+SVar:FreeCast:DB$ Play | Valid$ Card.YouCtrl | ValidSA$ Spell | ValidZone$ Hand | WithoutManaCost$ True | Optional$ True | SpellDescription$ You may cast a spell from your hand without paying its mana cost.
+
+Name:Kor Duelist
+ManaCost:W
+Types:Creature Kor Soldier
+PT:1/1
+S:Mode$ Continuous | AffectedDefined$ Self | Affected$ Card.equipped | AddKeyword$ Double Strike | Description$ As long as CARDNAME is equipped, it has double strike. (It deals both first-strike and regular combat damage.)
+SVar:EquipMe:Once
+
+Name:Memnite
+ManaCost:0
+Types:Artifact Creature Construct
+PT:1/1

@@ -536,6 +536,8 @@ pub struct Player {
     /// Lands the player can play each turn. `None` if any number.
     pub land_plays: Option<i32>,
     pub untap_limits: Vec<UntapLimit>,
+    /// They untap only one of these kinds, which they choose, once for each list. Java: `OnlyUntapChosen`.
+    pub untap_kinds: Vec<Vec<String>>,
     pub votes: Votes,
     /// Somebody else who declares this player's attacks or blocks.
     pub attacks_by: Option<PlayerId>,
@@ -886,6 +888,8 @@ pub struct Game {
     pub just_attached: Vec<(Obj, Obj)>,
     /// Whether turns go around to the right.
     pub reversed: bool,
+    /// Whether static abilities turn that around. Set by [`Game::refresh`].
+    pub twisted: bool,
     /// Who comes first in Java's list of players (`Game.ingamePlayers`).
     pub first_seat: PlayerId,
     /// What is resolving right now.
@@ -1015,6 +1019,8 @@ pub struct Game {
     pub until_left: Vec<UntilLeft>,
     /// Auras whose rules are ignored this turn, with the creature that is enchanted.
     pub ignoring: Vec<(Obj, Obj)>,
+    /// Permanents whose rules a player ignores this turn. Java: `StaticAbility.getIgnoreEffectPlayers`.
+    pub ignoring_players: Vec<(Obj, PlayerId)>,
     /// State-based actions are being applied, and nothing looks at how things are until all have been.
     pub settling: bool,
     /// Those of them that are about to.
@@ -1045,6 +1051,7 @@ impl Game {
             exits: Vec::new(),
             just_attached: Vec::new(),
             reversed: false,
+            twisted: false,
             first_seat: PlayerId(0),
             resolving_item: None,
             countered: Vec::new(),
@@ -1114,6 +1121,7 @@ impl Game {
             moves: Vec::new(),
             until_left: Vec::new(),
             ignoring: Vec::new(),
+            ignoring_players: Vec::new(),
             settling: false,
             returning: Vec::new(),
             resolved: 0,
@@ -1314,10 +1322,15 @@ impl Game {
         (0..self.players.len()).map(|i| PlayerId(i as u8))
     }
 
+    /// The direction of the turns. Java: `Game.getTurnOrder`.
+    fn goes_right(&self) -> bool {
+        self.reversed != self.twisted
+    }
+
     /// Players still in the game, the active player first.
     pub fn alive(&self) -> Vec<PlayerId> {
         let n = self.players.len();
-        let step = if self.reversed { n - 1 } else { 1 };
+        let step = if self.goes_right() { n - 1 } else { 1 };
         let order = (0..n).map(|i| PlayerId(((usize::from(self.active.0) + i * step) % n) as u8));
         order.filter(|p| !self.player(*p).lost).collect()
     }
@@ -1327,7 +1340,7 @@ impl Game {
     pub(crate) fn place_of(&self, p: PlayerId) -> usize {
         let n = self.players.len();
         let seat = (usize::from(p.0) + n - usize::from(self.first_seat.0)) % n;
-        if self.reversed { n - 1 - seat } else { seat }
+        if self.goes_right() { n - 1 - seat } else { seat }
     }
 
     /// Who decides for a player.
@@ -1346,7 +1359,7 @@ impl Game {
     }
 
     pub fn next_player(&self, after: PlayerId) -> PlayerId {
-        self.next_to(after, !self.reversed)
+        self.next_to(after, !self.goes_right())
     }
 
     /// The player next to one, to the left or to the right. Java: `Game.getNextPlayerAfter`.

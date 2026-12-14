@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use forge_cards::ApiType;
 
+use super::change_zone::Host;
 use super::{Act, Io};
 use crate::decide::{Choice, Question};
 use crate::events::Arrival;
@@ -19,6 +20,8 @@ struct MakeCard {
     what: What,
     amount: Amount,
     to: Zone,
+    /// There is one for each of these, attached to it.
+    hosts: Option<Host>,
     /// Where in a library. Without it, the library is shuffled.
     position: Option<Amount>,
     tapped: bool,
@@ -86,7 +89,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         who: l.defined(r.get("Defined").unwrap_or("You"))?,
         what,
         amount: l.amount(r.get("Amount").unwrap_or("1"))?,
-        to: zone(r.get("Zone").unwrap_or("Library"))?,
+        to: if r.peek("AttachedTo").is_some() { Zone::Battlefield } else { zone(r.get("Zone").unwrap_or("Library"))? },
+        hosts: Host::lower(l, r)?,
         position: r.get("LibraryPosition").map(|p| l.amount(p)).transpose()?,
         tapped: r.flag("Tapped")?,
         counters: match r.get("WithCounter") {
@@ -183,6 +187,19 @@ impl Act for MakeCard {
             }
             let how = Arrival { tapped: self.tapped, counters: counters.into_iter().collect(), ..Arrival::default() };
             let made = match &self.position {
+                _ if self.hosts.is_some() => {
+                    let hosts = self.hosts.as_ref().map_or_else(Vec::new, |h| h.find(g, ctx, steps));
+                    let mut all = Vec::new();
+                    for id in made {
+                        for (i, host) in hosts.iter().enumerate() {
+                            let rules = Arc::clone(&g.card(id).printed);
+                            let copy = if i == 0 { id } else { g.create(rules, p, Zone::Nowhere, false) };
+                            let how = Arrival { attach_to: Some(*host), ..how.clone() };
+                            all.extend(g.arrive(io, &[copy], self.to, how)?);
+                        }
+                    }
+                    all
+                }
                 None => g.arrive(io, &made, self.to, how)?,
                 // each of them can go to another place
                 Some(n) => {

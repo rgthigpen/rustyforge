@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use forge_cards::ApiType;
 
-use super::change_zone::{Hides, attacking};
+use super::change_zone::{Hides, Host, attacking};
 
 use super::{Act, Io};
 use crate::chars::mana_value;
@@ -103,6 +103,8 @@ struct DigUntil {
     tapped: bool,
     /// They attack one of these, or anyone who can be attacked.
     attacking: Option<Option<Defined>>,
+    /// What is found is attached to one of these as it enters.
+    hosts: Option<Host>,
     shuffle: bool,
     shuffle_if_none: bool,
     rest_random: bool,
@@ -234,6 +236,7 @@ fn dig_until(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
         control: r.flag("GainControl")?,
         tapped: r.flag("Tapped")?,
         attacking: attacking(l, r)?,
+        hosts: Host::lower(l, r)?,
         shuffle: r.flag("Shuffle")?,
         shuffle_if_none: match r.get("ShuffleCondition") {
             None => false,
@@ -549,8 +552,21 @@ impl DigUntil {
                     let whom = whom.as_ref().map(|d| g.defined(d, ctx, steps));
                     attacks.push((id, Joins::chosen(ctx, whom)));
                 }
+                let mut attach_to = None;
+                if let Some(hosts) = self.hosts.as_ref().filter(|_| to == Zone::Battlefield) {
+                    let you = if self.control { ctx.you } else { g.card(id).owner };
+                    let mut hosts = hosts.find(g, ctx, steps);
+                    hosts.retain(|h| g.can_attach_for(you, id, None, *h, false));
+                    if hosts.is_empty() && g.card(id).rules.enchant.is_some() {
+                        continue;
+                    }
+                    let choices = hosts.iter().copied().map(Choice::Card).collect();
+                    let n = hosts.len().min(1);
+                    attach_to = g.ask_cards(io, p, Question::AttachTo, Some(id), choices, n, n)?.first().copied();
+                }
                 let how = Arrival {
                     attacks,
+                    attach_to,
                     controller: self.control.then_some(ctx.you),
                     tapped: self.tapped && to == Zone::Battlefield,
                     position,

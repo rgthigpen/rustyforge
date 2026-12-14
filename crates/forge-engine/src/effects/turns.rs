@@ -13,7 +13,7 @@ use crate::replace::{Attempt, Layer, Loss, Occasion, Outcome, Replacement, What}
 use crate::rules::{Amount, CardRules, Defined, Duration, Op, Phase, Trigger, Zone};
 use crate::state::{Ctx, Game, Step};
 use crate::triggers::{Delayed, ExtraTurn, Starts};
-use crate::turn::{COMBAT, Stop, after};
+use crate::turn::{COMBAT, Stop};
 
 /// Java: `AddTurnEffect`.
 #[derive(Debug)]
@@ -193,7 +193,7 @@ impl Act for ExtraPhases {
                     // whatever was already added after that phase now comes after these
                     let added = g.extra_phases.iter().rposition(|(after, ..)| *after == from);
                     let added = added.map(|i| g.extra_phases.remove(i));
-                    added.map_or_else(|| (after(from), Vec::new()), |(_, next, triggers)| (next, triggers))
+                    added.map_or_else(|| (g.after(from), Vec::new()), |(_, next, triggers)| (next, triggers))
                 };
                 g.extra_phases.push((*phase, next, triggers));
             }

@@ -45,6 +45,10 @@ fn lines(keyword: Keyword, details: &str) -> Option<String> {
     };
     let with_counters = |kind: &str, rest: String| format!("K:etbCounter:{kind}:{n}\n{rest}");
     Some(match keyword {
+        K::Absorb => format!(
+            "R:Event$ DamageDone | ActiveZones$ Battlefield | ValidTarget$ Card.Self | PreventionEffect$ True \
+             | ReplaceWith$ KwAbsorb | Description$ Absorb {n}\nSVar:KwAbsorb:DB$ ReplaceDamage | Amount$ {n}"
+        ),
         K::Afflict => trigger(
             "Mode$ AttackerBlocked | ValidCard$ Card.Self | TriggerZones$ Battlefield | ValidBlocker$ Creature",
             &format!("DB$ LoseLife | Defined$ TriggeredDefendingPlayer | LifeAmount$ {n}"),

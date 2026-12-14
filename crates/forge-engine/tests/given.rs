@@ -3,9 +3,9 @@
 #[allow(dead_code, reason = "shared with other tests")]
 mod common;
 
-use common::{ME, Position, YOU};
+use common::{ME, Position, Told, YOU};
 use forge_engine::PlayerId;
-use forge_engine::rules::Zone;
+use forge_engine::rules::{CounterKind, Zone};
 use forge_engine::state::CardId;
 
 fn with(land: &str, n: usize, cards: &[&str]) -> Position {
@@ -190,4 +190,284 @@ fn no_landwalk_for_lands_that_only_they_have() {
 #[should_panic(expected = "never happened")]
 fn landwalk_for_the_lands_you_have() {
     treefolk_is_blocked("Forest");
+}
+
+// --- rules of one or two cards ---
+
+fn power(p: &Position, name: &str) -> i32 {
+    p.game.snap(find(p, name)).now.power
+}
+
+/// A library of these cards and no others.
+fn stack_library(p: &mut Position, who: PlayerId, cards: &[&str]) {
+    for id in std::mem::take(&mut p.game.player_mut(who).library) {
+        p.game.card_mut(id).zone = Zone::Nowhere;
+    }
+    p.put(who, Zone::Library, cards);
+}
+
+#[test]
+fn radiation_can_be_healthy() {
+    let mut p = with("Mountain", 1, &["Strong, the Brutish Thespian"]);
+    stack_library(&mut p, ME, &["Forest", "Shock", "Shock", "Forest", "Forest"]);
+    p.hand(ME, &["Shock"]);
+    // three counters for damage to Strong
+    p.moves(ME, &["cast Shock", "Strong, the Brutish Thespian"]);
+    p.run(1);
+    // two of the three cards are no lands
+    assert_eq!(p.life(ME), 22, "{}", p.log());
+}
+
+#[test]
+fn planeswalkers_can_do_without_loyalty() {
+    for (cards, there) in [(&["Sanctum Lurker", "Karn Liberated"][..], true), (&["Karn Liberated"], false)] {
+        let mut p = with("Forest", 0, cards);
+        let karn = find(&p, "Karn Liberated");
+        p.game.card_mut(karn).counters.clear();
+        p.run(1);
+        assert_eq!(p.zone(karn) == Zone::Battlefield, there, "{}", p.log());
+    }
+}
+
+#[test]
+fn some_damage_is_absorbed() {
+    let mut p = with("Mountain", 1, &["Lymph Sliver"]);
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["cast Shock", "Lymph Sliver"]);
+    p.run(1);
+    assert!(p.log().contains("deals 1 damage to Lymph Sliver"), "{}", p.log());
+}
+
+#[test]
+fn soulshift_counts_the_spirit_itself() {
+    let mut p = with("Swamp", 2, &["Kodama of the Center Tree"]);
+    // it is the only Spirit, so that is one
+    let cheap = p.put(ME, Zone::Graveyard, &["Kodama of the Center Tree", "Erdwal Illuminator"]);
+    p.hand(ME, &["Doom Blade"]);
+    p.moves(ME, &["cast Doom Blade", "Kodama of the Center Tree"]);
+    p.run(1);
+    assert!(p.log().contains("Kodama of the Center Tree is destroyed"), "{}", p.log());
+    assert!(cheap.iter().all(|id| p.zone(*id) == Zone::Graveyard), "{}", p.log());
+    assert_eq!(soulshift(2), 2);
+}
+
+fn was_offered(p: &Position, what: &str) -> bool {
+    p.offered.borrow().iter().any(|(who, choice)| *who == ME && choice.starts_with(what))
+}
+
+/// How much the soulshift of Kodama is with this many Spirits.
+fn soulshift(spirits: usize) -> usize {
+    let mut p = with("Forest", 0, &["Kodama of the Center Tree"]);
+    p.field(ME, &vec!["Erdwal Illuminator"; spirits - 1]);
+    p.game.refresh();
+    let kodama = p.game.snap(find(&p, "Kodama of the Center Tree"));
+    let shifts = kodama.rules.named.iter().filter_map(|n| n.name.strip_prefix("Soulshift:")?.parse::<usize>().ok());
+    shifts.sum()
+}
+
+#[test]
+fn scotty_does_not_beam_himself() {
+    let mut p = with("Island", 3, &["Scotty, Miracle Worker"]);
+    p.put(ME, Zone::Graveyard, &["Shock"]);
+    p.field(ME, &["Mountain"]);
+    p.run(1);
+    assert!(!was_offered(&p, "cast Shock"), "{}", p.log());
+
+    let mut p = with("Island", 3, &["Scotty, Miracle Worker", "Mountain"]);
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    let shock = p.put(ME, Zone::Graveyard, &["Shock"])[0];
+    p.moves(ME, &["cast Shock with BeamMeUp", "you"]);
+    p.run(1);
+    assert_eq!((p.zone(bears), p.zone(shock), p.life(YOU)), (Zone::Hand, Zone::Exile, 18), "{}", p.log());
+}
+
+#[test]
+fn the_turn_is_upside_down() {
+    let mut p = with("Forest", 0, &["Topsy Turvy", "Grizzly Bears"]);
+    p.hand(ME, &["Ornithopter", "Memnite"]);
+    p.moves(ME, &["main2", "cast Ornithopter", "attack Grizzly Bears", "main1", "cast Memnite"]);
+    p.run(1);
+    let log = p.log();
+    let at = |text: &str| log.find(text).unwrap_or_else(|| panic!("no {text}\n{log}"));
+    assert!(at("casts Ornithopter") < at("Grizzly Bears attacks") && at("Grizzly Bears attacks") < at("casts Memnite"));
+}
+
+#[test]
+fn one_of_a_kind_has_to_block() {
+    for (equipment, kind) in [("The Masamune", "Grizzly Bears"), ("Slayer's Cleaver", "Grizzly Bears")] {
+        let mut p = with("Forest", 0, &["Llanowar Elves"]);
+        let elves = find(&p, "Llanowar Elves");
+        attached(&mut p, ME, equipment, elves);
+        p.field(YOU, &[kind, "Hill Giant"]);
+        let told = Told::default();
+        p.told = Some(told.clone());
+        p.moves(ME, &["attack Llanowar Elves"]);
+        p.moves(YOU, &["stay back"]);
+        p.run(1);
+        // neither of them is an Eldrazi
+        assert_eq!(told.borrow().is_empty(), equipment == "Slayer's Cleaver", "{:?}\n{}", told.borrow(), p.log());
+    }
+}
+
+#[test]
+fn a_land_comes_back_to_the_hand() {
+    let mut p = with("Forest", 0, &["Undiscovered Paradise"]);
+    let land = find(&p, "Undiscovered Paradise");
+    p.hand(ME, &["Llanowar Elves"]);
+    p.moves(ME, &["cast Llanowar Elves"]);
+    p.run(2);
+    assert_eq!(p.zone(land), Zone::Battlefield, "{}", p.log());
+    p.run(1);
+    assert_eq!(p.zone(land), Zone::Hand, "{}", p.log());
+}
+
+#[test]
+fn the_defender_divides_the_damage() {
+    let mut p = with("Forest", 0, &["Defensive Formation", "Llanowar Elves", "Grizzly Bears"]);
+    p.field(YOU, &["Hill Giant"]);
+    p.moves(YOU, &["attack Hill Giant"]);
+    p.moves(ME, &["Llanowar Elves blocks Hill Giant", "Grizzly Bears blocks Hill Giant", "then 3"]);
+    p.run(2);
+    // all of it goes to the first one
+    let there = ["Llanowar Elves", "Grizzly Bears"].iter().filter(|n| p.board(ME).contains(n)).count();
+    assert_eq!(there, 1, "{}", p.log());
+}
+
+#[test]
+fn only_one_kind_untaps() {
+    let mut p = with("Forest", 2, &["Storage Matrix", "Grizzly Bears"]);
+    for id in p.game.battlefield.clone() {
+        if p.game.name(id) != "Storage Matrix" {
+            p.game.card_mut(id).tapped = true;
+        }
+    }
+    p.moves(ME, &["Land"]);
+    p.run(1);
+    let tapped = |name: &str| p.game.card(find(&p, name)).tapped;
+    assert_eq!((tapped("Forest"), tapped("Grizzly Bears")), (false, true), "{}", p.log());
+}
+
+#[test]
+fn the_musician_wants_to_be_paid() {
+    let mut p = with("Island", 0, &["Musician"]);
+    p.field(YOU, &["Grizzly Bears"]);
+    p.moves(ME, &["use Musician", "Grizzly Bears"]);
+    p.moves(YOU, &["no"]);
+    p.run(2);
+    assert!(!p.board(YOU).contains(&"Grizzly Bears"), "{}", p.log());
+}
+
+#[test]
+fn a_copy_vanishes_if_it_does_not_already() {
+    let mut p = with("Island", 4, &["Forest"]);
+    p.field(YOU, &["Hill Giant"]);
+    p.hand(ME, &["Flesh Duplicate"]);
+    p.moves(ME, &["cast Flesh Duplicate"]);
+    p.run(1);
+    let mine =
+        p.game.battlefield.iter().find(|id| p.game.card(**id).controller == ME && p.game.name(**id) == "Hill Giant");
+    let copy = p.game.snap(*mine.unwrap_or_else(|| panic!("{}", p.log())));
+    assert_eq!(copy.counters(&CounterKind::Named("TIME".into())), 3, "{}", p.log());
+}
+
+#[test]
+fn all_equipment_comes_off() {
+    let mut p = with("Island", 1, &[]);
+    let giant = p.field(YOU, &["Hill Giant"])[0];
+    let star = attached(&mut p, YOU, "Vulshok Morningstar", giant);
+    p.hand(ME, &["Disarm"]);
+    p.moves(ME, &["cast Disarm", "Hill Giant"]);
+    p.run(1);
+    assert_eq!(p.game.card(star).attached_to, None, "{}", p.log());
+}
+
+#[test]
+fn equipment_is_found_for_whoever_was_exerted() {
+    let mut p = with("Plains", 0, &["Rohirrim Chargers"]);
+    stack_library(&mut p, ME, &["Shock", "Vulshok Morningstar", "Shock"]);
+    p.moves(ME, &["attack Rohirrim Chargers", "then yes"]);
+    p.run(1);
+    let riders = find(&p, "Rohirrim Chargers");
+    assert_eq!(p.game.card(find(&p, "Vulshok Morningstar")).attached_to, Some(riders), "{}", p.log());
+}
+
+#[test]
+fn there_is_one_for_each_creature() {
+    let mut p = with("Swamp", 6, &[]);
+    p.field(YOU, &["Hill Giant", "Serra Angel"]);
+    p.hand(ME, &["Perforator Crocodile"]);
+    p.moves(ME, &["cast Perforator Crocodile"]);
+    p.run(1);
+    assert_eq!((power(&p, "Hill Giant"), power(&p, "Serra Angel")), (1, 2), "{}", p.log());
+}
+
+#[test]
+fn cards_for_the_auras_that_were_on_it() {
+    let mut p = with("Swamp", 2, &["Hateful Eidolon"]);
+    let bears = p.field(YOU, &["Grizzly Bears"])[0];
+    attached(&mut p, ME, "Holy Strength", bears);
+    attached(&mut p, YOU, "Holy Strength", bears);
+    let before = p.game.player(ME).hand.len();
+    p.hand(ME, &["Doom Blade"]);
+    p.moves(ME, &["cast Doom Blade", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.game.player(ME).hand.len(), before + 1, "{}", p.log());
+}
+
+#[test]
+fn life_instead_of_black_mana() {
+    let mut p = with("Forest", 2, &["K'rrik, Son of Yawgmoth"]);
+    p.hand(ME, &["Diabolic Tutor"]);
+    p.moves(ME, &["cast Diabolic Tutor"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 16, "{}", p.log());
+}
+
+#[test]
+fn searching_costs_two_more() {
+    for (lands, found) in [(2, false), (4, true)] {
+        let mut p = with("Forest", lands, &["Leonin Arbiter"]);
+        let before = p.game.player(ME).library.len();
+        p.hand(ME, &["Rampant Growth"]);
+        if found {
+            p.moves(ME, &["special Ignore Leonin Arbiter"]);
+        }
+        p.moves(ME, &["cast Rampant Growth", "Forest"]);
+        p.run(1);
+        assert_eq!(p.game.player(ME).library.len() < before, found, "{}", p.log());
+    }
+}
+
+#[test]
+fn whoever_has_most_plays_nothing_more() {
+    let mut p = with("Forest", 3, &["Damping Engine"]);
+    p.hand(ME, &["Sol Ring", "Grizzly Bears"]);
+    p.run(1);
+    assert!(!was_offered(&p, "cast Grizzly Bears"), "{}", p.log());
+    p.hand(ME, &["Sol Ring"]);
+    p.run(1);
+    p.moves(ME, &["special Ignore Damping Engine", "Forest", "cast Grizzly Bears"]);
+    p.run(1);
+    assert!(p.board(ME).contains(&"Grizzly Bears"), "{}", p.log());
+}
+
+#[test]
+fn any_artifact_is_a_club() {
+    let mut p = with("Forest", 4, &["Bludgeon Brawl", "Clay Golem", "Sol Ring", "Grizzly Bears"]);
+    p.moves(ME, &["use Sol Ring", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(power(&p, "Grizzly Bears"), 3, "{}", p.log());
+}
+
+#[test]
+fn villains_make_them_choose_twice() {
+    for (cards, times) in [(&["The Valeyard"][..], 2), (&[], 1)] {
+        let mut p = with("Swamp", 6, cards);
+        p.field(ME, &["Island"]);
+        p.hand(YOU, &["Shock", "Shock", "Shock", "Shock", "Shock", "Shock", "Shock"]);
+        p.hand(ME, &["Great Intelligence's Plan"]);
+        p.moves(ME, &["cast Great Intelligence's Plan", "you"]);
+        p.run(1);
+        assert_eq!(p.game.player(YOU).hand.len(), 7 - 3 * times, "{}", p.log());
+    }
 }

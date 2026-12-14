@@ -497,13 +497,14 @@ impl Blocks<'_> {
     }
 
     /// Java: `attackerLureSatisfied`, for the keywords that cards here can have.
-    fn is_satisfied(&self, attacker: CardId, blocker: CardId, blockers: usize) -> bool {
+    fn is_satisfied(&self, attacker: CardId, blocker: CardId, blocking: &[CardId]) -> bool {
+        let blockers = blocking.len();
         let has = |k| self.g.has(attacker, k);
         !(has(Kw::Lure)
             || has(Kw::MustBeBlocked) && blockers == 0
             || has(Kw::MustBeBlockedByOne) && blockers != 1
             || has(Kw::MustBeBlockedByTwo) && blockers < 2
-            || self.g.is_lured(&self.g.snap(blocker), attacker))
+            || self.g.is_lured(&self.g.snap(blocker), attacker, blocking))
     }
 
     fn army(&self) -> Vec<CardId> {
@@ -528,7 +529,7 @@ impl Blocks<'_> {
         let mut required: Vec<CardId> = Vec::new();
         for a in self.attacks() {
             let attacker = a.attacker.id;
-            if self.is_satisfied(attacker, id, a.blockers.len()) || g.block_cost(id, attacker).is_some() {
+            if self.is_satisfied(attacker, id, &ids(a)) || g.block_cost(id, attacker).is_some() {
                 continue;
             }
             if self.can_be_blocked(a)
@@ -561,9 +562,11 @@ impl Blocks<'_> {
             }
             // it blocks as much as it can, but perhaps that is what another requirement is about
             let needed = |a: &Attack| {
-                let mine = a.blockers.iter().any(|b| b.id == id);
-                mine && self.is_satisfied(a.attacker.id, id, a.blockers.len())
-                    && !self.is_satisfied(a.attacker.id, id, a.blockers.len() - 1)
+                let all = ids(a);
+                let others: Vec<_> = all.iter().copied().filter(|b| *b != id).collect();
+                others.len() < all.len()
+                    && self.is_satisfied(a.attacker.id, id, &all)
+                    && !self.is_satisfied(a.attacker.id, id, &others)
             };
             if self.combat.attacks.iter().any(needed) {
                 return None;
@@ -641,7 +644,7 @@ impl Blocks<'_> {
         self.blocks_another(id)
             && self.can_be_blocked(a)
             && !a.blockers.iter().any(|b| b.id == id)
-            && (!self.is_satisfied(attacker, id, a.blockers.len())
+            && (!self.is_satisfied(attacker, id, &ids(a))
                 || self.ordered(id).contains(&attacker)
                 || self.owes(id, None).is_none())
             && self.g.can_block(id, attacker)
@@ -673,4 +676,8 @@ impl Blocks<'_> {
         let a = self.combat.attacks.iter().find(wrong)?;
         Some(Refusal::MayNotBlock { blocker: a.blockers[0].id, attacker: a.attacker.id })
     }
+}
+
+fn ids(a: &Attack) -> Vec<CardId> {
+    a.blockers.iter().map(|b| b.id).collect()
 }

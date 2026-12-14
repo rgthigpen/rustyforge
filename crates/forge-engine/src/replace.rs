@@ -764,7 +764,9 @@ impl Game {
                     _ => false,
                 };
                 d.amount > 0
-                    && (to.is_none() || !self.no_redirection)
+                    && (to.is_none()
+                        || !self.no_redirection
+                            && event.card.as_ref().is_none_or(|c| !c.now.kws.has(crate::rules::Kw::NotRedirected)))
                     && cause.as_ref().is_none_or(|(f, is_source)| {
                         let by = if d.combat { None } else { self.cause_now() };
                         by.is_some_and(|by| {

@@ -9,7 +9,9 @@ use forge_cards::{CoreType, Supertype};
 
 use crate::filters::Fact;
 use crate::poison::poison;
+use crate::quirks::Quirk;
 use crate::replace::{Attempt, What};
+use crate::rules::Alt;
 use crate::rules::{
     ANY_COLOR, Activated, Alternative, Amount, Base, Condition, Count, CounterKind, Defined, Effect, Event, Face,
     Filter, Fold, Group, Kw, MathOp, Measure, Milestone, OfCards, OfGiver, Op, Permit, PlayerFold, PlayerTrait, Prop,
@@ -271,6 +273,12 @@ impl Game {
             // Java looks for the name that it has now, which only matters if something gives it another one
             Prop::FirstIn(code) => {
                 !card.rules.name.is_empty() && card.rules.printed.first.as_deref().is_none_or(|first| first == code)
+            }
+            Prop::CanBeBeamedUp => {
+                // only Scotty gives this to other cards, and only he knows who gave it
+                let own = self.card(ctx.source.obj.id).printed.ways.iter().any(|w| w.alt == Alt::BeamMeUp);
+                !self.is_odd(Quirk::StaysWhenBeamed, Some(card), None)
+                    && (own || !self.is_odd(Quirk::StaysWhenItBeams, Some(card), None))
             }
             Prop::Border(border) => {
                 let black = card.rules.is(CoreType::Land) && card.types().supertypes.contains(&Supertype::Basic);

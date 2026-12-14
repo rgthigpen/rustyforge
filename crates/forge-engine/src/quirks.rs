@@ -43,6 +43,16 @@ pub enum Quirk {
     SurveilsMore,
     /// Such abilities can be activated more often. Java: `StaticAbilityAdditionalActivations`.
     ActivatesMore,
+    /// Planeswalkers stay without loyalty. Java: `StaticAbilityIgnoreZeroLoyalty`.
+    NeedsNoLoyalty,
+    /// Radiation gives life instead of taking it.
+    LivesOnRadiation,
+    /// Java: `StaticAbilityTurnPhaseReversed`.
+    PhasesReversed,
+    TurnsReversed,
+    /// Cannot be returned for "beam me up", or only not if this card has given that.
+    StaysWhenBeamed,
+    StaysWhenItBeams,
 }
 
 /// Filters that are left out match everything.
@@ -101,6 +111,15 @@ impl Lower<'_> {
             M::ManaBurn => Quirk::ManaBurns,
             M::SurveilNum => Quirk::SurveilsMore,
             M::Activations => Quirk::ActivatesMore,
+            M::IgnorePlaneswalkerZeroLoyaltyRule => Quirk::NeedsNoLoyalty,
+            M::GainLifeRadiation => Quirk::LivesOnRadiation,
+            M::PhaseReversed => Quirk::PhasesReversed,
+            M::TurnReversed => Quirk::TurnsReversed,
+            M::CantBeBeamedUp => match r.get("ValidSA") {
+                None => Quirk::StaysWhenBeamed,
+                Some("Spell.KeywordSource") => Quirk::StaysWhenItBeams,
+                Some(sa) => return Err(r.bad("ValidSA", sa)),
+            },
             _ => return Ok(None),
         };
         match odd.quirk {

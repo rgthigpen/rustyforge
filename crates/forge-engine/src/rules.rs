@@ -92,6 +92,11 @@ evergreen! {
     AttacksWithBlackOrGreen = "can't attack unless a black or green creature does",
     FlameBurst = "counts as Flame Burst",
     MuscleBurst = "counts as Muscle Burst",
+    ReturnsAsItUntaps = "is returned to its owner's hand as your permanents untap",
+    NotRedirected = "damage to it can't be redirected",
+    // these are for players
+    AssignsDamageOfAttackers = "assigns the combat damage of creatures attacking them",
+    PaysLifeForBlack = "may pay 2 life instead of {B}",
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -372,6 +377,8 @@ pub enum Prop {
     AdventureCard,
     /// The oldest edition that has a card with this name is this one, or no edition has any. Java: `set...`.
     FirstIn(String),
+    /// Can be returned to cast the source for "beam me up". Java: `StaticAbilityCantBeBeamedUp`.
+    CanBeBeamedUp,
     /// Java: `BorderColor...`. Basic lands are black there.
     Border(forge_cards::editions::Border),
     Prepared,

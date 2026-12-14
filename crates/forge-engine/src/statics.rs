@@ -23,7 +23,9 @@ pub struct Law {
     /// Where its card has to be. `None` is the battlefield.
     pub zones: Option<Vec<Zone>>,
     /// What the controller of the enchanted creature can pay to ignore it. Java: `IgnoreEffectCost`.
-    pub ignore: Option<Box<Cost>>,
+    /// What it costs to ignore it for a turn, and which players can do that. `None` is for the controller of what is
+    /// enchanted.
+    pub ignore: Option<Box<(Cost, Option<Filter>)>>,
 }
 
 /// Filters that are left out match everything.
@@ -128,6 +130,8 @@ pub enum Rule {
     MustBlock(Option<Filter>),
     /// Every creature of this kind that can block the source does. Java: the keyword `MustBeBlockedByAll`.
     LuresAll(Filter),
+    /// One of this kind blocks the source if able. Java: the keyword `MustBeBlockedBy`.
+    LuresOne(Filter),
     CantSacrifice {
         card: Option<Filter>,
         /// Only because of a spell or ability of one of these players that is resolving.
@@ -635,7 +639,9 @@ impl Game {
     /// not possible at all. Java: `Player.getSearchableLibrary`.
     pub(crate) fn searchable(&self, p: PlayerId, whose: PlayerId, you: PlayerId) -> Option<usize> {
         let cant = self.any_law(None, |rule, ctx| {
-            matches!(rule, Rule::CantSearch { who, own } if self.fits_player(who, p, ctx) && (!own || whose == you))
+            matches!(rule, Rule::CantSearch { who, own } if self.fits_player(who, p, ctx)
+                && (!own || whose == you)
+                && !self.ignores(p, ctx))
         });
         let top = |rule: &Rule, ctx: &Ctx| match rule {
             Rule::SearchesTop(who, n) if self.fits_player(who, p, ctx) => Some(*n),
@@ -655,12 +661,23 @@ impl Game {
             && self.card(of).attached_to.is_some_and(|host| self.ignoring.contains(&(self.obj(of), self.obj(host))))
     }
 
-    /// What `p` can pay to ignore what this Aura does to a creature.
+    /// Whether a player ignores what the source says this turn.
+    fn ignores(&self, p: PlayerId, ctx: &Ctx) -> bool {
+        self.ignoring_players.contains(&(ctx.source.obj, p))
+    }
+
+    /// What `p` can pay to ignore what this Aura does to a creature, or what this permanent does to players.
     pub(crate) fn cost_to_ignore(&self, id: CardId, p: PlayerId) -> Option<&Cost> {
-        let host = self.card(id).attached_to?;
-        self.card(id).rules.statics.iter().find_map(|s| match &**s {
-            Static::Law(law) if self.card(host).controller == p && !self.is_ignored(law, id) => law.ignore.as_deref(),
-            _ => None,
+        let ctx = self.ctx(id);
+        let controls = || self.card(id).attached_to.is_some_and(|host| self.card(host).controller == p);
+        self.card(id).rules.statics.iter().find_map(|s| {
+            let Static::Law(law) = &**s else { return None };
+            let (cost, who) = law.ignore.as_deref()?;
+            let able = match who {
+                None => controls() && !self.is_ignored(law, id),
+                Some(f) => self.player_matches(f, p, &ctx) && !self.ignores(p, &ctx),
+            };
+            able.then_some(cost)
         })
     }
 
@@ -860,9 +877,14 @@ impl Game {
     }
 
     /// Whether this creature is of a kind that the attacker's own text makes block it.
-    pub(crate) fn is_lured(&self, blocker: &Snap, attacker: CardId) -> bool {
+    /// `blocking` are those that block it already.
+    pub(crate) fn is_lured(&self, blocker: &Snap, attacker: CardId, blocking: &[CardId]) -> bool {
+        let fits = |f, card: &Snap| self.matches(f, card, &self.ctx(attacker));
         self.card(attacker).rules.statics.iter().any(|s| match &**s {
-            Static::Law(Law { rule: Rule::LuresAll(f), .. }) => self.matches(f, blocker, &self.ctx(attacker)),
+            Static::Law(Law { rule: Rule::LuresAll(f), .. }) => fits(f, blocker),
+            Static::Law(Law { rule: Rule::LuresOne(f), .. }) => {
+                fits(f, blocker) && !blocking.iter().any(|id| fits(f, &self.snap(*id)))
+            }
             _ => false,
         })
     }
@@ -1151,7 +1173,8 @@ impl Game {
         let forbids = |rule: &Rule, ctx: &Ctx| match rule {
             Rule::CantBeCast { card: c, who, from, unless_sorcery_time, after } => {
                 let cast = || self.cast_this_turn.iter().filter(|s| s.controller == p && self.fits(c, s, ctx)).count();
-                self.fits(c, &card, ctx)
+                !self.ignores(p, ctx)
+                    && self.fits(c, &card, ctx)
                     && self.fits_player(who, p, ctx)
                     && from.as_ref().is_none_or(|z| z.contains(&spell.zone))
                     && !(*unless_sorcery_time && sorcery_time)
@@ -1410,7 +1433,8 @@ impl Game {
         let card = self.snap(id);
         self.any_law(None, |rule, ctx| match rule {
             Rule::CantPlayLand { card: c, who, from } => {
-                self.fits(c, &card, ctx)
+                !self.ignores(p, ctx)
+                    && self.fits(c, &card, ctx)
                     && self.fits_player(who, p, ctx)
                     && from.as_ref().is_none_or(|zones| zones.contains(&card.zone))
             }
