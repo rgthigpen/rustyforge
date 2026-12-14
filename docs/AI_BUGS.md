@@ -77,6 +77,7 @@ anything is tapped.
 | Chooses more modes than it may, if it may choose none: Bumi, King of Three Trials without a Lesson in the graveyard | `CharmAi.chooseOptionsAi` stops once it has as many as it may, and looks only after it has taken one | Read in Java |
 | Casts a spell from a zone that nothing can be cast from, because of a card like Grafdigger's Cage | `StaticAbilityCantBeCast` asks `Card.getCastFrom`, which `AiController.canPlaySa` sets for it. Other places in the AI ask without setting it | Read in Java |
 | Casts a spell for free because one effect lets it, with the permission of another one that says nothing about the cost. The first allows that once a turn, but this is not counted: Grenzo, Crooked Jailer with a card he heisted, Dragon's Smile | `Card.getAllPossibleAbilities` lists every other cost already, and `ComputerUtilAbility.getOriginalAndAltCostAbilities` then applies every permission to those again | Read in Java |
+| Names a card of the wrong kind: Psychic Paper asks for a creature card, and the AI says Serpentine Spike or Cultural Exchange. The creature then has that name (seed 3112000, games 6 and 39) | `PlayerControllerAi.chooseCardName` without `AILogic$` picks among all nonland cards of its opponents and never looks at `valid` | Read in Java |
 
 **In Rust:** only ever choose from what the engine offers. Cashing in a dying blocker is a good idea
 and worth keeping.

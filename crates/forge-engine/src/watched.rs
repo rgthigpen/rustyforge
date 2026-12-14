@@ -18,6 +18,8 @@ use crate::state::{Cause, Ctx, Game, PendingTrigger, PlayerId, Root, Snap, Stack
 /// What an object is to an event. Java: `AbilityKey`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
+    /// The card that gave life. Java asks about it, but the ability does not know it.
+    LifeFrom,
     Activator,
     /// What let a land be played. No script can refer to it.
     Allowing,
@@ -772,7 +774,7 @@ impl Lower<'_> {
             }
             T::LifeGained | T::Taps => {
                 if let Some(f) = r.get("ValidSource").filter(|_| mode == T::LifeGained) {
-                    tests.push(Test::Any { key: Key::Source, filter: self.filter(f)?, inverted: false });
+                    tests.push(Test::Any { key: Key::LifeFrom, filter: self.filter(f)?, inverted: false });
                 }
                 if mode == T::LifeGained && r.flag("Spell")? {
                     tests.push(Test::Flag(Flag::BySpell, true));
@@ -983,7 +985,9 @@ impl Cause {
 
     /// Everything that is not in a list, and the only one who was attacked, to tell similar triggers apart.
     pub(crate) fn singles(&self) -> impl Iterator<Item = Target> {
-        let alone = |k: &Key, list: &Vec<_>| !k.is_list() || list.len() == 1 && *k == Key::AttackedTarget;
+        let alone = |k: &Key, list: &Vec<_>| {
+            *k != Key::LifeFrom && !k.is_list() || list.len() == 1 && *k == Key::AttackedTarget
+        };
         let singles = self.objects.iter().filter(move |(k, list)| alone(k, list)).flat_map(|(_, list)| list);
         singles.filter_map(|(t, _)| match t {
             Thing::Card(s) => Some(Target::Card(s.obj)),

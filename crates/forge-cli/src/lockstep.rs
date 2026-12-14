@@ -394,6 +394,15 @@ impl Follower {
         }
     }
 
+    /// Whether Forge's AI only asked itself about a Contraption that it could crank. Java:
+    /// `PlayerControllerAi.chooseContraptionsToCrank`, after which the choice itself is written down.
+    fn about_cranking(&self, r: &Record, start: usize) -> bool {
+        let asked = |r: &Record| r.kind() == "confirm" && r.get(2).starts_with("trigger");
+        let Some(at) = self.records[..start].iter().position(|o| std::ptr::eq(o, r)) else { return false };
+        let next = self.records[at..start].iter().find(|o| !asked(o));
+        asked(r) && next.is_some_and(|o| o.kind() == "choose" && o.get(1) == r.get(1) && o.get(2) == "0")
+    }
+
     /// Something that happened or was decided in Java before this state and that nobody here wanted to know,
     /// although the states are equal.
     ///
@@ -406,7 +415,7 @@ impl Follower {
                 "confirm" => !r.get(2).starts_with("unless"),
                 kind => ["act", "pass", "stack", "die", "coin", "shuffle", "scry", "sacrifice"].contains(&kind),
             };
-            kind && !r.used && !self.came_to_nothing(g, r, start)
+            kind && !r.used && !self.came_to_nothing(g, r, start) && !self.about_cranking(r, start)
         })?;
         let what = match left.kind() {
             kind @ "act" => format!("{kind} {}", left.get(2)),
@@ -1647,6 +1656,16 @@ impl Follower {
                         _ => None,
                     };
                 };
+                let name = self.records[i].get(4);
+                let offered = || d.choices.iter().any(|c| matches!(c, Choice::Text(t) if t == name));
+                if *wanted == Wanted::Name
+                    && d.source.is_some_and(|id| g.gives_chosen_name(id))
+                    && !offered()
+                    && g.cards.iter().any(|c| c.printed.name == name)
+                {
+                    self.fail(format!("{AI_ODDITY}it named a card of another kind than it was asked for"));
+                    return None;
+                }
                 let answer = self.chosen(&self.records[i], *wanted, d);
                 if answer.is_some() {
                     self.done(i);
@@ -1741,6 +1760,11 @@ impl Follower {
             // what it decided is written down with the next state
             Question::Untap => {
                 let id = source?;
+                // newer recordings say what was decided, as something else can happen instead
+                let fits = |r: &Record| r.id(2) == id && player(r.get(1)) == Some(d.player) && r.get(3) == "binary";
+                if let Some(r) = self.next("choose", fits) {
+                    return yes_no(r.get(4) == "yes");
+                }
                 let next = self.records[self.until..].iter();
                 let tapped = next.filter(|r| r.kind() == "permanent").find(|r| r.id(1) == id)?.get(5) == "tapped";
                 yes_no(!tapped)

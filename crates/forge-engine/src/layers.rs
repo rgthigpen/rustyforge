@@ -444,6 +444,14 @@ impl Lasting {
     }
 }
 
+impl Game {
+    /// Whether this gives something the name that is chosen for it.
+    pub fn gives_chosen_name(&self, id: CardId) -> bool {
+        let gives = |s: &Arc<Static>| matches!(&**s, Static::Continuous { modifiers, .. } if modifiers.chosen_name);
+        self.card(id).whole.statics.iter().chain(&self.card(id).rules.statics).any(gives)
+    }
+}
+
 /// Ends a change of control as soon as a number of the card compares like this to one of the permanent that did it.
 /// It only looks while that is there. Java: `Card.getStaticCommandList`.
 #[derive(Clone, Debug)]
@@ -1100,7 +1108,9 @@ impl Game {
                 }
             }
             Layer::Names => {
-                let chosen = || self.chosen(&self.ctx(l.host)).names.last().map(|n| Arc::from(n.as_str()));
+                let chosen = || {
+                    self.chosen(&self.ctx(l.host)).names.last().filter(|n| !n.is_empty()).map(|n| Arc::from(n.as_str()))
+                };
                 let Some(name) = m.name.clone().or_else(|| if m.chosen_name { chosen() } else { None }) else { return };
                 for &id in affects {
                     self.card_mut(id).put(new(What::Name(Arc::clone(&name))));

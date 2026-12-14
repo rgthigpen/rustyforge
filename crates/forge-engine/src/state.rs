@@ -749,7 +749,9 @@ impl StackItem {
 impl StackItem {
     /// What triggered it, to tell it from others of the same kind.
     pub fn about(&self) -> Vec<Target> {
-        self.ctx.about()
+        // "when you do" only knows what it was told to remember
+        let told = self.trigger.as_ref().is_some_and(|t| t.event == crate::rules::Event::Reflexive);
+        if told && !self.ctx.recalled.is_empty() { self.ctx.recalled.clone() } else { self.ctx.about() }
     }
 }
 

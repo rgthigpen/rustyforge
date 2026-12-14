@@ -1869,7 +1869,8 @@ impl<'a> Lower<'a> {
             _ if let Some(d) = self.trigger.and_then(|t| self.watched_object(t, text)) => d?,
             "TriggeredCardLKILKICopy" if self.trigger == Some(T::ChangesZone) => Defined::TriggerCardBefore,
             "TriggeredCardLKIController" if self.trigger == Some(T::ChangesZone) => {
-                controller(Defined::TriggerCardBefore)
+                // Java gives it to its new controller before it makes the copy
+                controller(Defined::TriggerCard)
             }
             "TriggeredNewCardLKICopy" | "TriggeredNewCard" => Defined::NewTriggerCard,
             "TriggeredCardLKICopy" => Defined::TriggerCard,

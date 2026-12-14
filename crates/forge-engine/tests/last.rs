@@ -1314,7 +1314,7 @@ fn cultural_exchange_swaps_as_many() {
     let mine = p.field(ME, &["Grizzly Bears", "Raging Goblin"]);
     let theirs = p.field(YOU, &["Craw Wurm"]);
     p.hand(ME, &["Cultural Exchange"]);
-    p.moves(ME, &["cast Cultural Exchange", "me", "you", "then Raging Goblin"]);
+    p.moves(ME, &["cast Cultural Exchange", "me", "you", "then Raging Goblin", "then Craw Wurm"]);
     p.run(1);
     let who = [mine[0], mine[1], theirs[0]].map(|id| p.game.card(id).controller);
     assert_eq!(who, [ME, YOU, ME], "{}", p.log());
@@ -1921,4 +1921,41 @@ fn excess_counts_who_dealt_combat_damage() {
     p.run(1);
     let made = p.game.battlefield.iter().filter(|id| p.game.card(**id).token).count();
     assert_eq!((made, p.zone(card)), (2, Zone::Exile), "{}", p.log());
+}
+
+/// All targets are looked at before any of them is taken away, so the second one is still compared with the first.
+#[test]
+fn a_target_is_compared_with_one_that_is_no_longer_legal() {
+    let mut p = with_lands();
+    let giant = p.field(ME, &["Hill Giant"])[0];
+    let bears = p.field(YOU, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Spawnbroker"]);
+    p.hand(YOU, &["Murder"]);
+    p.moves(ME, &["cast Spawnbroker", "Hill Giant", "then no"]);
+    p.moves(YOU, &["respond", "respond", "cast Murder", "Hill Giant"]);
+    p.run(1);
+    // the ability goes on with the Bears alone and still asks, but there is nothing to exchange
+    assert_eq!((p.zone(giant), p.game.card(bears).controller), (Zone::Graveyard, YOU), "{}", p.log());
+    assert!(!p.log().contains("no legal target"), "{}", p.log());
+}
+
+/// The player whose turn it is gives something first, and I may take nothing back.
+#[test]
+fn cultural_exchange_can_be_a_gift() {
+    let mut p = with_lands();
+    let mine = p.field(ME, &["Grizzly Bears"])[0];
+    let theirs = p.field(YOU, &["Craw Wurm"])[0];
+    p.hand(ME, &["Cultural Exchange"]);
+    p.moves(ME, &["cast Cultural Exchange", "you", "me", "then Grizzly Bears"]);
+    p.run(1);
+    assert_eq!([mine, theirs].map(|id| p.game.card(id).controller), [YOU, YOU], "{}", p.log());
+}
+
+#[test]
+fn a_name_that_no_card_here_has_changes_nothing() {
+    let mut p = with_lands();
+    let bears = p.field(ME, &["Psychic Paper", "Grizzly Bears"])[1];
+    p.moves(ME, &["use Psychic Paper", "then another card", "then Goblin"]);
+    p.run(1);
+    assert_eq!(p.game.card(bears).rules.name, "Grizzly Bears", "{}", p.log());
 }

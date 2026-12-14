@@ -1641,7 +1641,7 @@ impl Game {
             let cause = Cause { player: Some(p), amount: n, ..Cause::default() }
                 .flag(Flag::FirstTime, first)
                 .flag(Flag::BySpell, spell)
-                .with(Key::Source, source.map(Thing::Card));
+                .with(Key::LifeFrom, source.map(Thing::Card));
             self.happen(Happened::LifeGained { player: p }, cause);
         }
         Ok(())

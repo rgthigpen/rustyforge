@@ -852,6 +852,12 @@ impl Game {
         let alive = self.alive();
         if alive.len() <= 1 && self.winner.is_none() {
             self.winner = Some(alive.first().copied());
+            // Java: `Game.onPlayerLost`, which does not ask whether anybody goes on playing
+            if !alive.is_empty() {
+                self.replace_lost_monarch();
+                self.replace_lost_initiative();
+                self.stack.retain(|s| alive.contains(&s.ctx.you));
+            }
         } else if alive.len() < self.players.len() && self.winner.is_none() {
             self.remove_losers(io)?;
         }
