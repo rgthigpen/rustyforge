@@ -267,7 +267,9 @@ impl Lower<'_> {
             ("FinishedEndOfTurnsThisTurn", _) => Past::Ends,
             ("CountersRemovedThisTurn", _) => {
                 let (kind, from) = rest.split_once(' ').ok_or_else(missing)?;
-                Past::Removed { kind: crate::lower::any_counter_kind(kind)?, from: self.filter(from)? }
+                // Java: `Game.addCounterRemovedThisTurn` keeps a copy
+                let from = self.of_copies().filter(from)?;
+                Past::Removed { kind: crate::lower::any_counter_kind(kind)?, from }
             }
             ("CreaturesAttackedThisTurn", _) => Past::Attackers(self.filter(rest)?),
             ("YouCastThisGame", _) => Past::SpellsEver,
@@ -315,7 +317,8 @@ impl Lower<'_> {
             "SacrificedPermanentTypesThisTurn" => PlayerPastStat::SacrificedTypes,
             "ExploredThisTurn" => PlayerPastStat::Explored,
             _ => match text.strip_prefix("LandsPlayed ") {
-                Some(which) => PlayerPastStat::Lands(self.filter(which)?),
+                // Java: `Player.playLand` keeps a copy from before the land moves
+                Some(which) => PlayerPastStat::Lands(self.of_copies().filter(which)?),
                 None => return Ok(None),
             },
         }))
