@@ -100,6 +100,10 @@ fn lines(keyword: Keyword, details: &str) -> Option<String> {
                  | Types$ Artifact,Creature | SpellDescription$ Crew{more}"
             )
         }
+        K::AuraSwap => format!(
+            "A:AB$ ExchangeZone | Cost$ {n} | Zone2$ Hand | Type$ Aura \
+             | SpellDescription$ ({n}: Exchange this Aura with an Aura card in your hand.)"
+        ),
         K::Dethrone => trigger(
             &format!("{ATTACKS} | Attacked$ Player.withMostLife | TriggerZones$ Battlefield"),
             "DB$ PutCounter | Defined$ Self | CounterType$ P1P1 | CounterNum$ 1",

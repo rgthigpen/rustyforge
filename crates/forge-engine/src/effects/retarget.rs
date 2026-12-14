@@ -87,6 +87,13 @@ impl Act for ChangeTargets {
                 None => return Ok(()),
             },
         };
+        // Java also asks about the ability itself, which is still on the stack there and has no targets
+        if let (Some(f), Some(own), true) = (&self.valid, g.resolving_item.clone(), self.optional)
+            && g.is_spell_like(f, &own, ctx)
+        {
+            let question = Question::May(format!("change the targets of {}", own.ctx.source.rules.name));
+            g.ask_yes(io, chooser, question, source)?;
+        }
         let places = match &self.valid {
             Some(f) => g.places_like(f, ctx),
             None => g.places_of(&self.what, ctx, steps),

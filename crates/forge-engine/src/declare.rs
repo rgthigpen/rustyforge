@@ -332,6 +332,34 @@ impl Game {
         (!fine).then_some(best)
     }
 
+    /// Whether a creature that does not attack could do so together with those that do.
+    ///
+    /// Java: `CardProperty` and `CombatUtil.couldAttackButNotAttacking`.
+    pub(crate) fn could_attack_too(&self, id: CardId) -> bool {
+        let p = self.card(id).controller;
+        let mut attacks: Attacks = self
+            .combat
+            .iter()
+            .flat_map(|c| &c.attacks)
+            .filter(|a| self.is_current(a.attacker))
+            .map(|a| (a.attacker.id, a.defender))
+            .collect();
+        if p != self.active || attacks.iter().any(|(a, _)| *a == id) {
+            return false;
+        }
+        let options = self.may_attack(p);
+        // those that attack could do so before they were tapped for it. Java: `Combat.initConstraints`
+        let all: Vec<_> = attacks.iter().chain(&options).copied().collect();
+        let rules = Constraints::new(self, p, &all);
+        let (_, least) = rules.best();
+        options.iter().filter(|(a, _)| *a == id).any(|(_, whom)| {
+            attacks.push((id, *whom));
+            let mine = rules.violations(&attacks);
+            attacks.pop();
+            self.attack_cost(id, *whom).is_none() && mine.is_some_and(|mine| least.is_some_and(|least| mine <= least))
+        })
+    }
+
     /// Java: `CombatUtil.canBlock(Card)`.
     pub(crate) fn blocks_at_all(&self, card: &Snap) -> bool {
         card.types().is(CoreType::Creature)

@@ -480,6 +480,10 @@ impl<'a> Lower<'a> {
             });
             note(lowered);
         }
+        // what it says about its own cost can be about a number that is named as it is cast
+        let spell = f.abilities.iter().find(|a| a.kind == AbilityKind::Spell);
+        let name = spell.and_then(|a| self.announced(a));
+        let named = Lower { x_names: name.as_slice(), ..self };
         for s in &f.statics {
             if s.modes[..] == [StaticMode::OptionalCost] && s.params.get("ValidCard") == Some("Card.Self") {
                 note(self.optional_cost(s, &mut rules));
@@ -493,7 +497,7 @@ impl<'a> Lower<'a> {
                     note(self.filter(f).map(|f| rules.statics.push(Arc::new(only(f)))));
                 }
             } else {
-                note(self.static_ability(s).map(|s| rules.statics.extend(s.into_iter().map(Arc::new))));
+                note(named.static_ability(s).map(|s| rules.statics.extend(s.into_iter().map(Arc::new))));
             }
         }
         for r in &f.replacements {
@@ -1436,6 +1440,7 @@ impl<'a> Lower<'a> {
             "BorderColorBlack" => return yes(Prop::Border(Border::Black)),
             "BorderColorWhite" => return yes(Prop::Border(Border::White)),
             "BorderColorSilver" => return yes(Prop::Border(Border::Silver)),
+            "couldAttackButNotAttacking" => return yes(Prop::CouldAttack),
             "canBeBeamedUp" => return yes(Prop::CanBeBeamedUp),
             "setARN" | "setATQ" | "setHML" => return yes(Prop::FirstIn(name["set".len()..].to_owned())),
             "IsPrepared" => return yes(Prop::Prepared),
@@ -1882,7 +1887,7 @@ impl<'a> Lower<'a> {
                 let defender = name == "TriggeredDefender" && rest == "Opponent";
                 let players = defender
                     || ["Player", "Opponent", "You", "Registered"].contains(&name)
-                    || ["Owner", "Controller", "Player"].iter().any(|end| name.ends_with(end));
+                    || ["Owner", "Controller", "Player", "ManaSpender"].iter().any(|end| name.ends_with(end));
                 let of = self.defined_with(name, targets)?;
                 let base = if players { "Player" } else { "Card" };
                 let parts: Vec<_> = rest.split(',').map(|p| format!("{base}.{p}")).collect();
@@ -2151,15 +2156,7 @@ impl<'a> Lower<'a> {
         // Java: `EarthbendEffect.buildSpellAbility`
         let own = (api == ApiType::Earthbend).then_some("Land.YouCtrl");
         let Some(filter) = r.get("ValidTgts").or(own) else { return Ok(None) };
-        let mut filter = self.filter(filter)?;
-        if let Some(text) = r.get("ValidAfterStack") {
-            // Java: `SpellAbility.isLegalAfterStack` is only asked once everything is paid, and then the player gets
-            // it all back. Here nobody can choose such a target in the first place
-            let like =
-                text.strip_prefix("Ability.IsTargeting Player.").ok_or_else(|| r.bad("ValidAfterStack", text))?;
-            let prop = self.player_prop(like)?;
-            filter.0.iter_mut().for_each(|a| a.props.push((false, prop.clone())));
-        }
+        let filter = self.filter(filter)?;
         let moves = matches!(api, ApiType::ChangeZone | ApiType::ChangeZoneAll);
         let players = filter.0.iter().any(|a| matches!(a.base, Base::Player | Base::You | Base::Opponent | Base::Any));
         let zones = match (r.get("TgtZone"), r.get("Origin")) {
@@ -2795,15 +2792,18 @@ impl<'a> Lower<'a> {
 
     // --- abilities ---
 
-    pub(crate) fn ability(self, a: &Ability, rules: &mut CardRules) -> Lowered<()> {
-        // the number that the player names as it is activated, under the name that the script has for it
+    /// The number that the player names as this is cast or activated, under the name that the script has for it.
+    fn announced(self, a: &'a Ability) -> Option<&'a str> {
         let number = |n: &&str| match self.face.svars.get(n) {
             Some(SVar::Number(_)) => true,
             Some(SVar::Expr(e)) => e.source == "Number",
             _ => false,
         };
-        let named = a.params.get("Announce").filter(|n| *n != "X" && self.x_names.is_empty()).filter(number);
-        if let Some(name) = named {
+        a.params.get("Announce").filter(|n| *n != "X").filter(number)
+    }
+
+    pub(crate) fn ability(self, a: &Ability, rules: &mut CardRules) -> Lowered<()> {
+        if let Some(name) = self.announced(a).filter(|_| self.x_names.is_empty()) {
             return Lower { x_names: &[name], ..self }.ability(a, rules);
         }
         let r = Reader::new(a.api.name(), &a.params);
@@ -3410,7 +3410,10 @@ impl<'a> Lower<'a> {
         let simple = Cost { mana: cost.mana.clone(), parts: cost.parts.clone(), ..Cost::default() };
         // these are the parts that can be added up
         if cost != simple
-            || cost.parts.iter().any(|p| !matches!(p.pay, Pay::Sacrifice(_) | Pay::Return(_) | Pay::Life))
+            || cost
+                .parts
+                .iter()
+                .any(|p| !matches!(p.pay, Pay::Sacrifice(_) | Pay::Return(_) | Pay::Life | Pay::TapOthers { .. }))
             || cost.mana.symbols.contains(&ManaSymbol::X)
         {
             return Err("cost to attack".to_owned());
@@ -3506,6 +3509,13 @@ impl<'a> Lower<'a> {
             _ if self.mechanic(k, rules)? => {}
             (Keyword::Ward, KeywordArgs::Cost(KeywordCost::Paid(c))) => {
                 crate::ward::add(self.cost(c)?, format!("Ward {}", k.details), rules);
+            }
+            (Keyword::Ward, _) if k.details.contains(':') => {
+                let costs = k.details.split(':').map(|text| {
+                    let cost = ScriptCost::parse(text).map_err(|_| format!("keyword {}", k.raw))?;
+                    Ok((self.cost(&cost)?, text.to_owned()))
+                });
+                crate::ward::add_either(costs.collect::<Lowered<_>>()?, format!("Ward {}", k.details), rules);
             }
             // only matters when a deck is put together
             (Keyword::Partner | Keyword::ChooseABackground | Keyword::DoctorsCompanion, _) => {}
@@ -3976,6 +3986,8 @@ pub(crate) fn special_flags(text: &str) -> Option<KwSet> {
         "CARDNAME can't block unless a creature with greater power also blocks." => &[Kw::BlocksWithStronger],
         "CARDNAME can't attack unless a black or green creature also attacks." => &[Kw::AttacksWithBlackOrGreen],
         "CARDNAME count as Flame Burst." => &[Kw::FlameBurst],
+        "As an additional cost to cast creature spells, you may pay any amount of mana. If you do, that creature enters \
+         with that many additional +1/+1 counters on it." => &[Kw::BuysCounters],
         "CARDNAME count as Muscle Burst." => &[Kw::MuscleBurst],
         "During your next untap step, as you untap your permanents, return CARDNAME to its owner's hand." => {
             &[Kw::ReturnsAsItUntaps]

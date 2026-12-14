@@ -1898,6 +1898,11 @@ impl Game {
                 self.adjust_aura(&mut t);
                 if let Some(steps) = self.choose_steps(io, p, &t.trigger.effect, &t.ctx)? {
                     self.say(|_| format!("{} triggers: {}", t.ctx.source.rules.name, t.trigger.text));
+                    // Java: `Card.setSplitStateToPlayAbility`, which does nothing on the battlefield
+                    let card = self.card(t.ctx.source.obj.id);
+                    if card.zone == Zone::Exile && card.face == Face::FaceDown && self.is_current(t.ctx.source.obj) {
+                        self.show_face(t.ctx.source.obj.id, Face::Original);
+                    }
                     let (text, tag) = (t.trigger.text.clone(), t.trigger.tag);
                     self.stack.push(StackItem {
                         spell: None,

@@ -13,9 +13,9 @@ use crate::decide::Agent;
 use crate::effects::play::{Price, Terms};
 use crate::lower::{Lower, Lowered, Reader, activated, simple};
 use crate::rules::{
-    ALL_MODES, Activated, Alt, AltCast, Amount, Base, CardRules, Condition, Cost, Count, CounterKind, Defined, Effect,
-    Event, Face, Kw, MayPlay, Mummy, Op, Pay, Pays, Permit, Permitted, Phase, Prop, Special, SpendAs, Static, Tag,
-    TargetSpec, Trigger, Viewer, What, Zone,
+    ALL_MODES, Activated, Alt, AltCast, Amount, Base, CardRules, Cmp, Condition, Cost, Count, CounterKind, Defined,
+    Effect, Event, Face, Kw, MayPlay, Mummy, Op, Pay, Pays, Permit, Permitted, Phase, Prop, Special, SpendAs, Static,
+    Tag, TargetSpec, Trigger, Viewer, What, Zone,
 };
 use crate::state::{AbilityRef, CardId, Ctx, Game, Moved, PlayerId, Snap};
 use crate::statics::{Law, Rule};
@@ -302,9 +302,14 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
         Keyword::Dash => way(Alt::Dash, cost()?, Pays::Only, Zone::Hand),
         Keyword::Warp => way(Alt::Warp, cost()?, Pays::Only, Zone::Hand),
         Keyword::Blitz => {
-            // only for a creature spell, which is what such a card is
+            // only for a creature spell, which is what such a card is, or one that costs so much. Java looks at that
+            // once it is on the stack
             let (price, only) = k.details.split_once(':').unwrap_or((&k.details, ""));
-            let cost = if only == "Spell.Creature" { l.cost(&paid(price, keyword)?)? } else { cost()? };
+            let least = only.strip_prefix("Spell.Creature").and_then(|rest| match rest {
+                "" => Some(0),
+                rest => rest.strip_prefix("+cmcGE")?.parse().ok(),
+            });
+            let cost = if least.is_some() { l.cost(&paid(price, keyword)?)? } else { cost()? };
             rules.triggers.push(Arc::new(Trigger::new(
                 Event::ZoneChange {
                     from: Some(vec![Zone::Battlefield]),
@@ -314,7 +319,12 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
                 simple(Op::Draw { who: Defined::You, amount: Amount::Fixed(1) }),
                 "When this creature dies, draw a card.".to_owned(),
             )));
-            way(Alt::Blitz, cost, Pays::WithExtras, Zone::Hand)
+            let dear = least.filter(|n| *n > 0).map(|n| Condition {
+                value: Amount::Count(Box::new(Count::SourceManaValue)),
+                cmp: Cmp::Ge,
+                to: Amount::Fixed(n),
+            });
+            AltCast { conditions: dear.into_iter().collect(), ..way(Alt::Blitz, cost, Pays::WithExtras, Zone::Hand) }
         }
         Keyword::Unearth => {
             let effect = simple(Op::Act(Arc::new(crate::effects::play::Unearth)));

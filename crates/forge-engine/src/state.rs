@@ -451,6 +451,8 @@ pub struct Mana {
     pub source: Arc<Snap>,
     /// What is special about it.
     pub spec: Option<Arc<ManaSpec>>,
+    /// Whose it is. Java: `Mana.getPlayer`.
+    pub by: PlayerId,
 }
 
 impl PartialEq for Mana {

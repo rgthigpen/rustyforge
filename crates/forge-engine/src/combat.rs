@@ -491,10 +491,12 @@ impl Game {
         }
         for i in 0..combat.attacks.len() {
             for b in combat.attacks[i].blockers.clone() {
-                if let Some(cost) = self.block_cost(b.id, combat.attacks[i].attacker.id)
-                    && !self.pay_in_combat(io, b.id, &cost)?
-                {
-                    combat.attacks[i].blockers.retain(|o| *o != b);
+                if let Some(cost) = self.block_cost(b.id, combat.attacks[i].attacker.id) {
+                    // what else blocks counts as blocking already
+                    self.combat = Some(combat.clone());
+                    if !self.pay_in_combat(io, b.id, &cost)? {
+                        combat.attacks[i].blockers.retain(|o| *o != b);
+                    }
                 }
             }
         }

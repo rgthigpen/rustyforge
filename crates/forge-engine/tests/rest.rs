@@ -785,3 +785,16 @@ fn blitz_that_was_given_for_good_draws_once() {
     p.run(1);
     assert_eq!(p.log().matches("Grizzly Bears triggers: When this creature dies").count(), 1, "{}", p.log());
 }
+
+#[test]
+fn an_assimilated_creature_can_have_unleash() {
+    let mut p = with("Island", 0, &["The Borg Queen"]);
+    for id in std::mem::take(&mut p.game.player_mut(YOU).library) {
+        p.game.card_mut(id).zone = Zone::Nowhere;
+    }
+    p.put(YOU, Zone::Library, &["Forest", "Tesak, Judith's Hellhound", "Forest"]);
+    p.moves(ME, &["attack The Borg Queen", "then yes"]);
+    p.run(1);
+    let dog = p.game.snap(find(&p, "Tesak, Judith's Hellhound"));
+    assert_eq!(dog.counters(&CounterKind::P1P1), 2, "{}", p.log());
+}

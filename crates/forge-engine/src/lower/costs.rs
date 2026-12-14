@@ -52,6 +52,7 @@ impl Lower<'_> {
             }
             // and the mana cost of what this is attached to
             Some("EnchantedCost") => out.mana_of = Some((Defined::AttachedTo, 0)),
+            Some("Exiled") => out.mana_of_exiled = true,
             Some(_) => return Err("cost special mana".to_owned()),
         }
         if let Some(water) = &c.waterbend {
@@ -83,7 +84,7 @@ impl Lower<'_> {
         match r.get("Announce") {
             None => {}
             Some("X") => cost.announces = true,
-            Some(name) if self.x_names.contains(&name) => {}
+            Some(name) if self.x_names.contains(&name) => cost.announces |= cost.times_x.is_none(),
             Some(_) => return Err(format!("param {} Announce", r.what())),
         }
         if let Some(n) = r.get("XMin") {
@@ -385,9 +386,11 @@ impl Lower<'_> {
             CostKind::Reveal => {
                 Pay::Reveal(vec![Zone::Hand], if part.arg(1) == Some("Hand") { What::Hand } else { what()? })
             }
-            CostKind::Behold if part.arg(1).is_some_and(|t| t.contains("ChosenType")) => return Err(missing()),
             CostKind::Forage => Pay::Forage,
             CostKind::ChooseColor => Pay::ChooseColor,
+            CostKind::ChooseCreatureType => {
+                Pay::ChooseCreatureType(self.types_to_choose("Creature").ok_or_else(missing)?)
+            }
             CostKind::Exert => Pay::Exert(what()?),
             CostKind::Behold | CostKind::RevealOrChoose => Pay::Reveal(vec![Zone::Hand, Zone::Battlefield], what()?),
             CostKind::SubCounter if part.args.len() <= 4 => {
@@ -732,6 +735,7 @@ impl Lower<'_> {
                 "Buyback" => SaProp::CastFor(Alt::Buyback),
                 "Flashback" => SaProp::CastFor(Alt::Flashback),
                 "Dash" => SaProp::CastFor(Alt::Dash),
+                "Blitz" => SaProp::CastFor(Alt::Blitz),
                 "Disturb" => SaProp::CastFor(Alt::Disturb),
                 "isCastFaceDown" => SaProp::CastFor(Alt::FaceDown),
                 "Bargain" => SaProp::Paid(Extra::Bargain),
@@ -806,6 +810,10 @@ impl Lower<'_> {
                 }
                 _ => {
                     let amount = self.amount(text)?;
+                    // a number that was announced for the card itself
+                    if self.x_names.contains(&text) && r.peek("ValidCard") == Some("Card.Self") {
+                        return Ok(Times::Relative(amount));
+                    }
                     // such an X is about the spell, which this does not look at
                     if amount == Amount::Count(Box::new(Count::XPaid)) {
                         return Err(r.bad("Amount", text));

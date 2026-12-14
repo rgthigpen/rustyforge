@@ -67,6 +67,10 @@ fn asks_color(f: &Filter) -> bool {
     f.0.iter().any(|a| a.props.iter().any(|(_, p)| matches!(p, Prop::ChosenColor(_))))
 }
 
+fn asks_type(f: &Filter) -> bool {
+    f.0.iter().any(|a| a.props.iter().any(|(_, p)| *p == Prop::ChosenType))
+}
+
 impl Game {
     fn sick(&self, id: CardId) -> bool {
         let c = self.card(id);
@@ -96,6 +100,15 @@ impl Game {
         let steps = bill.steps.unwrap_or_default();
         if cost.mana_of.as_ref().is_some_and(|(of, _)| self.defined_cards(of, bill.ctx, steps).is_empty()) {
             return false;
+        }
+        // one of those that can be exiled has to be cheap enough
+        if cost.mana_of_exiled {
+            let exiled = cost.parts.iter().find(|p| matches!(p.pay, Pay::Exile { .. }));
+            let cards = exiled.map_or_else(Vec::new, |p| self.payable_with(p, bill));
+            let with = |mana: &ManaCost| Cost { mana: mana.clone(), mana_of_exiled: false, ..Cost::clone(&cost) };
+            return cards
+                .iter()
+                .any(|id| self.card(*id).rules.mana_cost.as_ref().is_some_and(|mana| self.can_pay(&with(mana), bill)));
         }
         cost.parts.iter().all(|p| self.can_pay_part(p, bill))
             && self.adds_up(&cost, bill)
@@ -152,6 +165,15 @@ impl Game {
                 power >= n
             }
             Pay::Exert(What::Source) | Pay::Flip | Pay::Roll { .. } | Pay::ChooseColor | Pay::AddMana(_) => true,
+            Pay::ChooseCreatureType(_) => true,
+            // the type is chosen while paying. Java: `CostBehold.canPay`
+            Pay::Reveal(from, What::Cards(f)) if asks_type(f) => {
+                let own = || from.iter().flat_map(|z| self.payers_cards(*z, bill.payer));
+                let alike = |a: CardId| {
+                    own().filter(|b| crate::chars::same_creature_type(&self.snap(a), &self.snap(*b))).count()
+                };
+                own().any(|a| alike(a) >= count)
+            }
             Pay::PlayerCounters(_) | Pay::Exile { what: What::All, .. } => true,
             Pay::HalfLife => payer.life <= 0 || !self.cant_pay_life(bill.payer),
             // Java: `CostSacrifice.canPay` wants every one of them to go
@@ -454,18 +476,26 @@ impl Game {
         bill: &Bill<'_>,
         spend: Option<&Spend>,
     ) -> Result<Option<Receipt>, Stop> {
-        let cost = self.raised(cost, bill).into_owned();
-        if !cost.parts.iter().all(|p| self.can_pay_part(p, bill)) || !self.adds_up(&cost, bill) {
+        let cost = &self.raised(cost, bill).into_owned();
+        if !cost.parts.iter().all(|p| self.can_pay_part(p, bill)) || !self.adds_up(cost, bill) {
             return Ok(None);
         }
         let mut receipt = Receipt::default();
-        let split = cost.parts.partition_point(|p| p.pay.order() < 0);
+        let split =
+            if cost.mana_of_exiled { cost.parts.len() } else { cost.parts.partition_point(|p| p.pay.order() < 0) };
         let (first, rest) = cost.parts.split_at(split);
         for part in first {
             if !self.pay_part(io, part, bill, &mut receipt)? {
                 return Ok(None);
             }
             self.part_is_paid(bill);
+        }
+        let mut cost = cost.clone();
+        if cost.mana_of_exiled {
+            let exiled = receipt.cards.iter().find(|(how, _)| *how == Paid::Exiled).map(|(_, card)| card);
+            let Some(mana) = exiled.and_then(|c| c.rules.mana_cost.clone()) else { return Ok(None) };
+            // the parts are paid, so nothing has to be left for them
+            (cost.mana, cost.parts) = (mana, Vec::new());
         }
         if !self.pay_mana(io, &cost, bill, spend, &mut receipt)? {
             return Ok(None);
@@ -520,9 +550,7 @@ impl Game {
         if owed.is_nothing() && cost.mana.symbols.is_empty() && cost.mana.generic <= 0 {
             return Ok(true);
         }
-        if !self.assist(io, bill, &mut owed)? {
-            return Ok(false);
-        }
+        let Some(helped) = self.assist(io, bill, &mut owed)? else { return Ok(false) };
         let (spend, life) = if let Some(mut given) = io[self.who_decides(p)].payment(self, p, bill.source()) {
             self.help(io, bill.source(), &given.helpers, &mut owed)?;
             if let (None, Some(left)) = (&given.spent, given.left) {
@@ -559,8 +587,11 @@ impl Game {
             let Some(mana) = self.spend(bill, &spend) else { return Ok(false) };
             receipt.mana = mana;
         }
+        receipt.mana.extend(helped);
         if bill.is_spell() {
-            self.card_mut(bill.source()).compleated += 2 * life;
+            // life for black mana is not the same. Java: `setSpendPhyrexianMana`
+            let marked = owed.symbols.iter().filter(|s| s.is_phyrexian()).count() as i32;
+            self.card_mut(bill.source()).compleated += 2 * life.min(marked);
         }
         for _ in 0..life {
             self.lose_life(io, p, 2)?;
@@ -730,7 +761,7 @@ impl Game {
             }
             Pay::AddMana(kind) => {
                 let source = self.known(bill.ctx.source.obj).unwrap_or_else(|| Arc::clone(&bill.ctx.source));
-                let mana = Mana { kind: *kind, snow: false, source, spec: None };
+                let mana = Mana { kind: *kind, snow: false, source, spec: None, by: p };
                 self.player_mut(p).pool.extend(std::iter::repeat_n(mana, count));
             }
             Pay::PlayerCounters(kind) => self.add_player_counters(io, p, kind, n, p)?,
@@ -808,6 +839,11 @@ impl Game {
                 let cards = self.in_graveyard_order(io, &self.payable_with(part, bill));
                 note(self, Paid::Sacrificed, &cards);
                 self.sacrifice(io, &cards)?;
+            }
+            Pay::ChooseCreatureType(types) => {
+                let choices = types.iter().cloned().map(Choice::Text).collect();
+                let picked = self.ask(io, p, Question::Choose(Wanted::Type), Some(id), choices, 1, 1)?;
+                self.card_mut(id).chosen.types = picked.first().map(|i| types[*i].clone());
             }
             Pay::ChooseColor => {
                 let colors = ["white", "blue", "black", "red", "green"];
@@ -1246,16 +1282,17 @@ impl Game {
         out
     }
 
-    /// CR 702.132: another player may pay for some of the generic mana.
-    fn assist(&mut self, io: Io<'_, '_>, bill: &Bill<'_>, owed: &mut Owed) -> Result<bool, Stop> {
+    /// CR 702.132: another player may pay for some of the generic mana. Returns that mana, or `None` if they could not
+    /// pay after all.
+    fn assist(&mut self, io: Io<'_, '_>, bill: &Bill<'_>, owed: &mut Owed) -> Result<Option<Vec<Mana>>, Stop> {
         if !bill.is_spell() || !self.card(bill.source()).rules.pays_with.assist || owed.generic == 0 {
-            return Ok(true);
+            return Ok(Some(Vec::new()));
         }
         let others = self.opponents(bill.payer);
         let choices = others.iter().copied().map(Choice::Player).collect();
         let source = Some(bill.source());
         let picked = self.ask(io, bill.payer, Question::Assist, source, choices, 0, 1)?;
-        let Some(helper) = picked.first().map(|i| others[*i]) else { return Ok(true) };
+        let Some(helper) = picked.first().map(|i| others[*i]) else { return Ok(Some(Vec::new())) };
         let theirs = Bill { payer: helper, of: Of::Effect, ..*bill };
         let only = |generic| Owed { generic, ..Owed::default() };
         let can = |n: &i32| self.plan(&Cost::default(), &only(*n), &theirs, &[]).is_some();
@@ -1263,12 +1300,11 @@ impl Game {
         let n = self.ask(io, helper, Question::Help, source, choices, 1, 1)?.first().map_or(0, |i| *i as i32);
         if n > 0 {
             let cost = Cost { mana: ManaCost { generic: n, symbols: Vec::new() }, ..Cost::default() };
-            if self.pay(io, &cost, &theirs, None)?.is_none() {
-                return Ok(false);
-            }
+            let Some(paid) = self.pay(io, &cost, &theirs, None)? else { return Ok(None) };
             owed.less_generic(n);
+            return Ok(Some(paid.mana.into_iter().map(|m| Mana { by: helper, ..m }).collect()));
         }
-        Ok(true)
+        Ok(Some(Vec::new()))
     }
 
     /// Mana that nothing keeps is lost at the end of each step (Java: `ManaPool.clearPool`).

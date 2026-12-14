@@ -274,6 +274,7 @@ impl Game {
             Prop::FirstIn(code) => {
                 !card.rules.name.is_empty() && card.rules.printed.first.as_deref().is_none_or(|first| first == code)
             }
+            Prop::CouldAttack => self.could_attack_too(card.obj.id),
             Prop::CanBeBeamedUp => {
                 // only Scotty gives this to other cards, and only he knows who gave it
                 let own = self.card(ctx.source.obj.id).printed.ways.iter().any(|w| w.alt == Alt::BeamMeUp);
@@ -1216,6 +1217,14 @@ impl Game {
                 let things = cause.into_iter().flat_map(|c| c.under(crate::watched::Key::SpellAbility));
                 let targets = |t: &Thing| if let Thing::Spell(s) = t { s.targets.clone() } else { Vec::new() };
                 things.flat_map(targets).collect()
+            }
+            Defined::SpellPayers => {
+                let mut found = Vec::new();
+                for thing in cause.into_iter().flat_map(|c| c.under(crate::watched::Key::SpellAbility)) {
+                    let Thing::Spell(s) = thing else { continue };
+                    found.extend(s.mana().iter().map(|m| Target::Player(m.by)));
+                }
+                unique(found)
             }
             Defined::ImprintedLki => self.imprinted(ctx).into_iter().map(|t| self.follow(t)).collect(),
             Defined::Imprinted => {

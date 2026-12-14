@@ -53,7 +53,7 @@ fn mana_can_be_spent_as_if_it_had_any_color() {
 fn mana_can_stay_and_become_colorless() {
     let mut p = with(&["Forest", "Kruphix, God of Horizons"]);
     let source = p.game.snap(p.game.battlefield[0]);
-    p.game.player_mut(ME).pool.push(Mana { kind: 4, snow: false, source, spec: None });
+    p.game.player_mut(ME).pool.push(Mana { kind: 4, snow: false, source, spec: None, by: ME });
     p.run(1);
     let kinds: Vec<_> = p.game.player(ME).pool.iter().map(|m| m.kind).collect();
     assert_eq!(kinds, [5], "{}", p.log());

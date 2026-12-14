@@ -23,8 +23,8 @@ use forge_engine::decide::{Paying, Refusal, Then};
 use forge_engine::mana::ManaUse;
 use forge_engine::replace::Occasion;
 use forge_engine::rules::{
-    Activated, Alt, Amount, Cmp, Count, CounterKind, Event, Face, Kinds, Kw, Op, Part, Pay, Permit, Phase, Prop,
-    Trigger, Way, What, Zone,
+    Activated, Alt, Amount, Change, Cmp, Count, CounterKind, Event, Face, Kinds, Kw, Op, Part, Pay, Permit, Phase,
+    Prop, Static, Trigger, Way, What, Zone,
 };
 use forge_engine::state::{CardId, Obj, OnStack, PlayerId, StackItem, Target};
 use forge_engine::{Agent, Choice, Decision, Game, Library, Outcome, Payment, Question, Wanted};
@@ -325,6 +325,10 @@ impl Follower {
                 let counters = card.spent.iter().filter(|m| m.spec.as_ref().is_some_and(|s| s.counters.is_some()));
                 let safe = card.spent.iter().filter(|m| m.spec.as_ref().is_some_and(|s| s.no_counter.is_some()));
                 let safe = safe.filter(|_| card.cant_be_countered);
+                // Java: the end of `GameActionUtil.addExtraKeywordCost`
+                for _ in counters.clone().count()..card.enters_with.len() {
+                    here.push(format!("Chorus of the Conclave's Effect of p{}", card.controller.0));
+                }
                 for m in counters.take(card.enters_with.len()).chain(safe) {
                     here.push(format!("{}'s Effect of p{}", m.source.rules.name, card.controller.0));
                 }
@@ -784,6 +788,10 @@ impl Follower {
     /// What Forge makes an effect in the command zone for, and the engine keeps on the card it is about.
     fn kept_on_card(&self, g: &Game, id: CardId) -> Option<String> {
         let card = g.card(id);
+        // nothing of a player who has lost is left
+        if card.zone == Zone::Exile && card.adventurer.is_some_and(|p| g.player(p).lost) {
+            return None;
+        }
         let called = |name: &str| format!("{name} ({})", self.java(id).map_or_else(String::new, |id| id.to_string()));
         match card.zone {
             Zone::Exile => {
@@ -979,9 +987,11 @@ impl Follower {
 
     fn compare_stack(&self, g: &Game, start: usize, end: usize, out: &mut Vec<String>) {
         let java: Vec<_> = self.records[start..end].iter().filter(|r| r.kind() == "onstack").collect();
-        if java.len() != g.stack.len() {
+        // what was there when its player lost is gone in Java
+        let stack: Vec<_> = g.stack.iter().filter(|s| !g.player(s.ctx.you).lost).collect();
+        if java.len() != stack.len() {
             let names: Vec<_> = java.iter().map(|r| self.cards(g, r.get(2)).join("")).collect();
-            let here: Vec<_> = g.stack.iter().rev().map(|s| s.ctx.source.rules.name.as_str()).collect();
+            let here: Vec<_> = stack.iter().rev().map(|s| s.ctx.source.rules.name.as_str()).collect();
             out.push(format!("stack: Java {names:?}, here {here:?}"));
             return;
         }
@@ -1060,7 +1070,15 @@ impl Follower {
         let mut differences = Vec::new();
         let name = g.name(top.ctx.source.obj.id);
         // Java only says what was paid with mana, and an ability can have removed X counters instead
-        let other_cost = r.get(1) == "ability" && r.get(4) == "0";
+        let taken = |r: &Record| r.kind() == "counters" && self.is(r.id(1), top.ctx.source.obj.id);
+        let nothing = r.get(1) == "ability"
+            && top.ctx.x == 0
+            && self.records[self.at..at].iter().any(|r| r.kind() == "act" && r.get(6).starts_with("SubCounter<X/"))
+            && !self.records[self.at..at].iter().any(taken);
+        // the X of Dyfed, the Guiding Hand is something that was left over: no counter is removed for it
+        // and a number with another name is not the X of Java
+        let named = top.ctx.x > 0 && self.times_raised(g, top.ctx.source.obj.id) == Some(top.ctx.x);
+        let other_cost = nothing || named || r.get(1) == "ability" && r.get(4) == "0";
         if r.get(4) != top.ctx.x.to_string() && !other_cost {
             differences.push(format!("X of {name}: Java {}, here {}", r.get(4), top.ctx.x));
         }
@@ -1173,6 +1191,13 @@ impl Follower {
                 let n = n.unwrap_or(0);
                 if extra.repeats() { number(n) } else { yes_no(n > 0) }
             }
+            // there is no line for it, but the mana follows
+            Question::MoreMana { usual } => {
+                let i = self.find("paying", |r| Some(r.id(2)) == source)?;
+                let mana: Vec<_> = self.records[i].get(3).split(['{', '}']).filter(|s| !s.is_empty()).collect();
+                let mana = forge_cards::mana::ManaCost::parse(&mana.join(" "));
+                number((mana.map_or(0, |m| m.mana_value()) - usual).max(0))
+            }
             Question::Exert => {
                 let i = self.find("exert", |r| player(r.get(1)) == Some(d.player));
                 yes_no(i.is_some_and(|i| list(self.records[i].get(2)).any(|id| Some(id) == source)))
@@ -1230,6 +1255,8 @@ impl Follower {
             Question::X => {
                 let i = self.find("stack", |r| Some(r.id(2)) == source)?;
                 let x: i32 = self.records[i].get(4).parse().ok()?;
+                // "any number of times" has another name than X, and only the mana tells
+                let x = if x == 0 { self.times_raised(g, d.source?).unwrap_or(0) } else { x };
                 if let Some(Target::Card(o)) = self.target(self.records[i].get(6))
                     && wrong_x(g, d.source?, o.id, x)
                 {
@@ -1661,6 +1688,15 @@ impl Follower {
             }
             Question::ManaColor => self.one_color(d),
             Question::Choose(wanted) => {
+                // Forge's AI asks itself about each Contraption that could be cranked before the choice is written down
+                let cranks = |c: &Choice| matches!(c, Choice::Card(id) if g.card(*id).marks.sprocket > 0);
+                if source.is_none() && d.choices.iter().all(cranks) {
+                    for c in &d.choices {
+                        let Choice::Card(id) = c else { continue };
+                        let asked = self.java(*id).map(|id| format!("trigger {id}"));
+                        self.next("confirm", |r| Some(r.get(2)) == asked.as_deref());
+                    }
+                }
                 let Some(i) = self.find("choose", |r| self.chose(r, *wanted, d)) else {
                     return match wanted {
                         Wanted::Type => self.entering_type(d),
@@ -2725,6 +2761,36 @@ impl Follower {
         })
     }
 
+    /// The number that was announced for a spell that costs more for it, if it says so itself: creatures to tap, or how
+    /// often to pay some mana.
+    fn times_raised(&self, g: &Game, card: CardId) -> Option<i32> {
+        let id = self.java(card)?;
+        let rules = &g.card(card).printed;
+        let own = |s: &std::sync::Arc<Static>| match &**s {
+            Static::Price(p) => match &p.change {
+                Change::More(cost, _) => Some((**cost).clone()),
+                _ => None,
+            },
+            _ => None,
+        };
+        let more = rules.statics.iter().find_map(own)?;
+        let line = |kind: &str, at: usize| {
+            let window = self.records[self.at..self.until].iter();
+            window.clone().find(|r| r.kind() == kind && r.id(at) == id)
+        };
+        if more.parts.iter().any(|p| matches!(p.pay, Pay::TapOthers { .. })) {
+            let costs = self.records[self.at..self.until].iter().filter(|r| r.kind() == "costs" && r.id(1) == id);
+            // the other list gets shorter as they are tapped here
+            let of = |l: &str| Some(list(l.strip_prefix("TappedCards=")?).count());
+            let tapped = |r: &Record| r.get(2).split(';').find_map(of);
+            return costs.filter_map(tapped).max().and_then(|n| i32::try_from(n).ok());
+        }
+        let each = Some(more.mana.mana_value()).filter(|n| *n > 0)?;
+        let mana: Vec<_> = line("paying", 2)?.get(3).split(['{', '}']).filter(|s| !s.is_empty()).collect();
+        let mana = forge_cards::mana::ManaCost::parse(&mana.join(" ")).ok()?.mana_value();
+        Some((mana - rules.mana_cost.as_ref()?.mana_value()).max(0) / each)
+    }
+
     /// Whether what `action 12` is about is an ability of card 12 that discovers.
     fn discovers(&self, action: &str) -> bool {
         let Some(id) = action.strip_prefix("action ").and_then(|id| id.parse::<JavaId>().ok()) else { return false };
@@ -3024,12 +3090,16 @@ impl Follower {
     fn match_made(&mut self, g: &Game) {
         let taken: BTreeSet<_> = self.ids.values().copied().collect();
         let all = (0..g.cards.len()).map(|i| CardId(i as u32));
-        let mut new: Vec<_> = all.filter(|id| !g.card(*id).token && !taken.contains(id)).collect();
+        // `PlayEffect` casts a copy of a card that there was not before
+        let cast = |id: &CardId| g.card(*id).zone == Zone::Stack;
+        let mut new: Vec<_> = all.filter(|id| (!g.card(*id).token || cast(id)) && !taken.contains(id)).collect();
         for r in &self.records[self.at..self.until] {
             if new.is_empty() {
                 return;
             }
-            if r.kind() == "move" && r.get(2) == "-" && r.get(3) == "None" && !self.ids.contains_key(&r.id(1)) {
+            // `PlayEffect` casts some from nowhere at once
+            let from_nowhere = r.get(2) == "-" && r.get(3) == "None" || r.get(2) == "None" && r.get(3) == "Stack";
+            if r.kind() == "move" && from_nowhere && !self.ids.contains_key(&r.id(1)) {
                 // Java can call a card by the name of a special printing here, and only here
                 let shown = || {
                     let mut later = self.records[self.at..].iter();
@@ -3720,6 +3790,10 @@ impl Agent for Seat {
     fn mana_use(&mut self, _: &Game, _: PlayerId, u: &mut ManaUse) {
         let mut f = self.0.borrow_mut();
         let Some(source) = f.java(u.card) else { return };
+        // an effect can say that they use it, which Java writes down like any other use
+        if !f.acting_for_mana {
+            f.next("act", |r| r.get(2) == "use" && r.id(3) == source && r.get(5) == "mana");
+        }
         while let Some(made) = f.next("made", |r| r.id(2) == source && r.get(3) != "trigger") {
             u.made.extend(kinds(made.get(5)));
         }

@@ -17,6 +17,19 @@ pub(crate) fn add(cost: Cost, text: String, rules: &mut CardRules) {
     rules.triggers.push(Arc::new(Trigger::new(Event::TargetedByOpponent, Arc::new(effect), text)));
 }
 
+/// The same where they choose what to pay. What they cannot pay they cannot choose.
+pub(crate) fn add_either(costs: Vec<(Cost, String)>, text: String, rules: &mut CardRules) {
+    let counter = || Effect::new(Op::Act(Arc::new(CounterCause)));
+    let choice = |(cost, text): (Cost, String)| {
+        let unless = Unless { cost, cost_of: None, payer: Defined::TriggerPlayer, switched: false, then: None };
+        (Arc::new(Effect { unless: Some(unless), ..counter() }), text)
+    };
+    let choices = costs.into_iter().map(choice).collect();
+    let effect = crate::effects::control::either(Defined::TriggerPlayer, choices, Arc::new(counter()));
+    let effect = Arc::new(Effect::new(Op::Act(effect)));
+    rules.triggers.push(Arc::new(Trigger::new(Event::TargetedByOpponent, effect, text)));
+}
+
 /// Counters the spell or ability that the event was about.
 #[derive(Debug)]
 struct CounterCause;

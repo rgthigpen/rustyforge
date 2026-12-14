@@ -11,7 +11,7 @@ use crate::lower::{Lower, Lowered, Missing, Reader, evergreen, measures_size, sp
 use crate::rules::{
     AbilityChange, Affected, Alternative, Amount, Base, Blocks, CardRules, Casting, ColorChange, Condition,
     CopiedAbilities, CopiedKind, Count, Defined, Duration, GIVER, Gained, Kw, KwSet, LandPlays, Losing, MaxHand,
-    Modifiers, Named, Pays, SharedKeywords, Static, UntapLimit, Votes, Zone,
+    Modifiers, Named, Pays, Prop, SharedKeywords, Static, UntapLimit, Votes, Zone,
 };
 
 /// How scripts say "its mana cost" in a keyword for other cards.
@@ -169,6 +169,16 @@ impl<'a> Lower<'a> {
             return Err("param Continuous size of cards in other zones".to_owned());
         }
         check_players(&affected, &modifiers)?;
+        // A way to cast it has to be known before it is on the stack. Java: `GameActionUtil.getAlternativeCosts` puts a
+        // copy there to look
+        let ways = modifiers.abilities.iter().any(|a| a.gain.named.iter().any(|n| !n.gain.casting.ways.is_empty()));
+        let (mut affected, mut affected_zones) = (affected, affected_zones);
+        if ways && affected_zones == [Zone::Stack] {
+            affected_zones.extend([Zone::Hand, Zone::Graveyard, Zone::Exile, Zone::Command, Zone::Library]);
+            if let Affected::Filter(f) = &mut affected {
+                f.0.iter_mut().for_each(|a| a.props.retain(|p| *p != (false, Prop::WasCast)));
+            }
+        }
         Ok(Static::Continuous { affected, modifiers: Box::new(modifiers), conditions, zones, affected_zones, cda })
     }
 

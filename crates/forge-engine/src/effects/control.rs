@@ -42,13 +42,20 @@ struct RepeatEach {
     /// Spells and abilities on the stack.
     spells: Option<crate::watched::SpellFilter>,
     /// Once for each card type that one of these has.
-    types: Option<Defined>,
+    types: Option<Typed>,
     /// Asked before anything happens.
     ask_first: Option<String>,
     /// The effect knows how many votes each of them got.
     votes: bool,
     /// For each player it waits until that player's next turn begins.
     next_turn: bool,
+}
+
+/// Whose card types something is done for.
+#[derive(Debug)]
+enum Typed {
+    These(Defined),
+    CastThisTurn(Filter),
 }
 
 /// What the repeated effects do at the same time.
@@ -124,7 +131,13 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             };
             let targets = r.get("RepeatTargeted").is_some();
             let spells = r.get("RepeatSpellAbilities").map(|f| l.spell_filter(f)).transpose()?;
-            let types = r.get("RepeatTypesFrom").map(|d| l.defined_with(d, aim.targets)).transpose()?;
+            let types = match r.get("RepeatTypesFrom") {
+                None => None,
+                Some(d) => Some(match d.strip_prefix("ThisTurnCast_") {
+                    Some(f) => Typed::CastThisTurn(l.filter(f)?),
+                    None => Typed::These(l.defined_with(d, aim.targets)?),
+                }),
+            };
             if cards.is_none() && players.is_none() && !targets && spells.is_none() && types.is_none() {
                 return Err("value RepeatEach of something else".to_owned());
             }
@@ -232,6 +245,20 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         _ => return Ok(None),
     };
     Ok(Some(Op::Act(op)))
+}
+
+/// These players choose one of these effects, or get the last one if they can choose none.
+pub(crate) fn either(who: Defined, choices: Vec<(Arc<Effect>, String)>, fallback: Arc<Effect>) -> Arc<dyn Act> {
+    Arc::new(Generic {
+        who,
+        choices: choices.into_iter().map(|(effect, text)| (effect, text, Vec::new())).collect(),
+        fallback: Some(fallback),
+        amount: Amount::Fixed(1),
+        villainous: false,
+        at_random: false,
+        remember_chooser: false,
+        together: Together::default(),
+    })
 }
 
 fn together(r: &Reader<'_>) -> Lowered<Together> {
@@ -357,7 +384,12 @@ impl Act for RepeatEach {
                     Some(d) => g.defined_players(d, ctx, steps).first().copied().unwrap_or(ctx.you),
                     None => ctx.you,
                 };
-                let of = g.as_they_were(d, ctx, steps);
+                let of = match d {
+                    Typed::These(d) => g.as_they_were(d, ctx, steps),
+                    Typed::CastThisTurn(f) => {
+                        g.cast_this_turn.iter().filter(|s| g.matches(f, s, ctx)).cloned().collect()
+                    }
+                };
                 let has = |t: &&CoreType| of.iter().any(|c| c.types().is(**t));
                 let mut types: Vec<_> = CoreType::ALL.iter().filter(has).map(|t| t.name().to_owned()).collect();
                 let before = g.chosen(ctx).types.clone();

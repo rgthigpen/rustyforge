@@ -471,3 +471,225 @@ fn villains_make_them_choose_twice() {
         assert_eq!(p.game.player(YOU).hand.len(), 7 - 3 * times, "{}", p.log());
     }
 }
+
+// --- the last of the casting cards ---
+
+#[test]
+fn an_aura_trades_places() {
+    let mut p = with("Island", 3, &["Grizzly Bears"]);
+    let bears = find(&p, "Grizzly Bears");
+    let wings = attached(&mut p, ME, "Arcanum Wings", bears);
+    let strength = p.hand(ME, &["Holy Strength"])[0];
+    p.moves(ME, &["use Arcanum Wings", "Holy Strength"]);
+    p.run(1);
+    assert_eq!((p.zone(wings), p.game.card(strength).attached_to), (Zone::Hand, Some(bears)), "{}", p.log());
+}
+
+#[test]
+fn the_mana_cost_of_what_is_exiled() {
+    for (dead, lands, works) in [("Grizzly Bears", 2, true), ("Hill Giant", 2, false), ("Hill Giant", 4, true)] {
+        // red or green, whichever it needs
+        let mut p = with(if dead == "Hill Giant" { "Mountain" } else { "Forest" }, lands, &["Back from the Brink"]);
+        let card = p.put(ME, Zone::Graveyard, &[dead])[0];
+        if works {
+            p.moves(ME, &["use Back from the Brink"]);
+        }
+        p.run(1);
+        assert_eq!(p.board(ME).contains(&dead), works, "{}", p.log());
+        assert_eq!(p.zone(card) == Zone::Exile, works, "{}", p.log());
+    }
+}
+
+#[test]
+fn two_of_a_kind_are_beheld() {
+    for beheld in [false, true] {
+        let mut p = with("Forest", 3, &["Grizzly Bears", "Grizzly Bears"]);
+        stack_library(&mut p, ME, &["Forest", "Grizzly Bears", "Forest"]);
+        p.hand(ME, &["Celestial Reunion"]);
+        let pay = if beheld { &["yes", "2", "Bear"][..] } else { &["no", "2"] };
+        p.moves(ME, &["cast Celestial Reunion"]);
+        p.moves(ME, pay);
+        let found = if beheld { 3 } else { 1 };
+        p.moves(ME, &["then Grizzly Bears"; 3][..found]);
+        p.run(1);
+        let there = p.board(ME).iter().filter(|n| **n == "Grizzly Bears").count();
+        assert_eq!(there, if beheld { 3 } else { 2 }, "{}", p.log());
+    }
+}
+
+#[test]
+fn more_mana_makes_it_bigger() {
+    let mut p = with("Forest", 5, &["Chorus of the Conclave"]);
+    p.hand(ME, &["Grizzly Bears"]);
+    p.moves(ME, &["cast Grizzly Bears", "3"]);
+    p.run(1);
+    assert_eq!(power(&p, "Grizzly Bears"), 5, "{}", p.log());
+}
+
+#[test]
+fn someone_else_is_tapped_to_attack_and_to_block() {
+    let mut p = with("Forest", 0, &["Hollow Warrior", "Grizzly Bears"]);
+    p.moves(ME, &["attack Hollow Warrior", "then yes"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 16, "{}", p.log());
+    assert!(p.game.card(find(&p, "Grizzly Bears")).tapped, "{}", p.log());
+    // nobody is left to tap
+    let mut p = with("Forest", 0, &["Hollow Warrior"]);
+    p.moves(ME, &["attack Hollow Warrior"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 20, "{}", p.log());
+}
+
+#[test]
+fn one_card_for_each_type_that_was_cast() {
+    let mut p = with("Forest", 1, &["Hurkyl, Master Wizard"]);
+    stack_library(&mut p, ME, &["Sol Ring", "Shock", "Forest", "Ornithopter", "Hill Giant", "Forest"]);
+    p.hand(ME, &["Sol Ring"]);
+    p.moves(ME, &["cast Sol Ring", "then Ornithopter"]);
+    p.run(1);
+    let hand: Vec<_> = p.game.player(ME).hand.iter().map(|id| p.game.name(*id)).collect();
+    assert_eq!(hand, ["Ornithopter"], "{}", p.log());
+}
+
+#[test]
+fn players_manifest_from_their_hands() {
+    let mut p = with("Forest", 9, &[]);
+    p.hand(ME, &["Kozilek, the Broken Reality", "Shock", "Shock"]);
+    p.moves(ME, &["cast Kozilek, the Broken Reality", "then me"]);
+    p.run(1);
+    let down = p.game.battlefield.iter().filter(|id| p.game.card(**id).face.is_down()).count();
+    assert_eq!(down, 2, "{}", p.log());
+}
+
+#[test]
+fn whoever_stayed_at_home_is_destroyed() {
+    let mut p = with("Forest", 0, &["Season of the Witch", "Grizzly Bears", "Hill Giant"]);
+    let wall = p.field(YOU, &["Serra Angel"])[0];
+    p.moves(ME, &["then yes", "attack Grizzly Bears"]);
+    p.run(1);
+    // the giant could have attacked, and it is not the turn of the angel
+    assert!(p.board(ME).contains(&"Grizzly Bears") && !p.board(ME).contains(&"Hill Giant"), "{}", p.log());
+    assert_eq!(p.zone(wall), Zone::Battlefield, "{}", p.log());
+}
+
+#[test]
+fn ward_with_a_choice() {
+    for (lands, alive) in [(1, true), (3, false)] {
+        let mut p = with("Forest", 0, &["Titania, Rugged Rumbler"]);
+        let titania = find(&p, "Titania, Rugged Rumbler");
+        p.field(YOU, &vec!["Mountain"; lands]);
+        p.hand(YOU, &["Shock"]);
+        p.game.card_mut(titania).damage = 3;
+        p.moves(YOU, &["cast Shock", "Titania, Rugged Rumbler"]);
+        p.run(1);
+        assert_eq!(p.zone(titania) == Zone::Battlefield, alive, "{}", p.log());
+    }
+}
+
+#[test]
+fn henzie_gives_blitz_to_the_big_ones() {
+    let mut p = with("Mountain", 4, &["Henzie \"Toolbox\" Torre"]);
+    p.hand(ME, &["Hill Giant", "Grizzly Bears"]);
+    p.moves(ME, &["cast Hill Giant with Blitz", "attack Hill Giant"]);
+    p.run(1);
+    assert!(!was_offered(&p, "cast Grizzly Bears with Blitz"), "{}", p.log());
+    assert_eq!(p.life(YOU), 17, "{}", p.log());
+    assert!(!p.board(ME).contains(&"Hill Giant"), "{}", p.log());
+}
+
+#[test]
+fn fateful_hour_protects_everything() {
+    let mut p = with("Plains", 1, &["Grizzly Bears"]);
+    p.game.player_mut(ME).life = 5;
+    p.field(YOU, &["Hill Giant"]);
+    p.hand(ME, &["Faith's Shield"]);
+    p.moves(YOU, &["attack Hill Giant"]);
+    p.moves(ME, &["declareblockers", "cast Faith's Shield", "Grizzly Bears", "then red"]);
+    p.run(2);
+    assert_eq!(p.life(ME), 5, "{}", p.log());
+}
+
+// --- what recorded games showed ---
+
+#[test]
+fn a_number_with_another_name_is_asked_for() {
+    let mut p = with("Forest", 6, &[]);
+    p.hand(ME, &["Taste of Paradise"]);
+    p.moves(ME, &["cast Taste of Paradise", "1"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 26, "{}", p.log());
+
+    let mut p = with("Mountain", 9, &["Grizzly Bears", "Hill Giant"]);
+    p.hand(ME, &["Explosive Singularity"]);
+    p.moves(ME, &["cast Explosive Singularity", "2", "you"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 10, "{}", p.log());
+    assert!(p.game.card(find(&p, "Hill Giant")).tapped, "{}", p.log());
+}
+
+#[test]
+fn whoever_had_more_life_only_had_to_have_it_then() {
+    let mut p = with("Mountain", 1, &["Keeper of the Flame"]);
+    p.game.player_mut(ME).life = 19;
+    p.field(YOU, &["Mountain"]);
+    p.hand(YOU, &["Shock"]);
+    p.moves(ME, &["use Keeper of the Flame"]);
+    p.moves(YOU, &["respond", "cast Shock", "you"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 16, "{}", p.log());
+}
+
+#[test]
+fn boltbender_is_asked_about_itself_too() {
+    let mut p = with("Mountain", 5, &[]);
+    p.field(YOU, &["Mountain"]);
+    p.hand(ME, &["Boltbender"]);
+    p.hand(YOU, &["Shock"]);
+    let turn = "special TurnUp Boltbender";
+    p.moves(
+        ME,
+        &["cast Boltbender with FaceDown", "main2", "respond", turn, "then yes", "then yes", "then yes", "you"],
+    );
+    p.moves(YOU, &["main2", "cast Shock", "me"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (20, 18), "{}", p.log());
+}
+
+#[test]
+fn a_card_from_nowhere_is_cast() {
+    let mut p = with("Mountain", 1, &["Forest", "Swamp"]);
+    let first = p.hand(ME, &["Jund 'Em Out"])[0];
+    p.moves(ME, &["cast Jund 'Em Out"]);
+    p.run(1);
+    assert_eq!(p.zone(first), Zone::Graveyard, "{}", p.log());
+    assert_eq!(p.log().matches(" casts ").count(), 2, "{}", p.log());
+}
+
+#[test]
+fn what_triggers_in_exile_is_turned_up() {
+    let mut p = with("Forest", 0, &["Darigaaz, Shivan Champion"]);
+    p.run(3);
+    let eggs = p.game.player(ME).exile.iter().map(|id| p.game.card(*id)).map(|c| (c.face.is_down(), &c.counters));
+    let eggs: Vec<_> = eggs.map(|(down, n)| (down, n.iter().map(|(_, n)| n).sum::<i32>())).collect();
+    // one from the turn before last, and a new one
+    assert_eq!(eggs, [(false, 2), (true, 3)], "{}", p.log());
+}
+
+#[test]
+fn whoever_helped_to_pay_draws_too() {
+    for (help, drawn) in [(true, 1), (false, 0)] {
+        let mut p = with("Forest", 2, &["Yume, Chronicler of Valor"]);
+        p.field(YOU, &["Forest"]);
+        p.hand(ME, &["Grizzly Bears"]);
+        let before = p.game.player(ME).library.len();
+        p.moves(ME, &["cast Grizzly Bears"]);
+        if help {
+            p.moves(ME, &["you", "1"]);
+            p.moves(YOU, &["1"]);
+        }
+        p.run(1);
+        let mine = before - p.game.player(ME).library.len();
+        // nobody else is asked to draw on the first turn
+        assert_eq!((mine, p.game.player(YOU).hand.len()), (drawn, drawn), "{}", p.log());
+    }
+}

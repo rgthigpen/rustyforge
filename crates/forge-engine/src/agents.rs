@@ -251,7 +251,7 @@ impl Agent for Simple {
             Question::KeepTargets { .. } => vec![1],
             Question::Replacement | Question::DamageSource => vec![0],
             Question::Source => vec![0],
-            Question::X | Question::Times(_) | Question::DrawUpTo => sorted(true, 1),
+            Question::X | Question::Times(_) | Question::MoreMana { .. } | Question::DrawUpTo => sorted(true, 1),
             Question::Find(_) | Question::KeepLegend | Question::UntapSome => sorted(true, most),
             Question::Discard | Question::Sacrifice | Question::Bottom => sorted(false, d.min),
             Question::ScryBottom | Question::Surveil => Vec::new(),

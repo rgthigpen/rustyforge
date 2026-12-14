@@ -338,3 +338,153 @@ Name:Memnite
 ManaCost:0
 Types:Artifact Creature Construct
 PT:1/1
+
+Name:Arcanum Wings
+ManaCost:1 U
+Types:Enchantment Aura
+K:Enchant:Creature
+K:Aura swap:2 U
+SVar:AttachAILogic:Pump
+S:Mode$ Continuous | AffectedDefined$ Enchanted | Affected$ Creature | AddKeyword$ Flying | Description$ Enchanted creature has flying.
+
+Name:Back from the Brink
+ManaCost:4 U U
+Types:Enchantment
+A:AB$ CopyPermanent | Cost$ ExileFromGrave<1/Creature> Mana<0\Exiled> | CostDesc$ Exile a creature card from your graveyard and pay its mana cost: | Defined$ Exiled | SorcerySpeed$ True | SpellDescription$ Create a token that's a copy of that card. Activate only as a sorcery.
+SVar:NonStackingEffect:True
+
+Name:Celestial Reunion
+ManaCost:X G
+Types:Sorcery
+S:Mode$ OptionalCost | EffectZone$ All | ValidCard$ Card.Self | ValidSA$ Spell | Cost$ ChooseCreatureType<1> Behold<2/Creature.ChosenType> | Description$ As an additional cost to cast this spell, you may choose a creature type and behold two creatures of that type.
+A:SP$ ChangeZone | Origin$ Library | Destination$ Library | ChangeType$ Creature.cmcLEX | ChangeNum$ 1 | NoShuffle$ True | RememberChanged$ True | SubAbility$ DBBranch | StackDescription$ Search your library for a creature card with mana value X or less, reveal it, put it into your hand, then shuffle. If this spell's additional cost was paid and the revealed card is the chosen type, put that card onto the battlefield instead of putting it into your hand.
+SVar:DBBranch:DB$ Branch | BranchConditionSVar$ Y | TrueSubAbility$ DBChangeZoneAll1 | FalseSubAbility$ DBChangeZoneAll2
+SVar:DBChangeZoneAll1:DB$ ChangeZone | Defined$ Remembered | Origin$ Library | Destination$ Battlefield | SubAbility$ DBShuffle
+SVar:DBChangeZoneAll2:DB$ ChangeZone | Defined$ Remembered | Origin$ Library | Destination$ Hand | SubAbility$ DBShuffle
+SVar:DBShuffle:DB$ Shuffle | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+SVar:X:Count$xPaid
+SVar:Y:Remembered$Valid Card.ChosenType
+
+Name:Chorus of the Conclave
+ManaCost:4 G G W W
+Types:Legendary Creature Dryad
+PT:3/8
+K:Landwalk:Forest
+K:As an additional cost to cast creature spells, you may pay any amount of mana. If you do, that creature enters with that many additional +1/+1 counters on it.
+
+Name:Faith's Shield
+ManaCost:W
+Types:Instant
+A:SP$ Protection | ConditionCheckSVar$ FatefulHour | ConditionSVarCompare$ GT5 | ValidTgts$ Permanent.YouCtrl | TgtPrompt$ Select target permanent you control | Gains$ Choice | Choices$ AnyColor | SubAbility$ DBProtection | SpellDescription$ Target permanent you control gains protection from the color of your choice until end of turn.
+SVar:DBProtection:DB$ ProtectionAll | ValidCards$ Permanent.YouCtrl | ValidPlayers$ You | Gains$ Choice | Choices$ AnyColor | ConditionCheckSVar$ FatefulHour | ConditionSVarCompare$ LE5
+SVar:FatefulHour:Count$YourLifeTotal
+
+Name:Hollow Warrior
+ManaCost:4
+Types:Artifact Creature Golem Warrior
+PT:4/4
+S:Mode$ CantAttackUnless | ValidCard$ Card.Self | Cost$ tapXType<1/Creature.!attacking> | Description$ CARDNAME can't attack or block unless you tap an untapped creature you control not declared as an attacking or blocking creature this combat. (This cost is paid as attackers or blockers are declared.)
+S:Mode$ CantBlockUnless | ValidCard$ Card.Self | Cost$ tapXType<1/Creature.!blocking>
+
+Name:Hurkyl, Master Wizard
+ManaCost:1 U U
+Types:Legendary Creature Human Wizard Advisor
+PT:2/4
+T:Mode$ Phase | Phase$ End of Turn | ValidPlayer$ You | TriggerZones$ Battlefield | CheckSVar$ X | Execute$ TrigDig | TriggerDescription$ At the beginning of your end step, if you've cast a noncreature spell this turn, reveal the top five cards of your library. For each card type among noncreature spells you've cast this turn, you may put a card of that type from among the revealed cards into your hand. Put the rest on the bottom of your library in a random order.
+SVar:TrigDig:DB$ PeekAndReveal | PeekAmount$ 5 | NoPeek$ True | RememberRevealed$ True | SubAbility$ DBRepeatEach
+SVar:DBRepeatEach:DB$ RepeatEach | RepeatTypesFrom$ ThisTurnCast_Card.nonCreature+YouCtrl+sharesCardTypeWith Remembered | RepeatSubAbility$ ChooseCard | SubAbility$ DBChangeZoneAll
+SVar:ChooseCard:DB$ ChooseCard | Choices$ Card.IsRemembered+ChosenType | ImprintChosen$ True | ForgetChosen$ True | ChoiceTitle$ You may choose a card of this type to put into your hand | ChoiceTitleAppend$ ChosenType | ChoiceZone$ Library
+SVar:DBChangeZoneAll:DB$ ChangeZone | Defined$ Imprinted | Origin$ Library | Destination$ Hand | SubAbility$ DBRestRandomOrder
+SVar:DBRestRandomOrder:DB$ ChangeZone | Defined$ Remembered | Origin$ Library | Destination$ Library | LibraryPosition$ -1 | RandomOrder$ True | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True | ClearImprinted$ True | ClearChosenCard$ True
+SVar:X:Count$ThisTurnCast_Card.nonCreature+YouCtrl
+SVar:BuffedBy:Card.nonCreature
+
+Name:Kozilek, the Broken Reality
+ManaCost:9
+Types:Legendary Creature Eldrazi
+PT:9/9
+T:Mode$ SpellCast | ValidCard$ Card.Self | Execute$ TrigManifest | TriggerDescription$ When you cast this spell, up to two target players each manifest two cards from their hands. For each card manifested this way, you draw a card. (To manifest a card, put it onto the battlefield face down as a 2/2 creature. Turn it face up any time for its mana cost if it's a creature card.)
+SVar:TrigManifest:DB$ Manifest | ValidTgts$ Player | TargetMin$ 0 | Amount$ 2 | TargetMax$ 2 | RememberManifested$ True | SubAbility$ DBDraw | TgtPrompt$ Select up to two target players | Choices$ Card.TargetedPlayerOwn | ChoiceZone$ Hand | DefinedPlayer$ Targeted
+SVar:DBDraw:DB$ Draw | NumCards$ X | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+SVar:X:Remembered$Amount
+S:Mode$ Continuous | Affected$ Creature.Colorless+YouCtrl+Other | AddPower$ 3 | AddToughness$ 2 | Description$ Other colorless creatures you control get +3/+2.
+
+Name:Season of the Witch
+ManaCost:B B B
+Types:Enchantment
+T:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigUpkeep | TriggerDescription$ At the beginning of your upkeep, sacrifice CARDNAME unless you pay 2 life.
+SVar:TrigUpkeep:DB$ Sacrifice | UnlessPayer$ You | UnlessCost$ PayLife<2>
+T:Mode$ Phase | Phase$ Declare Attackers | Execute$ TrigMarkCouldAttack | Static$ True
+SVar:TrigMarkCouldAttack:DB$ Bookkeeping | RememberAll$ Creature.couldAttackButNotAttacking
+T:Mode$ Phase | Phase$ End of Turn | TriggerZones$ Battlefield | Execute$ TrigDestroyAll | TriggerDescription$ At the beginning of the end step, destroy all untapped creatures that didn't attack this turn, except for creatures that couldn't attack.
+SVar:TrigDestroyAll:DB$ DestroyAll | ValidCards$ Creature.untapped+IsRemembered
+T:Mode$ Phase | Phase$ Cleanup | Execute$ DBCleanup | Static$ True
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+SVar:NonStackingEffect:True
+
+Name:Titania, Rugged Rumbler
+ManaCost:2 BG
+Types:Legendary Creature Human Villain
+PT:5/5
+K:AlternateAdditionalCost:Discard<1/Card>:2
+K:Ward:Discard<1/Card>:2
+
+Name:Henzie "Toolbox" Torre
+ManaCost:B R G
+Types:Legendary Creature Devil Rogue
+PT:3/3
+S:Mode$ Continuous | Affected$ Creature.YouCtrl+wasCast | AffectedZone$ Stack | AddKeyword$ Blitz:CardManaCost:Spell.Creature+cmcGE4 | Description$ Each creature spell you cast with mana value 4 or greater has blitz. The blitz cost is equal to its mana cost. (You may choose to cast that spell for its blitz cost. If you do, it gains haste and "When this creature dies, draw a card." Sacrifice it at the beginning of the next end step.)
+S:Mode$ ReduceCost | ValidCard$ Card | ValidSpell$ Spell.Blitz | Activator$ You | Amount$ CommanderCast | Description$ Blitz costs you pay cost {1} less for each time you've cast your commander from the command zone this game.
+SVar:CommanderCast:Count$TotalCommanderCastFromCommandZone
+
+Name:Taste of Paradise
+ManaCost:3 G
+Types:Sorcery
+S:Mode$ RaiseCost | ValidCard$ Card.Self | Type$ Spell | Cost$ 1 G | Amount$ PseudoKicker | EffectZone$ All | Description$ As an additional cost to cast this spell, you may pay {1}{G} any number of times.
+A:SP$ GainLife | LifeAmount$ SVar$X/Times.3 | Announce$ PseudoKicker | SpellDescription$ You gain 3 life plus an additional 3 life for each additional {1}{G} you paid.
+SVar:X:SVar$PseudoKicker/Plus.1
+SVar:PseudoKicker:Number$0
+
+Name:Explosive Singularity
+ManaCost:8 R R
+Types:Sorcery
+A:SP$ DealDamage | AnnounceTitle$ how many creatures to tap | Announce$ Tapped | ValidTgts$ Any | NumDmg$ 10 | SpellDescription$ CARDNAME deals 10 damage to any target.
+S:Mode$ RaiseCost | ValidCard$ Card.Self | Type$ Spell | Cost$ tapXType<Tapped/Creature> | EffectZone$ All | Description$ As an additional cost to cast this spell, you may tap any number of untapped creatures you control. This spell costs {1} less to cast for each creature tapped this way.
+S:Mode$ ReduceCost | ValidCard$ Card.Self | Type$ Spell | Amount$ Tapped | EffectZone$ All | Relative$ True | Secondary$ True | Description$ This spell costs {1} less to cast for each creature tapped this way.
+SVar:Tapped:Number$0
+
+Name:Blightning
+ManaCost:1 B R
+Types:Sorcery
+A:SP$ DealDamage | ValidTgts$ Player,Planeswalker | TgtPrompt$ Select target player or planeswalker | NumDmg$ 3 | SubAbility$ DBDiscard | SpellDescription$ CARDNAME deals 3 damage to target player or planeswalker. That player or that planeswalker's controller discards two cards.
+SVar:DBDiscard:DB$ Discard | Defined$ TargetedPlayer | NumCards$ 2 | Mode$ TgtChoose | SubAbility$ DBDiscard2
+SVar:DBDiscard2:DB$ Discard | Defined$ TargetedController | NumCards$ 2 | Mode$ TgtChoose
+
+Name:Liliana of the Veil
+ManaCost:1 B B
+Types:Legendary Planeswalker Liliana
+Loyalty:3
+A:AB$ Discard | Cost$ AddCounter<1/LOYALTY> | Planeswalker$ True | NumCards$ 1 | Mode$ TgtChoose | Defined$ Player | SpellDescription$ Each player discards a card.
+A:AB$ Sacrifice | Cost$ SubCounter<2/LOYALTY> | Planeswalker$ True | ValidTgts$ Player | SacValid$ Creature | SpellDescription$ Target player sacrifices a creature.
+A:AB$ TwoPiles | Cost$ SubCounter<6/LOYALTY> | Planeswalker$ True | Ultimate$ True | ValidTgts$ Player | Separator$ You | ChosenPile$ DBSacAll | ValidCards$ Permanent | Zone$ Battlefield | AILogic$ Worst | StackDescription$ REP target player_{p:Targeted} | SpellDescription$ Separate all permanents target player controls into two piles. That player sacrifices all permanents in the pile of their choice.
+SVar:DBSacAll:DB$ SacrificeAll | ValidCards$ Permanent.IsRemembered
+
+Name:Tarmogoyf
+ManaCost:1 G
+Types:Creature Lhurgoyf
+PT:*/1+*
+S:Mode$ Continuous | CharacteristicDefining$ True | SetPower$ X | SetToughness$ Y | Description$ CARDNAME's power is equal to the number of card types among cards in all graveyards and its toughness is equal to that number plus 1.
+SVar:X:Count$ValidGraveyard Card$CardTypes
+SVar:Y:SVar$X/Plus.1
+
+Name:Yume, Chronicler of Valor
+ManaCost:1 W
+Types:Legendary Creature Human Druid
+PT:1/2
+S:Mode$ Continuous | Affected$ Card.YouCtrl | Condition$ PlayerTurn | AffectedZone$ Stack | AddKeyword$ Assist | CheckSVar$ X | SVarCompare$ EQ0 | Description$ The first spell you cast during each of your turns has assist. When you cast that spell, if another player spent mana to cast it, you and that player each draw a card. (As you cast a spell with assist, you may choose another player. They may pay some or all of the generic mana in the spell's cost.)
+T:Mode$ SpellCast | ValidCard$ Card | ValidActivatingPlayer$ You | ActivatorThisTurnCast$ EQ1 | ValidSA$ Spell.ManaSpentBy Player.Other | PlayerTurn$ True | Execute$ TrigDraw | TriggerZones$ Battlefield | Secondary$ True | TriggerDescription$ The first spell you cast during each of your turns has assist. When you cast that spell, if another player spent mana to cast it, you and that player each draw a card. (As you cast a spell with assist, you may choose another player. They may pay some or all of the generic mana in the spell's cost.)
+SVar:TrigDraw:DB$ Draw | Defined$ You & TriggeredSpellAbility>ManaSpender.Other
+SVar:X:Count$ThisTurnCast_Card.YouCtrl

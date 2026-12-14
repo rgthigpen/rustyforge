@@ -10,7 +10,7 @@ use crate::decide::{Agent, Choice, Question};
 use crate::effects::named;
 use crate::lower::simple;
 use crate::rules::{Cost, Event, Filter, Kw, Op, Phase, Price, Static, Trigger, Use};
-use crate::state::{CardId, Cause, Ctx, Game, PendingTrigger, PlayerId, Target};
+use crate::state::{Attack, CardId, Cause, Combat, Ctx, Game, PendingTrigger, PlayerId, Target};
 use crate::turn::Stop;
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
@@ -36,6 +36,31 @@ impl Game {
         for id in &tapping {
             self.card_mut(*id).tapped = true;
         }
+        // they count as attacking already. Java: `PhaseHandler.declareAttackersTurnBasedAction`
+        let before = self.combat.clone();
+        let attack = |(i, (id, defender)): (usize, &(CardId, Target))| Attack {
+            attacker: self.obj(*id),
+            defender: *defender,
+            band: i,
+            blocked: false,
+            blockers: Vec::new(),
+        };
+        let early = attacks.iter().enumerate().map(attack).collect();
+        self.combat = Some(Combat { attacks: early, ..Combat::default() });
+        let done = self.pay_for_each(io, p, attacks, costs, &tapping);
+        self.combat = before;
+        done
+    }
+
+    fn pay_for_each(
+        &mut self,
+        io: Io<'_, '_>,
+        p: PlayerId,
+        attacks: &mut Vec<(CardId, Target)>,
+        costs: Vec<Option<Cost>>,
+        tapping: &[CardId],
+    ) -> Result<bool, Stop> {
+        let enlists = |g: &Self, id: CardId| g.has(id, Kw::Enlist);
         let all: Vec<_> = attacks.iter().map(|(id, _)| *id).collect();
         let mut kept = std::mem::take(attacks);
         for ((id, _), cost) in kept.clone().into_iter().zip(costs) {
@@ -50,7 +75,7 @@ impl Game {
                     continue;
                 }
                 for id in tapping {
-                    self.card_mut(id).tapped = false;
+                    self.card_mut(*id).tapped = false;
                 }
                 return Ok(false);
             }
@@ -58,8 +83,8 @@ impl Game {
                 self.enlist(io, p, id, &all, &ctx)?;
             }
         }
-        for id in tapping.into_iter().filter(|id| kept.iter().any(|(a, _)| a == id)) {
-            self.card_mut(id).tapped = false;
+        for id in tapping.iter().filter(|id| kept.iter().any(|(a, _)| a == *id)) {
+            self.card_mut(*id).tapped = false;
         }
         // something can have been sacrificed to pay for another
         kept.retain(|(id, _)| self.card(*id).zone == crate::rules::Zone::Battlefield);

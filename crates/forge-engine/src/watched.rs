@@ -173,6 +173,8 @@ enum SpellProp {
     ManaAbility,
     /// How much mana was spent on it.
     ManaSpent(Cmp, Amount),
+    /// One of these players has paid for some of it.
+    ManaSpentBy(Filter),
     /// That much of it was made by such cards.
     ManaFrom(Filter, Amount),
     TapCost,
@@ -905,6 +907,9 @@ impl Lower<'_> {
                         (cmp, Amount::Fixed(n)) => SpellProp::NumTargets(cmp, n),
                         _ => return Err(format!("spell filter {name}")),
                     },
+                    _ if name.starts_with("ManaSpentBy ") => {
+                        SpellProp::ManaSpentBy(self.filter(&name["ManaSpentBy ".len()..])?)
+                    }
                     _ if name.starts_with("ManaSpent ") => {
                         let (cmp, n) = self.compare(&name["ManaSpent ".len()..])?;
                         SpellProp::ManaSpent(cmp, n)
@@ -937,6 +942,7 @@ impl Lower<'_> {
             let spell = Defined::Event(Key::SpellAbility);
             return match text {
                 "TriggeredSpellAbilityTargets" => Some(Ok(Defined::SpellTargets)),
+                "TriggeredSpellAbility>ManaSpender" => Some(Ok(Defined::SpellPayers)),
                 // the players among them, and who controls the others
                 "TriggeredSpellAbilityTargetsOrController" => {
                     let controllers = Defined::ControllerOf(Box::new(Defined::SpellTargets));
@@ -1024,7 +1030,7 @@ impl Cause {
 
 impl Spell {
     /// What was spent on it.
-    fn mana(&self) -> &[crate::state::Mana] {
+    pub(crate) fn mana(&self) -> &[crate::state::Mana] {
         if self.kind == SpellKind::Spell { &self.source.spent } else { &self.item.ctx.spent }
     }
 
@@ -1141,6 +1147,7 @@ impl Game {
                     SpellProp::AimedAt(f) => s.targets.iter().any(|t| self.target_matches(f, *t, ctx)),
                     SpellProp::Loyalty => s.item.loyalty,
                     SpellProp::ManaAbility => matches!(&s.item.ctx.root, Some(Root::Activated(a)) if a.is_mana),
+                    SpellProp::ManaSpentBy(f) => s.mana().iter().any(|m| self.player_matches(f, m.by, ctx)),
                     SpellProp::ManaSpent(cmp, n) => cmp.test(s.mana().len() as i32, self.amount(n, ctx, &[])),
                     SpellProp::ManaFrom(f, n) => {
                         let found = s.mana().iter().filter(|m| self.matches(f, &m.source, ctx)).count() as i32;

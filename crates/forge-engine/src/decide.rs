@@ -22,6 +22,10 @@ pub enum Question {
     Extra(Extra),
     /// How often to pay this as well.
     Times(Extra),
+    /// How much more to pay for a spell that usually costs this, for a counter each.
+    MoreMana {
+        usual: i32,
+    },
     /// Whether to exert this creature as it attacks.
     Exert,
     /// Whose help to ask for to pay generic mana, if anyone's.

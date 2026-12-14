@@ -46,13 +46,13 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         },
         _ => return Ok(None),
     };
+    // Java: `getTargetPlayers`, which takes the targets if there are any
     let who = match r.get("DefinedPlayer") {
-        Some(d) if !aim.targets => l.defined(d)?,
-        Some(_) => return Err("param Manifest DefinedPlayer with targets".to_owned()),
-        None if aim.targets => {
+        _ if aim.targets => {
             aim.mark();
             Defined::Targets
         }
+        Some(d) => l.defined(d)?,
         None => Defined::You,
     };
     let amount = l.amount(r.get("Amount").unwrap_or("1"))?;

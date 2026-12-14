@@ -30,7 +30,7 @@ mod change_zone;
 mod choose;
 pub(crate) mod cipher;
 mod contraptions;
-mod control;
+pub(crate) mod control;
 mod copy;
 pub(crate) mod counters;
 mod damage;
@@ -42,6 +42,7 @@ mod earthbend;
 mod effect;
 mod entering;
 mod exchange_text;
+mod exchange_zone;
 mod fight;
 mod gain_control;
 mod gone;
@@ -190,6 +191,7 @@ const FAMILIES: &[Family] = &[
     play::lower,
     pump::lower,
     exchange_text::lower,
+    exchange_zone::lower,
     fight::lower,
     restart::lower,
     effect::lower,

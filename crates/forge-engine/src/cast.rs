@@ -48,7 +48,7 @@ impl Game {
         let mut rich = self.clone();
         let source = self.snap(CardId(0));
         let spec = Arc::new(ManaSpec { from_anything: true, ..ManaSpec::default() });
-        let mana = |kind| Mana { kind, snow: true, source: Arc::clone(&source), spec: Some(Arc::clone(&spec)) };
+        let mana = |kind| Mana { kind, snow: true, source: Arc::clone(&source), spec: Some(Arc::clone(&spec)), by: p };
         rich.player_mut(p).pool.extend((0..6).flat_map(|kind| std::iter::repeat_n(mana(kind), 20)));
         rich.actions(p, false)
     }
@@ -720,6 +720,23 @@ impl Game {
         for (_, more) in &spliced {
             cost.add(more, true);
         }
+        // Java: the end of `GameActionUtil.addExtraKeywordCost`
+        let mut bought = 0;
+        let sellers = |id: &&CardId| self.card(**id).controller == p && self.has(**id, Kw::BuysCounters);
+        let sellers = self.battlefield.iter().filter(sellers).count();
+        for _ in 0..if rules.is(CoreType::Creature) { sellers } else { 0 } {
+            let with = |n: i32| {
+                let mut more = cost.clone();
+                more.mana.generic += n;
+                more
+            };
+            let can = |n: &i32| self.can_start(p, &with(*n), Of::Spell, None, &ctx);
+            let choices: Vec<_> = std::iter::once(0).chain((1..=MOST_X).take_while(can)).map(Choice::Number).collect();
+            let question = Question::MoreMana { usual: cost.mana.mana_value() };
+            let n = self.ask(io, p, question, Some(id), choices, 1, 1)?.first().map_or(0, |i| *i as i32);
+            cost = with(n);
+            bought += n;
+        }
         ctx.x = self.choose_x(io, p, &cost, Of::Spell, &ctx)?;
         self.frozen = true;
         let how = Arrival { face: Some(face), ..Arrival::default() };
@@ -730,6 +747,9 @@ impl Game {
         (card.extras, card.x_paid, card.controller) = (ctx.extras, ctx.x, p);
         card.cast = Some(cast);
         card.marks.gift = gift;
+        if bought > 0 {
+            card.enters_with.push((crate::rules::CounterKind::P1P1, bought));
+        }
         // CR 400.7g: the keyword that something gave it to be cast with stays. Java: `GameAction.changeZone`
         if let Some(alt) = way.alt.map(|i| &listed.ways[i]) {
             let has = |n: &&crate::layers::Named| n.gain.casting.ways.iter().any(|w| Arc::ptr_eq(w, alt));

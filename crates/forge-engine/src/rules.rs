@@ -94,6 +94,7 @@ evergreen! {
     MuscleBurst = "counts as Muscle Burst",
     ReturnsAsItUntaps = "is returned to its owner's hand as your permanents untap",
     NotRedirected = "damage to it can't be redirected",
+    BuysCounters = "lets more mana be paid for creature spells, for a +1/+1 counter each",
     // these are for players
     AssignsDamageOfAttackers = "assigns the combat damage of creatures attacking them",
     PaysLifeForBlack = "may pay 2 life instead of {B}",
@@ -379,6 +380,8 @@ pub enum Prop {
     FirstIn(String),
     /// Can be returned to cast the source for "beam me up". Java: `StaticAbilityCantBeBeamedUp`.
     CanBeBeamedUp,
+    /// Could have been declared as one more attacker. Java: `CombatUtil.couldAttackButNotAttacking`.
+    CouldAttack,
     /// Java: `BorderColor...`. Basic lands are black there.
     Border(forge_cards::editions::Border),
     Prepared,
@@ -979,6 +982,8 @@ pub enum Defined {
     RememberedPlayers,
     /// What the spell in the event targets.
     SpellTargets,
+    /// The players who have paid for some of it.
+    SpellPayers,
     /// Imprinted cards as they were, if they are not there any more.
     ImprintedLki,
     /// What the spell that the source was was paid with in this way.
@@ -1596,6 +1601,8 @@ pub struct Cost {
     pub x_kind: Option<ManaSymbol>,
     /// The mana cost of this card as well, with so much less generic mana.
     pub mana_of: Option<(Defined, i32)>,
+    /// The mana cost of the card that is exiled to pay this has to be paid too, after everything else.
+    pub mana_of_exiled: bool,
     /// An X in that mana cost is what was paid for it.
     pub with_x: bool,
 }
@@ -1719,6 +1726,8 @@ pub enum Pay {
     /// It does not untap in its controller's next untap step.
     Exert(What),
     ChooseColor,
+    /// One of these.
+    ChooseCreatureType(Vec<String>),
     /// Takes an Equipment off what it is attached to.
     Unattach(What),
     /// Flip this many coins.
@@ -1756,6 +1765,7 @@ impl Pay {
             | Self::GainLife(..)
             | Self::Reveal(..)
             | Self::Forage
+            | Self::ChooseCreatureType(_)
             | Self::Exert(_) => 5,
             Self::AddMana(_) => 5,
             Self::PutCounters(..) | Self::PlayerCounters(_) => 6,

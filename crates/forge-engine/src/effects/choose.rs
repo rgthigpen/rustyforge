@@ -151,6 +151,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     let nested = |key: &str| r.get(key).map(|name| l.nested(name)).transpose();
     let op: Arc<dyn Act> = match api {
         ApiType::ChooseCard => {
+            // only what the window says
+            r.get("ChoiceTitleAppend");
             let who = match r.get("Defined") {
                 Some(d) => {
                     aim.mark();

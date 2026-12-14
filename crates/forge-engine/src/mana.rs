@@ -798,7 +798,8 @@ impl Game {
         }
         let source = self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
         let snow = source.types().supertypes.contains(&Supertype::Snow);
-        let one = |kind: &usize| Mana { kind: *kind, snow, source: Arc::clone(&source), spec: made.spec.clone() };
+        let one =
+            |kind: &usize| Mana { kind: *kind, snow, source: Arc::clone(&source), spec: made.spec.clone(), by: p };
         let mana = kinds.iter().map(one);
         self.player_mut(p).pool.extend(mana);
         Ok(kinds.iter().fold(0, |set, k| set | 1 << k))

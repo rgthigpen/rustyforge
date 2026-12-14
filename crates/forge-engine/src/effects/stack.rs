@@ -237,6 +237,11 @@ impl Game {
         self.stack_positions(d, ctx, steps).into_iter().map(|at| self.stack[at].clone()).collect()
     }
 
+    pub(super) fn is_spell_like(&self, f: &SpellFilter, item: &StackItem, ctx: &Ctx) -> bool {
+        let source = item.spell.map_or_else(|| Arc::clone(&item.ctx.source), |id| self.snap(id));
+        self.spell_matches(f, &Spell::of(item, source), ctx)
+    }
+
     /// Where on the stack everything like this is, from the top.
     pub(super) fn places_like(&self, f: &SpellFilter, ctx: &Ctx) -> Vec<usize> {
         let like = self.spells(&What::Valid(f.clone()), ctx, &[]);

@@ -56,6 +56,10 @@ impl Library {
             Arc::make_mut(face).printed = entry.printed.clone();
         }
         rules.printed = entry.printed.clone();
+        // `setARN` and the like only look at common cards, which these are not. Java: `CardRules.isVariant`
+        if rules.own_deck().is_some() {
+            rules.printed.first = None;
+        }
         Ok(rules)
     }
 
