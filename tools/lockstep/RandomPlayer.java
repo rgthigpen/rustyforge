@@ -14,6 +14,7 @@ import forge.LobbyPlayer;
 import forge.ai.AiCostDecision;
 import forge.ai.ComputerUtilAbility;
 import forge.ai.ComputerUtilCost;
+import forge.ai.ComputerUtilMana;
 import forge.ai.PlayerControllerAi;
 import forge.card.ColorSet;
 import forge.card.ICardFace;
@@ -470,8 +471,37 @@ class RandomPlayer extends PlayerControllerAi {
         return true;
     }
 
-    private boolean affordable(SpellAbility sa) {
-        return ComputerUtilCost.canPayCost(sa, player, false);
+    protected final boolean affordable(SpellAbility sa) {
+        return ComputerUtilCost.canPayCost(sa, player, false) && !paysWithItself(sa);
+    }
+
+    /**
+     * Whether mana for this would come from giving up its own source, which its cost still needs: a Golden Egg for
+     * "{2}, {T}, Sacrifice Golden Egg" as the Food of a Gilded Goose. Java then puts the ability on the stack although
+     * only half of it was paid.
+     */
+    private boolean paysWithItself(SpellAbility sa) {
+        Cost cost = sa.getPayCosts();
+        Card source = sa.getHostCard();
+        if (cost == null || !cost.hasManaCost() || !source.isInPlay() || cost.getCostParts().stream().noneMatch(p -> p.payCostFromSource()
+                && (p instanceof CostSacrifice || p instanceof CostReturn || p instanceof forge.game.cost.CostExile))) {
+            return false;
+        }
+        CardCollection payers = ComputerUtilMana.getManaSourcesToPayCost(ComputerUtilMana.calculateManaCost(cost, sa, player, true, 0, false), sa, player, false);
+        if (payers == null) {
+            return false;
+        }
+        for (Card payer : payers) {
+            for (SpellAbility mana : payer.getManaAbilities()) {
+                for (CostPart part : mana.getPayCosts().getCostParts()) {
+                    if ((part instanceof CostSacrifice || part instanceof CostReturn || part instanceof forge.game.cost.CostExile) && !part.payCostFromSource()
+                            && source.isValid(part.getType().split(";"), player, payer, mana)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     /** Whether this put something on the stack or a land onto the battlefield. */
@@ -520,6 +550,11 @@ class RandomPlayer extends PlayerControllerAi {
     @Override
     public int chooseSprocket(Card assignee, List<Integer> sprockets) {
         return isRandom() ? sprockets.get(between(0, sprockets.size() - 1)) : super.chooseSprocket(assignee, sprockets);
+    }
+
+    @Override
+    public String chooseSector(Card assignee, String ai, List<String> sectors) {
+        return isRandom() ? any(sectors) : super.chooseSector(assignee, ai, sectors);
     }
 
     @Override
@@ -1619,7 +1654,10 @@ class RandomPlayer extends PlayerControllerAi {
         return isRandom() && !faces.isEmpty() ? any(faces).getName() : super.chooseCardName(sa, faces, message);
     }
 
-    /** A card in the game, if its name is one that can be chosen. Forge's AI does not look at what can be. */
+    /**
+     * A card in the game, if its name is one that can be chosen, and otherwise any card that there is. Forge's AI does
+     * not look at what can be, and says Morphling in the end.
+     */
     @Override
     public String chooseCardName(SpellAbility sa, java.util.function.Predicate<ICardFace> cpp, String valid, String message) {
         if (!isRandom()) {
@@ -1635,7 +1673,12 @@ class RandomPlayer extends PlayerControllerAi {
                 }
             }
         }
-        return names.isEmpty() ? super.chooseCardName(sa, cpp, valid, message) : any(new ArrayList<>(names));
+        if (names.isEmpty()) {
+            forge.StaticData.instance().ensureAllCardsLoaded();
+            forge.StaticData.instance().getCommonCards().streamAllFaces().filter(cpp).forEach(face -> names.add(face.getName()));
+        }
+        // the effect takes no name for an answer
+        return names.isEmpty() ? "" : any(new ArrayList<>(names));
     }
 
     @Override
