@@ -170,6 +170,30 @@ What is not yet as in Java, and what it would take to see it.
 | "With the same name as the targeted creature" is about the name it had when it left, also if it was a copy only for as long as something was attached to it: Eradicate on a creature with Dinosaur Headdress (seed 3111000, game 60) | What is attached comes off as the creature leaves, which ends the copy, and then the name counts that is printed on it |
 | A static triggered ability of a spell belongs to whoever cast it, even if the spell has left the stack before the ability runs: Approach of the Second Sun, cast with Talent of the Telepath and put into the graveyard with the other revealed cards (seed 3110000, game 168) | `TriggerHandler.runWaitingTrigger` asks who controls the card by then, and in a graveyard that is its owner |
 
+## Cards that wait
+
+Cards from the list of single pieces that are still refused, because each needs something of its own that no other
+card here asks for. None of them is impossible.
+
+| Cards | What it would take |
+|---|---|
+| March of Swirling Mist, Taste of Paradise, Kayla's Kindling (through a card in its spellbook) | `Announce$` with another name than X: a second number that is chosen next to X and that costs and targets depend on. `Cost` and `Ctx` know one |
+| Raging River, Camouflage | Piles of blockers. Raging River keeps them as imprinted cards on effects it finds by name, Camouflage replaces the declaration of blocks (`DeclareBlocker`) and deals blockers out at random |
+| Urza, Academy Headmaster | `GenericChoice` whose sixty choices have targets of their own, and one of them at random |
+| Master of the Wild Hunt | `DividerOnResolution$`: damage that another player divides as if it were combat damage |
+| Herald of Leshrac | A cost that is paid by gaining control (`CostGainControl`) |
+| Killing Wave | `LoseLifeMap$`: several players lose life as one event for "whenever one or more" |
+| Ashiok, Wicked Manipulator | Paying life replaced by exiling from the library, for part of a cost (`NotDefinedReplacedSimultaneousETB`) |
+| Conundrum Sphinx | A named card for each player. Here a card has the names that were chosen for it |
+| Martyrdom | `TransferActivator$`: an ability that somebody gives away but only they can use |
+| Thromok the Insatiable | `Devour:X` where X is what it has devoured |
+| Vedalken Squirrel-Whacker | Trading a die result for power or toughness (`DicePTExchanges`) |
+| Wall of Shadows | Asks for the words in `ValidTgts$`, which are gone once they are read |
+| Gutmorn, Pactbound Servant | A trigger whose controller is named by `TriggerController$` and that has conditions as well |
+| A-Baba Lysaga, Night Witch | `AnnounceType$` as a spell is cast |
+| Backdraft | The damage that a spell, kept as a copy, dealt this turn |
+| Thoughtsteal Sprites | Only Vendillion Clique, which is in its spellbook |
+
 ## Suspected bugs in Java
 
 Rulings that are copied as they are, because Java is the spec, but that look like mistakes in it. Mistakes of
