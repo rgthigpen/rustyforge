@@ -22,6 +22,8 @@ pub enum Key {
     Activator,
     /// What let a land be played. No script can refer to it.
     Allowing,
+    /// What somebody gained life from.
+    LifeFrom,
     Card,
     Cards,
     /// What did it, where that is a spell or ability.
@@ -784,7 +786,7 @@ impl Lower<'_> {
             }
             T::LifeGained | T::Taps => {
                 if let Some(f) = r.get("ValidSource").filter(|_| mode == T::LifeGained) {
-                    tests.push(Test::Any { key: Key::Source, filter: self.filter(f)?, inverted: false });
+                    tests.push(Test::Any { key: Key::LifeFrom, filter: self.filter(f)?, inverted: false });
                 }
                 if mode == T::LifeGained && r.flag("Spell")? {
                     tests.push(Test::Flag(Flag::BySpell, true));
@@ -990,7 +992,10 @@ impl Cause {
     /// Everything that is not in a list, and the only one who was attacked, to tell similar triggers apart.
     pub(crate) fn singles(&self) -> impl Iterator<Item = Target> {
         let alone = |k: &Key, list: &Vec<_>| !k.is_list() || list.len() == 1 && *k == Key::AttackedTarget;
-        let singles = self.objects.iter().filter(move |(k, list)| alone(k, list)).flat_map(|(_, list)| list);
+        // these are only tested. Java: `setTriggeringObjects` of `TriggerLandPlayed` and `TriggerLifeGained`
+        let told = |k: &Key| !matches!(k, Key::Allowing | Key::LifeFrom);
+        let singles = self.objects.iter().filter(move |(k, list)| told(k) && alone(k, list));
+        let singles = singles.flat_map(|(_, list)| list);
         singles.filter_map(|(t, _)| match t {
             Thing::Card(s) => Some(Target::Card(s.obj)),
             Thing::Player(p) => Some(Target::Player(*p)),

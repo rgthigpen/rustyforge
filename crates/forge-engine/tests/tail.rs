@@ -460,6 +460,22 @@ fn whoever_has_the_initiative_brings_soldiers() {
     assert_eq!(p.life(YOU), 16, "{}", p.log());
 }
 
+/// Java: `Game.onPlayerLost` hands it on before it looks whether the game is over.
+#[test]
+fn the_initiative_of_whoever_loses_goes_to_the_winner() {
+    let mut p = with(&["Plains"; 5]);
+    let giant = p.field(YOU, &["Hill Giant"])[0];
+    p.hand(ME, &["Undercellar Sweep"]);
+    p.moves(ME, &["cast Undercellar Sweep"]);
+    p.run(1);
+    assert_eq!(p.game.initiative, Some(ME), "{}", p.log());
+    p.game.player_mut(ME).life = 1;
+    p.moves(YOU, &["attack Hill Giant"]);
+    p.run(1);
+    assert_eq!(p.zone(giant), Zone::Battlefield);
+    assert_eq!((p.game.winner, p.game.initiative), (Some(Some(YOU)), Some(YOU)), "{}", p.log());
+}
+
 /// Java: `StaticAbilityCantAttackBlock`, `ValidAttackerRelative`.
 #[test]
 fn a_cursed_creature_fears_what_is_as_strong_as_it_is_tough() {
