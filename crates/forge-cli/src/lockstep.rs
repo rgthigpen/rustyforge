@@ -461,20 +461,20 @@ impl Follower {
                 let moved = |m: &Record| m.kind() == "move" && Some(m.id(1)) == card;
                 let own = card.and_then(|c| self.ids.get(&c)).map(|c| &g.card(*c).rules.triggers);
                 let costs = own.is_some_and(|all| all.iter().any(|t| t.immediate && t.cost.is_some()));
+                // `PlayerControllerAi.chooseContraptionsToCrank` asks itself whether it would use the trigger of each,
+                // also if that has no target then. What it cranks is written down and compared as a choice
+                let is_contraption = |id: &CardId| g.card(*id).rules.types.has_subtype("Contraption");
+                let cranks = || {
+                    let mut after = here.iter().skip_while(|o| !std::ptr::eq(*o, r));
+                    card.and_then(|id| self.ids.get(&id)).is_some_and(is_contraption)
+                        && after.any(|c| c.kind() == "choose" && c.get(3) == "entity")
+                };
                 match (what, r.get(3)) {
                     ("action", "yes") => here.iter().any(picked) && !here.iter().any(moved),
-                    ("trigger", "no") => costs,
+                    ("trigger", "no") => costs || cranks(),
+                    ("trigger", _) => cranks(),
                     _ => false,
                 }
-            }
-            // `PlayerControllerAi.chooseContraptionsToCrank` asks itself whether it would use the trigger of each, also
-            // if that has no target then. What it cranks is written down and compared as a choice
-            "confirm" if r.get(2).starts_with("trigger ") => {
-                let card = r.get(2).rsplit(' ').next().and_then(|id| id.parse().ok());
-                let here = self.records[self.at.min(start)..start].iter().skip_while(|o| !std::ptr::eq(*o, r));
-                let chosen = |c: &Record| c.kind() == "choose" && c.get(3) == "entity";
-                let is_contraption = |id: &CardId| g.card(*id).rules.types.has_subtype("Contraption");
-                card.and_then(|id| self.ids.get(&id)).is_some_and(is_contraption) && here.into_iter().any(chosen)
             }
             // `AiController` returns every way to play a land at once: the other side, or what another effect
             // allows. `PhaseHandler` tries them all, and by the second one the card is on the battlefield
