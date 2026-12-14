@@ -153,6 +153,30 @@ bad choice has to be made.
   blame: both its ways to decide clear the targets first. So the list of modes would have to be an old
   one, which `PlayerControllerAi.chooseModeForAbility` returns without looking at it again.
 
+## Speed: do not ask every card on the table
+
+Not a broken rule, but something the Rust AI has to do better from the start.
+
+To find out whether something may be cast, activated, attacked with or targeted, Java goes through everything
+on the battlefield, in graveyards, in exile, on the stack and in the command zone, and through all static
+abilities of each, every single time (`StaticAbilityCantBeCast.cantBeCastAbility` and some 60 classes like it).
+Forge's AI asks this for every card and ability that it considers, and again for each line that it plays out in its
+head. It works against a time limit (`Game.getAITimeout`), so on a full board it has less time left to think.
+
+Our rules engine had the same weakness, and worse: it made a copy of each permanent with a static ability before it
+looked at what that ability was about. In a game with about 150 Troubling Tribbles (which can't block, so each has one)
+a turn took seconds. Of the time, 62% went into "what may this player do now", and 41% into those copies. The game is
+`forge stress 1 1797209854` at 94250d5. A game with 50 and more tokens is normal in Commander.
+
+For the AI this means:
+
+- Ask the index of static abilities by kind ("is there anything that forbids casting?"), never all cards.
+- Equal tokens are one question, not fifty: evaluate, attack and block by groups of the same creature.
+- Work out what a player may do once for each state of the game and keep it, instead of asking again for each idea.
+- When it plays ahead, it must not copy the whole game for each step.
+- Measure it on boards with 50, 200 and 500 tokens before calling it done, and let it think longer on such boards
+  rather than worse.
+
 ## Adding to this list
 
 Whoever adds an `AI_ODDITY` to the replayer adds a line here in the same commit: what the AI does, with
