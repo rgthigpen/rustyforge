@@ -76,6 +76,8 @@ struct Counter {
     destroy: bool,
     /// Remembers the spells and abilities themselves.
     remember_item: bool,
+    /// The cards that were spliced onto it are remembered, even if it is not countered.
+    remember_spliced: bool,
     /// Only what would destroy one of these.
     destroyer_of: Option<Filter>,
     /// One of these is chosen instead of `to`.
@@ -169,6 +171,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 remember_cost: r.get("RememberCounteredCMC").is_some(),
                 destroy: r.get("DestroyPermanent").is_some(),
                 remember_item: r.get("RememberCounteredSA").is_some(),
+                remember_spliced: r.get("RememberSplicedOntoCounteredSpell").is_some(),
                 destroyer_of: r.get("ConditionWouldDestroy").map(|f| l.filter(f)).transpose()?,
                 places,
             })
@@ -215,6 +218,11 @@ impl Game {
             return things.filter_map(spell_item).map(now).collect();
         }
         self.stack_positions(d, ctx, steps).into_iter().map(|at| self.stack[at].clone()).collect()
+    }
+
+    /// The spells and abilities that a filter refers to, as they are now or last were.
+    pub(crate) fn items_of(&self, d: &Defined, ctx: &Ctx) -> Vec<StackItem> {
+        self.spells(&What::Spells(d.clone()), ctx, &[])
     }
 
     /// Where on the stack the spells and abilities are that this refers to.
@@ -467,6 +475,10 @@ impl Act for Counter {
             {
                 continue;
             }
+            if self.remember_spliced {
+                let cards: Vec<_> = item.ctx.spliced.iter().map(|id| Target::Card(g.obj(*id))).collect();
+                g.remember(ctx, cards);
+            }
             let itself = item.as_target(g);
             let countered = match item.spell {
                 Some(id) => {
@@ -492,7 +504,7 @@ impl Act for Counter {
                 continue;
             }
             if self.destroy && item.spell.is_none() && g.on_battlefield(item.ctx.source.obj) {
-                g.destroy(io, &[host], true)?;
+                g.destroy(io, &[host], true, Some(ctx.you))?;
             }
             if self.remember {
                 let card = Target::Card(g.obj(host));
@@ -599,7 +611,7 @@ fn would_destroy(g: &Game, io: Io<'_, '_>, item: &StackItem, wanted: &Filter, ct
             let mut trial = g.clone();
             let there = trial.obj(id);
             if legal {
-                trial.destroy(io, &[id], regenerate)?;
+                trial.destroy(io, &[id], regenerate, None)?;
                 if !trial.on_battlefield(there) {
                     return Ok(true);
                 }

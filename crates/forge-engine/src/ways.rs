@@ -25,6 +25,8 @@ use crate::turn::Stop;
 pub(crate) const KEYWORDS: &[&str] = &[
     "Awaken",
     "Cascade",
+    "Cumulative upkeep",
+    "Decayed",
     "Disturb",
     "Embalm",
     "Flanking",

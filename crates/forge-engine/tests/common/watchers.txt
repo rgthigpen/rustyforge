@@ -1,0 +1,958 @@
+# Cards for tests of triggers that only watch, made up for this purpose.
+
+Name:Watch Destroyed
+ManaCost:1
+Types:Enchantment
+T:Mode$ Destroyed | ValidCauser$ Player.Opponent | ValidCard$ Permanent.YouCtrl | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch Destroyed.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Number$1
+
+Name:Watch Resolves
+ManaCost:1
+Types:Enchantment
+T:Mode$ AbilityResolves | ValidSource$ Creature.YouCtrl | ValidSpellAbility$ Activated | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch Resolves.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Number$1
+
+Name:Watch Tokens
+ManaCost:1
+Types:Enchantment
+T:Mode$ TokenCreatedOnce | ValidToken$ Creature.YouOwn | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch Tokens.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Number$1
+
+Name:Watch FirstTokens
+ManaCost:1
+Types:Enchantment
+T:Mode$ TokenCreatedOnce | OnlyFirst$ You | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch FirstTokens.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Number$1
+
+Name:Watch Sacrifices
+ManaCost:1
+Types:Enchantment
+T:Mode$ SacrificedOnce | ValidCard$ Creature | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch Sacrifices.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:TriggerCount$Amount
+
+Name:Watch Discoveries
+ManaCost:1
+Types:Enchantment
+T:Mode$ Discover | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch Discoveries.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:TriggerCount$Amount
+
+Name:Watch Evidence
+ManaCost:1
+Types:Enchantment
+T:Mode$ CollectEvidence | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch Evidence.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Number$1
+
+Name:Watch Forage
+ManaCost:1
+Types:Enchantment
+T:Mode$ Forage | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch Forage.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Number$1
+
+Name:Watch Mills
+ManaCost:1
+Types:Enchantment
+T:Mode$ Milled | ValidPlayer$ You | ValidCard$ Card.nonLand | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch Mills.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Number$1
+
+Name:Watch Evolution
+ManaCost:1
+Types:Enchantment
+T:Mode$ Evolved | ValidCard$ Creature.YouCtrl | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch Evolution.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Number$1
+
+Name:Watch Blocks
+ManaCost:1
+Types:Enchantment
+T:Mode$ AttackerBlockedOnce | ValidCard$ Creature.YouCtrl | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch Blocks.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Number$1
+
+Name:Watch Fights
+ManaCost:1
+Types:Enchantment
+T:Mode$ Fight | ValidCard$ Creature.YouCtrl | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch Fights.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Number$1
+
+Name:Watch OneFight
+ManaCost:1
+Types:Enchantment
+T:Mode$ FightOnce | ValidCard$ Creature.YouCtrl | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch OneFight.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Number$1
+
+Name:Watch Mentors
+ManaCost:1
+Types:Enchantment
+T:Mode$ Mentored | ValidSource$ Creature.YouCtrl | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch Mentors.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Number$1
+
+Name:Watch Training
+ManaCost:1
+Types:Enchantment
+T:Mode$ Trains | ValidCard$ Creature.YouCtrl | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch Training.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Number$1
+
+Name:Watch Champions
+ManaCost:1
+Types:Enchantment
+T:Mode$ Championed | ValidCard$ Elf | ValidSource$ Creature.YouCtrl | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch Champions.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Number$1
+
+Name:Watch Dread
+ManaCost:1
+Types:Enchantment
+T:Mode$ ManifestDread | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch Dread.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Number$1
+
+Name:Watch Prevention
+ManaCost:1
+Types:Enchantment
+T:Mode$ DamagePreventedOnce | ValidTarget$ You | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch Prevention.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:TriggerCount$DamageAmount
+
+Name:Watch Untapping
+ManaCost:1
+Types:Enchantment
+T:Mode$ UntapAll | ValidCards$ Creature | ValidPlayer$ You | Phase$ Untap | PlayerTurn$ True | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch Untapping.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:TriggerCount$Amount
+
+Name:Watch Phasing
+ManaCost:1
+Types:Enchantment
+T:Mode$ PhaseOutAll | ValidCards$ Permanent.phasedOutOther | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch Phasing.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Number$1
+
+Name:Two Sprouts
+ManaCost:1
+Types:Sorcery
+A:SP$ Token | TokenAmount$ 2 | TokenScript$ g_1_1_saproling | SpellDescription$ Create two 1/1 green Saproling creature tokens.
+
+Name:Give Up All
+ManaCost:1
+Types:Sorcery
+A:SP$ SacrificeAll | ValidCards$ Creature.YouCtrl | SpellDescription$ Sacrifice all creatures you control.
+
+Name:Find Three
+ManaCost:1
+Types:Sorcery
+A:SP$ Discover | Num$ 3 | SpellDescription$ Discover 3.
+
+Name:Mill Three
+ManaCost:1
+Types:Sorcery
+A:SP$ Mill | NumCards$ 3 | Defined$ You | SpellDescription$ Mill three cards.
+
+Name:Bear Fight
+ManaCost:1
+Types:Sorcery
+A:SP$ Fight | ValidTgts$ Creature.YouCtrl | TgtPrompt$ Yours | Defined$ Valid Creature.OppCtrl | SpellDescription$ Fight.
+
+Name:See Dread
+ManaCost:1
+Types:Sorcery
+A:SP$ ManifestDread | SpellDescription$ Manifest dread.
+
+Name:Shelter
+ManaCost:1
+Types:Instant
+A:SP$ Effect | ReplacementEffects$ RPrevent | SpellDescription$ Prevent all damage that would be dealt to you this turn.
+SVar:RPrevent:Event$ DamageDone | Prevent$ True | ActiveZones$ Command | ValidTarget$ You | Description$ Prevent all damage that would be dealt to you this turn.
+
+Name:Everyone Out
+ManaCost:1
+Types:Sorcery
+A:SP$ Phases | AllValid$ Creature | SpellDescription$ All creatures phase out.
+
+Name:Clue Finder
+ManaCost:1
+Types:Creature Elf
+PT:1/1
+A:AB$ Draw | Cost$ CollectEvidence<2> | NumCards$ 1 | SpellDescription$ Draw a card.
+
+Name:Food Finder
+ManaCost:1
+Types:Creature Squirrel
+PT:1/1
+A:AB$ Draw | Cost$ Forage | NumCards$ 1 | SpellDescription$ Draw a card.
+
+Name:Growing Elf
+ManaCost:1
+Types:Creature Elf
+PT:1/1
+K:Evolve
+
+Name:Elf Teacher
+ManaCost:1
+Types:Creature Elf
+PT:3/3
+K:Mentor
+
+Name:Elf Pupil
+ManaCost:1
+Types:Creature Elf
+PT:1/1
+K:Training
+
+Name:Elf Champion
+ManaCost:1
+Types:Creature Elf
+PT:3/3
+K:Champion:Elf
+
+Name:Fading Imp
+ManaCost:1
+Types:Creature Imp
+PT:1/1
+K:Phasing
+T:Mode$ PhaseOut | ValidCard$ Card.phasedOutSelf | Execute$ TrigGain | TriggerDescription$ Whenever CARDNAME phases out, you gain 1 life.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 1
+
+Name:Costly Friend
+ManaCost:1
+Types:Creature Efreet
+PT:2/2
+K:Echo:1
+T:Mode$ PayEcho | ValidCard$ Card.Self | Paid$ True | Execute$ TrigGain | TriggerDescription$ When CARDNAME's echo cost is paid, you gain 4 life.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 4
+
+Name:Break It
+ManaCost:1
+Types:Instant
+A:SP$ Destroy | ValidTgts$ Creature | SpellDescription$ Destroy target creature.
+
+Name:Any Creature
+ManaCost:1
+Types:Sorcery
+A:SP$ NameCard | AtRandom$ True | ValidCards$ Creature.nonArtifact+cmcEQX | SubAbility$ DBConjure | SpellDescription$ Conjure a random nonartifact creature card with mana value 2 onto the battlefield.
+SVar:DBConjure:DB$ MakeCard | Name$ ChosenName | Conjure$ True | Zone$ Battlefield | SubAbility$ DBClearNamed
+SVar:DBClearNamed:DB$ Cleanup | ClearNamedCard$ True
+SVar:X:Number$2
+
+Name:Any Legend
+ManaCost:1
+Types:Sorcery
+A:SP$ NameCard | Defined$ You | ValidCards$ Creature.Legendary | AILogic$ MakeCard | SubAbility$ DBConjure | SpellDescription$ Choose a legendary creature card name and conjure that card onto the battlefield.
+SVar:DBConjure:DB$ MakeCard | Name$ ChosenName | Conjure$ True | Zone$ Battlefield | SubAbility$ DBClearNamed
+SVar:DBClearNamed:DB$ Cleanup | ClearNamedCard$ True
+
+Name:Type Guide
+ManaCost:1
+Types:Creature Human
+PT:1/1
+A:AB$ ChooseType | Cost$ 0 | Defined$ You | Type$ Land | SubAbility$ DBPump | SpellDescription$ Choose a land type. Target creature you control gains landwalk of that type until end of turn.
+SVar:DBPump:DB$ Pump | ValidTgts$ Creature.YouCtrl | KW$ Landwalk:ChosenType | DefinedKW$ ChosenType
+
+Name:Wandering Scout
+ManaCost:1
+Types:Creature Human
+PT:2/2
+K:ETBReplacement:Other:ChooseLT
+SVar:ChooseLT:DB$ ChooseType | Defined$ You | Type$ Basic Land | SpellDescription$ As CARDNAME enters, choose a basic land type.
+S:Mode$ Continuous | AffectedDefined$ Self | AddKeyword$ Landwalk:ChosenType | Description$ CARDNAME has landwalk of the chosen type.
+
+Name:Type Emissary
+ManaCost:1
+Types:Creature Angel
+PT:3/3
+K:ETBReplacement:Other:ChooseCT
+SVar:ChooseCT:DB$ ChooseType | Defined$ You | Type$ Card | SpellDescription$ As CARDNAME enters, choose a card type.
+S:Mode$ Continuous | Affected$ You,Creature.YouCtrl | AddKeyword$ Protection:ChosenType | Description$ You and creatures you control have protection from the chosen card type.
+
+Name:Player Nemesis
+ManaCost:1
+Types:Creature Merfolk
+PT:3/1
+K:ETBReplacement:Other:ChooseP
+SVar:ChooseP:DB$ ChoosePlayer | Defined$ You | Choices$ Player | SpellDescription$ As CARDNAME enters, choose a player.
+S:Mode$ Continuous | AddKeyword$ Protection:Player.PlayerUID_ChosenPlayerUID:ChosenPlayerName | AffectedDefined$ Self | Description$ CARDNAME has protection from the chosen player.
+
+Name:Safe From Them
+ManaCost:1
+Types:Sorcery
+A:SP$ Pump | Defined$ You | KW$ Protection:Player.PlayerUID_ChosenPlayerUID:ChosenPlayerName | DefinedKW$ Opponent | Duration$ UntilYourNextTurn | SpellDescription$ You gain protection from each opponent until your next turn.
+
+Name:Secret Hunter
+ManaCost:1
+Types:Creature Cat
+PT:2/2
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigChooseOpp | TriggerDescription$ When CARDNAME enters, secretly choose an opponent.
+SVar:TrigChooseOpp:DB$ ChoosePlayer | Defined$ You | Choices$ Opponent | Secretly$ True
+A:AB$ GainLife | Cost$ RevealChosen<Player> | LifeAmount$ 3 | GameActivationLimit$ 1 | SpellDescription$ You gain 3 life.
+
+Name:Secret Keeper
+ManaCost:1
+Types:Creature Cat
+PT:2/2
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigChoose | TriggerDescription$ When CARDNAME enters, secretly choose Elf or Goblin.
+SVar:TrigChoose:DB$ ChooseType | Type$ Creature | ValidTypes$ Elf,Goblin | Secretly$ True
+A:AB$ GainLife | Cost$ Sac<1/CARDNAME> RevealChosen<Type/creature type> | LifeAmount$ 3 | SpellDescription$ You gain 3 life.
+
+Name:Land Changer
+ManaCost:1
+Types:Enchantment
+K:ETBReplacement:Other:ChooseType1
+SVar:ChooseType1:DB$ ChooseType | Defined$ You | Type$ Basic Land | SubAbility$ ChooseType2 | SpellDescription$ As CARDNAME enters, choose two basic land types.
+SVar:ChooseType2:DB$ ChooseType | Defined$ You | Type$ Basic Land | ChooseType2$ True
+S:Mode$ Continuous | Affected$ Land.Basic+ChosenType | AddType$ ChosenType2 | RemoveLandTypes$ True | Description$ Basic lands of the first chosen type are the second chosen type.
+
+Name:Type Notebook
+ManaCost:1
+Types:Artifact
+A:AB$ ChooseType | Cost$ 0 | Defined$ You | ValidTypes$ Elf,Goblin | Type$ Creature | Note$ True | ChooseNoted$ True | SubAbility$ DBGain | SpellDescription$ Note a creature type that hasn't been noted.
+SVar:DBGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Count$Valid Creature.ChosenType+YouCtrl
+
+Name:Jaguar Cub
+ManaCost:1
+Types:Creature Cat
+PT:2/2
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigChooseCT | TriggerDescription$ When CARDNAME enters, choose a random creature type that a creature card in target opponent's deck has.
+SVar:TrigChooseCT:DB$ ChooseType | ValidTgts$ Opponent | AtRandom$ True | Type$ CreatureInTargetedDeck | SubAbility$ DBGain
+SVar:DBGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Count$Valid Creature.ChosenType
+
+Name:Last Witness
+ManaCost:1
+Types:Creature Spirit
+PT:1/1
+T:Mode$ Destroyed | ValidCard$ Creature.YouCtrl | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Whenever a creature you control is destroyed, you gain 1 life.
+T:Mode$ SacrificedOnce | ValidCard$ Creature | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Whenever you sacrifice one or more creatures, you gain 1 life.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 1
+
+Name:Story Doubler
+ManaCost:1
+Types:Legendary Creature Dwarf
+PT:4/5
+K:Storied
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigGain | TriggerDescription$ When CARDNAME enters, you gain 1 life.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 1
+S:Mode$ Panharmonicon | ValidCard$ Dwarf.YouCtrl | Condition$ EnduringStory | Description$ As long as you have an enduring story, if an ability of a Dwarf you control triggers, that ability triggers an additional time.
+
+Name:Poison Ward
+ManaCost:1
+Types:Enchantment
+S:Mode$ CantPutCounter | ValidPlayer$ You | CounterType$ POISON | Description$ You can't get poison counters.
+
+Name:Poison Both
+ManaCost:1
+Types:Sorcery
+A:SP$ PutCounter | Defined$ Player | CounterType$ POISON | CounterNum$ 2 | SpellDescription$ Each player gets two poison counters.
+
+Name:Token Bloom
+ManaCost:1
+Types:Creature Fractal
+PT:4/4
+R:Event$ CreateToken | ActiveZones$ Battlefield | ValidPlayer$ You | Layer$ Copy | ReplaceWith$ DBCopy | Description$ If you would create one or more tokens, they're copies of another creature you control instead.
+SVar:DBCopy:DB$ ReplaceToken | Type$ ReplaceToken | ValidChoices$ Creature.Other+YouCtrl | TokenScript$ Chosen
+
+Name:Same Number
+ManaCost:1
+Types:Sorcery
+A:SP$ ChooseNumber | Defined$ Player | Min$ 1 | Max$ 3 | Secretly$ True | MatchedAbility$ GainOne | UnmatchedAbility$ GainFive | SpellDescription$ Each player secretly chooses a number between 1 and 3. You gain 1 life if they are the same, and 5 otherwise.
+SVar:GainOne:DB$ GainLife | LifeAmount$ 1
+SVar:GainFive:DB$ GainLife | LifeAmount$ 5
+
+Name:Highest Number
+ManaCost:1
+Types:Sorcery
+A:SP$ ChooseNumber | Defined$ Player | Min$ 1 | Max$ 3 | Secretly$ True | Highest$ LoseThat | RememberHighest$ True | SubAbility$ DBGain | SpellDescription$ Each player secretly chooses a number. Each player with the highest number loses that much life. If you are one of them, you gain 7 life.
+SVar:LoseThat:DB$ LoseLife | Defined$ Remembered | LifeAmount$ X
+SVar:X:Count$ChosenNumber
+SVar:DBGain:DB$ GainLife | LifeAmount$ 7 | ConditionPlayerDefined$ Remembered | ConditionPlayerContains$ You
+
+Name:Guessing Trap
+ManaCost:1
+Types:Artifact
+A:AB$ ChooseNumber | Cost$ 0 | Secretly$ True | Min$ 1 | Max$ 3 | RemoveChoices$ Remembered | Guesser$ Opponent | GuessWrong$ DBLoseLife | GuessCorrect$ DBSac | RememberChosen$ True | SpellDescription$ Secretly choose a number between 1 and 3 that hasn't been chosen. An opponent guesses which. If they guess wrong, they lose life equal to the number they guessed. If they guess right, sacrifice CARDNAME.
+SVar:DBLoseLife:DB$ LoseLife | Defined$ RememberedPlayer | LifeAmount$ Count$ChosenNumber
+SVar:DBSac:DB$ Sacrifice
+
+Name:Two Of Three
+ManaCost:1
+Types:Sorcery
+A:SP$ GenericChoice | NumRandomChoices$ 2 | Choices$ GainOne,GainTwo,GainFour | SpellDescription$ You gain 1, 2 or 4 life, out of two of these at random.
+SVar:GainOne:DB$ GainLife | LifeAmount$ 1 | SpellDescription$ One
+SVar:GainTwo:DB$ GainLife | LifeAmount$ 2 | SpellDescription$ Two
+SVar:GainFour:DB$ GainLife | LifeAmount$ 4 | SpellDescription$ Four
+
+Name:Missing Color
+ManaCost:1
+Types:Artifact
+A:AB$ ChooseColor | Cost$ 0 | Defined$ You | ColorsFrom$ ValidHand Card.YouOwn | SubAbility$ DBAnimate | SpellDescription$ CARDNAME becomes a color of a card in your hand.
+SVar:DBAnimate:DB$ Animate | Defined$ Self | Colors$ ChosenColor | Duration$ Permanent
+A:AB$ ChooseColor | Cost$ 1 | Random$ True | ExcludeColorsFrom$ Self | SubAbility$ DBAnimate | SpellDescription$ CARDNAME becomes a color that it isn't, at random.
+
+Name:Card Of Tokens
+ManaCost:1
+Types:Sorcery
+A:SP$ MakeCard | Name$ Grizzly Bears | TokenCard$ True | Zone$ Hand | SubAbility$ DBGain | SpellDescription$ Put a Grizzly Bears token card into your hand. You gain 1 life for each token in your hand.
+SVar:DBGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Count$ValidHand Card.token+YouOwn
+
+Name:Late Regret
+ManaCost:1
+Types:Sorcery
+K:Kicker:1
+A:SP$ GainLife | LifeAmount$ 1 | SubAbility$ DelTrig | SpellDescription$ You gain 1 life. If this spell was kicked, you gain 5 life at the beginning of the next end step.
+SVar:DelTrig:DB$ DelayedTrigger | Mode$ Phase | Phase$ End of Turn | ValidPlayer$ Player | Condition$ Kicked | Execute$ GainFive | TriggerDescription$ At the beginning of the next end step, you gain 5 life.
+SVar:GainFive:DB$ GainLife | LifeAmount$ 5
+
+Name:Changed Mind
+ManaCost:1
+Types:Sorcery
+K:Kicker:1
+A:SP$ DelayedTrigger | Mode$ Phase | Phase$ End of Turn | Execute$ GainFive | SubAbility$ DBCleanup | SpellDescription$ You gain 5 life at the beginning of the next end step, unless this spell was kicked.
+SVar:GainFive:DB$ GainLife | LifeAmount$ 5
+SVar:DBCleanup:DB$ Cleanup | ClearTriggered$ True | Condition$ Kicked
+
+Name:Two Sided Pup
+ManaCost:2 G
+Types:Creature Wolf
+PT:2/2
+AlternateMode:DoubleFaced
+ALTERNATE
+Name:Two Sided Hound
+Types:Legendary Creature Wolf
+PT:5/5
+
+Name:Legend In Hand
+ManaCost:1
+Types:Sorcery
+A:SP$ NameCard | Defined$ You | ValidCards$ Creature.Legendary | AtRandom$ True | SubAbility$ DBConjure | SpellDescription$ Conjure a random legendary creature card into your hand.
+SVar:DBConjure:DB$ MakeCard | Name$ ChosenName | Conjure$ True | Zone$ Hand
+
+Name:Paid Passage
+ManaCost:no cost
+Types:Land
+R:Event$ Moved | ValidCard$ Card.Self | Destination$ Battlefield | ReplaceWith$ DBChooseBasic | ReplacementResult$ Updated | Description$ As this land enters, choose a basic land type. Then you may pay 2 life. If you don't, it enters tapped.
+SVar:DBChooseBasic:DB$ ChooseType | ETB$ True | Type$ Basic Land | SubAbility$ DBTap
+SVar:DBTap:DB$ Tap | ETB$ True | Defined$ Self | UnlessCost$ PayLife<2> | UnlessPayer$ You
+S:Mode$ Continuous | AffectedDefined$ Self | AddType$ ChosenType | RemoveLandTypes$ True | Description$ This land is the chosen type.
+
+Name:Last Regret
+ManaCost:1
+Types:Creature Vampire
+PT:3/3
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigDelay | Static$ True
+SVar:TrigDelay:DB$ DelayedTrigger | Mode$ ChangesZone | Origin$ Battlefield | Destination$ Any | ValidCard$ Card.StrictlySelf | Execute$ TrigGain
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 2
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Any | ValidCard$ Card.Self | Execute$ DBCleanup | Static$ True
+SVar:DBCleanup:DB$ Cleanup | ClearTriggered$ True
+
+Name:Sprouts For All
+ManaCost:1
+Types:Sorcery
+A:SP$ Token | TokenScript$ r_1_1_goblin | TokenOwner$ Player | SpellDescription$ Each player creates a 1/1 red Goblin creature token.
+
+Name:Safe Virtue
+ManaCost:1
+Types:Creature Avatar
+PT:0/4
+S:Mode$ Continuous | Affected$ You | AddKeyword$ Protection:Player.Opponent | Description$ You have protection from each of your opponents.
+
+Name:Elf Printer
+ManaCost:1
+Types:Artifact
+K:ETBReplacement:Other:ChooseColor
+SVar:ChooseColor:DB$ ChooseColor | Defined$ You | SubAbility$ ChooseCT
+SVar:ChooseCT:DB$ ChooseType | Defined$ You | ValidTypes$ Elf,Goblin | Type$ Creature
+A:AB$ Token | Cost$ 0 | TokenScript$ r_1_1_goblin | TokenTypes$ ChosenType | TokenColors$ ChosenColor | Destination$ Exile | SpellDescription$ Create a token of the chosen color and type.
+
+Name:Noted Bats
+ManaCost:1
+Types:Sorcery
+A:SP$ Token | Cost$ 1 ExileFromGrave<1/Creature> | TokenScript$ r_1_1_goblin | TokenRemembered$ ExiledCards | AddTriggersFrom$ ExiledCards | SpellDescription$ Create a token that remembers the exiled card and has its triggered abilities.
+
+Name:Fleeting Copy
+ManaCost:1
+Types:Sorcery
+A:SP$ Token | TokenScript$ r_1_1_goblin | AtEOT$ Exile | AtEOTCondition$ X | SpellDescription$ Create a token. At the beginning of the next end step, exile it if you control an artifact.
+SVar:X:Count$Valid Artifact.YouCtrl
+
+Name:Season Of Tests
+ManaCost:1
+Types:Sorcery
+A:SP$ Charm | Choices$ GainOne,GainFour,GainNine | CharmNum$ 5 | MinCharmNum$ 0 | CanRepeatModes$ True | Pawprint$ 5 | AdditionalDescription$ Choose up to five worth of modes.
+SVar:GainOne:DB$ GainLife | Pawprint$ 1 | LifeAmount$ 1 | SpellDescription$ One
+SVar:GainFour:DB$ GainLife | Pawprint$ 2 | LifeAmount$ 4 | SpellDescription$ Four
+SVar:GainNine:DB$ GainLife | Pawprint$ 3 | LifeAmount$ 9 | SpellDescription$ Nine
+
+Name:Their Choice
+ManaCost:1
+Types:Sorcery
+A:SP$ Charm | Chooser$ Opponent | Choices$ GainOne,GainFour | SpellDescription$ An opponent chooses one
+SVar:GainOne:DB$ GainLife | LifeAmount$ 1 | SpellDescription$ One
+SVar:GainFour:DB$ GainLife | LifeAmount$ 4 | SpellDescription$ Four
+
+Name:Any Creature Of All
+ManaCost:1
+Types:Sorcery
+A:SP$ ChooseCard | Choices$ Creature.powerGE3 | AtRandom$ True | AllCards$ True | SubAbility$ DBGain | SpellDescription$ Choose a creature card at random among all cards. You gain life equal to its power.
+SVar:DBGain:DB$ GainLife | LifeAmount$ X
+SVar:X:ChosenCard$CardPower
+
+Name:High Arbiter
+ManaCost:1
+Types:Creature Sphinx
+PT:5/5
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigName | TriggerDescription$ When CARDNAME enters, choose the name of a nonland card in your hand.
+SVar:TrigName:DB$ NameCard | Defined$ You | ValidCards$ Card.nonLand | ChooseFromDefinedCards$ ValidHand Card.YouOwn | SubAbility$ DBGain
+SVar:DBGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Count$ValidHand Card.NamedCard
+
+Name:Lucky Dice
+ManaCost:1
+Types:Sorcery
+A:SP$ RollDice | Amount$ 3 | Sides$ 1 | MaxRollsResults$ True | SubAbility$ DBGain | SpellDescription$ Roll three one-sided dice. You gain 5 life if all of them are as high as they can be.
+SVar:DBGain:DB$ GainLife | LifeAmount$ 5 | ConditionCheckSVar$ MaxRolls | ConditionSVarCompare$ EQ3
+
+Name:Exact Shot
+ManaCost:1
+Types:Enchantment
+T:Mode$ DamageDone | ValidSource$ Card.YouCtrl | ValidTarget$ Creature | DamageAmount$ EQTargetToughness | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Whenever a source you control deals damage to a creature equal to its toughness, you gain 1 life.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 1
+
+Name:Deep Anchor
+ManaCost:1
+Types:Artifact
+A:AB$ Scry | Cost$ 0 | ScryNum$ 3 | SpellDescription$ Scry 3.
+T:Mode$ Scry | ValidPlayer$ You | ToBottom$ True | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Whenever you put cards on the bottom with scry, you gain that much life.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:TriggerCount$ScryBottom
+
+Name:Present Case
+ManaCost:1
+Types:Sorcery
+A:SP$ GainLife | LifeAmount$ 1 | SubAbility$ DBWhen | SpellDescription$ You gain 1 life. When you do this, if you control an artifact, you gain 3 life.
+SVar:DBWhen:DB$ ImmediateTrigger | Defined$ You | Execute$ TrigGain | IsPresent$ Artifact.YouCtrl
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 3
+
+Name:Counted Tokens
+ManaCost:1
+Types:Sorcery
+A:SP$ ChangeZoneAll | ChangeType$ Creature.token | Origin$ Hand | Destination$ Battlefield | SubAbility$ DBGain | SpellDescription$ Put all token cards from your hand onto the battlefield. You gain 1 life for each token created this turn.
+SVar:DBGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Count$ThisTurnEntered_Battlefield_Card.tokenCreated+YouOwn
+
+Name:Rot Curse
+ManaCost:1
+Types:Sorcery
+A:SP$ PutCounter | ValidTgts$ Creature | CounterType$ Decayed | CounterNum$ 1 | SpellDescription$ Put a decayed counter on target creature.
+
+Name:Rot Keeper
+ManaCost:1
+Types:Enchantment
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Creature.YouCtrl+withoutDecayed | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Whenever a creature you control dies, if it didn't have decayed, you gain 1 life.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 1
+
+Name:Other Target
+ManaCost:1
+Types:Sorcery
+A:SP$ TargetOnly | ValidTgts$ Creature.YouCtrl | SubAbility$ DBDamage | SpellDescription$ Target creature you control deals 2 damage to any other target.
+SVar:DBDamage:DB$ DealDamage | ValidTgts$ Any.NotDefinedParentTarget,Player | DamageSource$ ParentTarget | NumDmg$ 2
+
+Name:Beast Keeper
+ManaCost:1
+Types:Creature Human
+PT:1/1
+A:AB$ GainLife | Cost$ 0 | ValidTgts$ Opponent | ValidAfterStack$ Ability.IsTargeting Player.withMoreCreaturesThanYou | Defined$ You | LifeAmount$ 4 | ActivationLimit$ 1 | SpellDescription$ Choose target opponent who controls more creatures than you. You gain 4 life.
+
+Name:Alike In Type
+ManaCost:1
+Types:Enchantment
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Creature.YouCtrl | Execute$ TrigSac | TriggerZones$ Battlefield | TriggerDescription$ Whenever a creature you control dies, each opponent sacrifices a permanent that shares a card type with it.
+SVar:TrigSac:DB$ Sacrifice | Amount$ 1 | SacValid$ TriggeredCard.sharesCardTypeWith | Defined$ TriggeredCardOpponent
+
+Name:Tails You Lose
+ManaCost:1
+Types:Sorcery
+A:SP$ FlipCoin | Flipper$ Player | NoCall$ True | RememberResult$ True | SubAbility$ DBLose | SpellDescription$ Each player flips a coin. Each player whose coin comes up tails loses 3 life.
+SVar:DBLose:DB$ LoseLife | Defined$ FlippedTails | LifeAmount$ 3 | SubAbility$ DBWin
+SVar:DBWin:DB$ GainLife | Defined$ FlippedHeads | LifeAmount$ 5 | SubAbility$ ResetFlips
+SVar:ResetFlips:DB$ Cleanup | ClearCoinFlips$ True
+
+Name:Brute In The Way
+ManaCost:1
+Types:Creature Ogre
+PT:4/5
+T:Mode$ AttackerBlocked | ValidCard$ Card.Self | Execute$ TrigLose | TriggerDescription$ Whenever CARDNAME becomes blocked, the player it's attacking loses 1 life.
+SVar:TrigLose:DB$ LoseLife | Defined$ TriggeredDefender.Opponent & Valid Planeswalker.TriggeredDefender | LifeAmount$ 1
+
+Name:Call The Attacked
+ManaCost:1
+Types:Creature Human
+PT:1/1
+T:Mode$ Attacks | ValidCard$ Card.Self | Execute$ TrigGain | TriggerDescription$ Whenever CARDNAME attacks, you gain 1 life for each player that was attacked.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:TriggeredPlayersDefenders$Amount
+
+Name:Seek Twice
+ManaCost:1
+Types:Enchantment
+T:Mode$ SeekAll | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigConjure | TriggerDescription$ Whenever you seek one or more cards, conjure a duplicate of each of those cards into your graveyard.
+SVar:TrigConjure:DB$ MakeCard | DefinedName$ TriggeredCards | Zone$ Graveyard | Conjure$ True
+
+Name:Seek One
+ManaCost:1
+Types:Sorcery
+A:SP$ Seek | Type$ Card.Artifact | SpellDescription$ Seek an artifact card.
+
+Name:Cast Again
+ManaCost:1
+Types:Enchantment
+S:Mode$ Panharmonicon | ValidMode$ SpellCast,SpellCopy,SpellCastOrCopy | ValidCard$ Permanent.YouCtrl | ValidCause$ Instant,Sorcery | ValidActivator$ You | Description$ If you casting or copying an instant or sorcery spell causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time.
+
+Name:Any Cast
+ManaCost:1
+Types:Enchantment
+T:Mode$ SpellCast | ValidCard$ Card | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Whenever a player casts a spell, you gain 1 life.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 1
+
+Name:No Warding
+ManaCost:1
+Types:Enchantment
+S:Mode$ DisableTriggers | ValidTrigger$ Triggered.Ward | ValidCard$ Creature.OppCtrl+inZoneBattlefield | Description$ Ward abilities of creatures your opponents control don't trigger.
+
+Name:Warded Giant
+ManaCost:1
+Types:Creature Giant
+PT:2/2
+K:Ward:PayLife<9>
+
+Name:Two Shoes
+ManaCost:1
+Types:Artifact
+K:ETBReplacement:Other:PutCounter
+SVar:PutCounter:DB$ PutCounter | UpTo$ True | Defined$ Self | CounterType$ SHOE | CounterNum$ 2 | ETB$ True | SpellDescription$ CARDNAME enters with up to two shoe counters on it.
+
+Name:Small Boon
+ManaCost:1
+Types:Creature Ogre
+PT:1/1
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigBoon | TriggerDescription$ When CARDNAME enters, you get a boon.
+SVar:TrigBoon:DB$ Effect | Boon$ True | Duration$ Permanent | Triggers$ EndStepTrig | SubAbility$ DBGain
+SVar:EndStepTrig:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | TriggerZones$ Command | Execute$ TrigGain | TriggerDescription$ At the beginning of your upkeep, you gain 4 life.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 4
+SVar:DBGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Count$ValidCommand Boon.YouOwn
+
+Name:Discard Two
+ManaCost:1
+Types:Sorcery
+A:SP$ ImmediateTrigger | UnlessCost$ Discard<2/Card> | UnlessPayer$ You | RememberDiscarded$ True | RememberObjects$ Remembered | UnlessSwitched$ True | Execute$ TrigGain | SpellDescription$ You may discard two cards. When you do, you gain life equal to the number of artifacts discarded this way.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Remembered$Valid Artifact
+
+Name:Same Name Counter
+ManaCost:1
+Types:Instant
+A:SP$ Counter | Defined$ ValidStack Spell.sharesNameWith ValidGraveyard Card.YouOwn | SpellDescription$ Counter each spell with the same name as a card in your graveyard.
+
+Name:Goblin Sting
+ManaCost:1
+Types:Creature Elf
+PT:1/1
+S:Mode$ Continuous | AffectedDefined$ Self | AddPower$ 3 | IsPresent$ Card.Self+blockingValid Goblin | Description$ CARDNAME gets +3/+0 as long as it's blocking a Goblin.
+
+Name:Skittish One
+ManaCost:1
+Types:Creature Beast
+PT:5/5
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ DBChange | TriggerDescription$ When CARDNAME enters, turn it face down.
+SVar:DBChange:DB$ SetState | NewState$ FaceDown
+K:Morph:5
+
+Name:Cat Blade
+ManaCost:1
+Types:Artifact Creature Equipment Cat
+PT:1/1
+S:Mode$ Continuous | AffectedDefined$ Equipped | AddPower$ 2 | Description$ Equipped creature gets +2/+0.
+K:Reconfigure:2
+
+Name:Hand It Over
+ManaCost:1
+Types:Sorcery
+A:SP$ Attach | Object$ Valid Equipment.YouCtrl | ValidTgts$ Creature.YouCtrl+nonArtifact | SpellDescription$ Attach all Equipment you control to target creature.
+
+Name:Homeward Way
+ManaCost:1
+Types:Sorcery
+A:SP$ GainControlVariant | AllValid$ Creature | ChangeController$ CardOwner | SpellDescription$ Each player gains control of all creatures they own.
+
+Name:Other Colors
+ManaCost:1
+Types:Instant
+A:SP$ ChangeText | ValidTgts$ Card | TgtZone$ Stack,Battlefield | ChangeColorWord$ Choose Choose | Duration$ Permanent | SpellDescription$ Change the text of target spell or permanent by replacing all instances of one color word with another.
+
+Name:Other Lands
+ManaCost:1
+Types:Instant
+A:SP$ ChangeText | ValidTgts$ Card | TgtZone$ Stack,Battlefield | ChangeTypeWord$ ChooseBasicLandType ChooseBasicLandType | SpellDescription$ Change the text of target spell or permanent by replacing all instances of one basic land type with another until end of turn.
+
+Name:Other Creatures
+ManaCost:1
+Types:Instant
+A:SP$ ChangeText | ValidTgts$ Card | TgtZone$ Stack,Battlefield | ChangeTypeWord$ ChooseCreatureType ChooseCreatureType | ForbiddenNewTypes$ Wall | Duration$ Permanent | SpellDescription$ Change the text of target spell or permanent by replacing all instances of one creature type with another.
+
+Name:Elf Lord
+ManaCost:1
+Types:Creature Elf
+PT:2/2
+S:Mode$ Continuous | Affected$ Elf.Other | AddPower$ 1 | AddToughness$ 1 | Description$ Other Elves get +1/+1.
+
+Name:Goblin Printer
+ManaCost:1
+Types:Artifact
+A:AB$ Token | Cost$ 0 | TokenScript$ r_1_1_goblin | ActivationLimit$ 1 | SpellDescription$ Create a 1/1 red Goblin creature token.
+
+Name:Kill Green
+ManaCost:1
+Types:Sorcery
+A:SP$ Destroy | ValidTgts$ Creature.Green | SpellDescription$ Destroy target green creature.
+
+Name:Copy It
+ManaCost:1
+Types:Sorcery
+A:SP$ CopyPermanent | ValidTgts$ Creature.YouCtrl | SpellDescription$ Create a token that's a copy of target creature you control.
+
+Name:Count Swamps
+ManaCost:1
+Types:Sorcery
+A:SP$ GainLife | LifeAmount$ X | SpellDescription$ You gain 1 life for each Swamp you control.
+SVar:X:Count$Valid Swamp.YouCtrl
+
+Name:There And Back
+ManaCost:1
+Types:Sorcery
+A:SP$ ChangeZone | ValidTgts$ Creature.YouCtrl | RememberChanged$ True | Origin$ Battlefield | Destination$ Exile | SubAbility$ DBReturn | SpellDescription$ Exile target creature you control. You may return that card to the battlefield. If you don't, you gain 1 life at the beginning of the next end step.
+SVar:DBReturn:DB$ ChangeZone | Defined$ Remembered | Origin$ All | Optional$ True | ForgetChanged$ True | Destination$ Battlefield | SubAbility$ DBDelayedTrigger
+SVar:DBDelayedTrigger:DB$ DelayedTrigger | RememberObjects$ Remembered | ConditionDefined$ Remembered | ConditionPresent$ Card | Mode$ Phase | Phase$ End Of Turn | Execute$ TrigGain | SubAbility$ DBCleanup
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 1
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+
+Name:Body Print
+ManaCost:1
+Types:Creature Shapeshifter
+PT:1/5
+A:AB$ Tap | Cost$ 1 | ValidTgts$ Creature.Other | SubAbility$ DBCopy | SpellDescription$ Tap another target creature. CARDNAME becomes a copy of that creature for as long as that creature remains tapped.
+SVar:DBCopy:DB$ Clone | Defined$ Targeted | Duration$ UntilTargetedUntaps
+
+Name:Spinning Dark
+ManaCost:9
+Types:Sorcery
+S:Mode$ AlternativeCost | ValidSA$ Spell.Self | EffectZone$ All | Cost$ ExileFromGrave<2/Card.Black+FromTopGrave> | Description$ You may exile the top two black cards of your graveyard rather than pay this spell's mana cost.
+A:SP$ GainLife | LifeAmount$ 3 | SpellDescription$ You gain 3 life.
+
+Name:Moonlit Saga
+ManaCost:1
+Types:Enchantment Saga
+K:Chapter:2:ABGain,ABGain
+SVar:ABGain:AB$ GainLife | Cost$ Sac<1/Artifact> | LifeAmount$ 5 | SpellDescription$ You may sacrifice an artifact. If you do, you gain 5 life.
+
+Name:Adapt Watcher
+ManaCost:1
+Types:Creature Mutant
+PT:1/1
+A:AB$ PutCounter | Cost$ 1 | Adapt$ 2 | SpellDescription$ Adapt 2.
+T:Mode$ Adapt | ValidCard$ Card.Self | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Whenever CARDNAME adapts, you gain 1 life.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 1
+
+Name:Blighted Copy
+ManaCost:1
+Types:Creature Goblin
+PT:1/1
+T:Mode$ Attacks | ValidCard$ Card.Self | Execute$ TrigCopy | TriggerZones$ Battlefield | TriggerDescription$ Whenever CARDNAME attacks, you may blight 1. If you do, create a token that's a copy of that creature.
+SVar:TrigCopy:AB$ CopyPermanent | Cost$ Blight<1> | Defined$ CounterPutCards
+
+Name:Their Lotus
+ManaCost:1
+Types:Artifact
+A:AB$ Mana | Cost$ T | Chooser$ You | ValidTgts$ Player | Produced$ Any | Amount$ 3 | SpellDescription$ Choose a color. Target player adds three mana of that color.
+
+Name:Throw It
+ManaCost:1
+Types:Artifact
+A:AB$ FlipOntoBattlefield | Cost$ T | SubAbility$ DBDestroyTouched | SpellDescription$ Flip CARDNAME onto the battlefield. Destroy all nontoken permanents it touches.
+SVar:DBDestroyTouched:DB$ DestroyAll | ValidCards$ Card.IsRemembered+!token | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+
+Name:Growth Pool
+ManaCost:1
+Types:Artifact
+A:AB$ CopyPermanent | Cost$ X T | ValidSupportedCopy$ Creature.cmcEQX | RandomCopied$ True | RandomNum$ 1 | SpellDescription$ Create a token that's a copy of a random creature card with mana value X.
+SVar:X:Count$xPaid
+
+Name:Pair Of A Kind
+ManaCost:1
+Types:Artifact
+A:AB$ GainLife | Cost$ ExileCtrlOrGrave<2/Permanent.Other+withSharedCardType/permanent> | LifeAmount$ 6 | SpellDescription$ You gain 6 life.
+
+Name:Odd Price
+ManaCost:9
+Types:Sorcery
+A:SP$ GainLife | Cost$ 1 | LifeAmount$ 2 | SpellDescription$ You gain 2 life.
+
+Name:Rotting Soil
+ManaCost:1
+Types:Enchantment
+S:Mode$ Continuous | AffectedDefined$ Self | AddTrigger$ TrigDies | Condition$ Threshold | Description$ Threshold — As long as there are seven or more cards in your graveyard, CARDNAME has "Whenever a creature is put into your graveyard from the battlefield, you gain 1 life."
+SVar:TrigDies:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Creature.YouOwn | Execute$ TrigGain | TriggerZones$ Battlefield | TriggerDescription$ Whenever a creature is put into your graveyard from the battlefield, you gain 1 life.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 1
+
+Name:Grey Sun
+ManaCost:1
+Types:Artifact
+T:Mode$ ManaAdded | ValidSource$ Land | ValidSA$ SpellAbility.ManaAbility | Produced$ G | Player$ You | Execute$ TrigMana | TriggerZones$ Battlefield | Static$ True | TriggerDescription$ Whenever a land's ability causes you to add {G}, add {G}.
+T:Mode$ ManaAdded | ValidSource$ Land | ValidSA$ SpellAbility.!ManaAbility | Produced$ G | Player$ You | Execute$ TrigMana | TriggerZones$ Battlefield | Secondary$ True | TriggerDescription$ Whenever a land's ability causes you to add {G}, add {G}.
+SVar:TrigMana:DB$ Mana | Produced$ G | Amount$ 1
+
+Name:Mana Grower
+ManaCost:1
+Types:Creature Elf Druid
+PT:1/1
+A:AB$ Mana | Cost$ T | Produced$ G | Amount$ 3 | SpellDescription$ Add {G}{G}{G}.
+T:Mode$ AbilityResolves | ValidSource$ Card.Self | ValidSpellAbility$ SpellAbility.ManaAbility | ActivationLimit$ 1 | TriggerZones$ Battlefield | Execute$ TrigPutCounter | TriggerDescription$ Whenever a mana ability of this creature resolves, put a number of +1/+1 counters on it equal to the amount of mana this creature produced.
+SVar:TrigPutCounter:DB$ PutCounter | CounterType$ P1P1 | CounterNum$ X
+SVar:X:TriggeredSpellAbility$AmountManaProduced
+
+Name:Same Color Land Watcher
+ManaCost:1
+Types:Enchantment
+T:Mode$ TapsForMana | ValidCard$ Land.YouCtrl | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Whenever you tap a land for mana, you gain 1 life if target creature shares a color with that mana.
+SVar:TrigGain:DB$ Pump | ValidTgts$ Creature.YouCtrl | SubAbility$ DBGain
+SVar:DBGain:DB$ GainLife | LifeAmount$ 1 | ConditionDefined$ Targeted | ConditionPresent$ Card.SharesColorWith TriggeredProduced
+
+Name:Merfolk Tapper
+ManaCost:1
+Types:Creature Wall
+PT:0/4
+T:Mode$ AbilityCast | ValidCard$ Card.Self | Static$ True | Execute$ TrigStore
+SVar:TrigStore:DB$ Bookkeeping | RememberObjects$ TriggeredSpellAbility>TappedCards
+A:AB$ Pump | Cost$ tapXType<1/Creature.Other> | Defined$ Self | NumAtt$ +2 | SpellDescription$ CARDNAME gets +2/+0 until end of turn.
+T:Mode$ Phase | Phase$ End of Turn | TriggerZones$ Battlefield | Execute$ TrigDestroy | TriggerDescription$ At the beginning of each end step, destroy what was tapped.
+SVar:TrigDestroy:DB$ Destroy | Defined$ Remembered
+
+Name:Late Return
+ManaCost:1
+Types:Enchantment
+T:Mode$ Sacrificed | ValidPlayer$ You | ValidCard$ Artifact.YouCtrl | Execute$ TrigDelay | TriggerZones$ Battlefield | TriggerDescription$ Whenever you sacrifice an artifact, return it at the beginning of the next end step.
+T:Mode$ ChangesZone | ValidCard$ Artifact.YouOwn | Origin$ Hand,Library | Destination$ Graveyard | TriggerZones$ Battlefield | Execute$ TrigDelay | TriggerDescription$ Whenever an artifact card is put into your graveyard from your hand or library, return it at the beginning of the next end step.
+SVar:TrigDelay:DB$ DelayedTrigger | Mode$ Phase | Phase$ End of Turn | ValidPlayer$ You | Execute$ TrigReturn | TriggerDescription$ Put that card onto the battlefield.
+SVar:TrigReturn:DB$ ChangeZone | Defined$ Spawner>TriggeredCard | GainControl$ True | Origin$ Graveyard | Destination$ Battlefield
+
+Name:Three Piles
+ManaCost:1
+Types:Sorcery
+A:SP$ MultiplePiles | Defined$ Player | Zone$ Battlefield | ValidCards$ Creature | RandomChosen$ True | Piles$ 3 | ChosenPile$ DBSacrifice | SpellDescription$ Each player separates all creatures they control into three piles and sacrifices one of them at random.
+SVar:DBSacrifice:DB$ SacrificeAll | ValidCards$ Card.IsRemembered
+
+Name:Meddle
+ManaCost:1
+Types:Instant
+A:SP$ Counter | TargetType$ Spell | ValidTgts$ Card | SubAbility$ DBDisCard | RememberSplicedOntoCounteredSpell$ True | SpellDescription$ Counter target spell. That spell's controller discards each card with the same name as a card spliced onto that spell.
+SVar:DBDisCard:DB$ Discard | Defined$ TargetedController | DiscardValid$ Card.sharesNameWith Remembered | Mode$ RevealDiscardAll | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+
+Name:Small Coffin
+ManaCost:1
+Types:Creature Wall
+PT:0/1
+A:AB$ Effect | Cost$ 1 | ValidTgts$ Creature.Other | Triggers$ LeavesPlay | ImprintCards$ Targeted | NoteCounterDefined$ Targeted | Duration$ Permanent | SubAbility$ DBExile | SpellDescription$ Exile target creature until this leaves the battlefield. It comes back with its counters.
+SVar:DBExile:DB$ ChangeZoneAll | Origin$ Battlefield | Destination$ Exile | ChangeType$ Targeted.Self
+SVar:LeavesPlay:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Any | ValidCard$ Card.EffectSource | Execute$ TrigReturn | TriggerController$ TriggeredCardController | OneOff$ True | TriggerDescription$ When EFFECTSOURCE leaves the battlefield, return that exiled card.
+SVar:TrigReturn:DB$ ChangeZone | Defined$ Imprinted | Origin$ Exile | Destination$ Battlefield | Tapped$ True | WithNotedCounters$ True
+
+Name:Spell Sharer
+ManaCost:1
+Types:Creature Angel
+PT:4/6
+T:Mode$ SpellAbilityCast | ValidSA$ Spell.nonCreature | ValidActivatingPlayer$ You | IsSingleTarget$ True | TargetsValid$ Card.Self | Execute$ TrigCount | TriggerZones$ Battlefield | TriggerDescription$ Whenever you cast a noncreature spell that targets only CARDNAME, you gain life equal to the number of other creatures that spell could target.
+SVar:TrigCount:DB$ GainLife | LifeAmount$ Count$Valid Creature.Other+CanBeTargetedByTriggeredSpellAbility
+
+Name:Cover Up
+ManaCost:1
+Types:Sorcery
+A:SP$ Manifest | RememberManifested$ True | SubAbility$ DBAnimate | SpellDescription$ Manifest the top card of your library. It has "{0}: Turn this creature face up" for as long as it remains face down.
+SVar:DBAnimate:DB$ Animate | Defined$ Remembered | Power$ 7 | Toughness$ 7 | Duration$ UntilAnimatedFaceup | Abilities$ ABTurn | SubAbility$ DBCleanup
+SVar:ABTurn:AB$ SetState | Cost$ 0 | Defined$ Self | Mode$ TurnFaceUp | SpellDescription$ Turn this creature face up.
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+
+Name:Big Help
+ManaCost:1
+Types:Instant
+A:SP$ Pump | ValidTgts$ Creature.powerGE3 | NumAtt$ +1 | SpellDescription$ Target creature with power 3 or greater gets +1/+0 until end of turn.
+
+Name:Exile Noter
+ManaCost:1
+Types:Creature Spirit
+PT:*/5
+T:Mode$ ChangesZone | Destination$ Exile | ValidCard$ Card.!token | TriggerZones$ Battlefield | Execute$ TrigNoteNum | Static$ True
+SVar:TrigNoteNum:DB$ StoreSVar | SVar$ ExiledCMC | Type$ Triggered | Expression$ CardManaCost | ConditionCheckSVar$ X | ConditionSVarCompare$ GTExiledCMC
+SVar:ExiledCMC:Number$0
+SVar:X:TriggeredCard$CardManaCost
+S:Mode$ Continuous | EffectZone$ Battlefield | CharacteristicDefining$ True | SetPower$ ExiledCMC | Description$ CARDNAME's power is equal to the greatest number noted for it this turn.
+A:AB$ ChangeZone | Cost$ 0 | ValidTgts$ Creature | Origin$ Battlefield | Destination$ Exile | SpellDescription$ Exile target creature.
+
+Name:Bend Watcher
+ManaCost:1
+Types:Creature Avatar
+PT:1/1
+K:Firebending:2
+T:Mode$ ElementalBend | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Whenever you waterbend, earthbend, firebend, or airbend, you gain 1 life, or 10 life if you've done all four this turn.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Count$AllFourBend.10.1
+A:AB$ Airbend | Cost$ 0 | ValidTgts$ Creature.Other | SpellDescription$ Airbend target creature.
+A:AB$ GainLife | Cost$ Waterbend<1> | LifeAmount$ 100 | SpellDescription$ You gain 100 life.
+
+Name:Earth Bending
+ManaCost:1
+Types:Sorcery
+A:SP$ Earthbend | Num$ 1 | SpellDescription$ Earthbend 1.
+
+Name:Roll Copier
+ManaCost:1
+Types:Creature Goblin
+PT:1/1
+T:Mode$ RolledDie | TriggerZones$ Battlefield | ValidPlayer$ You | ValidSA$ Spell,Activated.!ManaAbility,Triggered.!ManaAbility | ValidResult$ 1 | ActivationLimit$ 1 | Execute$ TrigCopyTarget | TriggerDescription$ Whenever you roll a 1, copy the spell or ability that caused you to roll that die. This ability triggers only once each turn.
+T:Mode$ RolledDie | TriggerZones$ Battlefield | ValidPlayer$ You | ValidSA$ SpellAbility | InvertValidSA$ True | ValidResult$ 1 | Execute$ TrigGain | Secondary$ True | TriggerDescription$ Never for a spell.
+SVar:TrigCopyTarget:DB$ CopySpellAbility | Defined$ TriggeredSourceSA | MayChooseTarget$ True
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 50
+
+Name:Sure Roll
+ManaCost:1
+Types:Sorcery
+A:SP$ RollDice | Sides$ 1 | SubAbility$ DBGain | SpellDescription$ Roll a one-sided die. You gain 2 life.
+SVar:DBGain:DB$ GainLife | LifeAmount$ 2
+
+Name:Dice Keeper
+ManaCost:1
+Types:Creature Centaur
+PT:3/3
+A:AB$ RollDice | Cost$ 0 | Amount$ 3 | Sides$ 1 | StoreResults$ True | SpellDescription$ Roll three dice and store those results.
+A:AB$ RollDice | Cost$ 1 | Sides$ 1000000 | RerollResults$ True | SpellDescription$ You may reroll any number of stored results.
+S:Mode$ Continuous | AffectedDefined$ Self | AddPower$ X | AddToughness$ X | Description$ CARDNAME gets +X/+X, where X is the greatest number of stored results on it of the same value.
+SVar:X:Count$MaxSameStoredRolls
+
+Name:Juggling
+ManaCost:1
+Types:Sorcery
+A:SP$ ChooseCard | Defined$ Player | Amount$ 3 | AtRandom$ True | ChoiceZone$ Library | ControlledByPlayer$ Right | ChosenMap$ True | SubAbility$ DBConjure | SpellDescription$ Each player conjures a duplicate of each of three random cards from the library of the player to their right into their hand.
+SVar:DBConjure:DB$ MakeCard | Defined$ Player | DefinedName$ ChosenMap | Zone$ Hand | Conjure$ True

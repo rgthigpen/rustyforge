@@ -274,6 +274,10 @@ pub struct AboutTriggers {
     /// Kinds of events by their script names.
     pub modes: Option<Vec<String>>,
     pub cause: Option<Filter>,
+    /// Who casts the spell that it is about.
+    pub activator: Option<Filter>,
+    /// Only ward.
+    pub ward: bool,
     /// What becomes a target or is dealt damage.
     pub target: Option<Filter>,
     /// Who gains life.
@@ -440,6 +444,12 @@ impl Lower<'_> {
                     let about = AboutTriggers {
                         card: filter("ValidCard")?,
                         cause: filter("ValidCause")?,
+                        activator: filter("ValidActivator")?,
+                        ward: match r.get("ValidTrigger") {
+                            None => false,
+                            Some("Triggered.Ward") => true,
+                            Some(f) => return Err(r.bad("ValidTrigger", f)),
+                        },
                         target: filter("ValidTarget")?,
                         player: filter("ValidPlayer")?,
                         from: zones("Origin")?,
@@ -493,7 +503,12 @@ impl Lower<'_> {
                     let kind = r.get("CounterType").map(crate::lower::any_counter_kind).transpose()?;
                     // Java does not look at that here
                     r.get("AffectedZone");
-                    vec![Rule::CantPutCounter { card: filter("ValidCard")?, player: filter("ValidPlayer")?, kind }]
+                    let (card, player) = (filter("ValidCard")?, filter("ValidPlayer")?);
+                    // Java: one that names both applies to neither, and one that names none to all
+                    if card.is_some() == player.is_some() {
+                        return Err("param CantPutCounter ValidPlayer with ValidCard".to_owned());
+                    }
+                    vec![Rule::CantPutCounter { card, player, kind }]
                 }
                 M::MustBlock => vec![Rule::MustBlock(filter("ValidCreature")?)],
                 M::CastWithFlash => {
@@ -1104,7 +1119,10 @@ impl Game {
         let source = &ctx.source;
         let mode = trigger.event.mode();
         let about_it = |about: &AboutTriggers, own: &Ctx| {
-            self.fits(&about.card, source, own) && about.modes.as_ref().is_none_or(|m| m.iter().any(|m| m == mode))
+            let ward = || trigger.event == Event::TargetedByOpponent;
+            self.fits(&about.card, source, own)
+                && (!about.ward || ward())
+                && about.modes.as_ref().is_none_or(|m| m.iter().any(|m| m == mode))
         };
         let zones = |about: &AboutTriggers, from: &Zone, to: &Zone| {
             about.from.as_ref().is_none_or(|z| z.contains(from)) && about.to.as_ref().is_none_or(|z| z.contains(to))
@@ -1195,8 +1213,18 @@ impl Game {
                         let fits = |t: &Thing| matches!(t, Thing::Card(c) if self.fits(&about.cause, c, own));
                         about.cause.is_none() || cause.under(Key::Attackers).any(fits)
                     }
-                    Happened::Attacks { card, .. } | Happened::Cast { card, .. } => self.fits(&about.cause, card, own),
+                    Happened::Attacks { card, .. } => self.fits(&about.cause, card, own),
+                    Happened::Cast { card, player } => {
+                        self.fits(&about.cause, card, own) && self.fits_player(&about.activator, *player, own)
+                    }
                     Happened::LifeGained { player } => self.fits_player(&about.player, *player, own),
+                    Happened::Watched(TriggerType::SpellCastOrCopy | TriggerType::SpellCopy) => {
+                        let fits = |t: &Thing| {
+                            matches!(t, Thing::Spell(s) if self.fits(&about.cause, &s.source, own)
+                                && self.fits_player(&about.activator, s.you, own))
+                        };
+                        cause.under(Key::SpellAbility).any(fits)
+                    }
                     Happened::Damage { target, snap, .. } => {
                         about.target.as_ref().is_none_or(|f| match (target, snap) {
                             (Target::Player(p), _) => self.player_matches(f, *p, own),

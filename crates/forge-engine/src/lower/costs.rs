@@ -271,6 +271,14 @@ impl Lower<'_> {
                 "OriginalHost" | "All" | "LastDrawn" | "SameColor" => {
                     return Err(format!("cost {} {text}", part.kind.token()));
                 }
+                // the filter is what is left without that
+                _ if text.contains("FromTopGrave") && part.kind == CostKind::ExileFromGrave => {
+                    let rest = text.replace("+FromTopGrave", "").replace("FromTopGrave+", "");
+                    What::OnTop(self.filter(&list(&rest))?)
+                }
+                _ if text.contains("+withSharedCardType") && part.kind == CostKind::ExileCtrlOrGrave => {
+                    What::OneType(self.filter(&list(&text.replace("+withSharedCardType", "")))?)
+                }
                 _ if matches!(part.kind, CostKind::Discard | CostKind::Sacrifice) && text.contains("+With") => {
                     if let Some(of) = text.strip_suffix("+WithDifferentNames") {
                         What::Named(self.filter(&list(of))?, false)
@@ -353,6 +361,7 @@ impl Lower<'_> {
             CostKind::Behold if part.arg(1).is_some_and(|t| t.contains("ChosenType")) => return Err(missing()),
             CostKind::Forage => Pay::Forage,
             CostKind::ChooseColor => Pay::ChooseColor,
+            CostKind::RevealChosen => Pay::RevealChosen { player: part.arg(0) == Some("Player") },
             CostKind::ChooseCreatureType => {
                 Pay::Choose(self.scripted_effect(ApiType::ChooseType, "Defined$ You | Type$ Creature")?)
             }
@@ -582,7 +591,9 @@ impl Lower<'_> {
         if each.is_some() && !matches!(kinds, Kinds::Each(_) | Kinds::Different(_)) {
             return Err("param Mana Each".to_owned());
         }
-        Ok(Produced { kinds, amount, each, who, spec })
+        let chooser = r.get("Chooser").map(|d| self.defined(d)).transpose()?;
+        let firebends = r.get("KwFirebending").is_some();
+        Ok(Produced { kinds, amount, each, who, chooser, firebends, spec })
     }
 
     fn reflected(self, r: &Reader<'_>, property: &str) -> Lowered<Kinds> {

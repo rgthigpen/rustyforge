@@ -736,3 +736,46 @@ PT:0/9
 K:Flash
 T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigChange | TriggerDescription$ When CARDNAME enters, change a target of target spell or ability to CARDNAME.
 SVar:TrigChange:DB$ ChangeTargets | TargetType$ Spell,Activated,Triggered | ValidTgts$ Card,Emblem | DefinedMagnet$ Self | ChangeSingleTarget$ True
+
+Name:Small Siege
+ManaCost:1
+Types:Enchantment
+K:ETBReplacement:Other:SiegeChoice
+SVar:SiegeChoice:DB$ GenericChoice | Choices$ Khans,Dragons | Defined$ You | SetChosenMode$ True | ShowChoice$ ExceptSelf | SpellDescription$ As CARDNAME enters, choose Khans or Dragons.
+SVar:Khans:DB$ Nothing | SpellDescription$ Khans
+SVar:Dragons:DB$ Nothing | SpellDescription$ Dragons
+S:Mode$ Continuous | AffectedDefined$ Self | Affected$ Card.ChosenModeKhans | AddTrigger$ KhansTrigger | Description$ Khans — At the beginning of your end step, you gain 1 life.
+S:Mode$ Continuous | AffectedDefined$ Self | Affected$ Card.ChosenModeDragons | AddTrigger$ DragonsTrigger | Description$ Dragons — At the beginning of your end step, you gain 5 life.
+SVar:KhansTrigger:Mode$ Phase | Phase$ End of Turn | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ GainOne | TriggerDescription$ At the beginning of your end step, you gain 1 life.
+SVar:GainOne:DB$ GainLife | LifeAmount$ 1
+SVar:DragonsTrigger:Mode$ Phase | Phase$ End of Turn | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ GainFive | TriggerDescription$ At the beginning of your end step, you gain 5 life.
+SVar:GainFive:DB$ GainLife | LifeAmount$ 5
+
+Name:Story Dwarf
+ManaCost:1
+Types:Legendary Creature Dwarf Bard
+PT:1/1
+K:Storied
+T:Mode$ Phase | Phase$ End of Turn | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ At the beginning of your end step, if you have an enduring story, you gain 3 life.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 3 | Condition$ EnduringStory
+
+Name:Sleepy Dwarf
+ManaCost:1
+Types:Creature Dwarf Bard
+PT:1/1
+R:Event$ Untap | ValidCard$ Card.Self | ValidStepTurnToController$ You | Layer$ CantHappen | EnduringStory$ False | Description$ CARDNAME doesn't untap during your untap step unless you have an enduring story.
+
+Name:Any Of Three
+ManaCost:1
+Types:Sorcery
+A:SP$ NameCard | Defined$ You | AtRandom$ True | ChooseFromList$ Grizzly Bears,Prodigal Sorcerer,Hill Giant | SubAbility$ DBMake | SpellDescription$ Choose one at random. Create a token that's a copy of the chosen card.
+SVar:DBMake:DB$ MakeCard | Name$ ChosenName | Zone$ None | RememberMade$ True | SubAbility$ DBCopyPerm
+SVar:DBCopyPerm:DB$ CopyPermanent | Defined$ Remembered | SubAbility$ DBClearNamed
+SVar:DBClearNamed:DB$ Cleanup | ClearNamedCard$ True | ClearRemembered$ True
+
+Name:Any Of Two Things
+ManaCost:1
+Types:Sorcery
+A:SP$ GenericChoice | Choices$ GainOne,GainFive | AtRandom$ True | SpellDescription$ You gain 1 or 5 life at random.
+SVar:GainOne:DB$ GainLife | LifeAmount$ 1 | SpellDescription$ One
+SVar:GainFive:DB$ GainLife | LifeAmount$ 5 | SpellDescription$ Five

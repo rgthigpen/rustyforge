@@ -247,8 +247,8 @@ pub struct Modifiers {
     /// Who controls it.
     pub control: Option<Defined>,
     pub types: Option<Arc<TypeChange>>,
-    /// Also the type that the source has chosen.
-    pub chosen_type: bool,
+    /// Also the type that the source has chosen, or the second one.
+    pub chosen_type: Option<bool>,
     /// The name that the source has chosen.
     pub chosen_name: bool,
     /// Also the creature types of the card that was imprinted last.
@@ -430,6 +430,8 @@ pub enum What {
     Copy(Arc<CardRules>, Memory),
     Control(PlayerId),
     Name(Arc<str>),
+    /// A word in its text became another one.
+    Words(Arc<crate::words::Reworded>),
     /// Another mana cost, or with `true` this in addition, which also adds its colors. Java: `PerpetualManaCost`
     /// and `PerpetualIncorporate`.
     Mana(Arc<ManaCost>, bool),
@@ -529,6 +531,8 @@ static LAND_MANA: LazyLock<[(&str, Arc<Activated>); 5]> = LazyLock::new(|| {
             amount: Amount::Fixed(1),
             each: None,
             who: Defined::You,
+            chooser: None,
+            firebends: false,
             spec: None,
         };
         let symbol = ["W", "U", "B", "R", "G"][color.0.trailing_zeros() as usize];
@@ -657,6 +661,18 @@ impl Card {
         original.face(self.face).filter(|_| !closed).unwrap_or(original)
     }
 
+    /// The same with the words that were changed, which is nothing that a copy gets.
+    fn worded(&self) -> &Arc<CardRules> {
+        let base = self.base();
+        match &self.reworded {
+            Some((from, _, to)) if !self.face.is_down() && Arc::ptr_eq(from, self.original()) => {
+                let closed = Arc::ptr_eq(base, from) && self.face != from.face;
+                to.face(self.face).filter(|_| !closed).unwrap_or(to)
+            }
+            _ => base,
+        }
+    }
+
     /// Haste from the way it was cast or came back.
     fn is_quick(&self) -> bool {
         self.unearthed
@@ -698,7 +714,7 @@ impl Card {
     }
 
     fn changed_rules(&self) -> Arc<CardRules> {
-        let base = self.base();
+        let base = self.worded();
         let named = renamed(&base.name, &self.stickers);
         let matters = |w: &What| match w {
             What::Name(_) | What::Mana(..) | What::Types(_) | What::Colors(_) => true,
@@ -767,7 +783,7 @@ impl Card {
     }
 
     fn apply_keywords(&mut self) {
-        let mut kws = self.base().kws;
+        let mut kws = self.worded().kws;
         let (mut cant_have, mut hidden) = (KwSet::EMPTY, KwSet::EMPTY);
         if self.changes.iter().any(|a| !a.cda && matches!(&a.what, What::Types(t) if t.clear.lands)) {
             kws = KwSet::EMPTY;
@@ -795,7 +811,7 @@ impl Card {
     }
 
     fn apply_size(&mut self) {
-        let base = self.base();
+        let base = self.worded();
         let (mut power, mut toughness) = (base.power, base.toughness);
         let (mut more, mut switched) = ((0, 0), false);
         let mut lone = power;
@@ -902,6 +918,7 @@ impl Game {
         for p in &mut self.players {
             (p.kws, p.max_hand, p.land_plays) = (KwSet::EMPTY, Some(p.hand_size), Some(1));
             p.safe_from = None;
+            p.guards.clear();
             p.untap_limits.clear();
             p.votes = Votes::default();
             (p.attacks_by, p.blocks_by, p.searches_by) = (None, None, None);
@@ -912,10 +929,17 @@ impl Game {
                     self.player_mut(p).kws = self.player(p).kws.union(change.gain.kws);
                     let safe = crate::continuous::safe_from(change);
                     self.player_mut(p).safe_from = self.player(p).safe_from.max(safe);
+                    self.player_mut(p).guards.extend(crate::protection::guards_of(&change.gain));
                 }
             }
         }
         self.lasting = lasting;
+        let said = |c: &Card| c.reworded.is_some() || c.changes.iter().any(|a| matches!(a.what, What::Words(_)));
+        for i in 0..self.cards.len() {
+            if said(&self.cards[i]) {
+                self.reword(CardId(i as u32));
+            }
+        }
         self.apply_counters();
         for c in &mut self.cards {
             if c.zone == Zone::Battlefield {
@@ -1075,6 +1099,10 @@ impl Game {
                 self.player_mut(p).kws = self.player(p).kws.union(kws);
                 let safe = m.abilities.as_ref().and_then(|a| crate::continuous::safe_from(a));
                 self.player_mut(p).safe_from = self.player(p).safe_from.max(safe);
+                if let Some(change) = &m.abilities {
+                    let own = self.given_by(change, self.obj(l.host));
+                    self.player_mut(p).guards.extend(crate::protection::guards_of(&own.gain));
+                }
                 continue;
             }
             let votes = &mut self.player_mut(p).votes;
@@ -1148,8 +1176,10 @@ impl Game {
             }
             Layer::Types => {
                 let Some(change) = &m.types else { return };
-                let mut change =
-                    if m.chosen_type { self.with_chosen_type(change, &self.ctx(l.host)) } else { Arc::clone(change) };
+                let mut change = Arc::clone(change);
+                if m.chosen_type.is_some() {
+                    change = self.with_chosen_type(&change, m.chosen_type, &self.ctx(l.host));
+                }
                 // Java: `StaticAbilityContinuous`, which takes the last of them
                 if m.imprinted_types {
                     let cards = self.defined(&Defined::Imprinted, &self.ctx(l.host), &[]);
@@ -1158,6 +1188,10 @@ impl Game {
                         let add = &mut Arc::make_mut(&mut change).add;
                         crate::chars::creature_types(&card).into_iter().for_each(|t| add.add(t));
                     }
+                }
+                // and which overwrites nothing if there is nothing new yet
+                if (m.chosen_type.is_some() || m.imprinted_types) && change.add == TypeLine::default() {
+                    Arc::make_mut(&mut change).clear = Default::default();
                 }
                 for &id in affects {
                     self.card_mut(id).put(new(What::Types(Arc::clone(&change))));
@@ -1537,9 +1571,15 @@ impl Game {
     }
 
     /// With the type that was chosen, if there is one.
-    pub(crate) fn with_chosen_type(&self, change: &Arc<TypeChange>, ctx: &Ctx) -> Arc<TypeChange> {
+    pub(crate) fn with_chosen_type(
+        &self,
+        change: &Arc<TypeChange>,
+        second: Option<bool>,
+        ctx: &Ctx,
+    ) -> Arc<TypeChange> {
         let mut change = Arc::clone(change);
-        if let Some(t) = &self.chosen(ctx).types {
+        let chosen = self.chosen(ctx);
+        if let Some(t) = if second == Some(true) { &chosen.second_type } else { &chosen.types } {
             Arc::make_mut(&mut change).add.add(t);
         }
         change
@@ -1607,7 +1647,7 @@ impl What {
         match self {
             Self::Copy(..) => Layer::Copy,
             Self::Control(_) => Layer::Control,
-            Self::Name(_) | Self::Mana(..) => Layer::Names,
+            Self::Name(_) | Self::Words(_) | Self::Mana(..) => Layer::Names,
             Self::Types(_) => Layer::Types,
             Self::Colors(_) => Layer::Colors,
             Self::Abilities(_) => Layer::Abilities,
