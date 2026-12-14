@@ -1,0 +1,14 @@
+# Recorded games that once showed a fault of ours, here or in the replayer. They are always replayed.
+# The name of the game, and what it was. tools/pack.sh and `forge fewest` take the first word.
+12123 two triggers that only differ in their player
+34339 a creature that has to block, left out by Forge's AI
+34466 a block that takes two creatures, left out by Forge's AI
+47548 named by the coordinator; the reason is not written down
+50393 riot and modular on a token that enters
+88167 a block without the company it needs
+88292 blocks that need another creature, which is busy
+90000 named by the coordinator; the reason is not written down
+90001 named by the coordinator; the reason is not written down
+92041 where a card really is (inRealZone)
+92694 where a card really is (inRealZone)
+93326 where a card really is (inRealZone)

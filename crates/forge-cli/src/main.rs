@@ -57,6 +57,9 @@ Usage: forge [--res DIR] COMMAND
                             count the playable cards used in recorded games that match: by a player who
                             chooses at random, only by Forge's AI, or not at all. Or list one of these.
                             All but --unused can serve as KNOWN above
+  exercised --times N DIR...  list those used in at least N such games. With --led instead of --times N,
+                            those that were a commander in one
+  fewest FILE DIR...        list the fewest recorded games that still use every card, after those in FILE
   dump            write every parsed value as text, for tools/parity.sh
 
 DIR is Forge's `res` folder. Default: $FORGE_RES, or ../forge/forge-gui/res";
@@ -157,6 +160,11 @@ fn main() -> ExitCode {
         ["exercised", what @ ("--used" | "--unused" | "--random" | "--only-ai"), ref dirs @ ..] if !dirs.is_empty() => {
             lockstep::exercised(&res, Some(what), dirs)
         }
+        ["exercised", "--times", n, ref dirs @ ..] if !dirs.is_empty() => {
+            lockstep::often_used(&res, usize::try_from(number(&[n], 0, None)).ok(), dirs)
+        }
+        ["exercised", "--led", ref dirs @ ..] if !dirs.is_empty() => lockstep::often_used(&res, None, dirs),
+        ["fewest", kept, ref dirs @ ..] if !dirs.is_empty() => lockstep::fewest(&res, Path::new(kept), dirs),
         ["exercised", ref dirs @ ..] if !dirs.is_empty() => lockstep::exercised(&res, None, dirs),
         ["dump"] => dump_all(&res),
         _ => {

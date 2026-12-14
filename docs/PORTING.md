@@ -232,7 +232,9 @@ Read this before you try these again.
 ## Done
 
 - Bring in the newest `main` (`git merge main`) and solve the conflicts, keeping both sides' work.
-- `tools/check.sh RECORDINGS` passes, where `RECORDINGS` are games that matched before.
+- `tools/check.sh RECORDINGS` passes, where `RECORDINGS` are games that matched before. Before a push it is
+  `tools/check.sh RECORDINGS full`, which also replays the older games that `tools/pack.sh` has packed. A recorded
+  game that shows a fault of ours gets a line in `tools/lockstep/faults.txt`, so that it is always replayed.
 - New games recorded after the merge show no difference you have not explained.
 - Commit with explicit paths, never `git add -A`, `git add .` or `git commit -a`. Look at
   `git status --short` first.

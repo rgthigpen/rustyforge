@@ -8,7 +8,7 @@ mod details;
 mod offers;
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -4325,8 +4325,9 @@ fn other_result(records: &[Record], end: Outcome) -> Option<String> {
 
 /// The names of cards that were cast, activated or on the battlefield, and of those that a player who
 /// chooses at random played or used.
-fn used(text: &str) -> [BTreeSet<&str>; 2] {
+fn used(text: &str) -> [BTreeSet<&str>; 3] {
     let (mut names, mut seen, mut at_random) = (HashMap::new(), BTreeSet::new(), BTreeSet::new());
+    let mut led = BTreeSet::new();
     let mut players = BTreeSet::new();
     for line in text.lines() {
         let fields: Vec<_> = line.split('\t').collect();
@@ -4341,6 +4342,10 @@ fn used(text: &str) -> [BTreeSet<&str>; 2] {
                 players.insert(get(1));
                 continue;
             }
+            "commander" => {
+                led.extend(get(2).split(','));
+                continue;
+            }
             "permanent" => (get(1), ""),
             "stack" => (get(2), get(3)),
             "act" => (get(3), get(1)),
@@ -4353,7 +4358,7 @@ fn used(text: &str) -> [BTreeSet<&str>; 2] {
             at_random.insert(card);
         }
     }
-    [seen, at_random].map(|cards| cards.into_iter().filter_map(|id| names.get(id).copied()).collect())
+    [seen, at_random, led].map(|cards| cards.into_iter().filter_map(|id| names.get(id).copied()).collect())
 }
 
 /// A recorded game that was replayed here.
@@ -4368,6 +4373,8 @@ struct Compared {
     cards: Vec<String>,
     /// Those of them that a player who chooses at random played or used.
     at_random: Vec<String>,
+    /// Those that were somebody's commander when the game began.
+    commanders: Vec<String>,
     /// Java did not play it to the end, so only a part of it was compared.
     cut_short: bool,
 }
@@ -4379,7 +4386,8 @@ const NO_STATE: &str = "no state was recorded";
 fn replay_all(res: &Path, folders: &[&str]) -> io::Result<Vec<Compared>> {
     let mut files = Vec::new();
     for folder in folders {
-        files.extend(fs::read_dir(folder)?.filter_map(|e| Some(e.ok()?.path())));
+        // those that were packed are in a folder of their own
+        files.extend(fs::read_dir(folder)?.filter_map(|e| Some(e.ok()?.path())).filter(|p| p.is_file()));
     }
     files.sort_by_key(|p| p.file_stem().and_then(|s| s.to_str()?.parse::<u32>().ok()));
     let library = &Library::load(res)?;
@@ -4395,13 +4403,13 @@ fn replay_all(res: &Path, folders: &[&str]) -> io::Result<Vec<Compared>> {
                 Ok(r) => (r.states, r.problem, r.offers, r.notes),
                 Err(e) => (0, Some(e), offers::Offers::default(), details::Notes::new()),
             };
-            let [cards, at_random] = match problem {
+            let [cards, at_random, commanders] = match problem {
                 None => used(&text).map(|names| names.into_iter().map(str::to_owned).collect()),
-                Some(_) => [Vec::new(), Vec::new()],
+                Some(_) => [Vec::new(), Vec::new(), Vec::new()],
             };
             let name = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
             let cut_short = text.lines().all(|l| l != "end\tdone");
-            done.push((at, Compared { name, states, problem, offers, notes, cards, at_random, cut_short }));
+            done.push((at, Compared { name, states, problem, offers, notes, cards, at_random, commanders, cut_short }));
         }
         Ok(done)
     };
@@ -4453,6 +4461,56 @@ pub fn exercised(res: &Path, what: Option<&str>, folders: &[&str]) -> io::Result
     println!("  {} by a player who chooses at random", count("--random"));
     println!("  {} only by Forge's AI, or without being played", count("--only-ai"));
     println!("{} were not used", count("--unused"));
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Lists the cards that can be played and were used in at least so many recorded games that match, or with no number
+/// those that were somebody's commander in one. It can be given to `tools/lockstep.sh` to prefer the other cards.
+pub fn often_used(res: &Path, times: Option<usize>, folders: &[&str]) -> io::Result<ExitCode> {
+    let mut games: BTreeMap<String, usize> = BTreeMap::new();
+    for game in replay_all(res, folders)? {
+        let cards = if times.is_some() { game.cards } else { game.commanders };
+        cards.into_iter().for_each(|c| *games.entry(c).or_default() += 1);
+    }
+    let library = Library::load(res)?;
+    let names = library.cards.entries.iter().filter_map(|e| library.rules(e).ok()).map(|r| r.name);
+    let often = |n: &String| games.get(n).is_some_and(|had| *had >= times.unwrap_or(1));
+    names.filter(often).for_each(|n| println!("{n}"));
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Lists the fewest recorded games that still use every card which is used in any that match, after those named in a
+/// file. The largest gain comes first, which is not always the very fewest.
+pub fn fewest(res: &Path, kept: &Path, folders: &[&str]) -> io::Result<ExitCode> {
+    let kept = fs::read_to_string(kept)?;
+    let mut kept: BTreeSet<&str> =
+        kept.lines().filter_map(|l| l.split_whitespace().next()).filter(|l| !l.starts_with('#')).collect();
+    let games = replay_all(res, folders)?;
+    let mut have: HashSet<&str> = HashSet::new();
+    let mut left: Vec<&Compared> = Vec::new();
+    for game in &games {
+        if kept.remove(game.name.as_str()) {
+            println!("{}", game.name);
+            have.extend(game.cards.iter().map(String::as_str));
+        } else {
+            left.push(game);
+        }
+    }
+    kept.iter().for_each(|name| eprintln!("no game {name}"));
+    // what a game adds only ever gets less, so one that still adds the most it could is the best
+    let mut order: std::collections::BinaryHeap<_> = left.iter().enumerate().map(|(i, g)| (g.cards.len(), i)).collect();
+    while let Some((hoped, i)) = order.pop() {
+        let adds = left[i].cards.iter().filter(|c| !have.contains(c.as_str())).count();
+        if adds == 0 {
+            continue;
+        }
+        if adds < hoped {
+            order.push((adds, i));
+            continue;
+        }
+        println!("{}", left[i].name);
+        have.extend(left[i].cards.iter().map(String::as_str));
+    }
     Ok(ExitCode::SUCCESS)
 }
 
