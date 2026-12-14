@@ -123,7 +123,6 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             "c_a_map_sac_explore" => "Map Token",
             "ur_1_1_otter_prowess" => "Otter Token",
             "c_a_mutagen_sac" => "Mutagen Token",
-            "c_a_powerstone" => "Gold Token",
             // tokens in `pieces.txt` are named after their scripts
             other => other,
         }))

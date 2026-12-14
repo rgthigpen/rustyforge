@@ -15,7 +15,8 @@ fn a_land_played_from_exile_counts_as_that() {
         p.field(ME, &["Visions of Phyrexia"]);
         p.moves(ME, &["play Forest"][..usize::from(plays)]);
         p.run(1);
-        assert_eq!(p.log().contains("me creates 1 "), !plays, "{}", p.log());
+        let made = p.board(ME).iter().filter(|n| n.to_lowercase().contains("powerstone")).count();
+        assert_eq!(made, usize::from(!plays), "{}", p.log());
     }
 }
 

@@ -6,18 +6,29 @@
 //! (`forge proven`). It does nothing unless it is turned on.
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Debug;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::rules::Trigger;
+
 static ON: AtomicBool = AtomicBool::new(false);
 static SEEN: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+/// Whole static abilities and replacement effects that did something, by what they are made of.
+static WHOLE: Mutex<BTreeSet<u64>> = Mutex::new(BTreeSet::new());
+/// Triggers that did, by the card they were on, the kind of event and their text.
+static FIRED: Mutex<BTreeSet<(String, &str, String)>> = Mutex::new(BTreeSet::new());
+/// For how many turns a card was on the battlefield, in all games together.
+static THERE: Mutex<BTreeMap<String, u32>> = Mutex::new(BTreeMap::new());
 
 thread_local! {
     /// What this thread has written down already, by where it is.
     static KNOWN: RefCell<HashSet<usize>> = RefCell::default();
     static WRITTEN: RefCell<HashSet<String>> = RefCell::default();
+    /// Cards that were counted in this turn.
+    static COUNTED: RefCell<(u32, HashSet<String>)> = RefCell::default();
 }
 
 /// Collects from now on.
@@ -33,6 +44,7 @@ pub fn all() -> BTreeSet<String> {
 /// Another game starts, whose rules may lie where those of the last one were.
 pub fn next_game() {
     KNOWN.with_borrow_mut(HashSet::clear);
+    COUNTED.take();
 }
 
 /// This part of a card's rules has just had an effect. Filters and amounts inside say so themselves, because
@@ -40,9 +52,61 @@ pub fn next_game() {
 pub(crate) fn worked<T: Debug + ?Sized>(what: &T) {
     note(what, |out| {
         let mut all = BTreeSet::new();
-        blocks(&format!("{what:?}"), &mut all);
+        let text = format!("{what:?}");
+        if let Ok(mut whole) = WHOLE.lock() {
+            whole.insert(hash(&text));
+        }
+        blocks(&text, &mut all);
         out.extend(all.into_iter().filter(|b| !speaks_for_itself(b)));
     });
+}
+
+fn hash(text: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Whether exactly this, on whatever card, was given to [`worked`].
+pub fn has_worked<T: Debug + ?Sized>(what: &T) -> bool {
+    WHOLE.lock().is_ok_and(|whole| whole.contains(&hash(&format!("{what:?}"))))
+}
+
+/// A trigger of a card with this name has triggered.
+pub(crate) fn fired(card: &str, trigger: &Trigger) {
+    if ON.load(Ordering::Relaxed)
+        && let Ok(mut fired) = FIRED.lock()
+    {
+        fired.insert((card.to_owned(), trigger.event.mode(), trigger.text.clone()));
+    }
+}
+
+pub fn has_fired(card: &str, trigger: &Trigger) -> bool {
+    FIRED.lock().is_ok_and(|f| f.contains(&(card.to_owned(), trigger.event.mode(), trigger.text.clone())))
+}
+
+/// These cards are on the battlefield in this turn.
+pub fn there<'a>(turn: u32, cards: impl Iterator<Item = &'a str>) {
+    if !ON.load(Ordering::Relaxed) {
+        return;
+    }
+    COUNTED.with_borrow_mut(|(last, known)| {
+        if std::mem::replace(last, turn) != turn {
+            known.clear();
+        }
+        for card in cards {
+            if known.insert(card.to_owned())
+                && let Ok(mut all) = THERE.lock()
+            {
+                *all.entry(card.to_owned()).or_default() += 1;
+            }
+        }
+    });
+}
+
+/// For how many turns each card was there.
+pub fn turns_there() -> BTreeMap<String, u32> {
+    THERE.lock().map(|all| all.clone()).unwrap_or_default()
 }
 
 /// Some card or player was like this.
