@@ -1,15 +1,16 @@
 //! Putting cards onto the battlefield face down. Java: `ManifestEffect` and `ManifestDreadEffect`.
 
+use crate::watched::{Key, Thing};
 use std::sync::Arc;
 
-use forge_cards::ApiType;
+use forge_cards::{ApiType, TriggerType};
 
 use super::{Act, Io};
 use crate::decide::{Choice, Question};
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{Amount, Defined, Face, Filter, Op, Zone};
-use crate::state::{CardId, Ctx, Game, Obj, PlayerId, Step, Target};
+use crate::state::{CardId, Cause, Ctx, Game, Obj, PlayerId, Step, Target};
 use crate::turn::Stop;
 
 #[derive(Debug)]
@@ -76,6 +77,7 @@ impl Act for Manifest {
                     }
                 }
                 From::Dread => {
+                    let mut buried = Vec::new();
                     for _ in 0..n {
                         let mut top: Vec<_> = g.player(p).library.iter().take(2).copied().collect();
                         let choices = top.iter().copied().map(Choice::Card).collect();
@@ -86,8 +88,13 @@ impl Act for Manifest {
                         // a card that could not enter goes where the other one goes
                         top.extend(moved.is_empty().then_some(id));
                         made.extend(moved);
-                        g.move_cards(io, &top, Zone::Graveyard)?;
+                        buried.extend(g.move_cards(io, &top, Zone::Graveyard)?);
                     }
+                    let cards = buried.into_iter().map(|o| Thing::Card(g.snap(o.id))).collect::<Vec<_>>();
+                    let cause = Cause { player: Some(p), ..Cause::default() }
+                        .with(Key::Player, [Thing::Player(p)])
+                        .with(Key::Cards, cards);
+                    g.happen_watched(TriggerType::ManifestDread, cause);
                 }
                 From::These(d) => {
                     let mut cards: Vec<_> = g.defined_cards(d, ctx, steps).into_iter().map(|o| o.id).collect();

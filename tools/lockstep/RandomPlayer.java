@@ -19,6 +19,7 @@ import forge.card.ColorSet;
 import forge.card.ICardFace;
 import forge.card.MagicColor;
 import forge.card.mana.ManaCost;
+import forge.game.ability.AbilityUtils;
 import forge.game.Game;
 import forge.game.GameActionUtil;
 import forge.game.GameEntity;
@@ -583,7 +584,7 @@ class RandomPlayer extends PlayerControllerAi {
 
     @Override
     public List<AbilitySub> chooseModeForAbility(SpellAbility sa, List<AbilitySub> possible, int min, int num, boolean allowRepeat) {
-        if (!isRandom() || sa.hasParam("Pawprint")) {
+        if (!isRandom()) {
             return super.chooseModeForAbility(sa, possible, min, num, allowRepeat);
         }
         List<AbilitySub> open = new ArrayList<>();
@@ -597,12 +598,36 @@ class RandomPlayer extends PlayerControllerAi {
             // then it turns out when choosing targets that it cannot be played
             open = new ArrayList<>(possible);
         }
+        if (sa.hasParam("Pawprint")) {
+            return worth(sa, open, min, num, allowRepeat);
+        }
         if (!allowRepeat) {
             return some(open, between(min, Math.min(num, open.size())));
         }
         List<AbilitySub> chosen = new ArrayList<>();
         for (int i = between(min, num); i > 0; i--) {
             chosen.add(any(open));
+        }
+        return chosen;
+    }
+
+    /** Modes that are not worth more together than the spell allows. Forge's AI would put them on it twice. */
+    private List<AbilitySub> worth(SpellAbility sa, List<AbilitySub> possible, int min, int num, boolean allowRepeat) {
+        int left = AbilityUtils.calculateAmount(sa.getHostCard(), sa.getParam("Pawprint"), sa);
+        List<AbilitySub> open = new ArrayList<>(possible);
+        List<AbilitySub> chosen = new ArrayList<>();
+        while (chosen.size() < num) {
+            int rest = left;
+            open.removeIf(mode -> Integer.parseInt(mode.getParamOrDefault("Pawprint", "0")) > rest);
+            if (open.isEmpty() || chosen.size() >= min && between(0, 5) == 0) {
+                break;
+            }
+            AbilitySub mode = any(open);
+            chosen.add(mode);
+            left -= Integer.parseInt(mode.getParamOrDefault("Pawprint", "0"));
+            if (!allowRepeat) {
+                open.remove(mode);
+            }
         }
         return chosen;
     }
@@ -898,10 +923,13 @@ class RandomPlayer extends PlayerControllerAi {
 
         @Override
         public PaymentDecision visit(CostSacrifice cost) {
-            if (cost.payCostFromSource() || "All".equals(cost.getAmount()) || cost.getType().contains("+With")) {
+            if (cost.payCostFromSource() || cost.getType().contains("+With")) {
                 return super.visit(cost);
             }
             CardCollectionView own = CardLists.getValidCards(player.getCardsIn(ZoneType.Battlefield), cost.getType().split(";"), player, source, ability);
+            if ("All".equalsIgnoreCase(cost.getAmount())) {
+                return PaymentDecision.card(own);
+            }
             return of(CardLists.filter(own, CardPredicates.canBeSacrificedBy(ability, isEffect())), cost.getAbilityAmount(ability));
         }
 
@@ -1649,6 +1677,25 @@ class RandomPlayer extends PlayerControllerAi {
     @Override
     public String chooseCardName(SpellAbility sa, List<ICardFace> faces, String message) {
         return isRandom() && !faces.isEmpty() ? any(faces).getName() : super.chooseCardName(sa, faces, message);
+    }
+
+    /** A card in the game, if its name is one that can be chosen. Forge's AI does not look at what can be. */
+    @Override
+    public String chooseCardName(SpellAbility sa, java.util.function.Predicate<ICardFace> cpp, String valid, String message) {
+        if (!isRandom()) {
+            return super.chooseCardName(sa, cpp, valid, message);
+        }
+        java.util.TreeSet<String> names = new java.util.TreeSet<>();
+        for (Card c : getGame().getCardsInGame()) {
+            if (c.getRules() != null) {
+                for (ICardFace face : c.getRules().getAllFaces()) {
+                    if (face != null && cpp.test(face)) {
+                        names.add(face.getName());
+                    }
+                }
+            }
+        }
+        return names.isEmpty() ? super.chooseCardName(sa, cpp, valid, message) : any(new ArrayList<>(names));
     }
 
     @Override

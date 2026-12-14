@@ -14,13 +14,13 @@ use crate::mana::{ManaUse, Plan, Spend};
 use crate::quirks::Quirk;
 use crate::replace::{Attempt, Doing, What as About};
 use crate::rules::{
-    Amount, Cost, CounterKind, Deed, Filter, Kw, Owners, Part, Pay, Phase, Prop, Shared, Static, Tag, What, Zone,
+    Amount, Cost, CounterKind, Filter, Kw, Owners, Part, Pay, Phase, Prop, Shared, Static, Tag, What, Zone,
 };
 use crate::state::{
     AbilityKind, AbilityRef, CardId, Cause, Ctx, Game, Mana, Moved, Paid, PlayerId, Root, Snap, StackItem, Target,
 };
 use crate::turn::Stop;
-use crate::watched::{Key, Thing};
+use crate::watched::{Key, Spell, Thing};
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
 
@@ -133,6 +133,13 @@ impl Game {
         let payer = self.player(bill.payer);
         match &part.pay {
             Pay::Tap => on_battlefield && !card.tapped && !self.sick(id),
+            // Java: `CostRevealChosen.canPay` with `Card.getTurnInController`. The card can be gone by now, if it
+            // was sacrificed for the same cost.
+            Pay::RevealChosen { player } => {
+                let then = &bill.ctx.source;
+                let chosen = if *player { then.chosen.player.is_some() } else { then.chosen.types.is_some() };
+                chosen && then.entered_under == bill.payer
+            }
             Pay::Untap => on_battlefield && card.tapped && !self.sick(id),
             Pay::Life => n <= 0 || payer.life >= n && !self.cant_pay_life(bill.payer),
             Pay::Energy => self.count_on(Target::Player(bill.payer), &crate::poison::energy()) >= n,
@@ -181,6 +188,10 @@ impl Game {
                 self.payable_with(part, bill).iter().map(|id| self.counters_left(*id, kind)).sum::<i32>() >= n
             }
             Pay::PutCounters(..) => !self.payable_with(part, bill).is_empty(),
+            Pay::Exile { what: What::OneType(_), .. } => {
+                let cards = self.payable_with(part, bill);
+                CoreType::ALL.iter().any(|t| cards.iter().filter(|id| self.snap(**id).types().is(*t)).count() >= count)
+            }
             Pay::Exile { whose: Owners::OnePlayer, .. } | Pay::ToLibrary { whose: Owners::OnePlayer, .. } => {
                 let cards = self.payable_with(part, bill);
                 self.alive().into_iter().any(|p| cards.iter().filter(|id| self.card(**id).owner == p).count() >= count)
@@ -300,7 +311,9 @@ impl Game {
                     What::Cards(f) if asks_color(f) && self.card(source).chosen.colors.is_none() => {
                         hand.filter(|id| *id != source).collect()
                     }
-                    What::Cards(f) | What::Named(f, _) => fit(&mut hand.filter(|id| *id != source), f),
+                    What::Cards(f) | What::OnTop(f) | What::Named(f, _) | What::OneType(f) => {
+                        fit(&mut hand.filter(|id| *id != source), f)
+                    }
                 }
             }
             Pay::Reveal(from, what) => match what {
@@ -321,6 +334,14 @@ impl Game {
                     What::Source => all.filter(|id| *id == source).collect(),
                     // only ever the top cards, whatever they are
                     What::Cards(_) if from[..] == [Zone::Library] => all.collect(),
+                    // the source has been exiled by then
+                    What::OneType(f) => fit(&mut all.filter(|id| *id != source), f),
+                    // the last ones that were put there come first. Java: `exileFromTopGraveType`
+                    What::OnTop(f) => {
+                        let mut all = fit(&mut all.filter(|_| true), f);
+                        all.reverse();
+                        all
+                    }
                     What::Cards(f) => fit(&mut all.filter(|id| from[..] != [Zone::Hand] || *id != source), f),
                     _ => all.collect(),
                 }
@@ -673,7 +694,7 @@ impl Game {
         self.annals.used.push(Used { ability: Arc::clone(ability), source, by: p });
         self.past_mut(p).tapped_land |= ctx.tapped_for_mana && ctx.source.types().is(CoreType::Land);
         // Java: `MagicStack.add`, which carries mana abilities out instead of putting them on the stack
-        self.activated_this(&StackItem {
+        let item = StackItem {
             spell: None,
             lost_card: false,
             ctx: Ctx { kind: AbilityKind::Activated, ..ctx.clone() },
@@ -684,8 +705,14 @@ impl Game {
             exhaust: ability.exhaust,
             power_up: ability.power_up,
             text: ability.text.clone(),
-        });
+        };
+        self.activated_this(&item);
         self.run_steps(io, &mut ctx, &steps, 0, &ability.text)?;
+        let source = self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
+        let cause = Cause { player: Some(p), amount: ctx.mana_made, ..Cause::default() }
+            .with(Key::SpellAbility, [Thing::Spell(Arc::new(Spell::of(&item, Arc::clone(&source))))])
+            .with(Key::Source, [Thing::Card(source)]);
+        self.happen_watched(TriggerType::AbilityResolves, cause);
         Ok(true)
     }
 
@@ -746,11 +773,8 @@ impl Game {
                 let how = Arrival { how: Some(Moved::Milled), ..Arrival::default() };
                 let milled = self.move_cards_with(io, &top, Zone::Graveyard, &how)?;
                 let cards: Vec<_> = milled.iter().map(|o| self.snap(o.id)).collect();
-                self.milled_event(p, &cards);
                 receipt.cards.extend(cards.iter().map(|c| (Paid::Milled, Arc::clone(c))));
-                if !cards.is_empty() {
-                    self.deed_event(Deed::MillAll, p, cards, n);
-                }
+                self.milled_event(p, cards);
             }
             Pay::Draw(who) => {
                 for q in self.alive().into_iter().filter(|q| self.player_matches(who, *q, bill.ctx)).collect::<Vec<_>>()
@@ -820,6 +844,8 @@ impl Game {
                 note(self, Paid::Sacrificed, &cards);
                 self.sacrifice(io, &cards)?;
             }
+            // only people learn something from it
+            Pay::RevealChosen { .. } => {}
             Pay::ChooseColor => {
                 let colors = ["white", "blue", "black", "red", "green"];
                 let choices = colors.iter().map(|c| Choice::Text((*c).to_owned())).collect();
@@ -846,6 +872,7 @@ impl Game {
                     let food = self.pick(io, bill, Question::Sacrifice, foods, 1, None)?;
                     self.sacrifice(io, &food)?;
                 }
+                self.player_event(TriggerType::Forage, p, 0, None);
             }
             Pay::Exert(what) => {
                 let mut cards = self.payable_with(part, bill);
@@ -870,7 +897,9 @@ impl Game {
                             }
                         }
                     }
-                    What::Cards(_) => cards = self.pick(io, bill, Question::Discard, cards, n, None)?,
+                    What::Cards(_) | What::OnTop(_) | What::OneType(_) => {
+                        cards = self.pick(io, bill, Question::Discard, cards, n, None)?;
+                    }
                     What::Named(_, same) => {
                         cards = self.pick_names(io, bill, Question::Discard, cards, n, *same)?;
                     }
@@ -880,8 +909,10 @@ impl Game {
             }
             Pay::Exile { from, whose, what } => {
                 let mut cards = self.payable_with(part, bill);
-                if from[..] == [Zone::Library] {
+                if from[..] == [Zone::Library] || matches!(what, What::OnTop(_)) {
                     cards.truncate(count);
+                } else if let What::OneType(_) = what {
+                    cards = self.pick_of_one_type(io, bill, cards, count)?;
                 } else if !matches!(what, What::Source | What::This(_) | What::All) {
                     let question = Question::Pay(Paying::Exile);
                     cards = self.pick_of(io, bill, question, cards, n, *whose)?;
@@ -972,6 +1003,7 @@ impl Game {
                 if *what != What::Source {
                     to = self.pick(io, bill, Question::Pay(Paying::PutCounters), to, 1, None)?;
                 }
+                note(self, Paid::Countered, &to);
                 for id in to {
                     let puts = vec![(Target::Card(self.obj(id)), kind.clone(), n)];
                     self.put_counters_by(io, puts, (p, matches!(bill.of, Of::Effect)))?;
@@ -1001,6 +1033,7 @@ impl Game {
                 for id in cards {
                     self.exile_to_pay(io, id, bill.source())?;
                 }
+                self.player_event(TriggerType::CollectEvidence, p, 0, None);
             }
         }
         self.refresh();
@@ -1077,6 +1110,29 @@ impl Game {
     fn with_twins(&self, cards: Vec<CardId>) -> Vec<CardId> {
         let twin = |id: &CardId| cards.iter().any(|o| o != id && self.name(*o) == self.name(*id));
         cards.iter().copied().filter(twin).collect()
+    }
+
+    /// One after another, so that enough others with one of the types that they share are left.
+    fn pick_of_one_type(
+        &self,
+        io: Io<'_, '_>,
+        bill: &Bill<'_>,
+        mut open: Vec<CardId>,
+        n: usize,
+    ) -> Result<Vec<CardId>, Stop> {
+        let of = |t: CoreType, id: &CardId| self.snap(*id).types().is(t);
+        let mut types = CoreType::ALL.to_vec();
+        let mut picked: Vec<CardId> = Vec::new();
+        while picked.len() < n {
+            types.retain(|t| open.iter().filter(|id| of(*t, id)).count() + picked.len() >= n);
+            open.retain(|id| types.iter().any(|t| of(*t, id)));
+            let question = Question::Pay(Paying::Exile);
+            let Some(&id) = self.pick(io, bill, question, open.clone(), 1, None)?.first() else { break };
+            picked.push(id);
+            open.retain(|o| *o != id);
+            types.retain(|t| of(*t, &id));
+        }
+        Ok(picked)
     }
 
     /// One after another, each with the same name as the first one or with a name that none of them has.

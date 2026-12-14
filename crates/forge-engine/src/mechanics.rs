@@ -29,6 +29,8 @@ pub struct Marks {
     pub paired: Option<Obj>,
     /// The opponent who was promised a gift.
     pub gift: Option<PlayerId>,
+    /// Results of dice that are stored on it, the lowest first.
+    pub rolls: Vec<i32>,
     pub crewed: Riders,
     pub saddled: Riders,
     pub suspected: bool,
@@ -63,10 +65,6 @@ impl Lower<'_> {
         let number = || n.parse::<i32>().map_err(|_| format!("value {keyword} {n}"));
         let x_paid = || Amount::Count(Box::new(Count::XPaid));
         let trigger = match keyword {
-            Keyword::Riot => {
-                rules.enters.push(Enters::Riot);
-                return Ok(true);
-            }
             Keyword::Compleated => {
                 rules.enters.push(Enters::Compleated);
                 return Ok(true);
@@ -114,7 +112,7 @@ impl Lower<'_> {
                 let types: Vec<_> = k.details.split(',').map(|t| format!("{t}.YouCtrl+Other")).collect();
                 let exile = format!(
                     "DB$ ChangeZone | Origin$ Battlefield | Destination$ Exile | RememberChanged$ True | Hidden$ True \
-                     | Optional$ True | ChangeType$ {} | SubAbility$ Sacrifice\n\
+                     | Optional$ True | Champion$ True | ChangeType$ {} | SubAbility$ Sacrifice\n\
                      SVar:Sacrifice:DB$ Sacrifice | ConditionDefined$ Remembered | ConditionPresent$ Card \
                      | ConditionCompare$ EQ0",
                     types.join(",")
@@ -152,7 +150,9 @@ impl Lower<'_> {
                 )?
             }
             Keyword::Melee => {
-                self.overridden("Mode$ Attacks | ValidCard$ Card.Self", simple(Op::Act(named::melee())))?
+                let line = "Mode$ Attacks | ValidCard$ Card.Self | TriggerDescription$ Melee (Whenever this creature \
+                            attacks, it gets +1/+1 until end of turn for each opponent you attacked this combat.)";
+                self.overridden(line, simple(Op::Act(named::melee())))?
             }
             Keyword::Ravenous => {
                 rules.replacements.push(self.enters_with_counters(x_paid(), &k.raw)?);

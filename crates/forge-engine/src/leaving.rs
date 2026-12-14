@@ -18,7 +18,17 @@ impl Game {
     pub(crate) fn remove_losers(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
         let losers: Vec<_> = self.player_ids().filter(|p| self.player(*p).lost && !self.player(*p).gone).collect();
         for p in losers {
+            let inside = self.player_ids().filter(|p| !self.player(*p).gone).count();
             self.player_mut(p).gone = true;
+            // nothing leaves with the last one. Java: `Game.onPlayerLost` asks whether there are more than two
+            if inside <= 2 {
+                if !self.alive().is_empty() {
+                    self.replace_lost_monarch();
+                    self.replace_lost_initiative();
+                }
+                self.stack.retain(|s| s.ctx.you != p);
+                continue;
+            }
             for lasting in &mut self.lasting {
                 lasting.what.retain(|w| !matches!(w, What::Control(q) if *q == p));
             }
@@ -39,6 +49,10 @@ impl Game {
                     self.end_effect(id);
                 }
             }
+            // what is phased out and enchants them does not any more either
+            for card in &mut self.cards {
+                card.marks.enchants = card.marks.enchants.filter(|q| *q != p || card.zone != Zone::PhasedOut);
+            }
             self.replace_lost_monarch();
             self.replace_lost_initiative();
             self.stack.retain(|s| s.ctx.you != p);
@@ -47,7 +61,10 @@ impl Game {
             self.leave_watches.retain(|w| w.ctx.you != p);
             self.delayed.retain(|d| d.from.you != p);
         }
-        self.refresh();
+        // nothing is worked out again once the game is over
+        if self.winner.is_none() {
+            self.refresh();
+        }
         Ok(())
     }
 
@@ -109,8 +126,14 @@ impl Game {
         }
         let hosted: Vec<_> =
             self.battlefield.iter().copied().filter(|o| self.card(*o).attached_to == Some(id)).collect();
+        // Java: `Card.removeAttachedTo`, with which nothing triggers and a bestowed card stays an Aura
         for other in hosted {
-            self.detach(other, Arc::clone(&old));
+            self.card_mut(other).attached_to = None;
+        }
+        // also from what nobody sees at the moment
+        for other in self.phased.iter().map(|p| p.card).collect::<Vec<_>>() {
+            let card = self.card_mut(other);
+            card.attached_to = card.attached_to.filter(|host| *host != id);
         }
         let card = self.card_mut(id);
         card.zone = Zone::Nowhere;

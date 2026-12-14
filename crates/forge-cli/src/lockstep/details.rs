@@ -62,6 +62,8 @@ pub fn read(text: &str, notes: &mut Notes) -> Vec<Record> {
         let kind = &fields[0];
         if !KINDS.contains(&format!(" {kind} ")) {
             *notes.entry(format!("lines that this replayer does not know: {kind}")).or_default() += 1;
+        } else if kind == "heap" {
+            // how much memory Java used, which is not about the game
         } else if kind == "undrawn" {
             let by = fields.get(1).map_or("", String::as_str);
             *notes.entry(format!("random numbers that are not in the recording: {by}")).or_default() += 1;
@@ -126,7 +128,8 @@ impl Follower {
         let said = |kind: &'static str| self.records[start..end].iter().filter(move |r| r.kind() == kind);
         for (java, id) in ids {
             let c = g.card(id);
-            let nowhere = matches!(c.zone, Zone::Nowhere | Zone::Library);
+            // Java writes nothing about these zones
+            let nowhere = matches!(c.zone, Zone::Nowhere | Zone::Library | Zone::Sideboard);
             if nowhere || c.effect_of.is_some() || lies_with_loser(g, id) {
                 continue;
             }
@@ -187,17 +190,25 @@ impl Follower {
 
     /// Whether what triggered something here is in what triggered it in Java.
     pub(super) fn compare_cause(&mut self, g: &Game, at: usize, top: &StackItem) {
-        let Some(about) = self.about(at).filter(|_| top.trigger.is_some()) else { return };
+        // a delayed trigger is about what was remembered for it, which is not what triggered it
+        let by_event = top.trigger.is_some() && top.caused();
+        let Some(about) = self.about(at).filter(|_| by_event) else { return };
         let java: Vec<_> = about.fields[2..].iter().filter_map(|f| f.split_once('=')).map(|(_, v)| v).collect();
         let java: Vec<_> = java.join(",").split(',').filter_map(|t| self.target(t)).collect();
         let mut unnamed = Vec::new();
         // which player it is about is only written down by some kinds of triggers
         let players = java.iter().any(|t| matches!(t, Target::Player(_)));
         let told = |t: &Target| players || !matches!(t, Target::Player(_));
-        let only_here = top.about().into_iter().filter(|t| told(t) && !java.contains(&plain(g, *t)));
+        // the same card, even if it has moved since
+        let same = |a: &Target, b: &Target| match (a, b) {
+            (Target::Card(a), Target::Card(b)) => a.id == b.id,
+            (a, b) => a == b,
+        };
+        let known = |t: &Target| java.iter().any(|j| same(j, &plain(g, *t)));
+        let only_here = top.about(g).into_iter().filter(|t| told(t) && !known(t));
         let only_here: Vec<_> = only_here.collect();
         // what Java names and nothing here knows is no difference, but a missing cause would show in this
-        let here: Vec<_> = top.about().into_iter().map(|t| plain(g, t)).collect();
+        let here: Vec<_> = top.about(g).into_iter().map(|t| plain(g, t)).collect();
         for (key, values) in about.fields[2..].iter().filter_map(|f| f.split_once('=')) {
             let things: Vec<_> = values.split(',').filter_map(|t| self.target(t)).collect();
             if !things.is_empty() && things.iter().all(|t| !here.contains(t)) {
@@ -205,10 +216,17 @@ impl Follower {
                 unnamed.push(format!("causes that only Java names: {key} for {of}"));
             }
         }
+        // a trigger of something that was just done only has what that remembers
+        let event = |f: &String| !f.starts_with("Remembered=") && !f.starts_with("Player=");
+        if about.fields[2..].iter().any(|f| f.starts_with("Remembered=")) && !about.fields[2..].iter().any(event) {
+            return;
+        }
         // what comes from something that has just been done has no event in Java, and a room of a dungeon only has
         // its name
         let room = about.fields[2..].iter().any(|f| f.starts_with("RoomName="));
-        if !only_here.is_empty() && about.fields.len() > 2 && !room {
+        // and when life is gained it only says who does, and how much
+        let life = about.fields[2..].iter().any(|f| f.starts_with("LifeAmount="));
+        if !only_here.is_empty() && about.fields.len() > 2 && !room && !life {
             let java = about.fields[2..].join(" ");
             self.fail(format!("cause of {}: Java {java}, here also {only_here:?}", g.name(top.ctx.source.obj.id)));
         }

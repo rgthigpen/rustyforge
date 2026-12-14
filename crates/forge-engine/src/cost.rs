@@ -12,7 +12,7 @@ use crate::rules::{
     Activated, Amount, Change, Cost, Count, Defined, Extra, Face, Filter, Group, More, Op, Pay, Pip, PriceChange, Prop,
     SaBase, SaFilter, SaProp, Special, SpecialFor, SpendAs, Static, Tag, Times, Zone,
 };
-use crate::state::{CardId, Ctx, Game, PlayerId, Snap, Step};
+use crate::state::{CardId, Ctx, Game, PlayerId, Root, Snap, Step};
 use crate::statics::Rule;
 
 /// What is being paid for.
@@ -324,6 +324,11 @@ impl Game {
     /// `StaticAbilityManaConvert`.
     fn spend_as(&self, cost: &Cost, bill: &Bill<'_>) -> SpendAs {
         let mut out = cost.spend_as.unwrap_or_default();
+        if let Of::Ability(a) = bill.of {
+            for b in self.card(bill.source()).rules.borrowed.iter().filter(|b| b.is(a)) {
+                out = out.and(b.spend_as.unwrap_or_default());
+            }
+        }
         let mut apply = |rule: &Rule, ctx: &Ctx| {
             let Rule::SpendAs { player, card, abilities, how } = rule else { return };
             let matches = player.as_ref().is_none_or(|f| self.player_matches(f, bill.payer, ctx))
@@ -480,6 +485,8 @@ impl Game {
         let holds = |p: &SaProp| match p {
             SaProp::Taps => matches!(bill.of, Of::Ability(a) if a.cost.has(&crate::rules::Pay::Tap)),
             SaProp::Boasts => matches!(bill.of, Of::Ability(a) if a.boast),
+            SaProp::Other => !matches!((&ctx.root, bill.of), (Some(Root::Activated(this)), Of::Ability(a))
+                if std::ptr::eq(Arc::as_ptr(this), a)),
             SaProp::Exhausts => matches!(bill.of, Of::Ability(a) if a.exhaust),
             SaProp::PowersUp => matches!(bill.of, Of::Ability(a) if a.power_up),
             SaProp::ManaAbility => matches!(bill.of, Of::Ability(a) if a.is_mana),

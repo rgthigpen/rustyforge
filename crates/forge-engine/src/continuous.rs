@@ -10,8 +10,8 @@ use forge_cards::types::{Cleared, TypeChange};
 use crate::lower::{Lower, Lowered, Missing, Reader, evergreen, measures_size, special_flags, zone};
 use crate::rules::{
     AbilityChange, Affected, Alternative, Amount, Base, Blocks, CardRules, Casting, ColorChange, Condition,
-    CopiedAbilities, CopiedKind, Count, Defined, Duration, GIVER, Gained, Kw, KwSet, LandPlays, Losing, MaxHand,
-    Modifiers, Named, Pays, Prop, SharedKeywords, Static, UntapLimit, Votes, Zone,
+    CopiedAbilities, CopiedFrom, Count, Defined, Duration, GIVER, Gained, Kw, KwSet, LandPlays, Losing, MaxHand,
+    Modifiers, Named, Pays, Prop, SharedKeywords, SpendAs, Static, UntapLimit, Votes, Zone,
 };
 use crate::state::Safe;
 
@@ -58,6 +58,7 @@ impl<'a> Lower<'a> {
         let affected = match (r.get("AffectedDefined"), filter) {
             (Some("Enchanted" | "Equipped" | "AttachedBy Self"), f) => Affected::AttachedTo(f),
             (Some("Self"), f) => Affected::Source(f),
+            (Some("EffectSource"), None) => Affected::Filter(self.filter("Card.EffectSource")?),
             (Some(d), _) => return Err(r.bad("AffectedDefined", d)),
             (None, _) if cda => Affected::Source(None),
             (None, Some(f)) => Affected::Filter(f),
@@ -72,20 +73,36 @@ impl<'a> Lower<'a> {
         };
         let abilities = self.static_abilities(r)?;
         let copied_from = || r.get("GainsAbilitiesOfZones").map_or(Ok(vec![Zone::Battlefield]), zone_list);
-        let copies = match (r.get("GainsAbilitiesOf"), r.get("GainsTriggerAbsOf")) {
-            // `GainsStickerAbilitiesOf` has no place here. Java makes new triggers every time it looks at static
-            // abilities, and all of them trigger: `StaticAbilityContinuous.applyContinuousAbility`
-            (None, None) => None,
-            (Some(f), None) => {
-                if r.get("GainsValidAbilities").is_some_and(|v| v != "Activated") {
-                    return Err("param Continuous GainsValidAbilities".to_owned());
-                }
-                Some(CopiedAbilities { of: self.filter(f)?, zones: copied_from()?, what: CopiedKind::Activated })
+        // `GainsStickerAbilitiesOf` has no place here. Java makes new triggers every time it looks at static
+        // abilities, and all of them trigger: `StaticAbilityContinuous.applyContinuousAbility`
+        let (defined, theirs) = (r.get("GainsAbilitiesOfDefined"), r.get("GainsAbilitiesOf"));
+        let triggers = r.get("GainsTriggerAbsOf");
+        let copies = if defined.or(theirs).or(triggers).is_none() {
+            None
+        } else {
+            if let (Some(f), Some(_)) =
+                (defined.or(theirs), triggers.filter(|t| defined.is_some() || theirs.is_some_and(|f| f != *t)))
+            {
+                return Err(r.bad("GainsAbilitiesOf", f));
             }
-            (None, Some(f)) => {
-                Some(CopiedAbilities { of: self.filter(f)?, zones: copied_from()?, what: CopiedKind::Triggered })
-            }
-            (Some(f), Some(_)) => return Err(r.bad("GainsAbilitiesOf", f)),
+            let valid = || r.get("GainsValidAbilities").into_iter().flat_map(|v| v.split(','));
+            let conversion = |how| SpendAs::read(how).ok_or_else(|| r.bad("ManaConversion", how));
+            Some(CopiedAbilities {
+                of: match defined {
+                    Some(d) => CopiedFrom::Defined(self.defined(d)?),
+                    None => CopiedFrom::Cards(self.filter(theirs.or(triggers).unwrap_or_default())?, copied_from()?),
+                },
+                activated: match defined.or(theirs) {
+                    Some(_) => Some(valid().map(|f| self.sa_filter(f)).collect::<Lowered<_>>()?),
+                    None => None,
+                },
+                triggered: triggers.is_some(),
+                limit: match r.get("GainsAbilitiesLimitPerTurn") {
+                    None => None,
+                    Some(n) => Some(n.parse().map_err(|_| r.bad("GainsAbilitiesLimitPerTurn", n))?),
+                },
+                spend_as: r.get("ManaConversion").map(conversion).transpose()?,
+            })
         };
         let modifiers = Modifiers {
             name: match r.get("SetName") {
@@ -241,7 +258,7 @@ impl<'a> Lower<'a> {
         for name in names(add) {
             match name.trim() {
                 // see `Game::with_chosen_type`
-                "ChosenType" => {}
+                "ChosenType" | "ChosenType2" => {}
                 // see `Modifiers::imprinted_types`
                 "ImprintedCreatureType" if add == "AddType" => {}
                 "AllBasicLandType" => {
@@ -268,8 +285,8 @@ impl<'a> Lower<'a> {
             artifacts: r.flag("RemoveArtifactTypes")?,
             enchantments: r.flag("RemoveEnchantmentTypes")?,
         };
-        let chosen = chosen || r.peek(add) == Some("ImprintedCreatureType");
-        Ok((chosen || change != TypeChange::new(self.types)).then(|| Arc::new(change)))
+        let later = chosen.is_some() || r.peek(add) == Some("ImprintedCreatureType");
+        Ok((later || change != TypeChange::new(self.types)).then(|| Arc::new(change)))
     }
 
     // --- giving abilities ---
@@ -367,7 +384,16 @@ impl<'a> Lower<'a> {
         Ok(match named.into_iter().next() {
             // what belongs to a keyword is listed with it
             Some(named) => Gained { kws, named: vec![named], ..Gained::default() },
-            None => Gained { kws, named: Vec::new(), activated, triggers, statics, replacements, casting },
+            None => Gained {
+                kws,
+                named: Vec::new(),
+                activated,
+                triggers,
+                statics,
+                replacements,
+                casting,
+                borrowed: Vec::new(),
+            },
         })
     }
 
@@ -389,6 +415,7 @@ impl<'a> Lower<'a> {
             statics: rules.statics[before.2..].to_vec(),
             casting: added,
             replacements: rules.replacements[before.4..].to_vec(),
+            borrowed: Vec::new(),
         };
         if gain != Gained::default() || rules.kws == before.3 && evergreen(&k.raw).is_none() {
             let redundant = k.keyword.is_some_and(|k| k.is_redundant());
@@ -424,6 +451,7 @@ impl<'a> Lower<'a> {
             Some("UntilLoseControlOfHost") => Duration::ControlLost,
             Some("AsLongAsControl") => Duration::WhileControlled,
             Some("UntilUntaps") => Duration::WhileTapped,
+            Some("UntilAnimatedFaceup") if r.what() == "Animate" => Duration::WhileFaceDown,
             Some("UntilTargetedUntaps") => Duration::WhileTargetTapped,
             Some("UntilEndOfCombatYourNextTurn") => Duration::EndOfCombatYourNextTurn,
             Some("UntilUnattached") => Duration::WhileAttached,
@@ -464,6 +492,7 @@ impl Gained {
         self.statics.extend(more.statics);
         self.casting.add(more.casting);
         self.replacements.extend(more.replacements);
+        self.borrowed.extend(more.borrowed);
     }
 }
 
@@ -473,7 +502,12 @@ pub(crate) fn fits_player(a: &AbilityChange) -> bool {
     let safe =
         AbilityChange { gain: Gained { named: a.gain.named.clone(), ..Gained::default() }, ..Default::default() };
     a.gain.kws.without(known) == KwSet::EMPTY
-        && (*a == AbilityChange::keywords(a.gain.kws) || *a == safe && safe_from(a).is_some())
+        && (*a == AbilityChange::keywords(a.gain.kws) || *a == safe && (safe_from(a).is_some() || from_some(a)))
+}
+
+/// Whether it gives protection from something, and nothing but that with a name.
+fn from_some(a: &AbilityChange) -> bool {
+    !a.gain.named.is_empty() && crate::protection::guards_of(&a.gain).len() == a.gain.named.len()
 }
 
 /// What a player is safe from with this, if it is protection from everything or from opponents, and nothing but
@@ -578,9 +612,10 @@ pub(crate) fn color_change(text: &str, separator: &str, add: bool) -> Lowered<Co
     Ok(ColorChange { colors, add, chosen })
 }
 
-/// Whether one of the types to add is the one that the source has chosen.
-pub(crate) fn adds_chosen_type(r: &Reader<'_>, key: &str, separator: &str) -> bool {
-    r.peek(key).is_some_and(|v| v.split(separator).any(|t| t.trim() == "ChosenType"))
+/// Whether one of the types to add is one that the source has chosen, and whether it is the second of those.
+pub(crate) fn adds_chosen_type(r: &Reader<'_>, key: &str, separator: &str) -> Option<bool> {
+    let adds = |name: &str| r.peek(key).is_some_and(|v| v.split(separator).any(|t| t.trim() == name));
+    if adds("ChosenType2") { Some(true) } else { adds("ChosenType").then_some(false) }
 }
 
 pub(crate) fn colors(text: &str, separator: &str) -> Lowered<Colors> {

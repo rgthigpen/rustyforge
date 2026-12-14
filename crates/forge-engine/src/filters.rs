@@ -40,8 +40,11 @@ pub enum Fact {
     Goaded,
     /// It has a name chosen for the source.
     Named,
-    /// Right now, not when it was last seen.
+    /// `inRealZone` of a card that Java has itself, and not a copy of: where it is now, or else where it went first
+    /// when it left. What targets, remembers or triggered something is such a card.
     Really(Zone),
+    /// `inRealZone` of a copy that Java made earlier (`CardCopyService.getLKICopy`), which says where the card was then.
+    WasReally(Zone),
     DealtDamage,
     DealtDamageToYou,
     AttackingAlone,
@@ -266,7 +269,7 @@ impl Lower<'_> {
                     Fact::DamagedBy(if d.is_empty() { Defined::Source } else { of(d)? })
                 } else if let Some(d) = name
                     .strip_prefix("blocking")
-                    .filter(|d| d.starts_with("Triggered") || ["Remembered", "Targeted"].contains(d))
+                    .filter(|d| ["Triggered", "Remembered", "Targeted", "Valid "].iter().any(|s| d.starts_with(s)))
                 {
                     Fact::Blocking(of(d)?)
                 } else if let Some(f) = name.strip_prefix("EnchantedBy ").filter(|f| f.starts_with("Aura")) {
@@ -274,7 +277,8 @@ impl Lower<'_> {
                 } else if let Some(d) = name.strip_prefix("sharesControllerWith ") {
                     Fact::SameController(of(d)?)
                 } else if let Some(z) = name.strip_prefix("inRealZone") {
-                    Fact::Really(crate::lower::zone(z.trim())?)
+                    let zone = crate::lower::zone(z.trim())?;
+                    if self.of_copies { Fact::WasReally(zone) } else { Fact::Really(zone) }
                 } else {
                     return extreme(name, of);
                 }
@@ -346,7 +350,7 @@ impl Game {
             | Fact::Compared { .. }
             | Fact::HitBy { .. }
             | Fact::AttackedBySource => false,
-            Fact::CreatedToken => card.token && card.cast.is_none(),
+            Fact::CreatedToken => (card.token || self.card(card.obj.id).token_card) && card.cast.is_none(),
             Fact::Hit(f) => {
                 let hits = self.combat_damage_this_turn.iter().filter(|(s, ..)| s.obj == card.obj);
                 hits.into_iter().any(|(_, t, _)| self.target_matches(f, *t, ctx))
@@ -395,7 +399,8 @@ impl Game {
                 card.exiled_with.or_else(|| last.and_then(|s| s.exiled_with)) == Some(ctx.source.obj)
             }
             Fact::Keyword(k) => card.rules.named.iter().any(|n| n.name.starts_with(k.as_str())),
-            Fact::Really(zone) => self.is_current(card.obj) && card.zone == *zone,
+            Fact::Really(zone) => self.really_in(card.obj) == *zone,
+            Fact::WasReally(zone) => card.zone == *zone,
             Fact::DealtDamage => self.damage_this_turn.iter().any(|(by, ..)| *by == card.obj),
             Fact::DealtDamageToYou => {
                 self.damage_this_turn.iter().any(|(by, to, _)| *by == card.obj && *to == Target::Player(ctx.you))
@@ -423,7 +428,7 @@ impl Game {
                 let mut creatures = grave.filter(|id| self.card(**id).rules.is(CoreType::Creature));
                 creatures.next() == Some(&card.obj.id)
             }
-            Fact::Noted => self.chosen(ctx).noted.iter().any(|t| card.types().has_subtype(t)),
+            Fact::Noted => self.chosen(ctx).noted_types.iter().any(|t| card.types().has_subtype(t)),
             Fact::CanTurnUp => self.can_turn_up(card.obj.id),
             Fact::Never => false,
             Fact::FullyUnlocked => card.types().has_subtype("Room") && card.rules.face == Face::Original,

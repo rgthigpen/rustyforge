@@ -93,15 +93,15 @@ fn a_filter_can_be_about_the_attacker() {
 #[test]
 fn a_mode_is_not_chosen_in_two_combats_in_a_row() {
     let mut p = with(&["Yotian Courier"]);
-    let thopter = p.put(ME, Zone::Library, &["Ornithopter"])[0];
+    let [elves, thopter] = p.put(ME, Zone::Library, &["Llanowar Elves", "Ornithopter"])[..] else { unreachable!() };
     p.moves(ME, &["attack Yotian Courier", "Create a tapped Powerstone token."]);
     p.run(2);
     let modes = &p.game.card(p.game.battlefield[0]).combat_modes;
     assert_eq!((modes[0].len(), modes[1].len()), (1, 0), "{}", p.log());
     p.moves(ME, &["attack Yotian Courier"]);
     p.run(1);
-    // the other one: seek a card with mana value 0
-    assert_eq!(p.zone(thopter), Zone::Hand, "{}", p.log());
+    // the other one: seek a card with mana value 1, for the one Powerstone
+    assert_eq!((p.zone(elves), p.zone(thopter)), (Zone::Hand, Zone::Library), "{}", p.log());
 }
 
 // --- phases ---

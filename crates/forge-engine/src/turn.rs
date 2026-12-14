@@ -1,8 +1,9 @@
 //! The flow of a game: turns, priority and state-based actions.
 
+use crate::watched::{Key, Thing};
 use std::sync::Arc;
 
-use forge_cards::{CoreType, Supertype};
+use forge_cards::{CoreType, Supertype, TriggerType};
 
 use crate::decide::{Agent, Choice, Decision, Question};
 use crate::effects::Sprocket;
@@ -10,7 +11,7 @@ use crate::lasting::Until;
 use crate::poison::{DEADLY, poison};
 use crate::replace::{Attempt, Loss, What};
 use crate::rules::{CounterKind, Kw, Phase, UntapLimit, Way, Zone};
-use crate::state::{CardId, Ctx, Game, PlayerId, Target, Winner};
+use crate::state::{CardId, Cause, Ctx, Game, PlayerId, Target, Winner};
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
 
@@ -293,6 +294,8 @@ impl Game {
 
     fn run_phase(&mut self, io: Io<'_, '_>, phase: Phase, attacked: &mut bool) -> Result<(), Stop> {
         let p = self.active;
+        // day and night can have turned something over, and what that does matters for what triggers now
+        self.as_they_transform(io)?;
         match phase {
             Phase::Untap => {
                 self.untap_step(io, p)?;
@@ -388,6 +391,7 @@ impl Game {
         // decided for all of them before any untaps
         let able = |id: &CardId| !self.card(*id).exerted_by.contains(&p) && self.can_untap(*id, Some(p));
         let able: Vec<_> = own.iter().copied().filter(able).collect();
+        let mut untapped = Vec::new();
         for id in self.within_untap_limits(io, p, able)? {
             if !self.has(id, Kw::MayStayTapped) || self.ask_yes(io, p, Question::Untap, Some(id))? {
                 // only in this step does anything happen instead
@@ -398,18 +402,31 @@ impl Game {
                         continue;
                     }
                 }
-                self.untap(id, Some(p));
+                if self.untap(id, Some(p)) {
+                    untapped.push(id);
+                }
             }
         }
         for id in self.battlefield.clone() {
             let card = self.card(id);
             if card.controller != p && card.tapped && !card.exerted_by.contains(&p) && self.untaps_with(id, p) {
-                self.untap(id, Some(p));
+                let untaps = self.untap(id, Some(p));
+                untapped.extend(untaps.then_some(id));
             }
         }
         self.untapped(p);
         for id in self.battlefield.clone() {
             self.card_mut(id).exerted_by.retain(|by| *by != p);
+        }
+        // Java keeps the cards apart by who controls them, and who does that is the one who untaps them
+        for q in self.alive() {
+            let own: Vec<_> = untapped.iter().map(|id| self.snap(*id)).filter(|s| s.controller == q).collect();
+            if !own.is_empty() {
+                let cause = Cause { player: Some(q), amount: own.len() as i32, ..Cause::default() }
+                    .with(Key::Player, [Thing::Player(q)])
+                    .with(Key::Cards, own.into_iter().map(Thing::Card));
+                self.happen_watched(TriggerType::UntapAll, cause);
+            }
         }
         Ok(())
     }
@@ -766,7 +783,7 @@ impl Game {
             for id in &destroyed {
                 self.card_mut(*id).deathtouched = false;
             }
-            self.destroy(io, &destroyed, true)?;
+            self.destroy(io, &destroyed, true, None)?;
             self.close_batch(opened);
             changed = true;
         }
@@ -875,14 +892,12 @@ impl Game {
     pub(crate) fn check_over(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
         let alive = self.alive();
         if alive.len() <= 1 && self.winner.is_none() {
-            self.winner = Some(alive.first().copied());
-            // Java: `Game.onPlayerLost` hands these on before it looks whether anybody is left to play
-            if !alive.is_empty() {
-                self.replace_lost_monarch();
-                self.replace_lost_initiative();
+            // Java: `Game.onPlayerLost` still finds the next monarch
+            if let (Some(&last), true) = (alive.first(), self.monarch.is_some_and(|p| self.player(p).lost)) {
+                self.become_monarch(last);
             }
-            let lost: Vec<_> = self.player_ids().filter(|p| self.player(*p).lost).collect();
-            self.stack.retain(|s| !lost.contains(&s.ctx.you));
+            self.winner = Some(alive.first().copied());
+            self.remove_losers(io)?;
         } else if alive.len() < self.players.len() && self.winner.is_none() {
             self.remove_losers(io)?;
         }

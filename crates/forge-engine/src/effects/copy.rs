@@ -187,7 +187,7 @@ impl Except {
 /// something had when it left as if they were printed on it.
 ///
 /// Java: `CardFactory.getCloneStates`. Only tokens that are copies have both sides of what transforms.
-fn copied(g: &Game, s: &Snap, token: bool) -> (CardRules, Face) {
+pub(super) fn copied(g: &Game, s: &Snap, token: bool) -> (CardRules, Face) {
     let shown = s.base.face;
     let all = match s.original.layout {
         _ if shown.is_down() => false,
@@ -231,6 +231,8 @@ enum Original {
     },
     /// A card that does not have to be in the game.
     Named(Arc<CardRules>),
+    /// Any creature card there is with this mana value, at random.
+    AnyCreature(Amount),
 }
 
 /// Whom a new creature attacks if there is an attack going on.
@@ -336,7 +338,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             pump_until,
             optional: r.flag("Optional")?,
             remember: r.flag("RememberTokens")?,
-            at_end: at_end::lower(r)?,
+            at_end: at_end::lower(l, r)?,
         })
     } else {
         let of = original(l, r, aim)?;
@@ -371,6 +373,14 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
 
 fn original(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Original> {
     let populate = r.flag("Populate")?;
+    if let Some(text) = r.get("ValidSupportedCopy") {
+        // only what is there: one at random
+        let value = text.strip_prefix("Creature.cmcEQ").ok_or_else(|| r.bad("ValidSupportedCopy", text))?;
+        if !r.flag("RandomCopied")? || r.get("RandomNum").unwrap_or("1") != "1" {
+            return Err("param CopyPermanent ValidSupportedCopy".to_owned());
+        }
+        return Ok(Original::AnyCreature(l.amount(value)?));
+    }
     if let Some(name) = r.get("DefinedName") {
         return Ok(Original::Named(l.card(name)?));
     }
@@ -410,6 +420,21 @@ impl Original {
         };
         let found = match self {
             Self::Named(rules) => return Ok(vec![(None, CardRules::clone(rules), Face::Original)]),
+            Self::AnyCreature(value) => {
+                let value = g.amount(value, ctx, steps);
+                let cost = |f: &forge_cards::compile::Face| {
+                    f.mana_cost.as_ref().map_or(0, forge_cards::mana::ManaCost::mana_value)
+                };
+                let mut names = g.library.fronts(|f| f.types.is(CoreType::Creature) && cost(f) == value);
+                names.sort_unstable();
+                let given = io[g.who_decides(ctx.you)].random_name(g, ctx.you, &names, 0);
+                let mut left: Vec<_> = (0..names.len()).collect();
+                let mut picked = given.and_then(|i| g.library.find(names[i]).ok());
+                while given.is_none() && picked.is_none() && !left.is_empty() {
+                    picked = g.library.find(names[left.swap_remove(g.rng.below(left.len()))]).ok();
+                }
+                return Ok(picked.into_iter().map(|c| (None, CardRules::clone(&c), Face::Original)).collect());
+            }
             Self::These(d) => known(d),
             Self::Chosen { among, zone, filter, by, optional, several } => {
                 let mut open = match among {
@@ -465,6 +490,12 @@ impl Original {
     }
 }
 
+/// Gives an ability to the side that a token shows. Java: `Card.addTrigger`, which is about the current state.
+fn give(rules: &mut CardRules, face: Face, trigger: &Arc<Trigger>) {
+    let side = rules.faces.iter_mut().find(|f| f.face == face && face != Face::Original);
+    side.map_or(&mut rules.triggers, |f| &mut Arc::make_mut(f).triggers).push(Arc::clone(trigger));
+}
+
 impl Act for CopyTokens {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let question = Question::May("create a copy".to_owned());
@@ -497,7 +528,9 @@ impl Act for CopyTokens {
                     vec![None]
                 };
                 let mut rules = self.except.copy_all(&rules, |a| g.amount(a, ctx, steps));
-                rules.triggers.extend(self.end.clone());
+                if let Some(end) = &self.end {
+                    give(&mut rules, face, end);
+                }
                 // every one is an original of its own, so that the tokens made of it can be told apart
                 copies.extend(others.into_iter().map(|other| (Arc::new(rules.clone()), face, other)));
             }
@@ -527,7 +560,7 @@ impl Act for CopyTokens {
                 // what something else adds to them ends with them. Java: `TokenEffectBase.makeTokenTable`
                 if let Some(end) = self.end.as_ref().filter(|_| added) {
                     let mut rules = CardRules::clone(&g.card(*id).whole);
-                    rules.triggers.push(Arc::clone(end));
+                    give(&mut rules, face, end);
                     g.becomes(*id, Arc::new(rules));
                 }
                 // Java has each remember its player until it is there, which devour counts

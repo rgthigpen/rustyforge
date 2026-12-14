@@ -1655,7 +1655,7 @@ fn it_is_protected_from_the_types_there_are_most_of() {
     let snake = p.hand(ME, &["Banescale Serpent"])[0];
     p.moves(ME, &["cast Banescale Serpent"]);
     p.run(1);
-    assert_eq!(p.game.card(snake).chosen.noted, ["Bear"], "{}", p.log());
+    assert_eq!(p.game.card(snake).chosen.noted_types, ["Bear"], "{}", p.log());
     p.moves(ME, &["attack Banescale Serpent"]);
     p.run(2);
     assert_eq!(p.life(YOU), 15, "{}", p.log());

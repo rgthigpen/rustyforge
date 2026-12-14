@@ -79,6 +79,8 @@ anything is tapped.
 | Chooses more modes than it may, if it may choose none: Bumi, King of Three Trials without a Lesson in the graveyard | `CharmAi.chooseOptionsAi` stops once it has as many as it may, and looks only after it has taken one | Read in Java |
 | Casts a spell from a zone that nothing can be cast from, because of a card like Grafdigger's Cage | `StaticAbilityCantBeCast` asks `Card.getCastFrom`, which `AiController.canPlaySa` sets for it. Other places in the AI ask without setting it | Read in Java |
 | Casts a spell for free because one effect lets it, with the permission of another one that says nothing about the cost. The first allows that once a turn, but this is not counted: Grenzo, Crooked Jailer with a card he heisted, Dragon's Smile | `Card.getAllPossibleAbilities` lists every other cost already, and `ComputerUtilAbility.getOriginalAndAltCostAbilities` then applies every permission to those again | Read in Java |
+| Names Morphling if no card can be named, for example no planeswalker with the mana value that it paid for. Svega, the Unconventional then makes a copy of Morphling and casts it for free | `PlayerControllerAi.chooseCardName` ends with that name and never looks whether it fits | Seed 6106300, game 16 |
+| Chooses all modes of Season of the Bold and the like, worth six pawprints with a limit of five | `CharmAi.chooseOptionsAi` counts the pawprints while it looks for good modes, and not when it goes through the others once more for as many as it may have | Read in Java |
 
 **In Rust:** only ever choose from what the engine offers. Cashing in a dying blocker is a good idea
 and worth keeping.
@@ -156,6 +158,30 @@ bad choice has to be made.
   earlier turn, which would belong to section 4. Seeds 7130000, game 354. `DestroyAi` itself is not to
   blame: both its ways to decide clear the targets first. So the list of modes would have to be an old
   one, which `PlayerControllerAi.chooseModeForAbility` returns without looking at it again.
+
+## Speed: do not ask every card on the table
+
+Not a broken rule, but something the Rust AI has to do better from the start.
+
+To find out whether something may be cast, activated, attacked with or targeted, Java goes through everything
+on the battlefield, in graveyards, in exile, on the stack and in the command zone, and through all static
+abilities of each, every single time (`StaticAbilityCantBeCast.cantBeCastAbility` and some 60 classes like it).
+Forge's AI asks this for every card and ability that it considers, and again for each line that it plays out in its
+head. It works against a time limit (`Game.getAITimeout`), so on a full board it has less time left to think.
+
+Our rules engine had the same weakness, and worse: it made a copy of each permanent with a static ability before it
+looked at what that ability was about. In a game with about 150 Troubling Tribbles (which can't block, so each has one)
+a turn took seconds. Of the time, 62% went into "what may this player do now", and 41% into those copies. The game is
+`forge stress 1 1797209854` at 94250d5. A game with 50 and more tokens is normal in Commander.
+
+For the AI this means:
+
+- Ask the index of static abilities by kind ("is there anything that forbids casting?"), never all cards.
+- Equal tokens are one question, not fifty: evaluate, attack and block by groups of the same creature.
+- Work out what a player may do once for each state of the game and keep it, instead of asking again for each idea.
+- When it plays ahead, it must not copy the whole game for each step.
+- Measure it on boards with 50, 200 and 500 tokens before calling it done, and let it think longer on such boards
+  rather than worse.
 
 ## Adding to this list
 

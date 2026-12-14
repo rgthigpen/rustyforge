@@ -391,12 +391,13 @@ impl Act for Mill {
             let how = Arrival { how: Some(Moved::Milled), ..Arrival::default() };
             let now = g.move_cards_with(io, &top, self.to, &how)?;
             let cards: Vec<_> = now.iter().map(|o| g.snap(o.id)).collect();
-            g.milled_event(p, &cards);
+            g.mills_event(p, &cards);
             milled.extend(now);
         }
         let cards: Vec<_> = milled.iter().map(|o| g.snap(o.id)).collect();
         if let Some(first) = cards.first() {
-            g.deed_event(Deed::MillAll, first.owner, cards.clone(), cards.len() as i32);
+            let (owner, n) = (first.owner, cards.len() as i32);
+            g.deed_event(Deed::MillAll, owner, cards, n);
         }
         if self.remember {
             g.remember(ctx, milled.iter().copied().map(Target::Card).collect::<Vec<_>>());
@@ -467,7 +468,7 @@ impl Act for LookAtTop {
                 g.move_cards(io, &stay, Zone::Library)?;
                 g.move_cards_with(io, &away, Zone::Library, &Arrival { position: -1, ..Arrival::default() })?;
                 g.player_mut(p).scried += 1;
-                g.deed_event(Deed::Scry, p, Vec::new(), top.len() as i32);
+                g.scry_event(p, top.len() as i32, away.len() as i32);
             }
             g.say(|g| format!("{} {name}s {n}", g.player(p).name));
         }

@@ -59,7 +59,8 @@ fn lines(keyword: Keyword, details: &str) -> Option<String> {
         ),
         K::Decayed => format!(
             "S:Mode$ CantBlock | ValidCard$ Creature.Self\n\
-             T:{ATTACKS} | Execute$ KwEffect\n\
+             T:{ATTACKS} | Execute$ KwEffect \
+             | TriggerDescription$ When a creature with decayed attacks, sacrifice it at end of combat.\n\
              SVar:KwEffect:DB$ DelayedTrigger | Mode$ Phase | Phase$ EndCombat | Execute$ KwSacrifice \
              | TriggerDescription$ At end of combat, sacrifice CARDNAME.\n\
              SVar:KwSacrifice:DB$ Sacrifice"
@@ -103,7 +104,7 @@ fn lines(keyword: Keyword, details: &str) -> Option<String> {
         K::Evolve => trigger(
             "Mode$ ChangesZone | Destination$ Battlefield | ValidCard$ Creature.YouCtrl+Other \
              | TriggerZones$ Battlefield | Condition$ Evolve",
-            "DB$ PutCounter | Defined$ Self | CounterType$ P1P1 | CounterNum$ 1",
+            "DB$ PutCounter | Defined$ Self | CounterType$ P1P1 | CounterNum$ 1 | Evolve$ True",
         ),
         K::Exalted => trigger(
             "Mode$ Attacks | ValidCard$ Creature.YouCtrl | Alone$ True | TriggerZones$ Battlefield",
@@ -129,9 +130,10 @@ fn lines(keyword: Keyword, details: &str) -> Option<String> {
                 ),
             )
         }
-        K::Firebending => {
-            trigger(ATTACKS, &format!("DB$ Mana | Defined$ You | CombatMana$ True | Produced$ R | Amount$ {n}"))
-        }
+        K::Firebending => trigger(
+            ATTACKS,
+            &format!("DB$ Mana | Defined$ You | CombatMana$ True | Produced$ R | Amount$ {n} | KwFirebending$ True"),
+        ),
         K::Flanking => trigger(
             "Mode$ AttackerBlockedByCreature | ValidCard$ Card.Self | ValidBlocker$ Creature.withoutFlanking \
              | TriggerZones$ Battlefield",
@@ -194,7 +196,8 @@ fn lines(keyword: Keyword, details: &str) -> Option<String> {
             "{}\nSVar:X:Count$CardPower",
             trigger(
                 ATTACKS,
-                "DB$ PutCounter | CounterType$ P1P1 | CounterNum$ 1 | ValidTgts$ Creature.attacking+powerLTX",
+                "DB$ PutCounter | CounterType$ P1P1 | CounterNum$ 1 | ValidTgts$ Creature.attacking+powerLTX \
+                 | Mentor$ True",
             )
         ),
         K::Mobilize => trigger(

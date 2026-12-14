@@ -10,7 +10,7 @@ use forge_cards::TriggerType;
 
 use crate::effects::Io;
 use crate::events::Happened;
-use crate::rules::{Event, Trigger, Zone};
+use crate::rules::{CardRules, Event, Trigger, Zone};
 use crate::state::{
     AbilityKind, AbilityRef, CardId, Cause, Ctx, Game, MovedTogether, Obj, PendingTrigger, PlayerId, Root, Snap,
 };
@@ -31,6 +31,8 @@ pub struct Waiting {
     ran: bool,
     /// The abilities that trigger, once that is settled.
     found: Option<Vec<PendingTrigger>>,
+    /// It happened while something was resolving.
+    pub resolving: bool,
 }
 
 /// A triggered ability that a spell or ability made. It triggers once.
@@ -63,7 +65,8 @@ pub enum Starts {
 }
 
 /// Everything that decides whether it triggers said yes.
-fn noticed(trigger: &Trigger) {
+fn noticed(source: &Snap, trigger: &Trigger) {
+    crate::seen::fired(&source.rules.name, trigger);
     crate::seen::worked(&trigger.event);
     crate::seen::worked(&trigger.conditions);
     crate::seen::worked(&trigger.tests);
@@ -88,13 +91,29 @@ impl Game {
         before: Arc<Vec<Arc<Snap>>>,
         newcomers: Arc<Vec<Obj>>,
     ) {
-        self.waiting.push(Waiting { event, cause: Arc::new(cause), before, newcomers, ran: false, found: None });
+        self.waiting.push(Waiting {
+            event,
+            cause: Arc::new(cause),
+            before,
+            newcomers,
+            ran: false,
+            found: None,
+            resolving: self.resolving.is_some(),
+        });
     }
 
     /// Something happened after `before`, which is the battlefield as abilities that look back see it.
     pub(crate) fn happen_after(&mut self, event: Happened, cause: Cause, before: Arc<Vec<Arc<Snap>>>) {
         let newcomers = Arc::default();
-        let mut waiting = Waiting { event, cause: Arc::new(cause), before, newcomers, ran: false, found: None };
+        let mut waiting = Waiting {
+            event,
+            cause: Arc::new(cause),
+            before,
+            newcomers,
+            ran: false,
+            found: None,
+            resolving: self.resolving.is_some(),
+        };
         if !self.frozen {
             waiting.found = Some(self.find_triggers(&waiting, false));
         }
@@ -110,6 +129,35 @@ impl Game {
                 let found = self.find_triggers(w, false);
                 self.waiting[i].found = Some(found);
             }
+        }
+    }
+
+    /// Works out what everything is after counters were put on something, and then says what happened. Only abilities that
+    /// were there before can trigger on that, but whether they do depends on what everything is now. Java: `checkStaticAbilities` comes before
+    /// `TriggerHandler.resetActiveTriggers`, which first asks the triggers that it knew.
+    pub(crate) fn refresh_with_old_triggers(&mut self, happens: impl FnOnce(&mut Self)) {
+        let before: Vec<_> = self.cards.iter().map(|c| Arc::clone(&c.rules)).collect();
+        self.refresh();
+        let changed = |(i, old): &(usize, Arc<CardRules>)| {
+            let now = &self.cards[*i].rules;
+            !Arc::ptr_eq(old, now)
+                && (old.triggers.len() != now.triggers.len()
+                    || old.triggers.iter().zip(&now.triggers).any(|(a, b)| !Arc::ptr_eq(a, b)))
+        };
+        let changed: Vec<_> = before.into_iter().enumerate().filter(changed).collect();
+        if changed.is_empty() {
+            return happens(self);
+        }
+        let mut now = Vec::new();
+        for (i, old) in changed {
+            let rules = &mut self.cards[i].rules;
+            let with_old = Arc::new(CardRules { triggers: old.triggers.clone(), ..CardRules::clone(rules) });
+            now.push((i, std::mem::replace(rules, with_old)));
+        }
+        happens(self);
+        self.collect_triggers(false);
+        for (i, rules) in now {
+            self.cards[i].rules = rules;
         }
     }
 
@@ -166,7 +214,9 @@ impl Game {
 
     fn run_static(&mut self, io: Io<'_, '_>, w: &mut Waiting) -> Result<bool, Stop> {
         // those for mana did not wait
-        if matches!(w.event, Happened::TappedForMana { .. }) || std::mem::replace(&mut w.ran, true) {
+        if matches!(w.event, Happened::TappedForMana { .. } | Happened::ManaAdded { .. })
+            || std::mem::replace(&mut w.ran, true)
+        {
             return Ok(false);
         }
         let mut changed = false;
@@ -188,6 +238,8 @@ impl Game {
         let mut changed = false;
         for mut w in std::mem::take(&mut self.waiting) {
             changed |= w.event.is_entering();
+            // what triggers at once can still change which there are. Java: `delayedTriggersWorkingCopy`
+            let delayed = self.delayed.clone();
             changed |= self.run_static(io, &mut w)?;
             let found = w.found.take().unwrap_or_else(|| self.find_triggers(&w, false));
             for t in found {
@@ -199,9 +251,9 @@ impl Game {
                     changed = true;
                 }
             }
-            self.run_delayed(io, Some(&w))?;
+            self.run_delayed(io, Some(&w), delayed)?;
         }
-        self.run_delayed(io, None)?;
+        self.run_delayed(io, None, self.delayed.clone())?;
         Ok(changed)
     }
 
@@ -244,8 +296,8 @@ impl Game {
     }
 
     /// Delayed triggers for this event, or the ones that were only waiting for the stack.
-    fn run_delayed(&mut self, io: Io<'_, '_>, w: Option<&Waiting>) -> Result<(), Stop> {
-        for d in self.delayed.clone().into_iter().filter(|d| d.starts == Starts::Now) {
+    fn run_delayed(&mut self, io: Io<'_, '_>, w: Option<&Waiting>, all: Vec<Delayed>) -> Result<(), Stop> {
+        for d in all.into_iter().filter(|d| d.starts == Starts::Now) {
             let mut ctx = d.from.clone();
             ctx.kind = AbilityKind::Triggered;
             ctx.source = self.known(ctx.source.obj).unwrap_or(ctx.source);
@@ -261,7 +313,7 @@ impl Game {
             };
             let phase = d.trigger.phases.as_ref().is_none_or(|p| p.contains(&self.phase));
             if fires && phase && self.all_hold(&d.trigger.conditions, &ctx) {
-                noticed(&d.trigger);
+                noticed(&ctx.source, &d.trigger);
                 self.delayed.retain(|x| x.number != d.number);
                 if d.trigger.immediate {
                     self.trigger_now(io, &d.trigger, ctx)?;
@@ -293,6 +345,7 @@ impl Game {
             newcomers: Arc::default(),
             ran: false,
             found: None,
+            resolving: self.resolving.is_some(),
         };
         self.find_triggers(&w, true)
     }
@@ -332,7 +385,16 @@ impl Game {
         let had = then.unwrap_or(now);
         let here = now.rules.triggers.iter().enumerate().filter(|(_, t)| !t.event.looks_back());
         let before = had.rules.triggers.iter().enumerate().filter(|(_, t)| t.event.looks_back());
-        for (index, trigger) in here.chain(before) {
+        // and so does what it has got because of this very event, such as threshold from what just died. Java:
+        // `checkStaticAbilities` registers it before `collectTriggerForWaiting` looks. But `checkStateEffects` holds
+        // that back until all of it is done
+        let at_once = w.resolving;
+        let new = |t: &&Arc<Trigger>| {
+            t.event.looks_back() && then.is_some() && !had.rules.triggers.iter().any(|old| Arc::ptr_eq(old, t))
+        };
+        let gained = now.rules.triggers.iter().enumerate().filter(|(_, t)| at_once && !gone && new(t));
+        let all = here.chain(before).map(|t| (t, false)).chain(gained.map(|t| (t, true)));
+        for ((index, trigger), gained) in all {
             if !wanted(trigger) || !trigger.works_in(now.zone) || unseen && trigger.zones.is_some() {
                 continue;
             }
@@ -358,7 +420,7 @@ impl Game {
             if matches!(&trigger.event, Event::Moves { from: Some(from), .. } if left_with(from)) {
                 continue;
             }
-            let source = then.filter(|_| looks_back).unwrap_or(now);
+            let source = then.filter(|_| looks_back && !gained).unwrap_or(now);
             // Java looks back at copies of the cards
             let trigger = &if looks_back { Trigger::in_copies(trigger) } else { Arc::clone(trigger) };
             let mut ctx = self.ctx_of(Arc::clone(source));
@@ -387,7 +449,7 @@ impl Game {
             {
                 // what happens at once is not a triggered ability, except for mana
                 let more = match (trigger.immediate, &w.event) {
-                    (true, Happened::TappedForMana { .. }) => {
+                    (true, Happened::TappedForMana { .. } | Happened::ManaAdded { .. }) => {
                         Some(self.trigger_counts(trigger, &ctx, (&w.event, &w.cause), &w.before, moves).1)
                     }
                     (true, _) => Some(0),
@@ -401,7 +463,7 @@ impl Game {
                 // each time counts against a limit, and an ability about to reach it does not trigger again
                 let left = trigger.per_turn.map(|n| n.saturating_sub(self.trigger_uses(now.obj, ability)));
                 let times = if left.is_some_and(|n| n < 2) { 1 } else { 1 + more };
-                noticed(trigger);
+                noticed(source, trigger);
                 // Java: `TriggerHandler.runSingleTrigger`. What does not ask for the battlefield triggers for each
                 // card of a merged permanent.
                 if let (Event::ZoneChange { from, .. }, Happened::Moved { card, .. }) = (&trigger.event, &w.event)

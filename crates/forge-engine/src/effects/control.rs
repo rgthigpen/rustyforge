@@ -85,6 +85,12 @@ struct Generic {
     fallback: Option<Arc<Effect>>,
     amount: Amount,
     remember_chooser: bool,
+    /// Nobody chooses.
+    at_random: bool,
+    /// Only so many of them can be chosen, which is up to chance.
+    offered: Option<Amount>,
+    /// The source keeps what was chosen, for abilities that only it has then.
+    sets_mode: bool,
     together: Together,
 }
 
@@ -200,7 +206,11 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             })
         }
         ApiType::GenericChoice | ApiType::VillainousChoice => {
+            // for what people see
             r.get("ShowChoice");
+            r.get("ShowCurrentCard");
+            r.get("Secretly");
+            r.get("Guess");
             let who = match r.get("Defined") {
                 Some(d) => {
                     aim.mark();
@@ -218,6 +228,13 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 fallback: nested("FallbackAbility")?,
                 amount: l.amount(r.get("ChoiceAmount").unwrap_or("1"))?,
                 remember_chooser: r.get("TempRemember").is_some() || api == ApiType::VillainousChoice,
+                at_random: match r.get("AtRandom") {
+                    // "Urza" then looks for targets as well
+                    Some("Urza") => return Err(r.bad("AtRandom", "Urza")),
+                    other => other.is_some(),
+                },
+                sets_mode: r.get("SetChosenMode").is_some(),
+                offered: r.get("NumRandomChoices").map(|n| l.amount(n)).transpose()?,
                 together: together(r)?,
             })
         }
@@ -472,6 +489,13 @@ impl Act for Generic {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let n = usize::try_from(g.amount(&self.amount, ctx, steps)).unwrap_or(0);
         let source = Some(ctx.source.obj.id);
+        let mut choices: Vec<_> = self.choices.iter().collect();
+        if let Some(most) = &self.offered {
+            let most = usize::try_from(g.amount(most, ctx, steps)).unwrap_or(0);
+            while choices.len() > most {
+                choices.remove(g.roll("ChooseGenericEffect", choices.len()));
+            }
+        }
         g.together(io, ctx, self.together, |g, io, ctx| {
             for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
                 // What cannot be paid for cannot be chosen, but Java does not look at mana here.
@@ -480,12 +504,20 @@ impl Act for Generic {
                     cost.mana = Default::default();
                     g.can_pay(&cost, &Bill { ctx, payer: p, of: Of::Effect, steps: Some(steps) })
                 };
-                let mut open: Vec<_> = self.choices.iter().collect();
+                let mut open = choices.clone();
                 // Java: `SpellAbilityRestriction.checkOtherRestrictions`
                 open.retain(|(e, _, c)| e.unless.as_ref().is_none_or(payable) && g.all_hold_in(c, ctx, steps));
                 let n = n.min(open.len());
-                let choices = open.iter().map(|(_, text, _)| Choice::Mode(text.clone())).collect();
-                let picked = g.ask(io, p, Question::Choose(Wanted::Ability), source, choices, n, n)?;
+                let texts = open.iter().map(|(_, text, _)| Choice::Mode(text.clone())).collect();
+                let picked = if self.at_random {
+                    g.random_some("ChooseGenericEffect", &(0..open.len()).collect::<Vec<_>>(), n)
+                } else {
+                    g.ask(io, p, Question::Choose(Wanted::Ability), source, texts, n, n)?
+                };
+                let mode = picked.last().map(|i| open[*i].1.clone()).filter(|_| self.sets_mode);
+                if mode.is_some() {
+                    g.chosen_mut(ctx).mode = mode;
+                }
                 let effects: Vec<_> = picked.into_iter().map(|i| &open[i].0).collect();
                 let effects = if effects.is_empty() { self.fallback.iter().collect() } else { effects };
                 for effect in effects {
@@ -572,6 +604,7 @@ pub(super) fn lower_more(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'
                 "Count" => l.amount(&format!("Count${text}"))?,
                 "CountSVar" => l.count_svar(text)?,
                 "Targeted" => l.amount(&format!("Targeted${text}"))?,
+                "Triggered" => l.amount(&format!("TriggeredCard${text}"))?,
                 _ => return Err(r.bad("Type", kind)),
             };
             let name = r.need("SVar")?.to_owned();
