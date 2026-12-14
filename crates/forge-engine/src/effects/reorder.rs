@@ -31,9 +31,13 @@ struct Reorder {
 impl Act for Reorder {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         for p in g.defined_players(&self.who, ctx, steps) {
-            let ids = g.cards_of_player(p, Zone::Graveyard);
+            let mut ids = g.cards_of_player(p, Zone::Graveyard);
             let order = if self.random {
-                g.in_random_order(io, p, ids)
+                // `java.util.Collections.shuffle`
+                for i in (1..ids.len()).rev() {
+                    ids.swap(i, g.roll("ReorderZoneEffect", i + 1));
+                }
+                ids
             } else {
                 g.in_order_of(io, p, ids, Some(ctx.source.obj.id))?
             };

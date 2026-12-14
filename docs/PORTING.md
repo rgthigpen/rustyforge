@@ -167,6 +167,7 @@ What is not yet as in Java, and what it would take to see it.
 | What happens here | What Java does |
 |---|---|
 | Replacement effects of permanents judge a move by the battlefield before the part of the effect that moves it, as collected in `Game::table` (`Game::replacers`) | So does Java if that part has a `CardZoneTable`. A move without one falls back on `Game.getLastStateBattlefield` (`GameAction.getLastState`), which is the battlefield before the whole spell or ability resolved (`MagicStack.resolveStack`). An earlier part that took away a permanent with a replacement effect would show it |
+| A person who has no legal block at all can go on with any that breaks no restriction (`Game::allow_blocks`). It happens to a creature that has to block and cannot do so without two others, or that has to block what attacks another player | It refuses every declaration, also none at all, so nobody could go on there. This is on purpose, `tools/combats.sh` counts such boards |
 | "With the same name as the targeted creature" is about the name it had when it left, also if it was a copy only for as long as something was attached to it: Eradicate on a creature with Dinosaur Headdress (seed 3111000, game 60) | What is attached comes off as the creature leaves, which ends the copy, and then the name counts that is printed on it |
 | A static triggered ability of a spell belongs to whoever cast it, even if the spell has left the stack before the ability runs: Approach of the Second Sun, cast with Talent of the Telepath and put into the graveyard with the other revealed cards (seed 3110000, game 168) | `TriggerHandler.runWaitingTrigger` asks who controls the card by then, and in a graveyard that is its owner |
 
@@ -183,7 +184,6 @@ card here asks for. None of them is impossible.
 
 | Cards | What it would take |
 |---|---|
-| March of Swirling Mist, Taste of Paradise, Kayla's Kindling (through a card in its spellbook) | `Announce$` with another name than X: a second number that is chosen next to X and that costs and targets depend on. `Cost` and `Ctx` know one |
 | Raging River, Camouflage | Piles of blockers. Raging River keeps them as imprinted cards on effects it finds by name, Camouflage replaces the declaration of blocks (`DeclareBlocker`) and deals blockers out at random |
 | Urza, Academy Headmaster | `GenericChoice` whose sixty choices have targets of their own, and one of them at random |
 | Master of the Wild Hunt | `DividerOnResolution$`: damage that another player divides as if it were combat damage |
@@ -196,7 +196,6 @@ card here asks for. None of them is impossible.
 | Vedalken Squirrel-Whacker | Trading a die result for power or toughness (`DicePTExchanges`) |
 | Wall of Shadows | Asks for the words in `ValidTgts$`, which are gone once they are read |
 | Gutmorn, Pactbound Servant | A trigger whose controller is named by `TriggerController$` and that has conditions as well |
-| A-Baba Lysaga, Night Witch | `AnnounceType$` as a spell is cast |
 | Backdraft | The damage that a spell, kept as a copy, dealt this turn |
 | Thoughtsteal Sprites | Only Vendillion Clique, which is in its spellbook |
 | Illusionary Mask | `CanPayManaCost`, which compares a mana cost with the mana that was spent on the ability, and an effect that turns the creature up before it assigns or deals damage (`AssignDealDamage`, which Java asks about at four places), is dealt damage or becomes tapped |
@@ -220,6 +219,8 @@ enough: one entry that came from reading alone turned out to be wrong.
 | A card that is discovered and must not be cast, for example because of Drannith Magistrate, is offered anyway. Whoever says yes leaves it in exile instead of getting it into the hand | `DiscoverEffect` | In recordings |
 | Paradox Haze never triggers | `PhaseHandler` counts an upkeep before its triggers run, and `isFirstUpkeep` asks whether none has been counted yet | Read in Java |
 | Triggers of a player who has lost, from an effect that goes on without them, wait for ever | `MagicStack.chooseOrderOfSimultaneousStackEntry` | Read in Java |
+| A card that asks for one of several additional costs is cast without any of them if it is face down in exile. Disruption Protocol then costs only its mana | `PlaySpellAbility.playSpellAbility` turns the card up after `GameActionUtil.getAdditionalCostSpell` has asked it for its keywords | Seed 7400000, game 187: cast from exile with Gonti, Night Minister, with {U}{U} paid and nothing tapped |
+| Tempt with Mayhem copies nothing if every opponent declines, although it says that you copy the spell once anyway | `AbilityUtils.playerXCount` returns 0 if there are no players, before the `/Plus.1` of the script | Seed 7400000, game 56: the opponent says no, and the stack has only the first spell |
 
 ## Refused for a reason
 

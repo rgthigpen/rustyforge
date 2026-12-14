@@ -27,6 +27,8 @@ pub struct Waiting {
     /// What the same effect put onto the battlefield, which does not look back at it. Java:
     /// `CardZoneTable.triggerChangesZoneAll`.
     newcomers: Arc<Vec<Obj>>,
+    /// What does not use the stack has happened.
+    ran: bool,
     /// The abilities that trigger, once that is settled.
     found: Option<Vec<PendingTrigger>>,
 }
@@ -86,13 +88,13 @@ impl Game {
         before: Arc<Vec<Arc<Snap>>>,
         newcomers: Arc<Vec<Obj>>,
     ) {
-        self.waiting.push(Waiting { event, cause: Arc::new(cause), before, newcomers, found: None });
+        self.waiting.push(Waiting { event, cause: Arc::new(cause), before, newcomers, ran: false, found: None });
     }
 
     /// Something happened after `before`, which is the battlefield as abilities that look back see it.
     pub(crate) fn happen_after(&mut self, event: Happened, cause: Cause, before: Arc<Vec<Arc<Snap>>>) {
         let newcomers = Arc::default();
-        let mut waiting = Waiting { event, cause: Arc::new(cause), before, newcomers, found: None };
+        let mut waiting = Waiting { event, cause: Arc::new(cause), before, newcomers, ran: false, found: None };
         if !self.frozen {
             waiting.found = Some(self.find_triggers(&waiting, false));
         }
@@ -151,24 +153,42 @@ impl Game {
         Ok(())
     }
 
+    /// What triggers without using the stack, at once and not when the next player gets priority. Java:
+    /// `TriggerHandler.runTrigger`.
+    pub(crate) fn run_static_triggers(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
+        let mut waiting = std::mem::take(&mut self.waiting);
+        for w in &mut waiting {
+            self.run_static(io, w)?;
+        }
+        self.waiting.splice(0..0, waiting);
+        Ok(())
+    }
+
+    fn run_static(&mut self, io: Io<'_, '_>, w: &mut Waiting) -> Result<bool, Stop> {
+        // those for mana did not wait
+        if matches!(w.event, Happened::TappedForMana { .. }) || std::mem::replace(&mut w.ran, true) {
+            return Ok(false);
+        }
+        let mut changed = false;
+        for t in self.find_triggers(w, true) {
+            if self.use_trigger(&t) {
+                let (once, host) = (self.is_over(&t), t.ctx.source.obj.id);
+                self.trigger_now(io, &t.trigger, t.ctx)?;
+                if once {
+                    self.end_effect(host);
+                }
+                changed = true;
+            }
+        }
+        Ok(changed)
+    }
+
     /// Puts what triggered in line for the stack. True if anything might have to be checked again.
     pub(crate) fn run_waiting(&mut self, io: Io<'_, '_>) -> Result<bool, Stop> {
         let mut changed = false;
         for mut w in std::mem::take(&mut self.waiting) {
             changed |= w.event.is_entering();
-            // those for mana did not wait
-            let mana = matches!(w.event, Happened::TappedForMana { .. });
-            let immediate = if mana { Vec::new() } else { self.find_triggers(&w, true) };
-            for t in immediate {
-                if self.use_trigger(&t) {
-                    let (once, host) = (self.is_over(&t), t.ctx.source.obj.id);
-                    self.trigger_now(io, &t.trigger, t.ctx)?;
-                    if once {
-                        self.end_effect(host);
-                    }
-                    changed = true;
-                }
-            }
+            changed |= self.run_static(io, &mut w)?;
             let found = w.found.take().unwrap_or_else(|| self.find_triggers(&w, false));
             for t in found {
                 if self.use_trigger(&t) {
@@ -271,6 +291,7 @@ impl Game {
             cause: Arc::new(cause.clone()),
             before: Arc::default(),
             newcomers: Arc::default(),
+            ran: false,
             found: None,
         };
         self.find_triggers(&w, true)

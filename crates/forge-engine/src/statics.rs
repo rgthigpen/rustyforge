@@ -49,9 +49,11 @@ pub enum Rule {
     CantBlockBy {
         attacker: Option<Filter>,
         blocker: Option<Filter>,
-        defender: Option<Filter>,
-        /// What the blocker is for the attacker.
+        /// The attacker as the blocker sees it.
         relative: Option<Filter>,
+        defender: Option<Filter>,
+        /// The blocker as the attacker sees it.
+        blocker_relative: Option<Filter>,
     },
     /// Creatures can be blocked as though they didn't have landwalk.
     IgnoreLandwalk {
@@ -280,6 +282,8 @@ pub struct AboutTriggers {
     pub cause: Option<Filter>,
     /// What becomes a target or is dealt damage.
     pub target: Option<Filter>,
+    /// Who gains life.
+    pub player: Option<Filter>,
     pub from: Option<Vec<Zone>>,
     pub to: Option<Vec<Zone>>,
     /// Where the card with the ability is.
@@ -376,8 +380,9 @@ impl Lower<'_> {
                     vec![Rule::CantBlockBy {
                         attacker: filter("ValidAttacker")?,
                         blocker: filter("ValidBlocker")?,
+                        relative: filter("ValidAttackerRelative")?,
                         defender: filter("ValidDefender")?,
-                        relative: filter("ValidBlockerRelative")?,
+                        blocker_relative: filter("ValidBlockerRelative")?,
                     }]
                 }
                 M::IgnoreLandwalk => vec![Rule::IgnoreLandwalk {
@@ -387,7 +392,8 @@ impl Lower<'_> {
                 }],
                 M::MustAttack => vec![Rule::MustAttack {
                     creature: filter("ValidCreature")?,
-                    whom: r.get("MustAttack").map(|d| self.defined(d)).transpose()?,
+                    // who is attacking cannot be attacked, whether the script says so or not
+                    whom: r.get("MustAttack").map(|d| self.defined(d.trim_end_matches(".!Active"))).transpose()?,
                 }],
                 M::CanAttackDefender => {
                     vec![Rule::CanAttack { card: filter("ValidCard")?, whom: filter("ValidAttacked")? }]
@@ -420,6 +426,7 @@ impl Lower<'_> {
                         card: filter("ValidCard")?,
                         cause: filter("ValidCause")?,
                         target: filter("ValidTarget")?,
+                        player: filter("ValidPlayer")?,
                         from: zones("Origin")?,
                         to: zones("Destination")?,
                         modes,
@@ -427,6 +434,10 @@ impl Lower<'_> {
                     };
                     if *mode != M::Panharmonicon && about.target.is_some() {
                         return Err("param DisableTriggers ValidTarget".to_owned());
+                    }
+                    let gains = about.modes.as_ref().is_some_and(|m| m[..] == ["LifeGained"]);
+                    if about.player.is_some() && !(gains && *mode == M::Panharmonicon) {
+                        return Err("param Panharmonicon ValidPlayer".to_owned());
                     }
                     vec![if *mode == M::Panharmonicon { Rule::TriggersAgain(about) } else { Rule::NoTriggers(about) }]
                 }
@@ -806,11 +817,13 @@ impl Game {
         attacker.now.kws.has(Kw::Unblockable)
             || self.guarded_from_blocks(attacker, blocker)
             || self.any_law(None, |rule, ctx| match rule {
-                Rule::CantBlockBy { attacker: a, blocker: b, defender, relative } => {
+                Rule::CantBlockBy { attacker: a, blocker: b, relative, blocker_relative, defender } => {
                     let to = || self.ctx_of(Arc::new(attacker.clone()));
+                    let blocking = || Ctx { source: Arc::new(blocker.clone()), ..ctx.clone() };
                     self.fits(a, attacker, ctx)
-                        && relative.as_ref().is_none_or(|f| self.matches(f, blocker, &to()))
+                        && blocker_relative.as_ref().is_none_or(|f| self.matches(f, blocker, &to()))
                         && self.fits(b, blocker, ctx)
+                        && (relative.is_none() || self.fits(relative, attacker, &blocking()))
                         && self.fits_player(defender, blocker.controller, ctx)
                 }
                 _ => false,
@@ -1155,6 +1168,7 @@ impl Game {
                     }
                     Happened::Attacks { card, .. } | Happened::Cast { card, .. } => self.fits(&about.cause, card, own),
                     Happened::TurnedUp { card, .. } => self.fits(&about.turned, card, own),
+                    Happened::LifeGained { player } => self.fits_player(&about.player, *player, own),
                     Happened::Damage { target, snap, .. } => {
                         about.target.as_ref().is_none_or(|f| match (target, snap) {
                             (Target::Player(p), _) => self.player_matches(f, *p, own),

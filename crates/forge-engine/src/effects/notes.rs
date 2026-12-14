@@ -6,7 +6,7 @@ use forge_cards::ApiType;
 
 use super::{Act, Io};
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{Defined, Op};
+use crate::rules::{Amount, Defined, Op};
 use crate::state::{Ctx, Game, PlayerId, Step};
 use crate::turn::Stop;
 
@@ -18,10 +18,13 @@ struct Notes {
     note: Option<(Defined, String)>,
     /// Names under which nothing is noted any more.
     clear: Vec<String>,
+    /// A number for cards with the name of the source.
+    number: Option<Amount>,
 }
 
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
-    if api != ApiType::Bookkeeping || r.peek("NoteCardsFor").or_else(|| r.peek("ClearNotedCardsFor")).is_none() {
+    let keys = ["NoteCardsFor", "ClearNotedCardsFor", "NoteNumber"];
+    if api != ApiType::Bookkeeping || keys.iter().all(|key| r.peek(key).is_none()) {
         return Ok(None);
     }
     let note = match r.get("NoteCardsFor") {
@@ -31,6 +34,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     Ok(Some(Op::Act(Arc::new(Notes {
         who: aim.targets_first("You")?,
         note,
+        number: r.get("NoteNumber").map(|n| l.amount(n)).transpose()?,
         clear: r.get("ClearNotedCardsFor").into_iter().flat_map(|n| n.split(',')).map(str::to_owned).collect(),
     }))))
 }
@@ -43,6 +47,14 @@ impl Act for Notes {
             for p in &players {
                 let notes = &mut g.player_mut(*p).notes;
                 notes.extend(cards.iter().map(|o| (name.clone(), o.id)));
+            }
+        }
+        if let Some(n) = &self.number {
+            let (n, name) = (g.amount(n, ctx, steps), ctx.source.rules.name.clone());
+            for p in &players {
+                let noted = &mut g.player_mut(*p).noted_numbers;
+                noted.retain(|(have, _)| *have != name);
+                noted.push((name.clone(), n));
             }
         }
         for p in players {

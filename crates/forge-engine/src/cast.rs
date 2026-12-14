@@ -35,6 +35,8 @@ type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
 /// Chosen targets and, for a divided effect, the share of each.
 type Aimed = (Vec<Target>, Vec<i32>);
 
+/// As many as random players in recordings name at most.
+const MOST_ANNOUNCED: i32 = 12;
 /// Nobody needs a larger X, and some could go on forever.
 const MOST_X: i32 = 100;
 
@@ -239,6 +241,10 @@ impl Game {
             let c = c.with_face(face);
             Arc::new(Snap { base: Arc::clone(c.base()), rules: c.rules, now: c.now, ..Snap::clone(&snap) })
         };
+        // Java: `GameActionUtil.getAdditionalCostSpell` asks the card while it is still face down, which has no keywords
+        if c.face == Face::FaceDown && snap.zone == Zone::Exile && !snap.rules.one_of.is_empty() {
+            Arc::make_mut(&mut Arc::make_mut(&mut snap).rules).one_of.clear();
+        }
         if !matches!(snap.zone, Zone::Battlefield | Zone::Stack) {
             let offered = self.offered_extras(&snap);
             if !offered.is_empty() {
@@ -373,7 +379,11 @@ impl Game {
         let promises = if rules.gift.is_some() { vec![ctx, promised] } else { vec![ctx] };
         let none = Extras::default();
         let one = rules.optional.iter().map(|(e, _)| none.with(*e, 1));
-        let mut ways = [none, all_discounts(none, &rules.optional)].into_iter().chain(one);
+        let named = rules.announced.iter().enumerate().flat_map(|(i, most)| {
+            let most = most.as_ref().map_or(MOST_ANNOUNCED, |n| self.amount(n, &promises[0], &[]).min(MOST_ANNOUNCED));
+            (1..=most).map(move |n| none.with(Extra::Announced(i as u8), n))
+        });
+        let mut ways = [none, all_discounts(none, &rules.optional)].into_iter().chain(one).chain(named);
         ways.any(|extras| {
             let costs = spell_costs(&listed.rules, &rules, way, extras, terms.as_ref());
             promises.iter().any(|ctx| {
@@ -709,6 +719,21 @@ impl Game {
             let Some((_, less)) = able.into_iter().find(|(id, _)| *id == picked) else { return Ok(false) };
             cost = less;
         }
+        for (i, most) in rules.announced.iter().enumerate() {
+            let this = Extra::Announced(i as u8);
+            let most = most.as_ref().map_or(MOST_ANNOUNCED, |n| self.amount(n, &ctx, &[]).min(MOST_ANNOUNCED));
+            let spell = spell_of(&listed, &rules, way);
+            let able = |n: &i32| {
+                let ctx = Ctx { extras: ctx.extras.with(this, *n), ..ctx.clone() };
+                self.can_start(p, &cost, Of::Spell, spell.as_deref(), &ctx)
+            };
+            let open: Vec<_> = (0..=most).filter(able).collect();
+            let choices = open.iter().copied().map(Choice::Number).collect();
+            let Some(i) = self.ask(io, p, Question::Times(this), Some(id), choices, 1, 1)?.first().copied() else {
+                return Ok(false);
+            };
+            ctx.extras = ctx.extras.with(this, open[i]);
+        }
         let mut gift = None;
         if rules.gift.is_some() {
             let others = self.opponents(p);
@@ -748,6 +773,10 @@ impl Game {
         self.refresh();
         ctx.source = self.snap(id);
 
+        if let Some(choose) = &rules.chooses {
+            self.run_now(io, choose, ctx.clone())?;
+            ctx.source = self.snap(id);
+        }
         let spell = spell_of(&listed, &rules, way);
         let mut steps = match &spell {
             Some(effect) => match self.choose_steps(io, p, effect, &ctx)? {
@@ -855,6 +884,10 @@ impl Game {
         let Some(cost) = self.choose_cost(io, p, id, &ability)? else { return Ok(false) };
         ctx.x = self.choose_x(io, p, &cost, Of::Ability(&ability), &ctx)?;
         self.frozen = true;
+        if let Some(choose) = &ability.chooses {
+            self.run_now(io, choose, ctx.clone())?;
+            ctx.source = self.snap(id);
+        }
         let Some(steps) = self.choose_steps(io, p, &ability.effect, &ctx)? else { return Ok(false) };
         if let Some(x) = &cost.x {
             ctx.x = self.amount(x, &ctx, &steps).max(0);
@@ -1099,6 +1132,7 @@ impl Game {
         let this = std::ptr::from_ref(charm) as usize;
         let used = |text: &String| match fresh {
             None => false,
+            Some(Fresh::LastCombat) => card.combat_modes[0].iter().any(|(of, t)| *of == this && t == text),
             Some(fresh) => card
                 .modes_chosen
                 .iter()
@@ -1384,6 +1418,10 @@ impl Game {
                 }
                 let choices = open.iter().map(|(_, text)| Choice::Mode(text.clone())).collect();
                 let source = Some(ctx.source.obj.id);
+                let optional = matches!(&e.op, Op::Charm { optional: true, .. });
+                if optional && !self.ask_yes(io, p, Question::May("choose modes".to_owned()), source)? {
+                    return Ok(false);
+                }
                 let mut chooser = None;
                 if *by_opponent {
                     let open: Vec<_> = self.opponents(p).into_iter().map(Target::Player).collect();
