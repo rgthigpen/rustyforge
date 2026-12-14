@@ -72,12 +72,30 @@ impl Given {
     }
 }
 
+/// The order in which a Java `HashSet<String>` goes through these, which were added in this order.
+pub(crate) fn hash_set_order(names: &mut [String]) {
+    let mut places = 16;
+    while names.len() * 4 > places * 3 {
+        places *= 2;
+    }
+    names.sort_by_cached_key(|name| {
+        let hash = name.encode_utf16().fold(0u32, |h, c| h.wrapping_mul(31).wrapping_add(u32::from(c)));
+        (hash ^ hash >> 16) as usize & (places - 1)
+    });
+}
+
 /// What Java's effects do at random, in the way they do it. `by` is the class that does.
 impl Game {
     /// `MyRandom.getRandom().nextInt(bound)`.
     pub(crate) fn roll(&self, by: &str, bound: usize) -> usize {
         // `next(31)` is the upper part of 32 bits
         below(bound, || self.drawn.take(by).map_or_else(|| self.rng.next(31), |n| (n.cast_unsigned() >> 1) as i32))
+    }
+
+    /// `MyRandom.getRandom().nextFloat()`, which is `next(24)` divided by 2^24.
+    pub(crate) fn roll_float(&self, by: &str) -> f32 {
+        let bits = self.drawn.take(by).map_or_else(|| self.rng.next(24), |n| (n.cast_unsigned() >> 8) as i32);
+        bits as f32 / (1u32 << 24) as f32
     }
 
     /// `Aggregates.random(list)`.
@@ -104,6 +122,14 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hash_set_has_its_own_order() {
+        let mut lands = ["Plains", "Island", "Swamp", "Mountain", "Forest"].map(str::to_owned);
+        hash_set_order(&mut lands);
+        // printed by Java
+        assert_eq!(lands, ["Mountain", "Swamp", "Forest", "Plains", "Island"]);
+    }
 
     #[test]
     fn matches_java() {

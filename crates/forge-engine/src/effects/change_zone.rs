@@ -40,6 +40,8 @@ struct Landing {
     control: Option<Defined>,
     counters: Vec<CounterKind>,
     counter_amount: Amount,
+    /// With the counters that its source has noted.
+    noted_counters: bool,
     /// Whether the cards come from a zone that nobody can simply point at.
     hidden: bool,
     attach_to: Option<Host>,
@@ -135,6 +137,8 @@ pub(super) struct Memory {
     pub imprint_last: bool,
     pub forget_others: bool,
     pub unimprint: bool,
+    /// They are championed with the source.
+    pub champion: bool,
     /// Only cards like this are remembered.
     pub only: Option<Filter>,
 }
@@ -151,6 +155,7 @@ impl Memory {
             imprint_last: r.flag("ImprintLast")?,
             forget_others: r.flag("ForgetOtherRemembered")?,
             unimprint: r.flag("Unimprint")?,
+            champion: r.get("Champion").is_some(),
         })
     }
 
@@ -167,6 +172,13 @@ impl Memory {
 
     /// Notes one card that moved.
     pub fn note(&self, g: &mut Game, ctx: &mut Ctx, before: Obj, after: Obj) {
+        if self.champion
+            && let Some(card) = g.known(before)
+        {
+            let source = g.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
+            let cause = Cause::default().with(Key::Championed, [Thing::Card(card)]);
+            g.happen_watched(TriggerType::Championed, cause.with(Key::Card, [Thing::Card(source)]));
+        }
         if self.remember_before {
             g.remember(ctx, [Target::Card(before)]);
         }
@@ -234,7 +246,7 @@ impl Landing {
             }
         };
         Ok(Self {
-            at_end: at_end::lower(r)?,
+            at_end: at_end::lower(l, r)?,
             // a search without one leaves what it finds where it is: `Search::nowhere`
             to: if r.peek("Destination").is_none() && r.peek("Reveal").is_some() {
                 Zone::Hand
@@ -253,6 +265,7 @@ impl Landing {
                 Some(kinds) => kinds.split(',').map(counter_kind).collect::<Lowered<_>>()?,
             },
             counter_amount: l.amount(r.get("WithCountersAmount").unwrap_or("1"))?,
+            noted_counters: r.get("WithNotedCounters").is_some(),
             hidden: false,
             attach_to: match r.get("AttachedTo") {
                 None => None,
@@ -396,6 +409,8 @@ impl Landing {
             position,
             counters: if self.counts_later(to) {
                 Vec::new()
+            } else if self.noted_counters && to == Zone::Battlefield {
+                g.chosen(ctx).noted_counters.clone()
             } else {
                 self.counters.iter().map(|k| (k.clone(), amount)).collect()
             },
@@ -1017,7 +1032,11 @@ impl Act for Search {
         }
         for (place, ids) in batches {
             let moved = self.landing.land(g, io, ctx, steps, place, &ids, &searched)?;
-            for (old, _, new) in &moved {
+            for (old, zone, new) in &moved {
+                // a token that has left the battlefield stays where it is, and what it was remembered for too
+                if g.card(new.id).token && g.card(new.id).zone == *zone {
+                    continue;
+                }
                 self.landing.memory.note(g, ctx, *old, *new);
                 if self.landing.counts_later(place.0) && g.card(new.id).zone == Zone::Exile {
                     let amount = g.amount(&self.landing.counter_amount, ctx, steps);

@@ -59,7 +59,7 @@ fn turn(library: &Library, kind: &str, n: usize, wipes: bool) -> Result<(Duratio
     let crowd = library.token(kind).or_else(|_| card(kind))?;
     let forest = card("Forest")?;
     let decks = ["one", "two"].map(|name| (name.to_owned(), vec![forest.clone(); 40]));
-    let mut game = Game::new(decks.into(), 1, true);
+    let mut game = Game::new(library.clone(), decks.into(), 1, true);
     for p in [PlayerId(0), PlayerId(1)] {
         for _ in 0..8 {
             game.place(forest.clone(), p, Zone::Battlefield);

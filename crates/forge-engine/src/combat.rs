@@ -154,7 +154,7 @@ impl Game {
         self.combat = Some(Combat { attacks: made, attacked, declared, ..Combat::default() });
         let mut tapped: Vec<_> = attacks.iter().map(|(id, _)| *id).filter(|id| !self.has(*id, Kw::Vigilance)).collect();
         tapped.retain(|id| !self.is_odd(Quirk::AttacksUntapped, Some(&self.snap(*id)), None));
-        tapped.retain(|id| self.tap(*id));
+        tapped.retain(|id| self.tap_to_attack(*id));
         self.tapped_together(&tapped);
         self.attackers_event(&attacks);
         for (id, defender) in &attacks {
@@ -564,6 +564,8 @@ impl Game {
                 self.blocked_by_event(a.attacker.id, b);
             }
         }
+        let all: Vec<_> = combat.attacks.iter().filter(|a| a.blocked).map(|a| a.attacker.id).collect();
+        self.all_blocked_event(&all);
         Ok(())
     }
 

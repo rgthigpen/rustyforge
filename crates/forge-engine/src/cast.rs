@@ -17,9 +17,9 @@ use crate::layers::Casting;
 use crate::mana::ManaUse;
 use crate::quirks::Quirk;
 use crate::rules::{
-    Activated, Affected, Alt, AltCast, Amount, Base, CardRules, Cost, Duration, Effect, Extra, Extras, Face, Filter,
-    Fresh, Kw, ManaSpec, Op, Pay, Pays, PaysWith, Permit, Phase, Prop, Shared, Static, Tag, TargetLimit, TargetSpec,
-    Way, What, Whose, Zone,
+    Activated, Affected, Alt, AltCast, Amount, Base, CardRules, Cost, Defined, Duration, Effect, Extra, Extras, Face,
+    Filter, Fresh, Kw, ManaSpec, Op, Pay, Pays, PaysWith, Permit, Phase, Prop, Shared, Static, Tag, TargetLimit,
+    TargetSpec, Way, What, Whose, Zone,
 };
 use crate::state::{
     AbilityKind, AbilityRef, CardId, Cast, Cause, Ctx, Game, Mana, OnStack, Paid, PlayerId, Root, Snap, StackItem,
@@ -35,6 +35,8 @@ type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
 /// Chosen targets and, for a divided effect, the share of each.
 type Aimed = (Vec<Target>, Vec<i32>);
 
+/// As many as random players in recordings name at most.
+const MOST_ANNOUNCED: i32 = 12;
 /// Nobody needs a larger X, and some could go on forever.
 const MOST_X: i32 = 100;
 
@@ -384,7 +386,11 @@ impl Game {
         let promises = if rules.gift.is_some() { vec![ctx, promised] } else { vec![ctx] };
         let none = Extras::default();
         let one = rules.optional.iter().map(|(e, _)| none.with(*e, 1));
-        let mut ways = [none, all_discounts(none, &rules.optional)].into_iter().chain(one);
+        let named = rules.announced.iter().enumerate().flat_map(|(i, most)| {
+            let most = most.as_ref().map_or(MOST_ANNOUNCED, |n| self.amount(n, &promises[0], &[]).min(MOST_ANNOUNCED));
+            (1..=most).map(move |n| none.with(Extra::Announced(i as u8), n))
+        });
+        let mut ways = [none, all_discounts(none, &rules.optional)].into_iter().chain(one).chain(named);
         ways.any(|extras| {
             let costs = spell_costs(&listed.rules, &rules, way, extras, terms.as_ref());
             promises.iter().any(|ctx| {
@@ -612,6 +618,16 @@ impl Game {
         with.chain(without).collect()
     }
 
+    /// Whether this could be a target of every part of a spell or ability that has targets. Java: `CardProperty` with
+    /// `CanBeTargetedBy`.
+    pub(crate) fn fits_targets_of(&self, d: &Defined, card: &Snap, ctx: &Ctx) -> bool {
+        let Some(item) = self.items_of(d, ctx).into_iter().next() else { return false };
+        (0..item.steps.len()).all(|i| {
+            let spec = item.steps[i].effect.target.as_ref();
+            spec.is_none_or(|spec| self.is_legal(Target::Card(card.obj), spec, &item.ctx, &item.steps[..i], &[]))
+        })
+    }
+
     /// Cards in hand whose text this spell gains, with what that costs. Java: `AbilityUtils.addSpliceEffects`.
     fn choose_splices(
         &self,
@@ -619,7 +635,7 @@ impl Game {
         p: PlayerId,
         id: CardId,
         spell: &Arc<Snap>,
-    ) -> Result<Vec<(Arc<Effect>, Cost)>, Stop> {
+    ) -> Result<Vec<(CardId, Arc<Effect>, Cost)>, Stop> {
         let fits = |c: &CardId| {
             let splice = self.card(*c).rules.splice.as_ref();
             *c != id && splice.is_some_and(|(onto, _)| self.matches(onto, spell, &self.ctx(*c)))
@@ -629,7 +645,7 @@ impl Game {
         let chosen = self.ask_cards(io, p, Question::Splice, Some(id), choices, 0, n)?;
         let of = |c: CardId| {
             let rules = &self.card(c).rules;
-            Some((rules.spell.clone()?, rules.splice.as_ref()?.1.clone()))
+            Some((c, rules.spell.clone()?, rules.splice.as_ref()?.1.clone()))
         };
         Ok(chosen.into_iter().filter_map(of).collect())
     }
@@ -720,6 +736,21 @@ impl Game {
             let Some((_, less)) = able.into_iter().find(|(id, _)| *id == picked) else { return Ok(false) };
             cost = less;
         }
+        for (i, most) in rules.announced.iter().enumerate() {
+            let this = Extra::Announced(i as u8);
+            let most = most.as_ref().map_or(MOST_ANNOUNCED, |n| self.amount(n, &ctx, &[]).min(MOST_ANNOUNCED));
+            let spell = spell_of(&listed, &rules, way);
+            let able = |n: &i32| {
+                let ctx = Ctx { extras: ctx.extras.with(this, *n), ..ctx.clone() };
+                self.can_start(p, &cost, Of::Spell, spell.as_deref(), &ctx)
+            };
+            let open: Vec<_> = (0..=most).filter(able).collect();
+            let choices = open.iter().copied().map(Choice::Number).collect();
+            let Some(i) = self.ask(io, p, Question::Times(this), Some(id), choices, 1, 1)?.first().copied() else {
+                return Ok(false);
+            };
+            ctx.extras = ctx.extras.with(this, open[i]);
+        }
         let mut gift = None;
         if rules.gift.is_some() {
             let others = self.opponents(p);
@@ -727,7 +758,8 @@ impl Game {
             gift = self.ask(io, p, Question::Gift, Some(id), choices, 0, 1)?.first().map(|i| others[*i]);
         }
         let spliced = self.choose_splices(io, p, id, &source)?;
-        for (_, more) in &spliced {
+        ctx.spliced = spliced.iter().map(|(c, ..)| *c).collect();
+        for (.., more) in &spliced {
             cost.add(more, true);
         }
         ctx.x = self.choose_x(io, p, &cost, Of::Spell, &ctx)?;
@@ -759,6 +791,10 @@ impl Game {
         self.refresh();
         ctx.source = self.snap(id);
 
+        if let Some(choose) = &rules.chooses {
+            self.run_now(io, choose, ctx.clone())?;
+            ctx.source = self.snap(id);
+        }
         let spell = spell_of(&listed, &rules, way);
         let mut steps = match &spell {
             Some(effect) => match self.choose_steps(io, p, effect, &ctx)? {
@@ -771,7 +807,7 @@ impl Game {
         // what is spliced onto a spell with modes is paid for and lost: `CharmEffect.makeChoices` starts by
         // taking away every effect that follows
         let modal = spell.as_ref().is_some_and(|e| matches!(e.op, Op::Charm { .. }));
-        for (effect, _) in spliced.iter().filter(|_| !modal) {
+        for (_, effect, _) in spliced.iter().filter(|_| !modal) {
             if !self.add_steps(io, p, effect, &ctx, &mut steps)? {
                 return Ok(false);
             }
@@ -820,6 +856,9 @@ impl Game {
         self.dilemma_event();
         self.expend(p, spent);
         self.cast_event(id, p);
+        if cost.waterbend.is_some() {
+            self.bent(p, crate::annals::Bend::Water);
+        }
         if brief {
             self.sacrifice_after_flash(id, p);
         }
@@ -866,6 +905,10 @@ impl Game {
         let Some(cost) = self.choose_cost(io, p, id, &ability)? else { return Ok(false) };
         ctx.x = self.choose_x(io, p, &cost, Of::Ability(&ability), &ctx)?;
         self.frozen = true;
+        if let Some(choose) = &ability.chooses {
+            self.run_now(io, choose, ctx.clone())?;
+            ctx.source = self.snap(id);
+        }
         let Some(steps) = self.choose_steps(io, p, &ability.effect, &ctx)? else { return Ok(false) };
         if let Some(x) = &cost.x {
             ctx.x = self.amount(x, &ctx, &steps).max(0);
@@ -916,6 +959,9 @@ impl Game {
         self.rode_event(id, &ability, &riders);
         self.show_stacked(io, p);
         self.activated_event();
+        if cost.waterbend.is_some() {
+            self.bent(p, crate::annals::Bend::Water);
+        }
         if ability.tag == Tag::Cycling {
             let cause = Cause { player: Some(p), x: Some(x), ..Cause::default() }
                 .with(Key::Card, [Thing::Card(self.snap(id))])
@@ -1110,6 +1156,7 @@ impl Game {
         let this = std::ptr::from_ref(charm) as usize;
         let used = |text: &String| match fresh {
             None => false,
+            Some(Fresh::LastCombat) => card.combat_modes[0].iter().any(|(of, t)| *of == this && t == text),
             Some(fresh) => card
                 .modes_chosen
                 .iter()
@@ -1212,6 +1259,7 @@ impl Game {
                 others.iter().map(size).sum::<i32>() + size(&card) <= self.amount(n, ctx, steps)
             }
             TargetLimit::Kind(f) => self.matches(f, &card, ctx),
+            TargetLimit::NoneOf(d) => !self.defined_cards(d, ctx, steps).contains(&o),
         })
     }
 
@@ -1254,6 +1302,7 @@ impl Game {
                 !self.player(p).lost
                     && !protected
                     && !self.is_safe_from(p, ctx.source.controller)
+                    && !self.guarded_player(p, &ctx.source)
                     && self.player_matches(&spec.filter, p, ctx)
                     && !self.cant_target(t, None, ctx)
             }
@@ -1381,13 +1430,18 @@ impl Game {
             };
             let controllers = self.controllers(&targets);
             steps.push(Step { effect: Arc::clone(e), targets, controllers, shares, chooser: None });
-            if let Op::Charm { min, max, repeat, by_opponent, .. } = &e.op {
+            if let Op::Charm { modes, min, max, repeat, prints, by_opponent, .. } = &e.op {
                 let size = |a| usize::try_from(self.amount(a, ctx, &[])).unwrap_or(0);
                 let (min, max) = (size(min), size(max));
                 let mut open = self.open_modes(e, ctx);
+                let worth = |m: &(Arc<Effect>, String)| {
+                    let at = modes.iter().position(|(e, _)| Arc::ptr_eq(e, &m.0));
+                    at.and_then(|i| prints.get(i)).copied().unwrap_or(1)
+                };
                 if *repeat {
                     // each mode as often as it could be chosen, the same ones next to each other
-                    open = open.into_iter().flat_map(|m| std::iter::repeat_n(m, max)).collect();
+                    let times = |m: &(Arc<Effect>, String)| max / worth(m);
+                    open = open.into_iter().flat_map(|m| std::iter::repeat_n(m, times(m))).collect();
                 }
                 let (min, max) = if e.is_all_modes() { (open.len(), open.len()) } else { (min, max) };
                 if open.len() < min {
@@ -1417,6 +1471,15 @@ impl Game {
                 } else {
                     self.ask(io, chooser.unwrap_or(p), Question::Mode, source, choices, min, max.min(open.len()))?
                 };
+                if !prints.is_empty() {
+                    // what is worth too much is not chosen anymore
+                    let mut left = max;
+                    picked.retain(|i| {
+                        let fits = worth(open[*i]) <= left;
+                        left -= if fits { worth(open[*i]) } else { 0 };
+                        fits
+                    });
+                }
                 // modes happen in printed order
                 picked.sort_unstable();
                 let ctx = &Ctx { mode_chooser: chooser.or(ctx.mode_chooser), ..ctx.clone() };
@@ -1558,7 +1621,7 @@ fn spell_of(listed: &CardRules, rules: &CardRules, way: Way) -> Option<Arc<Effec
 /// `PlayEffect`.
 pub(crate) fn may_be_declined(rules: &CardRules, way: Way, terms: &Terms) -> bool {
     let certain = |what: &What| match what {
-        What::Cards(f) | What::Named(f, _) => *f != Filter::any_card(),
+        What::Cards(f) | What::OnTop(f) | What::Named(f, _) | What::OneType(f) => *f != Filter::any_card(),
         What::Random => false,
         What::Source | What::This(_) | What::Hand | What::LastDrawn | What::All => true,
     };
@@ -1589,7 +1652,7 @@ fn plain_cost(rules: &CardRules, way: Way, terms: Option<&Terms>) -> Cost {
             cost.more.extend(rules.extra_cost.more.iter().cloned());
             (cost, None)
         }
-        None => (rules.extra_cost.clone(), rules.mana_cost.as_ref()),
+        None => (rules.extra_cost.clone(), rules.cast_for.as_ref().or(rules.mana_cost.as_ref())),
     };
     if let Some(mana) = printed {
         cost.add(&Cost { mana: mana.clone(), ..Cost::default() }, true);

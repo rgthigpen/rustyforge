@@ -79,18 +79,16 @@ impl Lower<'_> {
             None => {}
             Some("X") => cost.announces = true,
             Some(name) if self.x_names.contains(&name) => {}
+            // see `CardRules::announced`
+            Some(names) if names.split(',').all(|name| self.announced().contains(&name)) => {}
             Some(_) => return Err(format!("param {} Announce", r.what())),
-        }
-        // Java: `AbilityUtils.getAnnouncementBounds`
-        if let Some(n) = r.get("AnnounceMax") {
-            cost.x_max = Some(self.amount(n)?);
         }
         if let Some(n) = r.get("XMin") {
             cost.x_min = cost.x_min.max(n.parse().map_err(|_| r.bad("XMin", n))?);
         }
-        if let Some(n) = r.get("XMax") {
-            cost.x_max = Some(self.amount(n)?);
-        }
+        // Java: `AbilityUtils.getAnnouncementBounds`. A trigger names how often its cost is paid, which is its X
+        let most = r.get("XMax").or_else(|| r.get("AnnounceMax").filter(|_| self.announced().is_empty()));
+        cost.x_max = most.map(|n| self.amount(n)).transpose()?;
         cost.chosen_only = match r.get("ManaRestriction") {
             None => false,
             Some("ChosenColor") => true,
@@ -284,6 +282,14 @@ impl Lower<'_> {
                 "OriginalHost" | "All" | "LastDrawn" | "SameColor" => {
                     return Err(format!("cost {} {text}", part.kind.token()));
                 }
+                // the filter is what is left without that
+                _ if text.contains("FromTopGrave") && part.kind == CostKind::ExileFromGrave => {
+                    let rest = text.replace("+FromTopGrave", "").replace("FromTopGrave+", "");
+                    What::OnTop(self.filter(&list(&rest))?)
+                }
+                _ if text.contains("+withSharedCardType") && part.kind == CostKind::ExileCtrlOrGrave => {
+                    What::OneType(self.filter(&list(&text.replace("+withSharedCardType", "")))?)
+                }
                 _ if matches!(part.kind, CostKind::Discard | CostKind::Sacrifice) && text.contains("+With") => {
                     if let Some(of) = text.strip_suffix("+WithDifferentNames") {
                         What::Named(self.filter(&list(of))?, false)
@@ -366,6 +372,10 @@ impl Lower<'_> {
             CostKind::Behold if part.arg(1).is_some_and(|t| t.contains("ChosenType")) => return Err(missing()),
             CostKind::Forage => Pay::Forage,
             CostKind::ChooseColor => Pay::ChooseColor,
+            CostKind::RevealChosen => Pay::RevealChosen { player: part.arg(0) == Some("Player") },
+            CostKind::ChooseCreatureType => {
+                Pay::Choose(self.scripted_effect(ApiType::ChooseType, "Defined$ You | Type$ Creature")?)
+            }
             CostKind::Exert => Pay::Exert(what()?),
             CostKind::Behold | CostKind::RevealOrChoose => Pay::Reveal(vec![Zone::Hand, Zone::Battlefield], what()?),
             CostKind::SubCounter if part.args.len() <= 4 => {
@@ -587,7 +597,9 @@ impl Lower<'_> {
         if each.is_some() && !matches!(kinds, Kinds::Each(_) | Kinds::Different(_)) {
             return Err("param Mana Each".to_owned());
         }
-        Ok(Produced { kinds, amount, each, who, spec })
+        let chooser = r.get("Chooser").map(|d| self.defined(d)).transpose()?;
+        let firebends = r.get("KwFirebending").is_some();
+        Ok(Produced { kinds, amount, each, who, chooser, firebends, spec })
     }
 
     fn reflected(self, r: &Reader<'_>, property: &str) -> Lowered<Kinds> {
@@ -683,6 +695,7 @@ impl Lower<'_> {
                 "Cycling" => SaProp::Tag(Tag::Cycling),
                 "Boast" => SaProp::Boasts,
                 "Exhaust" => SaProp::Exhausts,
+                "otherAbility" => SaProp::Other,
                 "PowerUp" => SaProp::PowersUp,
                 "Crew" => SaProp::Tag(Tag::Crew),
                 "Outlast" => SaProp::Tag(Tag::Outlast),
@@ -698,6 +711,10 @@ impl Lower<'_> {
                 "Teamwork" => SaProp::Paid(Extra::Teamwork),
                 "YouCtrl" => SaProp::YouControl,
                 "OppCtrl" => SaProp::OpponentControls,
+                "MayPlaySource" => {
+                    let (not, prop) = self.prop("CastSa Spell.MayPlaySource")?;
+                    return Ok((negated != not, SaProp::Card(prop)));
+                }
                 _ if name.starts_with("cmc") && base == SaBase::Spell => {
                     let (cmp, to) = self.compare(&name[3..])?;
                     SaProp::ManaValue(cmp, to)

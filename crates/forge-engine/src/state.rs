@@ -96,6 +96,8 @@ pub struct Card {
     pub rules: Arc<CardRules>,
     /// The changes that make it what it is now, worked out by [`Game::refresh`].
     pub changes: Vec<Applied>,
+    /// What it would say, the words that were changed, and what it says with them.
+    pub reworded: Option<(Arc<CardRules>, crate::words::Words, Arc<CardRules>)>,
     /// Whether it is changed although it is not on the battlefield.
     pub altered: bool,
     pub stickers: Vec<Stuck>,
@@ -193,6 +195,11 @@ pub struct Card {
     pub transformed: u64,
     /// Cards and players its abilities refer to later. Lasts while it stays in this zone.
     pub remembered: Vec<Target>,
+    /// Some of that as it was then.
+    pub remembered_as: Vec<Arc<Snap>>,
+    /// A card made by an effect that counts as a token wherever that matters, and stays a card. Java:
+    /// `Card.isTokenCard`.
+    pub token_card: bool,
     /// What was chosen for its abilities. Lasts as long.
     pub chosen: Chosen,
     /// Players whose spells or abilities targeted it this turn.
@@ -225,6 +232,8 @@ pub struct Card {
     pub uses_ever: Vec<(AbilityRef, u32)>,
     /// Modes chosen for its abilities: of which, what, and in which turn.
     pub modes_chosen: Vec<(usize, String, u32)>,
+    /// Those chosen in the last combat of its controller, and since then in another.
+    pub combat_modes: [Vec<(usize, String)>; 2],
     /// What it was just before it last moved.
     pub last: Option<Arc<Snap>>,
     pub marks: Marks,
@@ -266,11 +275,21 @@ pub struct Chosen {
     /// The kinds of mana that were spent on an ability of it.
     pub mana: Vec<u8>,
     pub types: Option<String>,
-    /// Creature types that were noted for it.
-    pub noted: Vec<String>,
+    /// Whose coins came up heads for it, or tails.
+    pub flips: Vec<(PlayerId, bool)>,
+    /// Java: `Card.getChosenType2`.
+    pub second_type: Option<String>,
+    /// Types that were noted, one after the other.
+    pub noted_types: Vec<String>,
+    /// The cards that each player has chosen. Java: `Card.getChosenMap`.
+    pub by_player: Vec<(PlayerId, Vec<Obj>)>,
+    /// What counters something had, for an effect that brings it back with them.
+    pub noted_counters: Vec<(CounterKind, i32)>,
     pub colors: Option<Colors>,
     pub number: Option<i32>,
     pub names: Vec<String>,
+    /// One of the modes that it offers as it enters. Java: `Card.getChosenMode`.
+    pub mode: Option<String>,
     /// Numbers an effect has stored under a name.
     pub vars: Vec<(String, i32)>,
     /// Numbers remembered along with cards and players.
@@ -289,6 +308,9 @@ pub enum Moved {
     Surveilled,
     /// Exiled as a cost.
     Paid,
+    /// A spell that did what it does, or one that had no legal target.
+    Resolved,
+    Fizzled,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -546,6 +568,8 @@ pub struct Player {
     /// Protection from something.
     pub safe_from: Option<Safe>,
     /// Keywords that the player has.
+    /// Protection from only some sources.
+    pub guards: Vec<crate::protection::Guard>,
     pub kws: KwSet,
     /// How many cards they start with, which is also how many they can keep unless something changes that.
     pub hand_size: i32,
@@ -587,6 +611,8 @@ pub struct Cause {
     pub player: Option<PlayerId>,
     pub defender: Option<PlayerId>,
     pub amount: i32,
+    /// How many of the cards that were looked at went to the bottom.
+    pub away: i32,
     /// What the event is about, by the names Java has for it. See [`crate::watched`].
     pub objects: Vec<(Key, Vec<(Thing, i32)>)>,
     pub flags: Vec<Flag>,
@@ -643,6 +669,8 @@ pub struct Ctx {
     pub life_lost: i32,
     /// Everything the spell or ability targets, once that is settled.
     pub targets: Vec<Target>,
+    /// What this part itself targets, for filters.
+    pub this: Vec<Target>,
     /// What the part before targets, while the targets of the next one are looked for.
     pub parent: Vec<Target>,
     /// Numbers effects have given a name, such as the result of a die.
@@ -657,6 +685,10 @@ pub struct Ctx {
     pub choose: Vec<usize>,
     /// For a mana ability: whether its cost included tapping.
     pub tapped_for_mana: bool,
+    /// Cards whose text a spell has gained.
+    pub spliced: Vec<CardId>,
+    /// How much mana it has made so far.
+    pub mana_made: i32,
     /// What was attached to the source before a mana ability was paid for.
     pub attached: Vec<CardId>,
     /// Damage that will be dealt at the same time by a later effect.
@@ -699,6 +731,8 @@ pub enum Paid {
     Revealed,
     Tapped,
     Untapped,
+    /// Counters were put on them.
+    Countered,
 }
 
 #[derive(Clone, Debug)]
@@ -760,18 +794,27 @@ impl StackItem {
 }
 
 impl StackItem {
+    /// Whether an event is known that triggered it, and `about` says more than what it remembers.
+    pub fn caused(&self) -> bool {
+        self.ctx.cause.is_some() && self.ctx.recalled.is_empty()
+    }
+
     /// What triggered it, to tell it from others of the same kind.
-    pub fn about(&self) -> Vec<Target> {
-        self.ctx.about()
+    pub fn about(&self, g: &Game) -> Vec<Target> {
+        self.ctx.about(g)
     }
 }
 
 impl Ctx {
-    fn about(&self) -> Vec<Target> {
+    fn about(&self, g: &Game) -> Vec<Target> {
         let cause = self.cause.as_deref();
         let card = cause.and_then(|c| c.card.as_ref()).map(|s| Target::Card(s.obj));
         let others = cause.into_iter().flat_map(|c| c.singles());
         let mut about: Vec<_> = card.into_iter().chain(cause.and_then(|c| c.target)).chain(others).collect();
+        // ward can trigger for several spells and abilities at once
+        let item = cause.and_then(|c| c.item);
+        let on_stack = item.and_then(|n| g.stack.iter().find(|i| i.ctx.item == n));
+        about.extend(on_stack.map(|i| Target::Card(i.ctx.source.obj)));
         if about.is_empty() {
             about.extend(self.recalled.iter().copied());
         }
@@ -783,8 +826,8 @@ impl Ctx {
 }
 
 impl PendingTrigger {
-    pub(crate) fn as_choice(&self) -> crate::Choice {
-        let (source, about) = (self.ctx.source.obj.id, self.ctx.about());
+    pub(crate) fn as_choice(&self, g: &Game) -> crate::Choice {
+        let (source, about) = (self.ctx.source.obj.id, self.ctx.about(g));
         crate::Choice::Trigger { source, about, text: self.trigger.text.clone() }
     }
 }
@@ -886,6 +929,8 @@ pub type Winner = Option<PlayerId>;
 
 #[derive(Clone, Debug)]
 pub struct Game {
+    /// All cards that there are, for effects that make any of them.
+    pub library: crate::library::Library,
     pub(crate) still: crate::still::Still,
     /// What the copies that were made last say. See [`Game::share_rules`].
     pub(crate) copied: Vec<Arc<CardRules>>,
@@ -960,6 +1005,8 @@ pub struct Game {
     pub extra_phases: Vec<(Phase, Phase, Vec<Delayed>)>,
     /// Only the cleanup step is left of this turn.
     pub turn_over: bool,
+    /// The same for the combat phase.
+    pub combat_over: bool,
     /// The damage that is about to be dealt can't be prevented.
     pub no_prevention: bool,
     /// Nor can it be dealt to something else instead.
@@ -1042,8 +1089,14 @@ pub struct Game {
 
 impl Game {
     /// A game about to start. Each deck is a name and its cards.
-    pub fn new(decks: Vec<(String, Vec<Arc<CardRules>>)>, seed: i64, keep_log: bool) -> Self {
+    pub fn new(
+        library: crate::library::Library,
+        decks: Vec<(String, Vec<Arc<CardRules>>)>,
+        seed: i64,
+        keep_log: bool,
+    ) -> Self {
         let mut game = Self {
+            library,
             still: crate::still::Still::default(),
             copied: Vec::new(),
             players: Vec::new(),
@@ -1084,6 +1137,7 @@ impl Game {
             open_batch: None,
             extra_turns: Vec::new(),
             turn_over: false,
+            combat_over: false,
             no_prevention: false,
             no_redirection: false,
             last_damage: 0,
@@ -1191,6 +1245,7 @@ impl Game {
             printed: Arc::clone(&rules),
             rules,
             changes: Vec::new(),
+            reworded: None,
             altered: false,
             stickers: Vec::new(),
             owner,
@@ -1249,6 +1304,8 @@ impl Game {
             specialized: None,
             transformed: 0,
             remembered: Vec::new(),
+            token_card: false,
+            remembered_as: Vec::new(),
             chosen: Chosen::default(),
             targeted_by: Vec::new(),
             attacks_this_turn: 0,
@@ -1267,6 +1324,7 @@ impl Game {
             how: None,
             uses: Vec::new(),
             modes_chosen: Vec::new(),
+            combat_modes: Default::default(),
             uses_ever: Vec::new(),
             last: None,
             effect_of: None,
@@ -1531,8 +1589,16 @@ impl Game {
         })
     }
 
+    /// The players in the order in which Java keeps them, which is not always that of their seats. See `first_seat`.
+    pub(crate) fn seats(&self) -> impl Iterator<Item = PlayerId> + use<> {
+        let (n, first) = (self.players.len(), usize::from(self.first_seat.0));
+        (0..n).map(move |i| PlayerId(((i + first) % n) as u8))
+    }
+
+    /// Java: `Game.getCardsIn`.
     pub fn cards_in(&self, zone: Zone) -> Vec<CardId> {
-        let from = |list: fn(&Player) -> &Vec<CardId>| self.players.iter().flat_map(list).copied().collect();
+        let from =
+            |list: fn(&Player) -> &Vec<CardId>| self.seats().flat_map(|p| list(self.player(p))).copied().collect();
         match zone {
             Zone::Library => from(|p| &p.library),
             Zone::Hand => from(|p| &p.hand),
@@ -1547,7 +1613,8 @@ impl Game {
             // one player's after the other's, as if each had an own battlefield
             Zone::Battlefield => {
                 let mut all = self.battlefield.clone();
-                all.sort_by_key(|id| self.card(*id).side);
+                let n = self.players.len();
+                all.sort_by_key(|id| (usize::from(self.card(*id).side.0) + n - usize::from(self.first_seat.0)) % n);
                 all
             }
             Zone::PhasedOut => self.phased.iter().map(|p| p.card).collect(),

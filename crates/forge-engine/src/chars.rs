@@ -35,12 +35,15 @@ impl Game {
             life_lost: 0,
             targets: Vec::new(),
             parent: Vec::new(),
+            this: Vec::new(),
             vars: Vec::new(),
             paid: Vec::new(),
             spent: Arc::default(),
             mode_chooser: None,
             choose: Vec::new(),
+            spliced: Vec::new(),
             tapped_for_mana: false,
+            mana_made: 0,
             attached: Vec::new(),
             gathered: None,
             recalled: Vec::new(),
@@ -69,6 +72,7 @@ impl Game {
         let base = match &a.base {
             Base::Card => !card.effect,
             Base::Effect => card.effect,
+            Base::Boon => card.effect && card.rules.name.ends_with("'s Boon"),
             Base::Emblem => card.effect && card.rules.name.starts_with("Emblem"),
             Base::Permanent => card.rules.is_permanent(),
             // Java: `Card.isSpell`, and any spell for the same word in a filter for abilities
@@ -156,6 +160,11 @@ impl Game {
             | Prop::Descended
             | Prop::HasPoison(_) => false,
             Prop::SharesMostCommonColor => card.rules.colors.intersects(self.most_common_colors()),
+            Prop::FitsSpell(d) => self.fits_targets_of(d, card, ctx),
+            Prop::SharesMadeColor => {
+                let made = ctx.cause.as_ref().map_or(0, |c| c.made) & crate::rules::ANY_COLOR;
+                card.rules.colors.intersects(Colors(made))
+            }
             Prop::MostCommonColor(c) => c.intersects(self.most_common_colors()),
             Prop::Monarch | Prop::Initiative | Prop::Ventured | Prop::Blessed | Prop::Noted(_) | Prop::Attacked => {
                 false
@@ -174,7 +183,7 @@ impl Game {
             Prop::ActivatedForMana(mana) => {
                 // an ability that triggers on mana and makes more is one of mana too
                 let more = |t: &Arc<Trigger>| {
-                    matches!(t.event, Event::TappedForMana { .. })
+                    matches!(t.event, Event::TappedForMana { .. } | Event::ManaAdded { .. })
                         && t.effect.chain().any(|e| matches!(e.op, Op::Mana(_)))
                 };
                 card.rules.activated.iter().any(|a| a.is_mana == *mana) || *mana && card.rules.triggers.iter().any(more)
@@ -185,7 +194,7 @@ impl Game {
             Prop::Harnessed => card.marks.harnessed,
             p @ (Prop::CrewedThisTurn | Prop::SaddledThisTurn | Prop::CrewedBySource) => self.rode(p, card, ctx),
             Prop::Remembered => self.remembers(ctx, Target::Card(card.obj)),
-            Prop::ChosenPlayer => false,
+            Prop::ChosenPlayer | Prop::Seat(_) => false,
             Prop::ChosenCard(strict) => {
                 self.chosen(ctx).cards.iter().any(|o| o.id == card.obj.id && (!strict || o.stay == card.obj.stay))
             }
@@ -203,18 +212,18 @@ impl Game {
             Prop::Kw(k) => card.now.kws.has(*k),
             Prop::DefenderControls => self.defender_of(&ctx.source) == Some(card.controller),
             Prop::Tapped => card.tapped,
-            Prop::Token => card.token,
+            Prop::Token => card.token || self.card(card.obj.id).token_card,
+            Prop::CopiedSpell => card.cast.is_some_and(|c| c.copied),
             Prop::Attacking => card.attacking,
             Prop::Blocking => card.blocking,
             Prop::Kicked => card.extras.times_kicked() > 0,
             Prop::Paid(extra) => card.extras.get(*extra) > 0,
             Prop::NewSinceUpkeep => card.new_since_upkeep,
             Prop::Unblocked => card.unblocked,
-            Prop::Historic => {
-                types.is(CoreType::Artifact)
-                    || types.supertypes.contains(&Supertype::Legendary)
-                    || types.has_subtype("Saga")
+            Prop::ChosenMode(mode) => {
+                self.is_current(card.obj) && self.card(card.obj.id).chosen.mode.as_ref() == Some(mode)
             }
+            Prop::Historic => is_historic(types),
             Prop::HasSourceAttached => ctx.source.attached_to == Some(card.obj.id),
             Prop::Enchanted => {
                 card.attachments.map_or_else(|| self.has_attached(card.obj.id, "Aura"), |(enchanted, _)| enchanted)
@@ -283,9 +292,13 @@ impl Game {
                 self.defined(d, ctx, &[]).iter().any(|t| matches!(t, Target::Card(o) if o.id == card.obj.id))
             }
             Prop::About(d, f) => {
-                let source = self.defined(d, ctx, &[]).into_iter().find_map(|t| match t {
-                    Target::Card(o) => self.known(o).or_else(|| Some(self.snap(o.id))),
-                    Target::Player(_) | Target::Ability(_) => None,
+                // Java keeps the card that triggered as it was
+                let then = ctx.cause.as_ref().and_then(|c| c.card.clone()).filter(|_| *d == Defined::TriggerCard);
+                let source = then.or_else(|| {
+                    self.defined(d, ctx, &[]).into_iter().find_map(|t| match t {
+                        Target::Card(o) => self.known(o).or_else(|| Some(self.snap(o.id))),
+                        Target::Player(_) | Target::Ability(_) => None,
+                    })
                 });
                 source.is_some_and(|source| self.matches(f, card, &Ctx { source, ..ctx.clone() }))
             }
@@ -357,6 +370,7 @@ impl Game {
                     Prop::IsOpponent => p != ctx.you,
                     Prop::Remembered => self.remembers(ctx, Target::Player(p)),
                     Prop::ChosenPlayer => self.chosen(ctx).player == Some(p),
+                    Prop::Seat(n) => p.0 == *n,
                     Prop::OwnsSource => ctx.source.owner == p,
                     Prop::ControlsSource => ctx.source.controller == p,
                     Prop::Controls(f, cmp, n) => {
@@ -579,6 +593,7 @@ impl Game {
                 .and_then(|c| c.card.as_ref())
                 .map_or(0, |c| self.known(c.obj).map_or(c.now.power, |k| k.now.power)),
             Count::HighestRoll => ctx.cause.as_ref().and_then(|c| c.die).map_or(0, |d| d.highest),
+            Count::ScriedAway => ctx.cause.as_ref().map_or(0, |c| c.away),
             Count::TriggerAmount => ctx.cause.as_ref().map_or(0, |c| c.amount),
             Count::Remembered => {
                 len(&self.memory(ctx).iter().filter(|t| matches!(t, Target::Card(_))).collect::<Vec<_>>())
@@ -821,6 +836,8 @@ impl Game {
             Milestone::Night => self.night == Some(true),
             Milestone::MaxSpeed => self.player(p).standing.speed == crate::designations::MAX,
             Milestone::Blessing => self.player(p).standing.blessed,
+            Milestone::AllBent => self.past_of(p).bends.len() >= 4,
+            Milestone::EnduringStory => self.player(p).standing.storied,
             Milestone::Hellbent => self.player(p).hand.is_empty(),
             Milestone::Landfall => {
                 let land = |c: &Snap| c.controller == p && c.rules.is(CoreType::Land);
@@ -1134,6 +1151,7 @@ impl Game {
             }
             Defined::You => vec![Target::Player(ctx.you)],
             Defined::Opponents => players(self.opponents(ctx.you)),
+            Defined::NextTo(left) => players(vec![self.next_to(ctx.you, *left)]),
             Defined::Players => players(self.alive()),
             Defined::Targets => targeted(steps),
             Defined::AllTargets => {
@@ -1147,6 +1165,7 @@ impl Game {
             Defined::AllTargetedPlayers => {
                 ctx.targets.iter().filter(|t| matches!(t, Target::Player(_))).copied().collect()
             }
+            Defined::ThisTargets => ctx.this.clone(),
             Defined::ParentTargets if steps.is_empty() => ctx.parent.clone(),
             Defined::TargetedPlayers | Defined::TargetedCards => {
                 let wanted = |t: &&Target| matches!(t, Target::Player(_)) == matches!(d, Defined::TargetedPlayers);
@@ -1175,6 +1194,13 @@ impl Game {
                 self.memory(ctx).into_iter().map(now).collect()
             }
             Defined::RememberedLki => self.memory(ctx).into_iter().map(|t| self.follow(t)).collect(),
+            Defined::PaidForEvent(how) => {
+                let things = ctx.cause.iter().flat_map(|c| c.under(crate::watched::Key::SpellAbility));
+                let spells =
+                    things.filter_map(|t| if let crate::watched::Thing::Spell(s) = t { Some(s) } else { None });
+                let paid = spells.flat_map(|s| s.item.ctx.paid.iter().filter(|(h, _)| h == how));
+                paid.map(|(_, s)| Target::Card(s.obj)).collect()
+            }
             Defined::PaidWhenCast(how) => {
                 let cast = self.known(ctx.source.obj).is_some_and(|s| s.cast.is_some());
                 let paid = self.card(ctx.source.obj.id).paid_when_cast.iter().filter(|(h, _)| cast && h == how);
@@ -1196,7 +1222,14 @@ impl Game {
             }
             Defined::ExiledWith => {
                 let with = |id: &CardId| self.card(*id).exiled_with == Some(ctx.source.obj);
-                let cards = self.cards_in(Zone::Exile).into_iter().filter(with);
+                // Java still counts those of a player who has lost: `Game.onPlayerLost` leaves `exiledCards` alone
+                let gone = |id: &CardId| {
+                    let c = self.card(*id);
+                    let exiled = c.last.as_ref().is_some_and(|last| last.zone == Zone::Exile);
+                    c.zone == Zone::Nowhere && !c.token && exiled && self.player(c.owner).gone
+                };
+                let all = (0..self.cards.len()).map(|i| CardId(i as u32));
+                let cards = self.cards_in(Zone::Exile).into_iter().chain(all.filter(gone)).filter(with);
                 cards.map(|id| Target::Card(self.obj(id))).collect()
             }
             Defined::TopOfLibrary(n) => {
@@ -1291,6 +1324,10 @@ impl Game {
                 let now = |t| if let Target::Card(o) = t { Target::Card(self.obj(o.id)) } else { t };
                 self.defined(d, ctx, steps).into_iter().map(now).collect()
             }
+            Defined::Spawned(d) => {
+                let cause = cause.and_then(|c| c.spawner.clone());
+                self.defined(d, &Ctx { cause, ..ctx.clone() }, steps)
+            }
             Defined::Voters { same } => {
                 // Java: `TriggerVote.getVoters`
                 let votes = cause.map(|c| &c.votes[..]).unwrap_or_default();
@@ -1352,6 +1389,11 @@ impl Game {
                     Thing::Spell(s) => (s.kind == SpellKind::Spell).then_some(Target::Card(s.source.obj)),
                 };
                 things.filter_map(target).collect()
+            }
+            Defined::Flipped { heads } => {
+                let flips = &self.chosen(ctx).flips;
+                let last = |p: &PlayerId| flips.iter().rev().find(|(q, _)| q == p).is_some_and(|(_, h)| h == heads);
+                players(self.in_turn_order(self.alive(), Some(self.active)).into_iter().filter(last).collect())
             }
             Defined::ActivePlayer => players(vec![self.active]),
             Defined::ChosenCards => self.chosen(ctx).cards.iter().map(|o| Target::Card(self.obj(o.id))).collect(),
@@ -1629,4 +1671,9 @@ fn unique<T: PartialEq>(list: Vec<T>) -> Vec<T> {
         }
     });
     out
+}
+
+/// An artifact, legendary or a Saga.
+pub(crate) fn is_historic(types: &forge_cards::types::TypeLine) -> bool {
+    types.is(CoreType::Artifact) || types.supertypes.contains(&Supertype::Legendary) || types.has_subtype("Saga")
 }

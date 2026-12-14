@@ -16,8 +16,8 @@ use crate::effects::Act;
 use crate::effects::dungeon::Room;
 use crate::filters::Fact;
 pub use crate::layers::{
-    AbilityChange, Blocks, Casting, ColorChange, CopiedAbilities, CopiedKind, Gained, LandPlays, Losing, MaxHand,
-    Modifiers, Named, SharedKeywords, UntapLimit, Votes,
+    AbilityChange, Blocks, Borrowed, Casting, ColorChange, CopiedAbilities, CopiedFrom, Gained, LandPlays, Losing,
+    MaxHand, Modifiers, Named, SharedKeywords, UntapLimit, Votes,
 };
 use crate::protection::Guard;
 use crate::replace::Replacement;
@@ -64,6 +64,7 @@ evergreen! {
     Shadow = "Shadow",
     Horsemanship = "Horsemanship",
     Ascend = "Ascend",
+    Storied = "Storied",
     Phasing = "Phasing",
     SplitSecond = "Split second",
     Enlist = "Enlist",
@@ -266,6 +267,8 @@ pub enum Base {
     Card,
     /// An effect in the command zone that lasts for the rest of the game.
     Emblem,
+    /// An effect that is called that.
+    Boon,
     /// Anything that is only there to have an effect, emblems included.
     Effect,
     Permanent,
@@ -354,6 +357,11 @@ pub enum Prop {
     Counters(CounterKind, Cmp, i32),
     HasCounters,
     ChosenType,
+    CopiedSpell,
+    /// This player and no other. Only written by the engine itself.
+    Seat(u8),
+    /// Its mode with this name was chosen as it entered.
+    ChosenMode(String),
     /// Of the first chosen colour, or of any of them.
     ChosenColor(bool),
     /// With the basic land type of the chosen colour. Java: `AssociatedWithChosenColor`.
@@ -420,6 +428,10 @@ pub enum Prop {
     Initiative,
     /// Has a color that no other is more common than among permanents.
     SharesMostCommonColor,
+    /// The spell or ability that the event is about could target it with everything that has targets.
+    FitsSpell(Defined),
+    /// Has a color of the mana that the event made.
+    SharesMadeColor,
     /// Whether this color is the most common one among permanents, whatever the card is.
     MostCommonColor(Colors),
     /// For players: has noted the source under this name.
@@ -515,6 +527,8 @@ pub enum Count {
     TriggerCardPower,
     /// Damage dealt, life gained, ... in the event that triggered.
     TriggerAmount,
+    /// How many cards went to the bottom of the library in it.
+    ScriedAway,
     Remembered,
     /// A number an effect has given a name, and what the script says it is otherwise.
     Var(String, Option<Amount>),
@@ -692,6 +706,9 @@ pub enum Milestone {
     Monarch,
     Initiative,
     Blessing,
+    /// Has bent all four elements in this turn.
+    AllBent,
+    EnduringStory,
     MaxSpeed,
     Night,
     /// A land entered under your control this turn.
@@ -818,6 +835,8 @@ pub enum Extra {
     Teamwork,
     /// The cost of another card, to pay one mana of this color less.
     Reduce(Pip),
+    /// A number that is named before X, the first or the second one of the spell. Java: `Announce$`.
+    Announced(u8),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -849,6 +868,7 @@ impl Extra {
             Self::Reduce(Pip::B) => "ReduceB",
             Self::Reduce(Pip::R) => "ReduceR",
             Self::Reduce(Pip::G) => "ReduceG",
+            Self::Announced(_) => "Announced",
         }
     }
 
@@ -866,6 +886,7 @@ impl Extra {
             Self::Casualty => 9,
             Self::Teamwork => 10,
             Self::Reduce(pip) => 11 + pip as usize,
+            Self::Announced(n) => 16 + n as usize,
         }
     }
 
@@ -877,7 +898,7 @@ impl Extra {
 
 /// How often each [`Extra`] was paid.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Extras([u8; 16]);
+pub struct Extras([u8; 18]);
 
 impl Extras {
     pub fn get(self, e: Extra) -> i32 {
@@ -923,6 +944,8 @@ pub enum Defined {
     Source,
     You,
     Opponents,
+    /// The player next to you, to the left if this is true.
+    NextTo(bool),
     Players,
     /// The nearest targets: this effect's, or else those of an effect before it.
     Targets,
@@ -935,6 +958,8 @@ pub enum Defined {
     TargetedCards,
     /// Targets of the nearest effect before this one that has any.
     ParentTargets,
+    /// What the part itself targets that is carried out now, where a filter asks.
+    ThisTargets,
     Remembered,
     /// Remembered cards as they were, not wherever they are now.
     RememberedLki,
@@ -946,6 +971,8 @@ pub enum Defined {
     ImprintedLki,
     /// What the spell that the source was was paid with in this way.
     PaidWhenCast(Paid),
+    /// What the spell or ability that the event is about was paid with in this way.
+    PaidForEvent(Paid),
     /// The creatures that convoked the source.
     Convoked,
     /// Cards the source has imprinted.
@@ -993,6 +1020,8 @@ pub enum Defined {
     AttackedBySource,
     /// What the event has under this name.
     Event(Key),
+    /// The same, asked about the event that led to a delayed trigger. Java: `Spawner>`.
+    Spawned(Box<Defined>),
     ActivePlayer,
     ChosenCards,
     ChosenPlayer,
@@ -1026,6 +1055,10 @@ pub enum Defined {
     /// Controllers of these cards.
     ControllerOf(Box<Defined>),
     OwnerOf(Box<Defined>),
+    /// Players whose last flip for the source was that.
+    Flipped {
+        heads: bool,
+    },
 }
 
 impl Defined {
@@ -1034,6 +1067,7 @@ impl Defined {
         match self {
             Self::You
             | Self::Opponents
+            | Self::NextTo(_)
             | Self::Players
             | Self::TriggerPlayer
             | Self::ModeChooser
@@ -1121,6 +1155,8 @@ pub enum TargetLimit {
     TypeOf(Defined, Vec<CoreType>),
     /// Also matches this.
     Kind(Filter),
+    /// Not one of these cards.
+    NoneOf(Defined),
 }
 
 /// One step of a spell or ability, with whatever follows it.
@@ -1148,6 +1184,8 @@ pub struct Unless {
     pub switched: bool,
     /// What follows only happens if it was paid, or only if it was not.
     pub then: Option<bool>,
+    /// The source remembers what was discarded for it.
+    pub remember: bool,
 }
 
 /// How long a change from a spell or ability lasts. `You` is its controller.
@@ -1180,6 +1218,8 @@ pub enum Duration {
     WhileTapped,
     /// As long as what it targets is.
     WhileTargetTapped,
+    /// For each card it is about: until that card is turned face up.
+    WhileFaceDown,
     EndOfCombatYourNextTurn,
     /// As long as the source is attached to what it is attached to now.
     WhileAttached,
@@ -1193,6 +1233,10 @@ pub struct Produced {
     /// Each choice is this much mana of that kind.
     pub each: Option<Amount>,
     pub who: Defined,
+    /// Who chooses its color, if not whoever gets it.
+    pub chooser: Option<Defined>,
+    /// Whoever controls the ability bends fire with it.
+    pub firebends: bool,
     /// What is special about this mana, if anything.
     pub spec: Option<Arc<ManaSpec>>,
 }
@@ -1290,6 +1334,8 @@ pub enum SaProp {
     /// Its cost has {T}.
     Taps,
     Boasts,
+    /// It is not the one that asks.
+    Other,
     Exhausts,
     PowersUp,
     Tag(Tag),
@@ -1395,6 +1441,8 @@ pub const ALL_MODES: i32 = i32::MAX;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fresh {
     ThisTurn,
+    /// In the last combat on a turn of its controller.
+    LastCombat,
     EverSince,
 }
 
@@ -1487,6 +1535,8 @@ pub enum Op {
         optional: bool,
         /// Nobody chooses them, if these conditions hold.
         random: Option<Vec<Condition>>,
+        /// What each mode is worth, if all of them together can only be worth `max`.
+        prints: Vec<usize>,
         /// An opponent does, whom the player chooses first.
         by_opponent: bool,
     },
@@ -1579,8 +1629,12 @@ pub enum What {
     /// Every card there.
     All,
     Cards(Filter),
+    /// Only those on top of where they are.
+    OnTop(Filter),
     /// Cards like this that all have the same name, or none of them the same as another.
     Named(Filter, bool),
+    /// Cards that all have one of their card types in common.
+    OneType(Filter),
 }
 
 /// Owners cards a part of a cost can be paid with.
@@ -1649,6 +1703,12 @@ pub enum Pay {
     /// It does not untap in its controller's next untap step.
     Exert(What),
     ChooseColor,
+    /// What was chosen in secret: a player, or else a type.
+    RevealChosen {
+        player: bool,
+    },
+    /// Carry out this effect, which chooses something for the source.
+    Choose(Arc<Effect>),
     /// Takes an Equipment off what it is attached to.
     Unattach(What),
     /// Flip this many coins.
@@ -1686,7 +1746,9 @@ impl Pay {
             Self::PutCounters(..) | Self::PlayerCounters(_) => 6,
             Self::Flip => 22,
             Self::HalfLife | Self::Life | Self::Energy => 7,
-            Self::Damage | Self::Counters(..) | Self::AnyCounters(..) | Self::ChooseColor => 8,
+            Self::Damage | Self::Counters(..) | Self::AnyCounters(..) => 8,
+            Self::ChooseColor | Self::Choose(_) => 8,
+            Self::RevealChosen { .. } => 20,
             Self::Discard(_) | Self::Return(_) | Self::ToLibrary { .. } => 10,
             Self::Exile { from, .. } if from.contains(&Zone::Library) => 20,
             Self::Sacrifice(_)
@@ -1823,6 +1885,8 @@ pub enum Tag {
     Outlast,
     Saddle,
     Station,
+    Embalm,
+    Eternalize,
 }
 
 /// Stands for the card that gives an ability, which is only known once it does. Java: `getOriginalHost`.
@@ -1885,6 +1949,8 @@ pub struct Activated {
     pub activator: Option<Filter>,
     /// A mana ability that cannot be used while paying for something.
     pub not_while_paying: bool,
+    /// What is chosen before its targets are.
+    pub chooses: Option<Arc<Effect>>,
     pub conditions: Vec<Condition>,
     /// The cost as the script has it.
     pub cost_text: String,
@@ -2052,6 +2118,14 @@ pub enum Event {
         card: Option<Filter>,
         player: Option<Filter>,
         made: Option<u8>,
+    },
+    /// A player got mana from this, however it made it. `by_mana_ability` says whether only mana abilities count, or
+    /// only everything else.
+    ManaAdded {
+        card: Option<Filter>,
+        player: Option<Filter>,
+        made: Option<u8>,
+        by_mana_ability: Option<bool>,
     },
 }
 
@@ -2582,8 +2656,6 @@ impl Way {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Enters {
     Prepared,
-    /// A counter or haste.
-    Riot,
     /// It becomes day if it is neither day nor night.
     Day,
     /// So many counters for each card in hand with one of its creature types that is revealed.
@@ -2619,6 +2691,10 @@ pub struct CardRules {
     pub named: Vec<Named>,
     /// What the card does as a spell. Auras have an attach effect here, other permanents nothing.
     pub spell: Option<Arc<Effect>>,
+    /// What is chosen before its targets are. Java: `AnnounceType$`.
+    pub chooses: Option<Arc<Effect>>,
+    /// Numbers to name before it is cast, each with its limit if it has one.
+    pub announced: Vec<Option<Amount>>,
     /// When it can be cast at all. Java: `SpellAbilityRestriction`.
     pub cast_only: Vec<Condition>,
     /// Paid in addition to the mana cost.
@@ -2630,6 +2706,8 @@ pub struct CardRules {
     pub ways: Vec<Arc<AltCast>>,
     /// Cast from the graveyard instead of the hand, and then exiled.
     pub aftermath: bool,
+    /// More about activated abilities that it has from other cards.
+    pub borrowed: Vec<Borrowed>,
     /// What it costs to turn it face up, and whether it then gets a +1/+1 counter.
     pub turn_up: Option<(Cost, bool)>,
     pub foretell: bool,
@@ -2676,6 +2754,10 @@ pub struct CardRules {
     /// Whether a static ability functions somewhere else than on the battlefield.
     pub works_elsewhere: bool,
     pub oracle: String,
+    /// The script of a token. Cards are found by their name.
+    pub script: Option<Arc<str>>,
+    /// What a spell costs if its script says something else than the card. Java goes by the script.
+    pub cast_for: Option<ManaCost>,
     pub layout: Layout,
     /// The face this describes.
     pub face: Face,
@@ -2789,6 +2871,7 @@ impl Event {
             Self::Expended { .. } => "ManaExpend",
             Self::Exerted { .. } => "Exerted",
             Self::TappedForMana { .. } => "TapsForMana",
+            Self::ManaAdded { .. } => "ManaAdded",
             Self::Reflexive => "Immediate",
             Self::State => "Always",
             Self::Moves { .. } => "ChangesZoneAll",
@@ -2800,6 +2883,7 @@ impl Event {
     pub fn looks_back(&self) -> bool {
         match self {
             Self::Sacrificed { .. } | Self::Used { how: Use::Exploit, .. } => true,
+            Self::Watched(TriggerType::Destroyed | TriggerType::SacrificedOnce) => true,
             Self::ZoneChange { from, to, .. } | Self::Moves { from, to } => {
                 // all zones without some are not what Java looks for here, and only then no zone is among them
                 let named = |l: &Vec<Zone>, z| l.contains(&z) && !l.contains(&Zone::Nowhere);

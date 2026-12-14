@@ -43,7 +43,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 Some(k) => return Err(r.bad("AllSuffixKeywords", k)),
             }
             // Java splits protection from several colours first
-            if lose_named.iter().any(|n| n.starts_with("Protection") || n.starts_with("Prevent")) {
+            if lose_named.iter().any(|n| n.starts_with("Protection")) {
                 return Err("param Debuff Keywords of protection".to_owned());
             }
             Arc::new(Debuff {

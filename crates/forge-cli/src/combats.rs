@@ -68,9 +68,9 @@ struct Board {
 const ME: PlayerId = PlayerId(0);
 
 impl Board {
-    fn new(position: &str, players: usize) -> Self {
+    fn new(library: &Library, position: &str, players: usize) -> Self {
         let decks = (0..players).map(|i| (format!("p{i}"), Vec::new())).collect();
-        let mut game = Game::new(decks, 1, false);
+        let mut game = Game::new(library.clone(), decks, 1, false);
         (game.active, game.phase) = (ME, Phase::DeclareAttackers);
         let position = position.to_owned();
         Self {
@@ -304,7 +304,7 @@ impl Total {
 
     fn position(&mut self, library: &Library, lines: &[Vec<&str>]) {
         let first = &lines[0];
-        let mut board = Board::new(first[1], first[2].parse().unwrap_or(2));
+        let mut board = Board::new(library, first[1], first[2].parse().unwrap_or(2));
         for l in lines.iter().filter(|l| l[0] == "card") {
             let owner = PlayerId(l[3][1..].parse().unwrap_or(0));
             let Ok(rules) = library.find(l[2]) else {

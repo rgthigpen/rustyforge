@@ -29,7 +29,7 @@ struct Animate {
     toughness: Option<Amount>,
     types: Option<Arc<TypeChange>>,
     /// The chosen type, and then no other.
-    chosen_type: bool,
+    chosen_type: Option<bool>,
     colors: Option<ColorChange>,
     abilities: Option<Arc<AbilityChange>>,
     hidden: KwSet,
@@ -136,7 +136,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         duration,
         ask: ask.then(|| r.get("SpellDescription").unwrap_or("change it").to_owned()),
         remember: r.flag("RememberAnimated")?,
-        at_end: if api == ApiType::Animate { at_end::lower(r)? } else { None },
+        at_end: if api == ApiType::Animate { at_end::lower(l, r)? } else { None },
     }))))
 }
 
@@ -161,6 +161,8 @@ impl Act for Animate {
         // Java: `AnimateEffect` asks `equalsWithGameTimestamp`, so not for a source that has moved since. Only what
         // enters the battlefield stays the same card (`GameAction.changeZone`)
         let there = g.card(ctx.source.obj.id).zone == Zone::Battlefield;
+        // what happens at the end of turn is for these all the same
+        let meant = cards.clone();
         if matches!(self.on, On::These(Defined::Source)) && !g.is_current(ctx.source.obj) && !there {
             cards.clear();
         }
@@ -174,9 +176,9 @@ impl Act for Animate {
         what.extend(self.mana.clone().map(|(mana, more)| What::Mana(mana, more)));
         if let Some(change) = &self.types {
             let mut change = Arc::clone(change);
-            if self.chosen_type {
+            if self.chosen_type.is_some() {
                 Arc::make_mut(&mut change).add = TypeLine::default();
-                change = g.with_chosen_type(&change, ctx);
+                change = g.with_chosen_type(&change, self.chosen_type, ctx);
             }
             what.push(What::Types(change));
         }
@@ -212,10 +214,17 @@ impl Act for Animate {
         if self.remember {
             g.remember(ctx, cards.iter().copied().map(Target::Card));
         }
-        if !cards.is_empty() {
-            g.at_end(&self.at_end, &cards, ctx);
+        if !meant.is_empty() {
+            g.at_end(&self.at_end, &meant, ctx);
         }
-        g.alter_at(time, cards.clone(), what, until);
+        if self.duration == Duration::WhileFaceDown {
+            for o in &cards {
+                // Java: `Card.addFaceupCommand`, which is only run as it is turned up
+                g.alter_at(time, vec![*o], what.clone(), vec![crate::lasting::Until::TurnsUp(*o)]);
+            }
+        } else {
+            g.alter_at(time, cards.clone(), what, until);
+        }
         if matches!(&ctx.root, Some(Root::Activated(a)) if a.tag == Tag::Crew) {
             let by: Vec<_> = ctx.paid.iter().filter(|(how, _)| *how == Paid::Tapped).map(|(_, c)| c.clone()).collect();
             cards.iter().for_each(|o| g.ridden(o.id, false, by.clone()));

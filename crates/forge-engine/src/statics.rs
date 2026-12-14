@@ -50,6 +50,8 @@ pub enum Rule {
     CantBlockBy {
         attacker: Option<Filter>,
         blocker: Option<Filter>,
+        /// The attacker as the blocker sees it.
+        relative: Option<Filter>,
         defender: Option<Filter>,
     },
     /// Creatures can be blocked as though they didn't have landwalk.
@@ -266,8 +268,14 @@ pub struct AboutTriggers {
     /// Kinds of events by their script names.
     pub modes: Option<Vec<String>>,
     pub cause: Option<Filter>,
+    /// Who casts the spell that it is about.
+    pub activator: Option<Filter>,
+    /// Only ward.
+    pub ward: bool,
     /// What becomes a target or is dealt damage.
     pub target: Option<Filter>,
+    /// Who gains life.
+    pub player: Option<Filter>,
     pub from: Option<Vec<Zone>>,
     pub to: Option<Vec<Zone>>,
     /// Where the card with the ability is.
@@ -364,6 +372,7 @@ impl Lower<'_> {
                     vec![Rule::CantBlockBy {
                         attacker: filter("ValidAttacker")?,
                         blocker: filter("ValidBlocker")?,
+                        relative: filter("ValidAttackerRelative")?,
                         defender: filter("ValidDefender")?,
                     }]
                 }
@@ -374,7 +383,8 @@ impl Lower<'_> {
                 }],
                 M::MustAttack => vec![Rule::MustAttack {
                     creature: filter("ValidCreature")?,
-                    whom: r.get("MustAttack").map(|d| self.defined(d)).transpose()?,
+                    // who is attacking cannot be attacked, whether the script says so or not
+                    whom: r.get("MustAttack").map(|d| self.defined(d.trim_end_matches(".!Active"))).transpose()?,
                 }],
                 M::CanAttackDefender => {
                     vec![Rule::CanAttack { card: filter("ValidCard")?, whom: filter("ValidAttacked")? }]
@@ -405,7 +415,14 @@ impl Lower<'_> {
                     let about = AboutTriggers {
                         card: filter("ValidCard")?,
                         cause: filter("ValidCause")?,
+                        activator: filter("ValidActivator")?,
+                        ward: match r.get("ValidTrigger") {
+                            None => false,
+                            Some("Triggered.Ward") => true,
+                            Some(f) => return Err(r.bad("ValidTrigger", f)),
+                        },
                         target: filter("ValidTarget")?,
+                        player: filter("ValidPlayer")?,
                         from: zones("Origin")?,
                         to: zones("Destination")?,
                         modes,
@@ -413,6 +430,10 @@ impl Lower<'_> {
                     };
                     if *mode != M::Panharmonicon && about.target.is_some() {
                         return Err("param DisableTriggers ValidTarget".to_owned());
+                    }
+                    let gains = about.modes.as_ref().is_some_and(|m| m[..] == ["LifeGained"]);
+                    if about.player.is_some() && !(gains && *mode == M::Panharmonicon) {
+                        return Err("param Panharmonicon ValidPlayer".to_owned());
                     }
                     vec![if *mode == M::Panharmonicon { Rule::TriggersAgain(about) } else { Rule::NoTriggers(about) }]
                 }
@@ -451,7 +472,12 @@ impl Lower<'_> {
                     let kind = r.get("CounterType").map(crate::lower::any_counter_kind).transpose()?;
                     // Java does not look at that here
                     r.get("AffectedZone");
-                    vec![Rule::CantPutCounter { card: filter("ValidCard")?, player: filter("ValidPlayer")?, kind }]
+                    let (card, player) = (filter("ValidCard")?, filter("ValidPlayer")?);
+                    // Java: one that names both applies to neither, and one that names none to all
+                    if card.is_some() == player.is_some() {
+                        return Err("param CantPutCounter ValidPlayer with ValidCard".to_owned());
+                    }
+                    vec![Rule::CantPutCounter { card, player, kind }]
                 }
                 M::MustBlock => vec![Rule::MustBlock(filter("ValidCreature")?)],
                 M::CastWithFlash => {
@@ -835,9 +861,11 @@ impl Game {
         attacker.now.kws.has(Kw::Unblockable)
             || self.guarded_from_blocks(attacker, blocker)
             || self.any_law(None, |rule, ctx| match rule {
-                Rule::CantBlockBy { attacker: a, blocker: b, defender } => {
+                Rule::CantBlockBy { attacker: a, blocker: b, relative, defender } => {
+                    let blocking = || Ctx { source: Arc::new(blocker.clone()), ..Ctx::clone(ctx) };
                     self.fits(a, attacker, ctx)
                         && self.fits(b, blocker, ctx)
+                        && (relative.is_none() || self.fits(relative, attacker, &blocking()))
                         && self.fits_player(defender, blocker.controller, ctx)
                 }
                 _ => false,
@@ -1061,7 +1089,10 @@ impl Game {
         let source = &ctx.source;
         let mode = trigger.event.mode();
         let about_it = |about: &AboutTriggers, own: &Ctx| {
-            self.fits(&about.card, source, own) && about.modes.as_ref().is_none_or(|m| m.iter().any(|m| m == mode))
+            let ward = || trigger.event == Event::TargetedByOpponent;
+            self.fits(&about.card, source, own)
+                && (!about.ward || ward())
+                && about.modes.as_ref().is_none_or(|m| m.iter().any(|m| m == mode))
         };
         let zones = |about: &AboutTriggers, from: &Zone, to: &Zone| {
             about.from.as_ref().is_none_or(|z| z.contains(from)) && about.to.as_ref().is_none_or(|z| z.contains(to))
@@ -1152,7 +1183,18 @@ impl Game {
                         let fits = |t: &Thing| matches!(t, Thing::Card(c) if self.fits(&about.cause, c, own));
                         about.cause.is_none() || cause.under(Key::Attackers).any(fits)
                     }
-                    Happened::Attacks { card, .. } | Happened::Cast { card, .. } => self.fits(&about.cause, card, own),
+                    Happened::Attacks { card, .. } => self.fits(&about.cause, card, own),
+                    Happened::Cast { card, player } => {
+                        self.fits(&about.cause, card, own) && self.fits_player(&about.activator, *player, own)
+                    }
+                    Happened::LifeGained { player } => self.fits_player(&about.player, *player, own),
+                    Happened::Watched(TriggerType::SpellCastOrCopy | TriggerType::SpellCopy) => {
+                        let fits = |t: &Thing| {
+                            matches!(t, Thing::Spell(s) if self.fits(&about.cause, &s.source, own)
+                                && self.fits_player(&about.activator, s.you, own))
+                        };
+                        cause.under(Key::SpellAbility).any(fits)
+                    }
                     Happened::Damage { target, snap, .. } => {
                         about.target.as_ref().is_none_or(|f| match (target, snap) {
                             (Target::Player(p), _) => self.player_matches(f, *p, own),

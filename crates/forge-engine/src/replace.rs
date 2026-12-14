@@ -508,7 +508,8 @@ impl Game {
         };
         let about = |c: &Card| c.rules.replacements.iter().any(|r| r.on.is_about(what));
         let leaves = matches!(what, What::Move { from: Zone::Stack, .. }) && !self.exits.is_empty();
-        let safe = matches!(what, What::Damage(_)) && self.players.iter().any(|p| p.safe_from.is_some());
+        let safe = matches!(what, What::Damage(_))
+            && self.players.iter().any(|p| p.safe_from.is_some() || !p.guards.is_empty());
         let moves = matches!(what, What::Move { .. }) && self.cards.iter().any(|c| self.minds_moving(c));
         leaves || safe || moves || self.cards.iter().any(|c| about(c) || shielded(c) || counters(c))
     }
@@ -557,7 +558,9 @@ impl Game {
                 other => outcome = other,
             }
         }
-        self.applying.retain(|(id, a)| !(*id == host.obj.id && Arc::ptr_eq(a, &r)));
+        if let Some(i) = self.applying.iter().rposition(|(id, a)| *id == host.obj.id && Arc::ptr_eq(a, &r)) {
+            self.applying.remove(i);
+        }
         Ok(outcome)
     }
 
@@ -584,9 +587,12 @@ impl Game {
         let mut out = Vec::new();
         let wanted = |r: &Replacement| r.layer == layer && r.on.is_about(&event.what);
         let mut look = |host: &dyn Fn() -> Arc<Snap>, list: &[Arc<Replacement>], zone: Zone| {
-            for r in list.iter().filter(|r| wanted(r)) {
-                let applying =
-                    |host: &Snap| self.applying.iter().any(|(id, a)| *id == host.obj.id && Arc::ptr_eq(a, r));
+            for (i, r) in list.iter().enumerate().filter(|(_, r)| wanted(r)) {
+                // a card can have the same one several times, from several things that give it
+                let nth = list[..i].iter().filter(|a| Arc::ptr_eq(a, r)).count();
+                let applying = |host: &Snap| {
+                    self.applying.iter().filter(|(id, a)| *id == host.obj.id && Arc::ptr_eq(a, r)).count() > nth
+                };
                 if r.zones.as_ref().is_some_and(|z| !z.contains(&zone)) {
                     continue;
                 }
@@ -673,7 +679,7 @@ impl Game {
         let source = &d.sources[0];
         // a player has no card for that, so the source stands for it
         if let Target::Player(p) = event.affected
-            && self.is_safe_from(p, source.controller)
+            && (self.is_safe_from(p, source.controller) || self.guarded_player(p, source))
             && !self.applying.iter().any(|(_, a)| Arc::ptr_eq(a, &UNTOUCHABLE))
         {
             out.push((Arc::clone(source), Arc::clone(&UNTOUCHABLE)));

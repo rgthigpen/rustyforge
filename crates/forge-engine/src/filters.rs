@@ -266,7 +266,7 @@ impl Lower<'_> {
                     Fact::DamagedBy(if d.is_empty() { Defined::Source } else { of(d)? })
                 } else if let Some(d) = name
                     .strip_prefix("blocking")
-                    .filter(|d| d.starts_with("Triggered") || ["Remembered", "Targeted"].contains(d))
+                    .filter(|d| ["Triggered", "Remembered", "Targeted", "Valid "].iter().any(|s| d.starts_with(s)))
                 {
                     Fact::Blocking(of(d)?)
                 } else if let Some(f) = name.strip_prefix("EnchantedBy ").filter(|f| f.starts_with("Aura")) {
@@ -346,7 +346,7 @@ impl Game {
             | Fact::Compared { .. }
             | Fact::HitBy { .. }
             | Fact::AttackedBySource => false,
-            Fact::CreatedToken => card.token && card.cast.is_none(),
+            Fact::CreatedToken => (card.token || self.card(card.obj.id).token_card) && card.cast.is_none(),
             Fact::Hit(f) => {
                 let hits = self.combat_damage_this_turn.iter().filter(|(s, ..)| s.obj == card.obj);
                 hits.into_iter().any(|(_, t, _)| self.target_matches(f, *t, ctx))
@@ -423,7 +423,7 @@ impl Game {
                 let mut creatures = grave.filter(|id| self.card(**id).rules.is(CoreType::Creature));
                 creatures.next() == Some(&card.obj.id)
             }
-            Fact::Noted => self.chosen(ctx).noted.iter().any(|t| card.types().has_subtype(t)),
+            Fact::Noted => self.chosen(ctx).noted_types.iter().any(|t| card.types().has_subtype(t)),
             Fact::CanTurnUp => self.can_turn_up(card.obj.id),
             Fact::Never => false,
             Fact::FullyUnlocked => card.types().has_subtype("Room") && card.rules.face == Face::Original,
