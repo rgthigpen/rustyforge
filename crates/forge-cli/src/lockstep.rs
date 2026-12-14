@@ -1480,7 +1480,7 @@ impl Follower {
                 // the surest matches first, so that the others are left for what is not so clear
                 let mut places = vec![None; window.len()];
                 // a recording can also know only one of the things that it is about, such as the blocker
-                let sure = [(true, 3), (true, 2), (true, 1), (true, 0), (false, 2), (false, 1), (false, 0)];
+                let sure = [(true, 4), (true, 3), (true, 2), (true, 1), (true, 0), (false, 2), (false, 1), (false, 0)];
                 for (text, cause) in sure {
                     for (place, i) in
                         window.iter().enumerate().filter(|(p, _)| places[*p].is_none()).collect::<Vec<_>>()
@@ -1498,13 +1498,16 @@ impl Follower {
                             self.is(r.id(2), *source)
                                 && (!text || same_text(g, *source, t, r.get(7)) || same_end(t, r.get(7)))
                                 && match cause {
-                                    // exactly these cards, such as the tokens that are exiled then, or none
-                                    3 => {
+                                    // exactly these cards, such as the tokens that are exiled then, or none; and
+                                    // first of all those that are also about the players whom Java names
+                                    3 | 4 => {
                                         let cards = |of: &mut dyn Iterator<Item = Target>| -> BTreeSet<CardId> {
                                             let card = |t| if let Target::Card(o) = t { Some(o.id) } else { None };
                                             of.filter_map(card).collect()
                                         };
+                                        let players = causes.iter().filter(|t| matches!(t, Target::Player(_)));
                                         cards(&mut about.iter().copied()) == cards(&mut causes.iter().copied())
+                                            && (cause == 3 || players.clone().all(|t| about.contains(t)))
                                     }
                                     2 => about.iter().all(|t| causes.contains(&plain(g, *t))),
                                     1 => {
@@ -1888,13 +1891,20 @@ impl Follower {
                 // that is about to enter is not known yet
                 let says = |c: &Choice| matches!(c, Choice::Replacement { source, text: t } if same_text(g, *source, t, &text));
                 let said = || d.choices.iter().position(says);
+                // `Modular 4 (This creature enters with four +1/+1 counters on it...)`, if only one can be meant
+                let counters = || {
+                    let ours = |c: &Choice| matches!(c, Choice::Replacement { text, .. } if text.ends_with(" enters with counters."));
+                    let mut all = (0..d.choices.len()).filter(|i| ours(&d.choices[*i]));
+                    let one = all.next().filter(|_| text.contains("enters with") && text.contains("counter"));
+                    one.filter(|_| all.next().is_none())
+                };
                 // the keywords of a player are on a card of their own in Java
                 let own = |c: &Choice| {
                     let ours = matches!(c, Choice::Replacement { text, .. } if text == "Protection from everything");
                     ours && text.starts_with("Protection") && !self.ids.contains_key(&host)
                 };
                 let players = || d.choices.iter().position(own);
-                Some(vec![find(true).or_else(|| find(false)).or_else(said).or_else(players)?])
+                Some(vec![find(true).or_else(|| find(false)).or_else(said).or_else(counters).or_else(players)?])
             }
             // what it decided is written down with the next state
             Question::Untap => {
