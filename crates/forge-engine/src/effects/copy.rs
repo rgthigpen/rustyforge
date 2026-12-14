@@ -517,6 +517,12 @@ impl Original {
     }
 }
 
+/// Gives an ability to the side that a token shows. Java: `Card.addTrigger`, which is about the current state.
+fn give(rules: &mut CardRules, face: Face, trigger: &Arc<Trigger>) {
+    let side = rules.faces.iter_mut().find(|f| f.face == face && face != Face::Original);
+    side.map_or(&mut rules.triggers, |f| &mut Arc::make_mut(f).triggers).push(Arc::clone(trigger));
+}
+
 impl Act for CopyTokens {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let question = Question::May("create a copy".to_owned());
@@ -552,7 +558,9 @@ impl Act for CopyTokens {
                 if let (true, Some(Root::Trigger(this))) = (self.except.without_this, &ctx.root) {
                     rules.triggers.retain(|t| !Arc::ptr_eq(t, this));
                 }
-                rules.triggers.extend(self.end.clone());
+                if let Some(end) = &self.end {
+                    give(&mut rules, face, end);
+                }
                 // every one is an original of its own, so that the tokens made of it can be told apart
                 copies.extend(others.into_iter().map(|other| (Arc::new(rules.clone()), face, other)));
             }
@@ -582,7 +590,7 @@ impl Act for CopyTokens {
                 // what something else adds to them ends with them. Java: `TokenEffectBase.makeTokenTable`
                 if let Some(end) = self.end.as_ref().filter(|_| added) {
                     let mut rules = CardRules::clone(&g.card(*id).whole);
-                    rules.triggers.push(Arc::clone(end));
+                    give(&mut rules, face, end);
                     g.becomes(*id, Arc::new(rules));
                 }
                 // Java has each remember its player until it is there, which devour counts

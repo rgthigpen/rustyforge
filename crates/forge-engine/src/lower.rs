@@ -324,6 +324,8 @@ pub(crate) struct Lower<'a> {
     pub(crate) own_x: bool,
     /// The trigger whose effect made the delayed trigger that is being translated.
     pub(crate) spawner: Option<TriggerType>,
+    /// Whether a filter is for copies that Java made of cards earlier, such as of the lands that were played this turn.
+    pub(crate) of_copies: bool,
 }
 
 impl<'a> Lower<'a> {
@@ -342,7 +344,13 @@ impl<'a> Lower<'a> {
             x_names: &[],
             own_x: false,
             spawner: None,
+            of_copies: false,
         }
+    }
+
+    /// For a filter that Java applies to copies of cards.
+    pub(crate) fn of_copies(self) -> Self {
+        Self { of_copies: true, ..self }
     }
 
     pub(crate) fn script(self) -> &'a Face {

@@ -194,6 +194,11 @@ impl Act for Play {
                 cards.filter(|id| g.card(*id).zone != Zone::Nowhere).collect()
             }
             Cards::Named(_) => Vec::new(),
+            // what was only made to be copied is in no zone
+            Cards::Valid(zones, f) if zones[..] == [Zone::Nowhere] => {
+                let all = (0..g.cards.len()).map(|i| CardId(i as u32));
+                all.filter(|id| g.card(*id).zone == Zone::Nowhere && g.matches(f, &g.snap(*id), ctx)).collect()
+            }
             Cards::Valid(zones, f) => zones.iter().flat_map(|z| g.find(*z, f, ctx)).collect(),
         };
         let Some(&p) = g.defined_players(&self.who, ctx, steps).first() else { return Ok(()) };
