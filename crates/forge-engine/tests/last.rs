@@ -2573,3 +2573,26 @@ fn relic_barrier_taps_an_artifact() {
     p.run(1);
     assert!(p.game.card(golem).tapped, "{}", p.log());
 }
+
+/// Two damage do not kill a Hill Giant, but with a -0/-2 counter they do.
+#[test]
+fn greater_werewolf_weakens_what_it_fought() {
+    let mut p = with_lands();
+    p.field(ME, &["Greater Werewolf"]);
+    let giant = p.field(YOU, &["Hill Giant"])[0];
+    p.moves(ME, &["attack Greater Werewolf"]);
+    p.moves(YOU, &["Hill Giant blocks Greater Werewolf"]);
+    p.run(1);
+    assert_eq!(p.zone(giant), Zone::Graveyard, "{}", p.log());
+}
+
+#[test]
+fn blue_mana_battery_gives_what_was_stored() {
+    let mut p = Position::new();
+    let battery = p.field(ME, &["Blue Mana Battery"])[0];
+    p.game.card_mut(battery).counters.push((forge_engine::rules::CounterKind::Named("CHARGE".into()), 3));
+    let drake = p.hand(ME, &["Craw Wurm", "Storm Crow"])[1];
+    p.moves(ME, &["cast Storm Crow"]);
+    p.run(1);
+    assert_eq!(p.zone(drake), Zone::Battlefield, "{}", p.log());
+}
