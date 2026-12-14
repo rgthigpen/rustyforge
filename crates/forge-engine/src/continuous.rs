@@ -126,9 +126,9 @@ impl<'a> Lower<'a> {
             set_toughness: amount("SetToughness")?,
             power: amount("AddPower")?,
             toughness: amount("AddToughness")?,
-            hidden: match r.get("AddHiddenKeyword") {
-                None => KwSet::EMPTY,
-                Some(text) => hidden_keywords(text)?,
+            hidden: {
+                let more = r.get("AddHiddenKeyword").map_or(Ok(KwSet::EMPTY), hidden_keywords)?;
+                if r.flag("LethalDamageByPower")? { more.with(Kw::DiesByPower) } else { more }
             },
             blocks: if r.flag("CanBlockAny")? {
                 Some(Blocks::Any)
@@ -478,6 +478,12 @@ impl Gained {
         }
         for (_, cost) in &mut gain.casting.optional {
             cost.own_mana = true;
+        }
+        if let Some((cost, _)) = &mut gain.casting.turn_up {
+            // only this, and not what it costs face down
+            cost.own_mana = true;
+            gain.casting.ways.iter_mut().for_each(|w| Arc::make_mut(w).pays = Pays::Only);
+            return true;
         }
         if let Some((cost, _)) = &mut gain.casting.mummy {
             cost.own_mana = true;

@@ -299,6 +299,8 @@ struct Become {
     remember: bool,
     /// Not the card that was chosen.
     others: bool,
+    /// What it remembers and has imprinted comes back when this ends, although it is its own ability.
+    keeps_memory: bool,
     /// The exceptions are only for what was embalmed.
     if_embalmed: bool,
 }
@@ -386,6 +388,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             optional: r.flag("Optional")?,
             remember: r.flag("RememberCloneOrigin")?,
             others: r.flag("ExcludeChosen")?,
+            keeps_memory: r.flag("ImprintRememberedNoCleanup")?,
             if_embalmed: r.flag("Embalm")?,
         })
     })))
@@ -663,7 +666,7 @@ impl Act for Become {
                 imprinted: std::mem::take(&mut card.imprinted),
             };
             // Java forgets all of it for good if a card makes a copy of itself out of something
-            if o == ctx.source.obj {
+            if o == ctx.source.obj && !self.keeps_memory {
                 memory = Memory::default();
             }
             g.alter_at(time, vec![o], vec![What::Copy(Arc::clone(&rules), memory)], until.clone());

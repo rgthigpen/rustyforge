@@ -357,10 +357,14 @@ impl Game {
     ) -> Result<Vec<Obj>, Stop> {
         let before: Vec<_> = ids.iter().map(|id| self.obj(*id)).collect();
         let opened = self.open_batch(ids);
+        // Java: `SimultaneousETB`
+        let entering = if to == Zone::Battlefield { ids.to_vec() } else { Vec::new() };
+        let before_them = std::mem::replace(&mut self.entering, entering);
         for id in ids {
             self.move_one(io, *id, to, how)?;
             self.look_between(ids.len());
         }
+        self.entering = before_them;
         self.enter_attacking(io, &how.attacks)?;
         self.close_batch(opened);
         Ok(before.iter().filter(|o| !self.is_current(**o)).map(|o| self.obj(o.id)).collect())
@@ -635,9 +639,10 @@ impl Game {
             // Java takes it off first, and only what saw it leave still knows what it was attached to
             self.card_mut(id).last = Some(Arc::new(Snap { attached_to: None, ..Snap::clone(&old) }));
         }
-        // what it got while it was entering is meant for what it is now
+        // what it got while it was entering is meant for what it is now, and what enters the battlefield keeps
+        // everything: it stays the same object in Java (`GameAction.changeZone`)
         let new = self.obj(id);
-        for l in self.lasting.iter_mut().filter(|l| l.time > start) {
+        for l in self.lasting.iter_mut().filter(|l| l.time > start || to == Zone::Battlefield) {
             l.affected.iter_mut().filter(|o| **o == old.obj).for_each(|o| *o = new);
         }
         // and "when you do" belongs to what it is now, too

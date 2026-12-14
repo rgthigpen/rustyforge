@@ -47,6 +47,15 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
     let cost = || match (&k.args, k.details.split_once(':')) {
         _ if own_cost => Ok(Cost::default()),
         (KeywordArgs::Cost(KeywordCost::Paid(c)), None) => l.cost(c),
+        // its own mana cost, perhaps less of it. Java: `PlayCost$ ManaCost` and `PlayReduceCost$`
+        _ if matches!(keyword, Keyword::Madness | Keyword::Miracle) && k.details.starts_with("ManaCost") => {
+            let less = k.details["ManaCost".len()..].strip_prefix(':').map(|n| l.amount(n)).transpose()?;
+            Ok(Cost { own_mana: true, less: less.map(|n| (n, None)).into_iter().collect(), ..Cost::default() })
+        }
+        // as much as it would cost otherwise, but generic
+        (_, Some((x, "XAlternative$ Number$ConvertedManaCost"))) if keyword == Keyword::Encore => {
+            Ok(Cost { x: Some(Amount::Count(Box::new(Count::SourceManaValue))), ..l.cost(&paid(x, keyword)?)? })
+        }
         // only how to describe it, or a hint for the AI
         (_, Some((first, _))) if matches!(keyword, Keyword::Craft | Keyword::Bestow) => l.cost(&paid(first, keyword)?),
         _ => Err(format!("keyword {keyword} with parameters")),
@@ -593,6 +602,8 @@ pub(crate) fn may_play(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>)
     let mine = r.peek("MayLookAt") == Some("True") && who == Permitted::Exiler;
     let look = looker(r)?.map(|to| if mine { Viewer::Exiler } else { to });
     r.get("MayPlayText");
+    // Java does not look at this in a static ability
+    r.get("Duration");
     let cost = |key: &str| -> Lowered<Option<Cost>> {
         let Some(text) = r.get(key) else { return Ok(None) };
         l.cost(&ScriptCost::parse(text).map_err(|_| r.bad(key, text))?).map(Some)
@@ -618,6 +629,7 @@ pub(crate) fn may_play(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>)
         flash: r.flag("MayPlayWithFlash")?,
         // Java: `CardPlayOption.applyManaConvert`
         spend_as: if r.flag("MayPlayIgnoreType")? {
+            r.get("MayPlayIgnoreColor");
             SpendAs::read("AnyType->AnyType")
         } else if r.flag("MayPlayIgnoreColor")? {
             SpendAs::read("AnyType->AnyColor")
@@ -958,7 +970,13 @@ impl Game {
             // Java: `CardState.getNonManaAbilities` of the front, which can have lost them
             Special::TurnUp => {
                 let front = self.as_face(id, Face::Original);
-                front.rules.turn_up.as_ref().map(|(cost, _)| cost.clone())
+                let (cost, _) = front.rules.turn_up.as_ref()?;
+                if !cost.own_mana {
+                    return Some(cost.clone());
+                }
+                // the mana cost of what is under it
+                let mana = Cost { mana: front.rules.mana_cost.clone()?, ..Cost::default() };
+                Some(Cost { own_mana: false, ..cost.clone() }.and(&mana))
             }
             Special::Unmanifest => {
                 let mana = rules.mana_cost.clone().filter(|_| self.card(id).manifested && rules.is(CoreType::Creature));
@@ -1016,7 +1034,9 @@ impl Game {
         let rooms = rooms.flat_map(|id| [(*id, Special::UnlockLeft), (*id, Special::UnlockRight)]);
         let curses = self.battlefield.iter().filter(|id| self.cost_to_ignore(**id, p).is_some());
         let curses = curses.map(|id| (*id, Special::Ignore));
-        let hand = self.player(p).hand.iter();
+        // Java: `StaticAbilityPlotZone`, whatever zone that is, and it is always this one
+        let top = self.player(p).library.first().filter(|id| self.can_plot_there(**id));
+        let hand = self.player(p).hand.iter().chain(top);
         let hand = hand.flat_map(|id| [Special::Foretell, Special::Plot, Special::Suspend].map(|kind| (*id, kind)));
         let timely = |id: CardId, kind: Special| match kind {
             // whenever it could be cast

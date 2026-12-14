@@ -985,10 +985,18 @@ impl Game {
             if spec.no_counter.as_ref().is_some_and(|f| self.matches(f, &card, &ctx)) {
                 self.card_mut(id).cant_be_countered = true;
             }
-            if let Some((f, kws, duration)) = &spec.keywords
+            if let Some((f, gain, duration)) = &spec.keywords
                 && self.sa_matches(f, bill, &ctx)
             {
-                self.card_mut(id).gains.push((*kws, *duration == Duration::EndOfTurn));
+                let for_now = *duration == Duration::EndOfTurn;
+                let kws = gain.gain.kws;
+                if **gain == crate::rules::AbilityChange::keywords(kws) {
+                    self.card_mut(id).gains.push((kws, for_now));
+                } else {
+                    let until = if for_now { vec![crate::lasting::Until::EndOfTurn] } else { Vec::new() };
+                    let spell = self.obj(id);
+                    self.alter(vec![spell], vec![crate::layers::What::Abilities(Arc::clone(gain))], until);
+                }
             }
         }
     }

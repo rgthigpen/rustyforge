@@ -705,7 +705,7 @@ impl Game {
             if c.rules.is(CoreType::Creature) {
                 if c.now.toughness <= 0 {
                     dying.push(id);
-                } else if (c.damage > 0 && c.damage >= c.now.toughness || c.deathtouched)
+                } else if (c.damage > 0 && c.damage >= self.lethal(id) || c.deathtouched)
                     && !self.has(id, Kw::Indestructible)
                 {
                     destroyed.push(id);

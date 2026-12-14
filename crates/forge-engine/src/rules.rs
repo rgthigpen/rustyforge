@@ -90,6 +90,7 @@ evergreen! {
     AttacksWithStronger = "can't attack unless one with greater power does",
     BlocksWithStronger = "can't block unless one with greater power does",
     AttacksWithBlackOrGreen = "can't attack unless a black or green creature does",
+    DiesByPower = "dies to as much damage as its power",
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -288,6 +289,8 @@ pub enum Prop {
     /// The source, and it has not been anywhere else since.
     Strictly,
     Other,
+    /// It is about to enter the battlefield together with the source.
+    EntersNow,
     /// The source haunts it.
     Haunted,
     /// It has cycling or typecycling.
@@ -1268,7 +1271,7 @@ pub struct ManaSpec {
     /// The same as an effect about the card, for when it is spent on an ability of that card.
     pub counters_later: Option<Arc<Effect>>,
     /// What a matching spell it is spent on gains.
-    pub keywords: Option<(SaFilter, KwSet, Duration)>,
+    pub keywords: Option<(SaFilter, Arc<AbilityChange>, Duration)>,
     /// Triggers on the spell it is spent on being cast.
     pub trigger: Option<Arc<Trigger>>,
     /// A matching spell it is spent on cannot be countered.

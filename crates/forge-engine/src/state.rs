@@ -941,6 +941,8 @@ pub struct Game {
     pub night: Option<bool>,
     /// Who cast each spell this turn, and whose turn the last one was.
     pub casts: Vec<PlayerId>,
+    /// What is entering the battlefield at the moment.
+    pub entering: Vec<CardId>,
     /// What has transformed, and something still has to happen as it does.
     pub transformed: Vec<Obj>,
     /// Who cast each spell in the turn before.
@@ -1087,6 +1089,7 @@ impl Game {
             casts: Vec::new(),
             last_casts: Vec::new(),
             transformed: Vec::new(),
+            entering: Vec::new(),
             last_active: None,
             waiting: Vec::new(),
             delayed: Vec::new(),

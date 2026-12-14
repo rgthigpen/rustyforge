@@ -44,6 +44,9 @@ struct Animate {
     /// Its controller can end it for this at any time.
     revert: Option<Cost>,
     remember: bool,
+    /// What the cards themselves remember and have imprinted.
+    remembers: Vec<Defined>,
+    imprints: Option<Defined>,
     at_end: Option<AtEnd>,
 }
 
@@ -137,6 +140,11 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         duration,
         ask: ask.then(|| r.get("SpellDescription").unwrap_or("change it").to_owned()),
         remember: r.flag("RememberAnimated")?,
+        remembers: match r.get("RememberObjects") {
+            None => Vec::new(),
+            Some(list) => list.split(" & ").map(|d| l.defined_with(d, aim.targets)).collect::<Lowered<_>>()?,
+        },
+        imprints: r.get("ImprintCards").map(|d| l.defined_with(d, aim.targets)).transpose()?,
         at_end: if api == ApiType::Animate { at_end::lower(r)? } else { None },
     }))))
 }
@@ -211,6 +219,13 @@ impl Act for Animate {
         }
         if self.hidden != KwSet::EMPTY {
             what.push(What::Hidden(self.hidden));
+        }
+        let objects: Vec<_> = self.remembers.iter().flat_map(|d| g.defined(d, ctx, steps)).collect();
+        let imprinted = self.imprints.as_ref().map_or_else(Vec::new, |d| g.defined_cards(d, ctx, steps));
+        for o in &cards {
+            let card = g.card_mut(o.id);
+            card.remembered.extend(objects.iter().copied());
+            card.imprinted.extend(imprinted.iter().copied().map(Target::Card));
         }
         if self.remember {
             g.remember(ctx, cards.iter().copied().map(Target::Card));

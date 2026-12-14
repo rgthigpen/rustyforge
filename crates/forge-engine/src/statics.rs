@@ -145,6 +145,8 @@ pub enum Rule {
         player: Option<Filter>,
         cost: Box<Cost>,
     },
+    /// These can be plotted from where they are.
+    PlotZone(Option<Filter>),
     /// Players can foretell cards in the turns of others too.
     ForetellAnyTurn {
         player: Option<Filter>,
@@ -483,6 +485,7 @@ impl Lower<'_> {
                     let more = self.amount(r.need("Additional")?)?;
                     vec![Rule::LoyalAgain(filter("ValidCard")?, more, r.flag("OnlySourceAbs")?)]
                 }
+                M::PlotZone => vec![Rule::PlotZone(filter("ValidCard")?)],
                 M::ForetellAnyTurn => {
                     vec![Rule::ForetellAnyTurn { player: filter("ValidPlayer")?, card: filter("ValidCard")? }]
                 }
@@ -960,6 +963,13 @@ impl Game {
         }
         let card = self.snap(id);
         self.any_law(None, |rule, ctx| matches!(rule, Rule::TwiceLoyal(c) if self.fits(c, &card, ctx)))
+    }
+
+    pub(crate) fn can_plot_there(&self, id: CardId) -> bool {
+        self.knows(|r| matches!(r, Rule::PlotZone(_))) && {
+            let card = self.snap(id);
+            self.any_law(None, |rule, ctx| matches!(rule, Rule::PlotZone(f) if self.fits(f, &card, ctx)))
+        }
     }
 
     /// Java: `StaticAbilityForetell.canForetellAnyTurn`.

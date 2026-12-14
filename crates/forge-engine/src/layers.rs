@@ -75,6 +75,7 @@ pub struct Casting {
     pub foretell: bool,
     pub has_suspend: bool,
     pub plot: Option<Cost>,
+    pub turn_up: Option<(Cost, bool)>,
     pub madness: Option<Cost>,
     pub miracle: Vec<Cost>,
     pub enchant: Option<Filter>,
@@ -96,6 +97,7 @@ impl Casting {
             foretell: take(&mut rules.foretell),
             has_suspend: take(&mut rules.has_suspend),
             plot: rules.plot.take(),
+            turn_up: rules.turn_up.take(),
             madness: rules.madness.take(),
             miracle: take(&mut rules.miracle),
             enchant: rules.enchant.take(),
@@ -122,6 +124,7 @@ impl Casting {
             foretell,
             has_suspend,
             plot,
+            turn_up,
             madness,
             miracle,
             enchant,
@@ -138,6 +141,9 @@ impl Casting {
         rules.foretell |= foretell;
         rules.has_suspend |= has_suspend;
         let first = |have: &mut Option<Cost>, new: &Option<Cost>| *have = have.take().or_else(|| new.clone());
+        if rules.turn_up.is_none() {
+            rules.turn_up.clone_from(turn_up);
+        }
         first(&mut rules.plot, plot);
         first(&mut rules.madness, madness);
         rules.miracle.extend(miracle.iter().cloned());
@@ -158,6 +164,7 @@ impl Casting {
             foretell,
             has_suspend,
             plot,
+            turn_up,
             madness,
             miracle,
             enchant,
@@ -178,6 +185,9 @@ impl Casting {
                 *have = None;
             }
         };
+        if turn_up.is_some() && rules.turn_up == *turn_up {
+            rules.turn_up = None;
+        }
         lose(&mut rules.plot, plot);
         lose(&mut rules.madness, madness);
         for lost in miracle {
