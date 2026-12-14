@@ -66,6 +66,7 @@ pub const MOST_PERMANENTS: usize = 1000;
 impl Game {
     /// Plays until someone wins or `max_turns` have passed.
     pub fn play(&mut self, io: Io<'_, '_>, max_turns: u32) -> Result<Outcome, Stop> {
+        self.choose_companions(io)?;
         self.begin(io)?;
         self.resume(io, max_turns)
     }

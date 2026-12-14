@@ -2530,6 +2530,8 @@ pub enum Special {
     UnlockRight,
     /// The controller of an enchanted creature pays to ignore what the Aura does this turn.
     Ignore,
+    /// Put a companion into the hand.
+    Companion,
 }
 
 /// How the cost of an [`AltCast`] combines with what the spell costs anyway.
@@ -2732,6 +2734,8 @@ pub struct CardRules {
     /// What it costs to turn it face up, and whether it then gets a +1/+1 counter.
     pub turn_up: Option<(Cost, bool)>,
     pub foretell: bool,
+    /// What a deck has to be like to start with this outside the game.
+    pub companion: Option<crate::companion::Companion>,
     pub plot: Option<Cost>,
     pub madness: Option<Cost>,
     /// One for each time it has miracle.

@@ -1051,6 +1051,10 @@ fn it_can_be_plotted_from_the_library() {
     p.moves(ME, &["special Plot Grizzly Bears"]);
     p.run(1);
     assert!(p.zone(bears) == Zone::Exile && p.game.card(bears).plotted, "{}", p.log());
+    // plot was only given to it in the library, and still it can be cast now
+    p.moves(ME, &["cast Grizzly Bears with Plotted"]);
+    p.run(2);
+    assert_eq!(p.zone(bears), Zone::Battlefield, "{}", p.log());
 }
 
 #[test]
@@ -1299,4 +1303,109 @@ fn a_monster_is_made_of_others() {
             assert_eq!((now.power, now.toughness), (2, 3), "{}", p.log());
         }
     }
+}
+
+#[test]
+fn a_deck_has_to_fit_its_companion() {
+    let all = [
+        "Umori, the Collector",
+        "Gyruda, Doom of Depths",
+        "Zirda, the Dawnwaker",
+        "Obosh, the Preypiercer",
+        "Kaheera, the Orphanguard",
+        "Keruga, the Macrosage",
+        "Lutri, the Spellchaser",
+        "Yorion, Sky Nomad",
+        "Lurrus of the Dream-Den",
+    ];
+    let open = |cards: &[&str]| {
+        let mut p = Position::new();
+        p.put(ME, Zone::Library, cards);
+        p.game.add_sideboard(ME, all.iter().map(|n| common::rules(n)).collect());
+        let found = p.game.possible_companions(ME);
+        found.iter().map(|id| p.game.name(*id).split([',', ' ']).next().unwrap().to_owned()).collect::<Vec<_>>()
+    };
+    // ten Forests: only the size is wrong
+    let most = ["Umori", "Gyruda", "Zirda", "Obosh", "Kaheera", "Keruga", "Lutri", "Lurrus"];
+    assert_eq!(open(&[]), most);
+    assert_eq!(open(&["Forest"; 70]), [&most[..7], &["Yorion", "Lurrus"]].concat());
+    // {1}{G}, a Bear, and twice the same
+    assert_eq!(open(&["Grizzly Bears", "Grizzly Bears"]), ["Umori", "Gyruda", "Lurrus"]);
+    // {4}{G}{G}, a Wurm
+    assert_eq!(open(&["Craw Wurm"]), ["Umori", "Gyruda", "Keruga", "Lutri"]);
+    // a creature and an instant for {R} share no type
+    assert_eq!(open(&["Llanowar Elves", "Shock"]), ["Zirda", "Obosh", "Lutri", "Lurrus"]);
+}
+
+#[test]
+fn a_companion_is_taken_into_the_hand_for_three() {
+    let mut p = Position::new();
+    p.game.add_sideboard(ME, vec![common::rules("Lurrus of the Dream-Den")]);
+    let lurrus = p.game.possible_companions(ME)[0];
+    p.game.make_companion(lurrus);
+    let lands = p.field(ME, &["Forest", "Forest", "Forest"]);
+    p.field(YOU, &["Forest", "Forest", "Forest"]);
+    p.moves(ME, &["special Companion Lurrus of the Dream-Den"]);
+    p.run(1);
+    assert_eq!(p.zone(lurrus), Zone::Hand, "{}", p.log());
+    assert!(lands.iter().all(|id| p.game.card(*id).tapped), "{}", p.log());
+    // whose turn it is not cannot do it
+    let offered = p.offered.borrow().iter().any(|(who, what)| *who == YOU && what.starts_with("special Companion"));
+    assert!(!offered);
+}
+
+#[test]
+fn a_companion_is_chosen_before_the_game() {
+    for choice in ["Lutri, the Spellchaser", "nothing"] {
+        let mut p = Position::new();
+        p.game.add_sideboard(ME, vec![common::rules("Lutri, the Spellchaser")]);
+        let lutri = p.game.player(ME).sideboard[0];
+        p.moves(ME, &[choice]);
+        p.from_start = true;
+        p.run(1);
+        let there = if choice == "nothing" { Zone::Sideboard } else { Zone::Command };
+        assert_eq!((p.zone(lutri), p.game.card(lutri).companion), (there, choice != "nothing"), "{}", p.log());
+    }
+}
+
+#[test]
+fn what_comes_back_has_lost_what_it_had() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain"; 10]);
+    p.field(ME, &["The Guardian of Forever"]);
+    let wall = p.field(ME, &["Flowstone Wall"])[0];
+    // six times +1/-1 waits on the stack while it is sacrificed, and does nothing to the card in the graveyard
+    p.moves(ME, &["use Flowstone Wall"; 6]);
+    p.moves(ME, &["use The Guardian of Forever", "Flowstone Wall"]);
+    p.run(1);
+    assert_eq!(p.zone(wall), Zone::Battlefield, "{}", p.log());
+}
+
+#[test]
+fn what_left_with_its_equipment_gets_no_counters() {
+    let mut p = Position::new();
+    p.field(ME, &["Plains", "Plains", "Plains", "Plains", "Plains", "Plains"]);
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    let cleaver = p.field(ME, &["Tarrian's Soulcleaver"])[0];
+    p.field(ME, &["Craw Wurm"]);
+    p.game.card_mut(cleaver).attached_to = Some(bears);
+    p.game.refresh();
+    p.hand(ME, &["Planar Cleansing"]);
+    p.moves(ME, &["cast Planar Cleansing"]);
+    p.run(1);
+    assert!(p.log().contains("Tarrian's Soulcleaver triggers"), "{}", p.log());
+    assert_eq!((p.zone(bears), p.game.snap(bears).counters(&CounterKind::P1P1)), (Zone::Graveyard, 0), "{}", p.log());
+}
+
+#[test]
+fn everybody_else_loses_when_somebody_wins() {
+    let mut p = Position::with_players(3);
+    p.field(ME, &["Felidar Sovereign"]);
+    p.game.player_mut(ME).life = 40;
+    let wurm = p.field(THIRD, &["Craw Wurm"])[0];
+    p.run(1);
+    assert_eq!(p.game.winner, Some(Some(ME)), "{}", p.log());
+    assert!(p.game.player(YOU).lost && p.game.player(THIRD).lost && !p.game.player(ME).lost);
+    // Java takes away what they had, except for the last of them
+    assert!(p.game.player(YOU).gone && p.zone(wurm) == Zone::Battlefield, "{}", p.log());
 }

@@ -311,7 +311,12 @@ impl Follower {
         }
         if self.records.iter().take(500).any(|r| r.kind() == "writes") {
             // Forge keeps the keywords of a player on a card there, and the type that amass gives
-            let own = |r: &&Record| r.kind() == "effect" && !["Keyword Effects", "Amass Effect"].contains(&r.get(2));
+            // and the action of taking a companion into the hand belongs to one
+            let own = |r: &&Record| {
+                let name = r.get(2);
+                let kept = ["Keyword Effects", "Amass Effect"].contains(&name) || name.ends_with(" Companion Effect");
+                r.kind() == "effect" && !kept
+            };
             // what it made for an Adventure stays when the player and the card are gone
             let left = |r: &Record| player(r.get(3)).is_some_and(|p| g.player(p).lost);
             let own = |r: &&Record| own(r) && !(r.get(2).ends_with("'s Adventure") && left(r));
@@ -320,7 +325,10 @@ impl Follower {
             let java: BTreeMap<_, _> = java.rev().map(|r| (r.id(1), r)).collect();
             let mut java: Vec<_> =
                 java.values().map(|r| format!("{} of {}", effect_name(r.get(2)), r.get(3))).collect();
-            let other = |id: &CardId| g.card(*id).commander || g.card(*id).rules.is(CoreType::Dungeon);
+            let other = |id: &CardId| {
+                let c = g.card(*id);
+                c.commander || c.companion || c.rules.is(CoreType::Dungeon)
+            };
             let here = g.cards_in(Zone::Command).into_iter().filter(|id| !other(id) && !lies_with_loser(g, *id));
             let mut here: Vec<_> = here.map(|id| format!("{} of p{}", g.name(id), g.card(id).controller.0)).collect();
             let others = (0..g.cards.len()).map(|i| CardId(i as u32)).filter(|id| !lies_with_loser(g, *id));
@@ -388,6 +396,8 @@ impl Follower {
                 (end..self.records.len()).find(|i| self.records[*i].kind() == "state").unwrap_or(self.records.len());
             let drawn = self.records[self.at..self.until].iter().filter(|r| r.kind() == "draw");
             g.drawn.set(drawn.filter_map(|r| Some((r.get(1).to_owned(), r.get(2).parse().ok()?))));
+        } else if self.refused_the_only_one(g, start, &differences) {
+            self.fail(format!("{AI_ODDITY}{REFUSED}"));
         } else if self.assigned_less_than_nothing(start) {
             self.fail(format!("{AI_ODDITY}{NEGATIVE_DAMAGE}"));
         } else if g.battlefield.iter().any(|id| destroys_the_damaged(g, *id)) && self.assigned_too_little(start) {
@@ -2928,6 +2938,37 @@ impl Follower {
         true
     }
 
+    /// Whether Forge's AI answered this with nothing although it was asked for something.
+    fn refused_to_choose(&self, d: &Decision) -> bool {
+        let source = d.source.and_then(|id| self.java(id));
+        d.question == Question::Choose(Wanted::Objects)
+            && d.min > 0
+            && !self.is_random(d.player)
+            && self.records[self.at..self.until].iter().any(|r| {
+                r.kind() == "picks"
+                    && r.get(3) == "refused"
+                    && player(r.get(1)) == Some(d.player)
+                    && Some(r.id(2)) == source
+                    && r.of.is_some_and(|(_, min, _)| min > 0)
+            })
+    }
+
+    /// Whether these differences are about a card for which Forge's AI chose nothing before this state, although it
+    /// had to choose the only thing there was: `CloneAi.chooseSingleCard` with `AiChoiceLogic$ BestOppCtrl`. Nobody is
+    /// asked about that here.
+    fn refused_the_only_one(&self, g: &Game, until: usize, differences: &[String]) -> bool {
+        self.records[self.at..until].iter().any(|r| {
+            let only = r.of == Some((1, 1, 1));
+            let by_ai = player(r.get(1)).is_some_and(|p| !self.is_random(p));
+            let about = self.ids.get(&r.id(2)).map(|id| g.name(*id));
+            r.kind() == "picks"
+                && r.get(3) == "refused"
+                && only
+                && by_ai
+                && about.is_some_and(|name| differences.iter().any(|d| d.contains(name)))
+        })
+    }
+
     /// What an Aura or Equipment was attached to. `AttachEffect.resolve` does not allow nothing, but
     /// `AttachAi.chooseSingleCard` answers that if it no longer likes the only target.
     fn picked_host(&mut self, d: &Decision) -> Option<Vec<usize>> {
@@ -3613,6 +3654,9 @@ impl Agent for Seat {
                 _ if f.paid_too_often(g, d) => {
                     f.fail(format!("{AI_ODDITY}it paid more often for a trigger than that allows"));
                 }
+                _ if f.refused_to_choose(d) => {
+                    f.fail(format!("{AI_ODDITY}{REFUSED}"));
+                }
                 _ if f.haunts_anything(d) => {
                     f.fail(format!("{AI_ODDITY}it let a card haunt a creature that it cannot target"));
                 }
@@ -4151,6 +4195,7 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
             }
             "Hand" => Zone::Hand,
             "Command" => Zone::Command,
+            "Companion" => Zone::Sideboard,
             "AttractionDeck" => Zone::AttractionDeck,
             "Sideboard" => Zone::Sideboard,
             "ContraptionDeck" => Zone::ContraptionDeck,
@@ -4164,6 +4209,9 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
             game.zone_list(p, start).into_iter().for_each(|l| l.push(card));
             if start == Zone::Command {
                 game.make_commander(card);
+            }
+            if r.get(4) == "Companion" {
+                game.make_companion(card);
             }
         }
     }

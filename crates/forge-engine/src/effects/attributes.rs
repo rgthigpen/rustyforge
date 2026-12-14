@@ -73,17 +73,8 @@ struct Plot(Defined);
 impl Act for Plot {
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         for o in g.defined_cards(&self.0, ctx, steps) {
-            if !g.is_current(o) {
-                continue;
-            }
-            g.make_plotted(o.id);
-            // a card without plot can be cast like this as well
-            let rules = &g.card(o.id).rules;
-            if !rules.is(CoreType::Land) && !rules.ways.iter().any(|way| way.alt == Alt::Plotted) {
-                let casting = Casting { ways: vec![Arc::new(crate::ways::plotted())], ..Casting::default() };
-                let gain = Gained { casting, ..Gained::default() };
-                let change = AbilityChange { gain, ..AbilityChange::default() };
-                g.alter(vec![o], vec![What::Abilities(Arc::new(change))], Vec::new());
+            if g.is_current(o) {
+                g.make_plotted(o.id);
             }
         }
         Ok(())
@@ -91,6 +82,17 @@ impl Act for Plot {
 }
 
 impl Game {
+    /// A plotted card can be cast later even if it does not have plot, or only had it where it was. Java:
+    /// `GameActionUtil.getAlternativeCosts` only asks `Card.isPlotted`.
+    pub(crate) fn allow_plotted(&mut self, id: CardId) {
+        let rules = &self.card(id).rules;
+        if !rules.is(CoreType::Land) && !rules.ways.iter().any(|way| way.alt == Alt::Plotted) {
+            let casting = Casting { ways: vec![Arc::new(crate::ways::plotted())], ..Casting::default() };
+            let change = AbilityChange { gain: Gained { casting, ..Gained::default() }, ..AbilityChange::default() };
+            self.alter(vec![self.obj(id)], vec![What::Abilities(Arc::new(change))], Vec::new());
+        }
+    }
+
     /// Java: `Card.setForetold`, and `setForetoldCostByEffect` if it can be cast for its mana cost less two.
     pub(crate) fn foretell_it(&mut self, o: Obj, by_effect: bool) {
         self.card_mut(o.id).foretold = true;

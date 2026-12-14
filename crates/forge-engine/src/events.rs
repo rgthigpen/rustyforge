@@ -1421,6 +1421,7 @@ impl Game {
     /// Java: `Card.setPlotted`.
     pub(crate) fn make_plotted(&mut self, id: CardId) {
         self.card_mut(id).plotted = true;
+        self.allow_plotted(id);
         let card = self.snap(id);
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(card.controller), ..Cause::default() };
         self.happen(Happened::Plotted { card }, cause);

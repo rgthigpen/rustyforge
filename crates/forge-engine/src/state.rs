@@ -131,6 +131,8 @@ pub struct Card {
     /// Whether it is its owner's commander, and how often it was cast from the command zone.
     pub commander: bool,
     pub commander_casts: i32,
+    /// Whether its owner started with it as a companion.
+    pub companion: bool,
     /// It has changed zones since its owner was last asked about the command zone.
     pub just_moved: bool,
     /// How much more intense it has become. That stays wherever it goes.
@@ -1272,6 +1274,7 @@ impl Game {
             timestamp: 0,
             commander: false,
             commander_casts: 0,
+            companion: false,
             just_moved: false,
             intensity: 0,
             world_since: None,

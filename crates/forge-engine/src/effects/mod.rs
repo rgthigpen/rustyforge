@@ -668,7 +668,9 @@ impl Game {
                 ctx.life_lost = n * players.len() as i32;
             }
             Op::Pump { what, power, toughness, kws, duration } => {
-                let affected = self.defined_cards(what, ctx, steps);
+                // Java: `PumpEffect`, whose `PumpZone$` is the battlefield if nothing else is said
+                let mut affected = self.defined_cards(what, ctx, steps);
+                affected.retain(|o| self.on_battlefield(*o));
                 let (p, t) = (self.amount(power, ctx, steps), self.amount(toughness, ctx, steps));
                 if let Some(until) = self.until(*duration, ctx) {
                     let what = vec![What::Size(p, t), What::Abilities(Arc::new(AbilityChange::keywords(*kws)))];

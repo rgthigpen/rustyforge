@@ -589,6 +589,8 @@ public final class Record {
                     for (Card c : p.getCardsIn(ZoneType.Command)) {
                         if (c.isCommander()) {
                             line("card", c.getId(), who(p), c.getName(), ZoneType.Command);
+                        } else if (!c.isImmutable() && p.getCardsIn(ZoneType.Command).anyMatch(e -> e.isImmutable() && c.equals(e.getEffectSource()) && e.getName().endsWith("Companion Effect"))) {
+                            line("card", c.getId(), who(p), c.getName(), "Companion");
                         }
                     }
                     // what their opening hands already put there
@@ -764,6 +766,9 @@ public final class Record {
             }
             if (sa.isSpell() && !sa.isBasicSpell() && sa.getMayPlay() == null && !sa.getOptionalCosts().iterator().hasNext()) {
                 return "OtherCost";
+            }
+            if (sa instanceof AbilityStatic && sa.getApi() == ApiType.ChangeZone && sa.getHostCard().isInZone(ZoneType.Command)) {
+                return "Companion";
             }
             return sa.isForetelling() ? "Foretell" : sa.isPlotting() ? "Plot" : sa.isKeyword(Keyword.SUSPEND) ? "Suspend" : "-";
         }
@@ -1150,6 +1155,8 @@ public final class Record {
 
         @Override
         public boolean playChosenSpellAbility(SpellAbility sa) {
+            // an effect can tell somebody to use abilities, as Drain Power does, and then nobody is asked again
+            int begun = getGame().getStack().isResolving() ? out.lines.size() : out.asked;
             out.line(act(sa));
             if (!isRandom()) {
                 return super.playChosenSpellAbility(sa);
@@ -1166,7 +1173,7 @@ public final class Record {
             if (!done) {
                 List<String> after = out.snapshot();
                 boolean same = before.equals(after);
-                out.forget(out.asked);
+                out.forget(begun);
                 if (!same) {
                     List<String> more = new ArrayList<>(after);
                     before.forEach(more::remove);

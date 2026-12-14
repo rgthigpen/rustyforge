@@ -247,8 +247,10 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
         }
         // added to the spell once that has been read
         Keyword::Epic | Keyword::Paradigm => return Ok(true),
-        // it only does something for a card that starts outside of the game, and nothing can here
-        Keyword::Companion => return Ok(true),
+        Keyword::Companion => {
+            rules.companion = Some(crate::companion::lower(l, k)?);
+            return Ok(true);
+        }
         Keyword::Emerge => {
             let (c, what) = k.details.split_once(':').unwrap_or((&k.details, "Creature"));
             let cost = l.cost(&ScriptCost::parse(c).map_err(|_| "keyword Emerge".to_owned())?)?;
@@ -996,6 +998,11 @@ impl Game {
                 self.card(id).rules.foretell.then(|| Cost { mana, ..Cost::default() })
             }
             Special::Plot => self.card(id).rules.plot.clone(),
+            Special::Companion => {
+                let mana = ManaCost { generic: 3, symbols: Vec::new() };
+                (self.card(id).companion && self.card(id).zone == Zone::Command)
+                    .then(|| Cost { mana, ..Cost::default() })
+            }
             Special::UnlockLeft | Special::UnlockRight => {
                 let door = if kind == Special::UnlockLeft { Face::LeftSplit } else { Face::RightSplit };
                 let half = self.card(id).original().face(door).filter(|_| self.is_locked(id, door))?;
@@ -1047,6 +1054,8 @@ impl Game {
         let top = self.player(p).library.first().filter(|id| self.can_plot_there(**id));
         let hand = self.player(p).hand.iter().chain(top);
         let hand = hand.flat_map(|id| [Special::Foretell, Special::Plot, Special::Suspend].map(|kind| (*id, kind)));
+        let companion = self.player(p).command.iter().filter(|id| self.card(**id).companion);
+        let companion = companion.map(|id| (*id, Special::Companion));
         let timely = |id: CardId, kind: Special| match kind {
             // whenever it could be cast
             Special::Suspend => {
@@ -1057,7 +1066,7 @@ impl Game {
             Special::TurnUp | Special::Unmanifest => self.can_turn_up(id),
             Special::Foretell => self.active == p || self.can_foretell_any_turn(p, id),
             Special::Ignore => true,
-            Special::Plot | Special::UnlockLeft | Special::UnlockRight => self.sorcery_time(p),
+            Special::Plot | Special::UnlockLeft | Special::UnlockRight | Special::Companion => self.sorcery_time(p),
         };
         let payable = |id: CardId, kind| {
             let ctx = Ctx { you: p, ..self.ctx(id) };
@@ -1069,6 +1078,7 @@ impl Game {
         down.chain(rooms)
             .chain(curses)
             .chain(hand)
+            .chain(companion)
             .filter(|(id, kind)| timely(*id, *kind) && payable(*id, *kind))
             .collect()
     }
@@ -1104,6 +1114,10 @@ impl Game {
             }
             Special::UnlockLeft => self.unlock(id, p, Face::LeftSplit),
             Special::UnlockRight => self.unlock(id, p, Face::RightSplit),
+            Special::Companion => {
+                self.say(|g| format!("{} takes {} into the hand", g.player(p).name, g.name(id)));
+                self.move_cards(io, &[id], Zone::Hand)?;
+            }
             Special::TurnUp => {
                 let counter = self.card(id).whole.turn_up.as_ref().is_some_and(|(_, mega)| *mega);
                 self.turn_up(io, id, p, counter)?;

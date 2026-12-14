@@ -729,7 +729,8 @@ impl Act for Encore {
             g.card_mut(effect).remembered.extend([Target::Card(*o), Target::Player(opponent)]);
         }
         let haste = AbilityChange::keywords(KwSet::EMPTY.with(Kw::Haste));
-        g.alter(made, vec![What::Abilities(Arc::new(haste))], vec![Until::EndOfTurn]);
+        // for good, as Java's script for it has no `PumpDuration$`. That shows if something keeps them
+        g.alter(made, vec![What::Abilities(Arc::new(haste))], Vec::new());
         g.leave_later(ctx.source.obj.id, &tokens, Departure::Sacrifice, ctx.you);
         Ok(())
     }

@@ -527,12 +527,17 @@ impl Game {
     }
 
     /// Players and cards in any zone, but not cards that have become something else. A source that
-    /// has left is one, even where other effects would still find it.
+    /// has left is one, even where other effects would still find it, and so is what it was attached to.
     pub(super) fn with_counters(&self, d: &Defined, ctx: &Ctx, steps: &[Step]) -> Vec<Target> {
         let mut all: Vec<Target> = Vec::new();
         for t in self.defined(d, ctx, steps) {
             let gone = match t {
-                Target::Card(o) => !self.is_current(o) || *d == Defined::Source && o != ctx.source.obj,
+                Target::Card(o) => {
+                    let left = !matches!(self.card(o.id).zone, Zone::Battlefield | Zone::PhasedOut);
+                    !self.is_current(o)
+                        || *d == Defined::Source && o != ctx.source.obj
+                        || *d == Defined::AttachedTo && left
+                }
                 Target::Player(p) => self.player(p).lost,
                 Target::Ability(_) => true,
             };

@@ -1065,3 +1065,140 @@ SVar:NeedsToPlayVar:CheckYard GE1
 AI:RemoveDeck:Random
 DeckHas:Ability$Graveyard|Counters
 DeckHints:Ability$Mill|Graveyard
+
+Name:Umori, the Collector
+ManaCost:2 BG BG
+Types:Legendary Creature Ooze
+PT:4/5
+K:Companion:Special:SharesCardType:Each nonland card in your starting deck shares a card type.
+K:ETBReplacement:Other:ChooseCT
+SVar:ChooseCT:DB$ ChooseType | Defined$ You | Type$ Card | SpellDescription$ As CARDNAME enters, choose a card type.
+S:Mode$ ReduceCost | ValidCard$ Card.ChosenType | Type$ Spell | Activator$ You | Amount$ 1 | Description$ Spells you cast of the chosen type cost {1} less to cast.
+
+Name:Gyruda, Doom of Depths
+ManaCost:4 UB UB
+Types:Legendary Creature Demon Kraken
+PT:6/6
+K:Companion:Card.cmcM20:Your starting deck contains only cards with even mana value. (If this card is your chosen companion, you may put it into your hand from outside the game for {3} any time you could cast a sorcery.)
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigMill | TriggerDescription$ When NICKNAME enters, each player mills four cards. Put a creature card with an even mana value from those cards onto the battlefield under your control.
+SVar:TrigMill:DB$ Mill | NumCards$ 4 | Defined$ Player | RememberMilled$ True | SubAbility$ DBChangeZone
+SVar:DBChangeZone:DB$ ChangeZone | Origin$ Graveyard,Exile | Destination$ Battlefield | GainControl$ True | Mandatory$ True | Hidden$ True | ChangeNum$ 1 | ChangeType$ Card.Creature+IsRemembered+cmcM20 | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+
+Name:Zirda, the Dawnwaker
+ManaCost:1 RW RW
+Types:Legendary Creature Elemental Fox
+PT:3/3
+K:Companion:Permanent.hasAbility Activated,Instant,Sorcery:Each permanent card in your starting deck has an activated ability.
+S:Mode$ ReduceCost | ValidCard$ Card | Activator$ You | ValidSpell$ Activated.!ManaAbility | Amount$ 2 | MinMana$ 1 | Description$ Abilities you activate that aren't mana abilities cost {2} less to activate. This effect can't reduce the mana in that cost to less than one mana.
+A:AB$ Pump | Cost$ 1 T | ValidTgts$ Creature | KW$ HIDDEN CARDNAME can't block. | IsCurse$ True | SpellDescription$ Target creature can't block this turn.
+
+Name:Obosh, the Preypiercer
+ManaCost:3 BR BR
+Types:Legendary Creature Hellion Horror
+PT:3/5
+K:Companion:Card.cmcM21,Land:Your starting deck contains only cards with odd mana value and land cards.
+R:Event$ DamageDone | ActiveZones$ Battlefield | ValidSource$ Card.YouCtrl+cmcM21 | ValidTarget$ Permanent,Player | ReplaceWith$ DmgTwice | Description$ If a source you control with an odd mana value would deal damage to a permanent or player, it deals double that damage to that permanent or player instead.
+SVar:DmgTwice:DB$ ReplaceEffect | VarName$ DamageAmount | VarValue$ Y
+SVar:Y:ReplaceCount$DamageAmount/Twice
+SVar:PlayMain1:TRUE
+
+Name:Jegantha, the Wellspring
+ManaCost:4 RG
+Types:Legendary Creature Elemental Elk
+PT:5/5
+K:Companion:Special:UniqueManaSymbols:No card in your starting deck has more than one of the same mana symbol in its mana cost.
+A:AB$ Mana | Cost$ T | Produced$ W U B R G | RestrictValid$ CantPayGenericCosts | SpellDescription$ Add {W}{U}{B}{R}{G}. This mana can't be spent to pay generic mana costs.
+
+Name:Kaheera, the Orphanguard
+ManaCost:1 GW GW
+Types:Legendary Creature Cat Beast
+PT:3/2
+K:Companion:Creature.Cat,Creature.Elemental,Creature.Nightmare,Creature.Dinosaur,Creature.Beast,Card.nonCreature:Each creature card in your starting deck is a Cat, Elemental, Nightmare, Dinosaur, or Beast card.
+K:Vigilance
+S:Mode$ Continuous | Affected$ Creature.Cat+Other+YouCtrl,Creature.Elemental+YouCtrl,Creature.Nightmare+Other+YouCtrl,Creature.Dinosaur+Other+YouCtrl,Creature.Beast+Other+YouCtrl | AddPower$ 1 | AddToughness$ 1 | AddKeyword$ Vigilance | Description$ Each other creature you control that's a Cat, Elemental, Nightmare, Dinosaur, or Beast gets +1/+1 and has vigilance.
+
+Name:Keruga, the Macrosage
+ManaCost:3 GU GU
+Types:Legendary Creature Dinosaur Hippo
+PT:5/4
+K:Companion:Card.cmcGE3,Land:Your starting deck contains only cards with mana value 3 or greater and land cards.
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigDraw | TriggerDescription$ When CARDNAME enters, draw a card for each other permanent you control with mana value 3 or greater.
+SVar:TrigDraw:DB$ Draw | Defined$ You | NumCards$ X
+SVar:X:Count$Valid Permanent.StrictlyOther+YouCtrl+cmcGE3
+
+Name:Lutri, the Spellchaser
+ManaCost:1 UR UR
+Types:Legendary Creature Elemental Otter
+PT:3/2
+K:Companion:Special:UniqueNames:Each nonland card in your starting deck has a different name.
+K:Flash
+T:Mode$ ChangesZone | ValidCard$ Card.Self+wasCastByYou | Origin$ Any | Destination$ Battlefield | Execute$ TrigCopy | TriggerDescription$ When CARDNAME enters, if you cast it, copy target instant or sorcery spell you control. You may choose new targets for the copy.
+SVar:TrigCopy:DB$ CopySpellAbility | ValidTgts$ Instant.YouCtrl,Sorcery.YouCtrl | TgtPrompt$ Select target instant or sorcery spell you control | MayChooseTarget$ True
+DeckHints:Type$Instant|Sorcery
+
+Name:Yorion, Sky Nomad
+ManaCost:3 WU WU
+Types:Legendary Creature Bird Serpent
+PT:4/5
+K:Companion:Special:DeckSizePlus20:Your starting deck contains at least twenty cards more than the minimum deck size.
+K:Flying
+T:Mode$ ChangesZone | ValidCard$ Card.Self | Origin$ Any | Destination$ Battlefield | Execute$ TrigExile | TriggerDescription$ When NICKNAME enters, exile any number of other cards you own and control. Return those cards to the battlefield at the beginning of the next end step.
+SVar:TrigExile:DB$ ChangeZone | Origin$ Battlefield | Destination$ Exile | ChangeType$ Permanent.nonLand+Other+YouOwn+YouCtrl | SelectPrompt$ Select any number of other nonland permanents you own and control | Hidden$ True | ChangeNum$ X | RememberChanged$ True | SubAbility$ DelTrig
+SVar:DelTrig:DB$ DelayedTrigger | Mode$ Phase | Phase$ End of Turn | Execute$ TrigReturn | RememberObjects$ RememberedLKI | TriggerDescription$ Return those cards to the battlefield at the beginning of the next end step. | SubAbility$ DBCleanup
+SVar:TrigReturn:DB$ ChangeZone | Origin$ Exile | Destination$ Battlefield | Defined$ DelayTriggerRememberedLKI
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+SVar:X:Count$Valid Permanent.nonLand+Other+YouOwn+YouCtrl
+
+Name:Lurrus of the Dream-Den
+ManaCost:1 WB WB
+Types:Legendary Creature Cat Nightmare
+PT:3/2
+K:Companion:Permanent.cmcLE2,Instant,Sorcery:Each permanent card in your starting deck has mana value 2 or less.
+K:Lifelink
+S:Mode$ Continuous | EffectZone$ Battlefield | Condition$ PlayerTurn | MayPlay$ True | MayPlayLimit$ 1 | Affected$ Permanent.nonLand+YouOwn+cmcLE2 | ValidAfterStack$ Spell.cmcLE2 | AffectedZone$ Graveyard | Description$ During each of your turns, you may cast one permanent spell with mana value 2 or less from your graveyard.
+
+Name:Flowstone Wall
+ManaCost:2 R
+Types:Creature Wall
+PT:0/6
+K:Defender
+A:AB$ Pump | Cost$ R | Defined$ Self | NumAtt$ +1 | NumDef$ -1 | SpellDescription$ CARDNAME gets +1/-1 until end of turn.
+
+Name:Tarrian's Soulcleaver
+ManaCost:1
+Types:Legendary Artifact Equipment
+S:Mode$ Continuous | AffectedDefined$ Equipped | Affected$ Creature | AddKeyword$ Vigilance | Description$ Equipped creature has vigilance.
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Creature.Other,Artifact.Other | TriggerZones$ Battlefield | Execute$ TrigGainCounter | TriggerDescription$ Whenever another artifact or creature is put into a graveyard from the battlefield, put a +1/+1 counter on equipped creature.
+SVar:TrigGainCounter:DB$ PutCounter | Defined$ Equipped | CounterType$ P1P1 | CounterNum$ 1
+K:Equip:2
+DeckHas:Ability$Counters
+
+Name:Coalition Victory
+ManaCost:3 W U B R G
+Types:Sorcery
+A:SP$ WinsGame | Defined$ You | ConditionCheckSVar$ X | ConditionSVarCompare$ EQ10 | SpellDescription$ You win the game if you control a land of each basic land type and a creature of each color.
+SVar:Z:Count$Valid Creature.YouCtrl$Colors
+SVar:Y:Count$Domain
+SVar:X:SVar$Y/Plus.Z
+AI:RemoveDeck:Random
+
+Name:Day of Judgment
+ManaCost:2 W W
+Types:Sorcery
+A:SP$ DestroyAll | ValidCards$ Creature | SpellDescription$ Destroy all creatures.
+
+Name:Planar Cleansing
+ManaCost:3 W W W
+Types:Sorcery
+A:SP$ DestroyAll | ValidCards$ Permanent.nonLand | SpellDescription$ Destroy all nonland permanents.
+
+Name:Felidar Sovereign
+ManaCost:4 W W
+Types:Creature Cat Beast
+PT:4/6
+K:Vigilance
+K:Lifelink
+T:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | TriggerZones$ Battlefield | LifeTotal$ You | LifeAmount$ GE40 | Execute$ TrigWin | TriggerDescription$ At the beginning of your upkeep, if you have 40 or more life, you win the game.
+SVar:TrigWin:DB$ WinsGame | Defined$ You
+DeckHints:Ability$LifeGain

@@ -312,6 +312,10 @@ impl Act for Over {
                 if g.winner.is_none() && g.replace(io, &mut Attempt::about_player(p, What::WinGame))?.is_none() {
                     g.say(|g| format!("{} wins the game", g.player(p).name));
                     g.winner = Some(Some(p));
+                    // Java: `GameAction.checkGameOverCondition`: all the others lose, and nothing can stop that
+                    let others: Vec<_> = g.alive().into_iter().filter(|q| *q != p).collect();
+                    others.into_iter().for_each(|q| g.player_mut(q).lost = true);
+                    g.remove_losers(io)?;
                 }
             } else {
                 g.lose_game(io, p, Loss::Effect)?;
