@@ -69,8 +69,11 @@ impl Game {
                 && !self.pay_in_combat(io, id, &cost)?
             {
                 kept.retain(|(a, _)| *a != id);
-                // from now on it can be tapped to pay for the others
+                // from now on it can be tapped to pay for the others, and is none of the attackers
                 self.card_mut(id).tapped &= !tapping.contains(&id);
+                if let Some(combat) = &mut self.combat {
+                    combat.attacks.retain(|a| a.attacker.id != id);
+                }
                 if self.attackers_have_company(&kept) {
                     continue;
                 }

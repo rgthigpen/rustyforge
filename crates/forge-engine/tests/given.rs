@@ -536,6 +536,11 @@ fn someone_else_is_tapped_to_attack_and_to_block() {
     p.run(1);
     assert_eq!(p.life(YOU), 16, "{}", p.log());
     assert!(p.game.card(find(&p, "Grizzly Bears")).tapped, "{}", p.log());
+    // whoever is not paid for can be tapped for the other one
+    let mut p = with("Forest", 0, &["Hollow Warrior", "Hollow Warrior"]);
+    p.moves(ME, &["attack Hollow Warrior", "attack Hollow Warrior", "then yes"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 16, "{}", p.log());
     // nobody is left to tap
     let mut p = with("Forest", 0, &["Hollow Warrior"]);
     p.moves(ME, &["attack Hollow Warrior"]);

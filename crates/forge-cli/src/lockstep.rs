@@ -401,6 +401,7 @@ impl Follower {
             let drawn = self.records[self.at..self.until].iter().filter(|r| r.kind() == "draw");
             g.drawn.set(drawn.filter_map(|r| Some((r.get(1).to_owned(), r.get(2).parse().ok()?))));
         } else if self.assigned_less_than_nothing(start) {
+            self.blame_for_damage(g);
             self.fail(format!("{AI_ODDITY}{NEGATIVE_DAMAGE}"));
         } else if g.battlefield.iter().any(|id| destroys_the_damaged(g, *id)) && self.assigned_too_little(start) {
             self.fail(UNDERASSIGNED.to_owned());
@@ -530,7 +531,11 @@ impl Follower {
                     g.card(*id).zone == Zone::Hand && !here.iter().any(about)
                 };
                 let tried = self.ids.get(&r.id(2)).is_some_and(tried);
-                tried || !list(r.get(3)).any(moved) || here.iter().any(|s| paid(s) || again(s))
+                // nothing has been paid yet before somebody says what they do: that was the cost of another card that
+                // Forge's AI thought about first
+                let mut after = here.iter().skip_while(|o| !std::ptr::eq(*o, r));
+                let thought = after.any(|a| a.kind() == "act" && a.get(1) == r.get(1) && a.id(3) != r.id(2));
+                tried || thought || !list(r.get(3)).any(moved) || here.iter().any(|s| paid(s) || again(s))
             }
             // Java asks first and only then finds out whether it is possible at all. Whoever wanted to play a card
             // that cannot be played still has it where it was, and whoever did not want to pay has paid nothing
@@ -750,6 +755,13 @@ impl Follower {
     fn assigned_less_than_nothing(&self, until: usize) -> bool {
         let mut assigned = self.records[self.at..until].iter().filter(|r| r.kind() == "damage");
         assigned.any(|r| r.get(2).split(',').any(|share| share.contains("=-")))
+    }
+
+    /// Whoever controls the attacker has assigned that, whoever was asked last.
+    fn blame_for_damage(&mut self, g: &Game) {
+        let line = self.records[self.at..].iter().find(|r| r.kind() == "damage" && r.get(2).contains("=-"));
+        let attacker = line.and_then(|r| self.ids.get(&r.id(1)));
+        self.acting = attacker.map(|id| g.card(*id).controller).or(self.acting);
     }
 
     /// `AnimateAi.becomeAnimated` tries an effect out on a copy of each permanent that it could target, and with
@@ -1201,6 +1213,7 @@ impl Follower {
         // whoever put it there has decided what it does, whoever was asked last
         self.acting = Some(top.ctx.you);
         if !differences.is_empty() && self.assigned_less_than_nothing(self.until) {
+            self.blame_for_damage(g);
             self.fail(format!("{AI_ODDITY}{NEGATIVE_DAMAGE}"));
         } else if !differences.is_empty() {
             self.fail(differences.join("\n"));
