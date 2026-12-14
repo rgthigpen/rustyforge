@@ -6,7 +6,7 @@ use forge_cards::ApiType;
 
 use super::{Act, Io};
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{Filter, Op, Zone};
+use crate::rules::{Face, Filter, Op, Zone};
 use crate::state::{CardId, Ctx, Game, Player, PlayerId, Step};
 use crate::turn::Stop;
 
@@ -134,9 +134,13 @@ impl Game {
             (card.zone, card.stay) = (Zone::Nowhere, stay + 1);
             return;
         }
-        let deck = card.rules.own_deck().unwrap_or(Zone::Library);
-        let (printed, commander) = (Arc::clone(&card.printed), card.commander);
-        let new = self.create(printed, owner, deck, false);
+        // with all its faces and the front up, whatever it was last
+        self.show_face(id, Face::Original);
+        let card = self.card(id);
+        let whole = card.specialized.as_ref().map_or(&card.whole, |(_, front)| front);
+        let (whole, commander) = (Arc::clone(whole), card.commander);
+        let deck = whole.own_deck().unwrap_or(Zone::Library);
+        let new = self.create(whole, owner, deck, false);
         let mut card = self.cards.pop().expect("it has just been made");
         debug_assert_eq!(self.cards.len(), new.0 as usize, "it is the last one");
         (card.stay, card.commander) = (stay + 1, commander);

@@ -304,7 +304,8 @@ impl Game {
     /// The phase that comes next in this turn. If they are reversed, the steps of each phase stay in their order, and
     /// the cleanup step is still the last. Java: `PhaseType.getNext`.
     pub(crate) fn after(&self, phase: Phase) -> Phase {
-        if !self.is_odd(Quirk::PhasesReversed, None, Some(self.active)) {
+        // Java: `StaticAbilityTurnPhaseReversed`, where two of them are as good as none
+        if self.odd_sum(Quirk::PhasesReversed, self.active).1 % 2 == 0 {
             return after(phase);
         }
         match phase {
@@ -563,7 +564,8 @@ impl Game {
             Phase::End => self.end(|u| *u == Until::EndStepOf(active) || *u == Until::EndStep),
             Phase::Main1 | Phase::Main2 => {
                 self.mains += 1;
-                if self.mains == 1 {
+                // Java goes by the name of the phase, also if phases are reversed or there is another one
+                if phase == Phase::Main1 {
                     self.add_lore(io)?;
                     self.roll_to_visit(io, self.active)?;
                 }

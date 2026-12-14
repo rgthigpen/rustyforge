@@ -367,6 +367,12 @@ pub trait Agent {
         true
     }
 
+    /// In which order these creatures were declared as blockers, which is the order in which their costs are paid.
+    /// `None` is the order in which they came to the battlefield.
+    fn blockers_declared(&self, _game: &Game, _blockers: &[CardId]) -> Option<Vec<CardId>> {
+        None
+    }
+
     /// A copy of a spell was made and is about to go on the stack.
     fn copied(&mut self, _game: &Game, _copy: CardId) {}
 

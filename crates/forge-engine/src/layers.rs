@@ -893,7 +893,7 @@ impl Game {
         for (id, rules) in before {
             self.reword_stack(id, &rules);
         }
-        self.twisted = self.is_odd(crate::quirks::Quirk::TurnsReversed, None, Some(self.active));
+        self.twisted = self.odd_sum(crate::quirks::Quirk::TurnsReversed, self.active).1 % 2 == 1;
         self.part_pairs();
         self.follow_the_sun();
     }

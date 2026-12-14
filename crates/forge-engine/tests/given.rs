@@ -376,10 +376,12 @@ fn all_equipment_comes_off() {
     let mut p = with("Island", 1, &[]);
     let giant = p.field(YOU, &["Hill Giant"])[0];
     let star = attached(&mut p, YOU, "Vulshok Morningstar", giant);
+    let strength = attached(&mut p, YOU, "Holy Strength", giant);
     p.hand(ME, &["Disarm"]);
     p.moves(ME, &["cast Disarm", "Hill Giant"]);
     p.run(1);
     assert_eq!(p.game.card(star).attached_to, None, "{}", p.log());
+    assert_eq!(p.game.card(strength).attached_to, Some(giant), "{}", p.log());
 }
 
 #[test]
@@ -777,4 +779,41 @@ fn all_color_words_become_blue() {
     let sorcerer = p.game.snap(find(&p, "Prodigal Sorcerer"));
     let knight = p.game.snap(find(&p, "White Knight"));
     assert!(p.game.is_guarded_from(knight.obj.id, sorcerer.obj.id), "{}", p.log());
+}
+
+#[test]
+fn two_topsy_turvies_are_as_good_as_none() {
+    for n in [1, 2] {
+        let mut p = with("Forest", 0, &vec!["Topsy Turvy"; n]);
+        p.field(ME, &["Grizzly Bears"]);
+        p.hand(ME, &["Ornithopter"]);
+        // the second main phase is the first one if phases are reversed
+        let moves = ["attack Grizzly Bears", "main2", "cast Ornithopter"];
+        p.moves(ME, &if n == 1 { [moves[1], moves[2], moves[0]] } else { moves });
+        p.run(1);
+        let cast = p.log().find("casts Ornithopter");
+        let attack = p.log().find("Grizzly Bears attacks");
+        assert_eq!(cast < attack, n == 1, "{}", p.log());
+    }
+}
+
+#[test]
+fn a_state_is_looked_at_while_it_changes() {
+    let mut p = with("Forest", 0, &["City in a Bottle"]);
+    for _ in 0..2 {
+        let mut rules = forge_engine::rules::CardRules::clone(&common::rules("Hill Giant"));
+        rules.printed = Printed { first: Some("ARN".into()), border: Border::Black };
+        p.game.place(std::sync::Arc::new(rules), YOU, Zone::Battlefield);
+    }
+    p.run(1);
+    assert_eq!(p.log().matches("City in a Bottle triggers").count(), 1, "{}", p.log());
+}
+
+#[test]
+fn it_gets_the_name_of_a_card_that_nobody_has() {
+    let mut p = with("Forest", 2, &["Psychic Paper", "Grizzly Bears"]);
+    p.game.library = common::library(&["Grizzly Bears", "Hill Giant", "Shock"]);
+    p.moves(ME, &["use Psychic Paper", "then Hill Giant", "then Giant"]);
+    p.run(1);
+    assert!(p.board(ME).contains(&"Hill Giant"), "{}", p.log());
 }

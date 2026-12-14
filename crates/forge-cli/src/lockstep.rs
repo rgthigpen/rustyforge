@@ -71,6 +71,8 @@ const MODES_TWICE: &str = "each mode that it chose is there twice";
 const NO_CARDS: &str = "it paid a cost of some cards with none at all";
 /// `CharmAi.chooseOptionsAi` goes through all of them once more at the end, and counts no pawprints then.
 const TOO_MANY_PRINTS: &str = "it chose modes that are worth more pawprints than there are";
+/// `PlayerControllerAi.chooseCardName` takes a key card of the opponent's deck without asking whether it fits.
+const WRONG_NAME: &str = "it named a card that is not one of those it may name";
 /// `ComputerUtilCombat.getDamageToKill` is content with 1 for what has `DestroyWhenDamaged`.
 const UNDERASSIGNED: &str = "Forge's AI broke the rules: it did not assign lethal damage to what any damage destroys";
 
@@ -1024,7 +1026,11 @@ impl Follower {
         };
         let mut here: BTreeSet<_> = c.now.kws.iter().filter(own).map(|k| k.name().to_lowercase()).collect();
         // Forge calls it that even if it is only hexproof from something
-        here.extend(c.rules.named.iter().filter(|n| n.name.starts_with("Hexproof")).map(|_| "hexproof".to_owned()));
+        // and one from its own colors is none if it has no color. Java: `StaticAbilityContinuous` splits it up
+        let from = |n: &&forge_engine::layers::Named| {
+            n.name.starts_with("Hexproof") && (&*n.name != "Hexproof:CardColors" || c.rules.colors.0 != 0)
+        };
+        here.extend(c.rules.named.iter().filter(from).map(|_| "hexproof".to_owned()));
         here.extend(c.rules.named.iter().filter(|n| n.name.starts_with("Toxic")).map(|_| "toxic".to_owned()));
         let java = names(r.get(11));
         field("keywords", &format!("{java:?}"), &format!("{here:?}"));
@@ -2062,7 +2068,8 @@ impl Follower {
             }
             Wanted::Name => {
                 let named = find(&|c| *c == Choice::Text(text.to_owned()));
-                Some(vec![named.unwrap_or(d.choices.len() - 1)])
+                // where it matters which card it is, all that fit are there
+                Some(vec![named.or_else(|| find(&|c| *c == Choice::Text("another card".to_owned())))?])
             }
             Wanted::Colors => {
                 let mask: u8 = text.parse().ok()?;
@@ -3644,6 +3651,14 @@ impl Agent for Seat {
         if unblocked { Then::LeaveUnblocked } else { Then::Change }
     }
 
+    fn blockers_declared(&self, g: &Game, blockers: &[CardId]) -> Option<Vec<CardId>> {
+        let f = self.0.borrow();
+        let p = g.card(*blockers.first()?).controller;
+        let line = f.records[f.at..f.until].iter().find(|r| r.kind() == "block" && player(r.get(1)) == Some(p))?;
+        let all = line.get(2).split(',').filter_map(|a| a.split_once('<')).flat_map(|(_, b)| b.split('+'));
+        Some(all.filter_map(|id| f.ids.get(&id.parse().ok()?).copied()).collect())
+    }
+
     fn decide(&mut self, g: &Game, d: &Decision) -> Vec<usize> {
         let mut f = self.0.borrow_mut();
         if f.problem.is_none() {
@@ -3656,6 +3671,9 @@ impl Agent for Seat {
                 }
                 _ if f.paid_too_often(g, d) => {
                     f.fail(format!("{AI_ODDITY}it paid more often for a trigger than that allows"));
+                }
+                _ if d.question == Question::Choose(Wanted::Name) => {
+                    f.fail(format!("{AI_ODDITY}{WRONG_NAME}"));
                 }
                 _ if f.haunts_anything(d) => {
                     f.fail(format!("{AI_ODDITY}it let a card haunt a creature that it cannot target"));

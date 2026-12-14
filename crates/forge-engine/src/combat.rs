@@ -489,14 +489,23 @@ impl Game {
                 self.combat = Some(combat.clone());
             }
         }
-        for i in 0..combat.attacks.len() {
-            for b in combat.attacks[i].blockers.clone() {
-                if let Some(cost) = self.block_cost(b.id, combat.attacks[i].attacker.id) {
-                    // what else blocks counts as blocking already
-                    self.combat = Some(combat.clone());
-                    if !self.pay_in_combat(io, b.id, &cost)? {
-                        combat.attacks[i].blockers.retain(|o| *o != b);
-                    }
+        let of = |(i, a): (usize, &Attack)| a.blockers.iter().map(|b| (i, *b)).collect::<Vec<_>>();
+        let mut blocks: Vec<_> = combat.attacks.iter().enumerate().flat_map(of).collect();
+        for p in self.opponents(self.active) {
+            let own = |id: &CardId| self.card(*id).controller == p;
+            let own: Vec<_> = blocks.iter().map(|(_, b)| b.id).filter(own).collect();
+            let declares = self.player(p).blocks_by.unwrap_or(p);
+            if let Some(order) = io[self.who_decides(declares)].blockers_declared(self, &own) {
+                let place = |id: CardId| order.iter().position(|o| *o == id);
+                blocks.sort_by_key(|(_, b)| place(b.id));
+            }
+        }
+        for (i, b) in blocks {
+            if let Some(cost) = self.block_cost(b.id, combat.attacks[i].attacker.id) {
+                // what else blocks counts as blocking already
+                self.combat = Some(combat.clone());
+                if !self.pay_in_combat(io, b.id, &cost)? {
+                    combat.attacks[i].blockers.retain(|o| *o != b);
                 }
             }
         }

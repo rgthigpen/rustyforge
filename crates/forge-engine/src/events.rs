@@ -897,7 +897,10 @@ impl Game {
             for trigger in rules.triggers.iter().filter(|t| t.event == Event::State) {
                 let same = |ctx: &Ctx, t: &Arc<Trigger>| ctx.source.obj.id == id && Arc::ptr_eq(t, trigger);
                 let waiting = self.pending.iter().any(|p| same(&p.ctx, &p.trigger))
-                    || self.stack.iter().any(|s| s.trigger.as_ref().is_some_and(|t| same(&s.ctx, t)));
+                    // what is resolving is still on the stack. Java: `MagicStack.hasStateTrigger`
+                    || self.stack.iter().chain(self.resolving_item.as_deref()).any(|s| {
+                        s.trigger.as_ref().is_some_and(|t| same(&s.ctx, t))
+                    });
                 let ctx = self.ctx(id);
                 if !waiting
                     && self.passes(&trigger.tests, &Cause::default(), &ctx).is_some()
@@ -2039,9 +2042,15 @@ impl Game {
                 self.adjust_aura(&mut t);
                 if let Some(steps) = self.choose_steps(io, p, &t.trigger.effect, &t.ctx)? {
                     self.say(|_| format!("{} triggers: {}", t.ctx.source.rules.name, t.trigger.text));
-                    // Java: `Card.setSplitStateToPlayAbility`, which does nothing on the battlefield
+                    // Java: `Card.setSplitStateToPlayAbility`, which does nothing on the battlefield. Its AI does not
+                    // get there: `ComputerUtil.playStack`
                     let card = self.card(t.ctx.source.obj.id);
-                    if card.zone == Zone::Exile && card.face == Face::FaceDown && self.is_current(t.ctx.source.obj) {
+                    let people = io[self.who_decides(p)].settles_triggers(self, p);
+                    if people
+                        && card.zone == Zone::Exile
+                        && card.face == Face::FaceDown
+                        && self.is_current(t.ctx.source.obj)
+                    {
                         self.show_face(t.ctx.source.obj.id, Face::Original);
                     }
                     let (text, tag) = (t.trigger.text.clone(), t.trigger.tag);

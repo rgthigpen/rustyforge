@@ -212,6 +212,11 @@ fn faces(l: Lower<'_>, text: &str) -> Lowered<Vec<FaceFilter>> {
     text.split(',').map(one).collect()
 }
 
+/// Whether something gets the name that is chosen, so that it matters which one that is.
+fn becomes_name(l: Lower<'_>) -> bool {
+    l.script().statics.iter().any(|s| s.params.get("SetName") == Some("ChosenName"))
+}
+
 /// Java: `CardType.hasStringType`.
 fn has_type(types: &forge_cards::types::TypeLine, name: &str) -> bool {
     types.core.iter().any(|t| format!("{t:?}") == name)
@@ -326,7 +331,9 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 at_random: r.get("AtRandom").is_some(),
                 // the card with that name is made, so it can be any card that there is
                 all: match r.get("ValidCards") {
-                    Some(text) if list.is_none() && super::make_card::makes_chosen_name(l) => Some(faces(l, text)?),
+                    Some(text) if list.is_none() && (super::make_card::makes_chosen_name(l) || becomes_name(l)) => {
+                        Some(faces(l, text)?)
+                    }
                     None if list.is_none() && r.get("AtRandom").is_some() => {
                         return Err("param NameCard AtRandom of all cards".to_owned());
                     }
@@ -793,7 +800,9 @@ impl Act for Name {
                 })
             };
             let library = g.library.clone();
-            names = library.names(fits).into_iter().map(str::to_owned).collect();
+            // those of cards in this game are there as well, even if they are not from the library
+            names.retain(|n| !n.is_empty());
+            names.extend(library.names(fits).into_iter().map(str::to_owned));
             names.retain(|n| !self.new || !g.chosen(ctx).names.contains(n));
             names.sort_unstable();
             names.dedup();

@@ -764,8 +764,11 @@ fn the_game_begins_again() {
     p.moves(ME, &["use Karn Liberated #1", "Serra Angel"]);
     p.run(2);
     assert_eq!(p.zone(angel), Zone::Exile, "{}", p.log());
+    let bears = find(&p, "Grizzly Bears");
+    p.game.show_face(bears, forge_engine::rules::Face::FaceDown);
     p.moves(ME, &["use Karn Liberated #2"]);
     p.run(1);
+    assert_eq!((p.game.name(bears), p.game.card(bears).rules.types.subtypes.len()), ("Grizzly Bears", 1));
     assert!(p.log().contains("The game begins again"), "{}", p.log());
     assert_eq!((p.life(ME), p.board(ME), p.board(YOU).len()), (20, vec!["Serra Angel"], 0), "{}", p.log());
     assert_eq!((p.game.turn, p.game.active), (0, ME));

@@ -2481,7 +2481,8 @@ impl<'a> Lower<'a> {
                 let what = match r.get("Defined") {
                     Some("Valid Equipment.AttachedTo Card.targetedBy") if targets => {
                         aim.mark();
-                        Defined::AttachmentsOf(Box::new(Defined::TargetedCards))
+                        let all = Defined::AttachmentsOf(Box::new(Defined::TargetedCards));
+                        Defined::Where(Box::new(all), self.filter("Equipment")?)
                     }
                     Some(d) if targets => return Err(r.bad("Defined", d)),
                     _ => who("Self")?,
