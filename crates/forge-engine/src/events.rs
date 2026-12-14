@@ -52,8 +52,6 @@ pub struct Arrival {
     pub spell_goes_on: bool,
     /// What was found by searching a library.
     pub found: Vec<CardId>,
-    /// What chose haste when it entered.
-    pub haste: Vec<CardId>,
     /// What was chosen for each of several cards.
     pub own_counters: Vec<(CardId, CounterKind, i32)>,
     pub marks: Vec<(CardId, crate::mechanics::Marks)>,
@@ -371,11 +369,6 @@ impl Game {
             self.look_between(ids.len());
         }
         self.enter_attacking(io, &how.attacks)?;
-        let fast: Vec<_> = how.haste.iter().filter(|id| ids.contains(id)).map(|id| self.obj(*id)).collect();
-        if !fast.is_empty() {
-            let haste = crate::rules::AbilityChange::keywords(crate::rules::KwSet::EMPTY.with(Kw::Haste));
-            self.alter(fast, vec![crate::layers::What::Abilities(Arc::new(haste))], Vec::new());
-        }
         self.close_batch(opened);
         Ok(before.iter().filter(|o| !self.is_current(**o)).map(|o| self.obj(o.id)).collect())
     }

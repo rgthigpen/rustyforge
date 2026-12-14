@@ -457,6 +457,22 @@ impl Follower {
         self.ids.get(&id).is_some_and(|id| g.card(*id).face.is_down())
     }
 
+    /// Whether an ability was paid for with what it costs itself, and not with what something else allows instead.
+    fn paid_own_cost(&self, act: usize, source: JavaId) -> bool {
+        let after = || self.records[act..].iter().take_while(|r| r.kind() != "stack");
+        let (mut mana, mut parts) = (String::new(), Vec::new());
+        // `2 T Sac<1/CARDNAME/this token>`
+        for (i, piece) in self.records[act].get(6).split(['<', '>']).enumerate() {
+            if i % 2 == 0 { mana.push_str(piece) } else { parts.push(piece) }
+        }
+        let needs_mana = mana
+            .split(' ')
+            .any(|w| !w.is_empty() && w != "0" && w.chars().all(|c| c.is_ascii_digit() || "WUBRGCSX/P".contains(c)));
+        let with_mana = || after().any(|r| r.kind() == "paid" && r.id(2) == source && !r.get(4).is_empty());
+        let costs = after().find(|r| r.kind() == "costs" && r.id(1) == source).map_or("", |r| r.get(4));
+        parts.iter().all(|p| costs.contains(p)) && (!needs_mana || with_mana())
+    }
+
     /// Whether nothing was decided or done in a line that nobody asked for.
     fn came_to_nothing(&self, g: &Game, r: &Record, start: usize) -> bool {
         match r.kind() {
@@ -1307,7 +1323,11 @@ impl Follower {
                 number(self.announced.remove(i).1)
             }
             Question::X if self.suspends(d).is_some() => {
-                let made = self.records[self.at..self.until].iter().filter(|r| r.kind() == "mana").count();
+                let here = || self.records[self.at..self.until].iter();
+                // one land or artifact can have made several
+                let paid = here().find(|r| r.kind() == "paid" && Some(r.id(2)) == source && !r.get(4).is_empty());
+                let made = paid.map(|r| r.get(4).split(',').count());
+                let made = made.unwrap_or_else(|| here().filter(|r| r.kind() == "mana").count());
                 let cost = g.card(d.source?).rules.suspend.as_ref()?.1.mana.mana_value();
                 number(i32::try_from(made).ok()? - cost)
             }
@@ -1474,7 +1494,7 @@ impl Follower {
                 // the surest matches first, so that the others are left for what is not so clear
                 let mut places = vec![None; window.len()];
                 // a recording can also know only one of the things that it is about, such as the blocker
-                let sure = [(true, 2), (true, 1), (true, 0), (false, 2), (false, 1), (false, 0)];
+                let sure = [(true, 3), (true, 2), (true, 1), (true, 0), (false, 2), (false, 1), (false, 0)];
                 for (text, cause) in sure {
                     for (place, i) in
                         window.iter().enumerate().filter(|(p, _)| places[*p].is_none()).collect::<Vec<_>>()
@@ -1492,6 +1512,14 @@ impl Follower {
                             self.is(r.id(2), *source)
                                 && (!text || same_text(g, *source, t, r.get(7)) || same_end(t, r.get(7)))
                                 && match cause {
+                                    // exactly these cards, such as the tokens that are exiled then, or none
+                                    3 => {
+                                        let cards = |of: &mut dyn Iterator<Item = Target>| -> BTreeSet<CardId> {
+                                            let card = |t| if let Target::Card(o) = t { Some(o.id) } else { None };
+                                            of.filter_map(card).collect()
+                                        };
+                                        cards(&mut about.iter().copied()) == cards(&mut causes.iter().copied())
+                                    }
                                     2 => about.iter().all(|t| causes.contains(&plain(g, *t))),
                                     1 => {
                                         let about: Vec<_> = about.iter().map(|t| plain(g, *t)).collect();
@@ -1601,15 +1629,14 @@ impl Follower {
                     self.next("confirm", |r| r.get(2).starts_with("unless") && player(r.get(1)) == Some(d.player))?;
                 yes_no(r.get(3) == "yes")
             }
-            // Java offers it as an ability of its own, with the other cost for its text
+            // Java offers it as an ability of its own with the same text, so what was paid has to tell
             Question::AbilityCost => {
                 let source = source?;
-                let acts = self.records[..self.until].iter().rev().filter(|r| r.kind() == "act" && r.get(2) == "use");
-                let act = acts.into_iter().find(|r| r.used && r.id(3) == source)?;
-                let card = d.source?;
-                let own = g.card(card).rules.activated.iter().any(|a| same_text(g, card, &a.text, act.get(4)));
-                let i = if own { 0 } else { d.choices.len() - 1 };
-                Some(vec![i])
+                let i = self.records[..self.until]
+                    .iter()
+                    .rposition(|r| r.used && r.kind() == "act" && r.get(2) == "use" && r.id(3) == source)?;
+                let own = self.paid_own_cost(i, source);
+                Some(vec![if own { 0 } else { d.choices.len() - 1 }])
             }
             Question::Miracle => {
                 let asked = format!("trigger {}", source?);

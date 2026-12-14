@@ -62,6 +62,8 @@ pub fn read(text: &str, notes: &mut Notes) -> Vec<Record> {
         let kind = &fields[0];
         if !KINDS.contains(&format!(" {kind} ")) {
             *notes.entry(format!("lines that this replayer does not know: {kind}")).or_default() += 1;
+        } else if kind == "heap" {
+            // how much memory Java used, which is not about the game
         } else if kind == "undrawn" {
             let by = fields.get(1).map_or("", String::as_str);
             *notes.entry(format!("random numbers that are not in the recording: {by}")).or_default() += 1;
@@ -126,7 +128,7 @@ impl Follower {
         let said = |kind: &'static str| self.records[start..end].iter().filter(move |r| r.kind() == kind);
         for (java, id) in ids {
             let c = g.card(id);
-            // and nothing is written down about cards outside the game
+            // Java writes nothing about these zones
             let nowhere = matches!(c.zone, Zone::Nowhere | Zone::Library | Zone::Sideboard);
             if nowhere || c.effect_of.is_some() || lies_with_loser(g, id) {
                 continue;
@@ -188,7 +190,9 @@ impl Follower {
 
     /// Whether what triggered something here is in what triggered it in Java.
     pub(super) fn compare_cause(&mut self, g: &Game, at: usize, top: &StackItem) {
-        let Some(about) = self.about(at).filter(|_| top.trigger.is_some()) else { return };
+        // a delayed trigger is about what was remembered for it, which is not what triggered it
+        let by_event = top.trigger.is_some() && top.caused();
+        let Some(about) = self.about(at).filter(|_| by_event) else { return };
         let java: Vec<_> = about.fields[2..].iter().filter_map(|f| f.split_once('=')).map(|(_, v)| v).collect();
         let java: Vec<_> = java.join(",").split(',').filter_map(|t| self.target(t)).collect();
         let mut unnamed = Vec::new();
@@ -211,6 +215,11 @@ impl Follower {
                 let of = g.name(top.ctx.source.obj.id);
                 unnamed.push(format!("causes that only Java names: {key} for {of}"));
             }
+        }
+        // a trigger of something that was just done only has what that remembers
+        let event = |f: &String| !f.starts_with("Remembered=") && !f.starts_with("Player=");
+        if about.fields[2..].iter().any(|f| f.starts_with("Remembered=")) && !about.fields[2..].iter().any(event) {
+            return;
         }
         // what comes from something that has just been done has no event in Java, and a room of a dungeon only has
         // its name

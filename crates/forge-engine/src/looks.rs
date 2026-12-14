@@ -7,8 +7,9 @@ use forge_cards::CoreType;
 use forge_cards::mana::Colors;
 
 use crate::chars::{creature_types, mana_value, shares};
+use crate::cost::{Bill, Of};
 use crate::lower::{Lower, Lowered, counter_kind};
-use crate::rules::{Alt, Amount, Cmp, CounterKind, Defined, Filter, Prop, Shared, Zone};
+use crate::rules::{Alt, Amount, Cmp, CounterKind, Defined, Filter, Prop, SaFilter, Shared, Zone};
 use crate::state::{Ctx, Game, Obj, PlayerId, Snap, Target};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +40,8 @@ pub enum Land {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Look {
+    /// It has an activated ability like this.
+    HasAbility(SaFilter),
     Size(Size, Cmp, Amount),
     /// Its power is not what it says it is.
     PowerChanged,
@@ -324,6 +327,8 @@ impl Lower<'_> {
                         let (negated, prop) = self.prop(rest)?;
                         Some((negated, Box::new(prop)))
                     })
+                } else if let Some(text) = name.strip_prefix("hasAbility ").filter(|t| t.starts_with("Activated")) {
+                    Look::HasAbility(self.sa_filter(text)?)
                 } else if let Some(text) = name.strip_prefix("attacking ") {
                     Look::AttacksOneOf(of(text)?)
                 } else if let Some(text) = name.strip_prefix("EquippedByValid ") {
@@ -522,6 +527,12 @@ impl Game {
                 // a spell remembers how its card came to the hand
                 o.id == card.obj.id && (*o == card.obj || card.zone == Zone::Stack && o.stay + 1 == card.obj.stay)
             }),
+            Look::HasAbility(f) => {
+                let own = self.ctx_of(Arc::new(card.clone()));
+                card.rules.activated.iter().any(|a| {
+                    self.sa_matches(f, &Bill { ctx: &own, payer: own.you, of: Of::Ability(a), steps: None }, ctx)
+                })
+            }
             Look::Activated => self.annals.used.iter().any(|u| u.source.obj == card.obj),
             Look::SecondSpell => self.cast_this_turn.get(1).is_some_and(|c| c.obj == card.obj),
             Look::EnteredSinceYourTurn => {

@@ -65,10 +65,6 @@ impl Lower<'_> {
         let number = || n.parse::<i32>().map_err(|_| format!("value {keyword} {n}"));
         let x_paid = || Amount::Count(Box::new(Count::XPaid));
         let trigger = match keyword {
-            Keyword::Riot => {
-                rules.enters.push(Enters::Riot);
-                return Ok(true);
-            }
             Keyword::Compleated => {
                 rules.enters.push(Enters::Compleated);
                 return Ok(true);

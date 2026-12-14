@@ -695,6 +695,7 @@ impl Lower<'_> {
                 "Cycling" => SaProp::Tag(Tag::Cycling),
                 "Boast" => SaProp::Boasts,
                 "Exhaust" => SaProp::Exhausts,
+                "otherAbility" => SaProp::Other,
                 "PowerUp" => SaProp::PowersUp,
                 "Crew" => SaProp::Tag(Tag::Crew),
                 "Outlast" => SaProp::Tag(Tag::Outlast),
