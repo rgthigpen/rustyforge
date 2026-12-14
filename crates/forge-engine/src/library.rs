@@ -33,6 +33,7 @@ pub struct Shelf {
     lowered_tokens: Known<Result<Arc<CardRules>, Missing>>,
     /// What cards and tokens say with some words replaced.
     reworded: Known<Result<Arc<CardRules>, Missing>>,
+    creatures: std::sync::OnceLock<Arc<std::collections::BTreeSet<String>>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,6 +80,7 @@ impl Library {
             lowered: Known::default(),
             lowered_tokens: Known::default(),
             reworded: Known::default(),
+            creatures: std::sync::OnceLock::new(),
         }))
     }
 }
@@ -89,6 +91,16 @@ impl Shelf {
     pub fn names(&self, fits: impl Fn(&Face) -> bool) -> Vec<&str> {
         let faces = self.cards.entries.iter().flat_map(|e| &e.card.faces);
         faces.filter(|(_, f)| fits(f)).map(|(_, f)| f.name.as_str()).collect()
+    }
+
+    /// Java: `CardDb.isNonLegendaryCreatureName`.
+    pub(crate) fn creature_names(&self) -> Arc<std::collections::BTreeSet<String>> {
+        let all = || {
+            let legend = |f: &Face| f.types.supertypes.contains(&forge_cards::Supertype::Legendary);
+            let names = self.names(|f| f.types.core.contains(&forge_cards::CoreType::Creature) && !legend(f));
+            Arc::new(names.into_iter().map(str::to_owned).collect())
+        };
+        Arc::clone(self.creatures.get_or_init(all))
     }
 
     /// The names of all cards whose front fits.

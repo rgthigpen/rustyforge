@@ -241,6 +241,8 @@ pub struct Modifiers {
     pub chosen_type: Option<bool>,
     /// The name that the source has chosen.
     pub chosen_name: bool,
+    /// The names of all creature cards that are not legendary, in addition to its own.
+    pub creature_names: bool,
     /// Also the creature types of the card that was imprinted last.
     pub imprinted_types: bool,
     pub colors: Option<ColorChange>,
@@ -390,7 +392,7 @@ impl Modifiers {
         match layer {
             Layer::Copy => false,
             Layer::Control => self.control.is_some(),
-            Layer::Names => self.name.is_some() || self.chosen_name,
+            Layer::Names => self.name.is_some() || self.chosen_name || self.creature_names,
             Layer::Types => self.types.is_some(),
             Layer::Colors => self.colors.is_some(),
             Layer::Abilities => {
@@ -430,6 +432,8 @@ pub enum What {
     Copy(Arc<CardRules>, Memory),
     Control(PlayerId),
     Name(Arc<str>),
+    /// More names.
+    Names(Arc<std::collections::BTreeSet<String>>),
     /// A word in its text became another one.
     Words(Arc<crate::words::Reworded>),
     /// Another mana cost, or with `true` this in addition, which also adds its colors. Java: `PerpetualManaCost`
@@ -721,7 +725,7 @@ impl Card {
         let base = self.worded();
         let named = renamed(&base.name, &self.stickers);
         let matters = |w: &What| match w {
-            What::Name(_) | What::Mana(..) | What::Types(_) | What::Colors(_) => true,
+            What::Name(_) | What::Names(_) | What::Mana(..) | What::Types(_) | What::Colors(_) => true,
             What::Abilities(a) => a.changes_rules(),
             _ => false,
         };
@@ -741,7 +745,9 @@ impl Card {
                     // CR 305.7
                     lost_land_types |= change.clear.lands && !a.cda;
                 }
-                What::Name(name) => rules.name = name.to_string(),
+                // Java: `Card.hasNonLegendaryCreatureNames`, which ends with a new name
+                What::Name(name) => (rules.name, rules.also_called) = (name.to_string(), None),
+                What::Names(all) => rules.also_called = Some(Arc::clone(all)),
                 What::Mana(mana, false) => rules.mana_cost = Some(ManaCost::clone(mana)),
                 What::Mana(more, true) => {
                     if let Some(mana) = &mut rules.mana_cost {
@@ -1172,6 +1178,13 @@ impl Game {
                 }
             }
             Layer::Names => {
+                if m.creature_names {
+                    let names = self.library.creature_names();
+                    for &id in affects {
+                        self.card_mut(id).put(new(What::Names(Arc::clone(&names))));
+                        self.card_mut(id).apply_changes();
+                    }
+                }
                 let chosen = || self.chosen(&self.ctx(l.host)).names.last().map(|n| Arc::from(n.as_str()));
                 let Some(name) = m.name.clone().or_else(|| if m.chosen_name { chosen() } else { None }) else { return };
                 for &id in affects {
@@ -1667,7 +1680,7 @@ impl What {
         match self {
             Self::Copy(..) => Layer::Copy,
             Self::Control(_) => Layer::Control,
-            Self::Name(_) | Self::Words(_) | Self::Mana(..) => Layer::Names,
+            Self::Name(_) | Self::Names(_) | Self::Words(_) | Self::Mana(..) => Layer::Names,
             Self::Types(_) => Layer::Types,
             Self::Colors(_) => Layer::Colors,
             Self::Abilities(_) => Layer::Abilities,

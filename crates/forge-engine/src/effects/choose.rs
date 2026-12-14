@@ -321,7 +321,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             Arc::new(Name {
                 who: aim.who("You")?,
                 valid: r.get("ValidCards").map(|f| l.filter(f)).transpose()?,
-                new: list.is_some() && r.get("ExcludeChosen").is_some(),
+                new: (list.is_some() || r.peek("ValidCards").is_some() && r.peek("AtRandom").is_some())
+                    && r.get("ExcludeChosen").is_some(),
                 at_random: r.get("AtRandom").is_some(),
                 // the card with that name is made, so it can be any card that there is
                 all: match r.get("ValidCards") {
@@ -793,6 +794,7 @@ impl Act for Name {
             };
             let library = g.library.clone();
             names = library.names(fits).into_iter().map(str::to_owned).collect();
+            names.retain(|n| !self.new || !g.chosen(ctx).names.contains(n));
             names.sort_unstable();
             names.dedup();
         }

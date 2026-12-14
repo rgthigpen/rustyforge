@@ -358,7 +358,7 @@ impl Game {
                 let from = self.card(ctx.source.obj.id).effect_of.as_ref();
                 from.is_some_and(|s| card.exiled_with == Some(s.obj))
             }
-            Prop::Named(n) => card.rules.name == *n,
+            Prop::Named(n) => card.rules.is_called(n),
             Prop::Shares(what, None) => shares(*what, card, &ctx.source),
             Prop::Shares(what, Some(d)) => {
                 let cards = self.defined(d, ctx, &[]).into_iter().filter_map(|t| match t {
@@ -1019,12 +1019,7 @@ impl Game {
                 let has = |t: &&CoreType| cards.iter().any(|c| c.types().is(**t));
                 len(&CoreType::ALL.iter().filter(has).collect::<Vec<_>>())
             }
-            OfCards::DifferentNames => len(&cards
-                .iter()
-                .map(|c| &c.rules.name)
-                .collect::<std::collections::BTreeSet<_>>()
-                .into_iter()
-                .collect::<Vec<_>>()),
+            OfCards::DifferentNames => different_names(&cards.iter().map(|c| &c.rules).collect::<Vec<_>>()) as i32,
             OfCards::Colors => cards.iter().map(|c| c.rules.colors.count() as i32).sum(),
         }
     }
@@ -1682,10 +1677,22 @@ fn card_types(cards: &[Arc<Snap>], permanent: bool) -> i32 {
     len(&unique(types.collect()))
 }
 
+/// Java: `CardLists.getDifferentNamesCount`.
+pub(crate) fn different_names(cards: &[&Arc<crate::rules::CardRules>]) -> usize {
+    let (more, plain): (Vec<_>, Vec<_>) = cards.iter().copied().partition(|c| c.also_called.is_some());
+    // Java keeps those with all names apart first, and all of these are the same
+    let mut found: Vec<&Arc<crate::rules::CardRules>> = Vec::new();
+    for c in plain.into_iter().filter(|c| !c.is_nameless()).chain(more.into_iter().take(1)) {
+        if !found.iter().any(|other| c.shares_name(other)) {
+            found.push(c);
+        }
+    }
+    found.len()
+}
+
 pub(crate) fn shares(what: Shared, a: &Snap, b: &Snap) -> bool {
     match what {
-        // something face down has no name
-        Shared::Name => a.rules.name == b.rules.name && !a.rules.name.is_empty(),
+        Shared::Name => a.rules.shares_name(&b.rules),
         Shared::Color => a.rules.colors.intersects(b.rules.colors),
         Shared::CreatureType => same_creature_type(a, b),
         Shared::CardType => a.types().core.iter().any(|t| b.types().is(*t)),

@@ -113,6 +113,11 @@ impl<'a> Lower<'a> {
                 name => name.map(Arc::from),
             },
             chosen_name: r.get("SetName") == Some("ChosenName"),
+            creature_names: match r.get("AddNames") {
+                None => false,
+                Some("AllNonLegendaryCreatureNames") => true,
+                Some(names) => return Err(r.bad("AddNames", names)),
+            },
             control: r.get("GainControl").map(|who| self.defined(who)).transpose()?,
             types: self.type_change(r, "AddType", "RemoveType", " & ")?,
             chosen_type: adds_chosen_type(r, "AddType", " & "),

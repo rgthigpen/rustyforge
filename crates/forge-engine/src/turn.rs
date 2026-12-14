@@ -911,12 +911,23 @@ impl Game {
                 let card = self.card(*id);
                 let legendary = card.rules.types.supertypes.contains(&Supertype::Legendary);
                 // a face-down card has no name, and shares that with nothing
-                card.controller == p && legendary && !self.name(*id).is_empty() && !self.no_legend_rule(*id)
+                card.controller == p && legendary && !card.rules.is_nameless() && !self.no_legend_rule(*id)
             });
+            let many: Vec<_> = own.iter().copied().filter(|id| self.card(*id).rules.also_called.is_some()).collect();
+            let mut groups = Vec::new();
             while let Some(&first) = own.first() {
                 let name = self.name(first).to_owned();
-                let (same, others): (Vec<_>, Vec<_>) = own.into_iter().partition(|id| self.name(*id) == name);
+                let (mut same, others): (Vec<_>, Vec<_>) = own.into_iter().partition(|id| self.name(*id) == name);
                 own = others;
+                let also = many.iter().filter(|id| self.card(**id).rules.is_called(&name) && !same.contains(id));
+                let also: Vec<_> = also.copied().collect();
+                same.extend(also);
+                groups.extend((!name.is_empty()).then_some(same));
+            }
+            // then those that have many names, of which some are gone by now
+            for same in groups.into_iter().map(Some).chain([None]) {
+                let left = || many.iter().copied().filter(|id| !spare.contains(id)).collect();
+                let same: Vec<CardId> = same.unwrap_or_else(left);
                 if same.len() > 1 {
                     let choices = same.iter().copied().map(Choice::Card).collect();
                     let kept = self.ask_cards(io, p, Question::KeepLegend, None, choices, 1, 1)?;

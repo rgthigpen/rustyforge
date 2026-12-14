@@ -450,7 +450,7 @@ impl Game {
             Look::Cost(cost) => mana.is_some_and(|m| m.symbols.is_empty() && m.generic.to_string() == *cost),
             Look::CostHas(colors) => symbols().any(|s| s.colors().intersects(*colors)),
             Look::Subtype(all) => all.iter().any(|t| types.has_subtype(t)),
-            Look::Nameless => card.rules.name.is_empty() || card.rules.face == crate::rules::Face::FaceDown,
+            Look::Nameless => card.rules.is_nameless() || card.rules.face == crate::rules::Face::FaceDown,
             Look::NamedLikeYours => self.battlefield.iter().any(|id| {
                 let other = self.card(*id);
                 other.controller == ctx.you && *id != card.obj.id && shares(Shared::Name, card, &self.snap(*id))

@@ -414,7 +414,7 @@ impl Game {
                 let gone = || self.departed.iter().filter(|s| s.attacking && s.obj != card.obj).count();
                 card.attacking && if here { left == 1 } else { left + gone() == 0 }
             }
-            Fact::Named => self.chosen(ctx).names.contains(&card.rules.name),
+            Fact::Named => self.chosen(ctx).names.iter().any(|n| card.rules.is_called(n)),
             Fact::Goaded => card.now.goaded_by != 0,
             Fact::EnchantedByAny(f) => {
                 let on = if card.attachments.is_some() { card.attached.clone() } else { self.attached_to(card.obj.id) };

@@ -2865,6 +2865,8 @@ pub struct CardRules {
     pub needs_decks: Vec<Zone>,
     /// Which editions have it. Tokens have none and count as black.
     pub printed: forge_cards::editions::Printed,
+    /// All of these are its names as well. Java: `Card.hasNonLegendaryCreatureNames`.
+    pub also_called: Option<Arc<std::collections::BTreeSet<String>>>,
     /// The other faces. Only the front has them.
     pub faces: Vec<Arc<CardRules>>,
     /// Set where the mana value does not come from the mana cost: the back of a transforming card has
@@ -2873,6 +2875,23 @@ pub struct CardRules {
 }
 
 impl CardRules {
+    /// Java: `Card.sharesNameWith(String)`. Something face down has no name.
+    pub(crate) fn is_called(&self, name: &str) -> bool {
+        !name.is_empty() && (self.name == name || self.also_called.as_ref().is_some_and(|all| all.contains(name)))
+    }
+
+    /// Java: `Card.sharesNameWith(Card)`.
+    pub(crate) fn shares_name(&self, other: &Self) -> bool {
+        self.is_called(&other.name)
+            || other.is_called(&self.name)
+            || self.also_called.is_some() && other.also_called.is_some()
+    }
+
+    /// Java: `Card.hasNoName`.
+    pub(crate) fn is_nameless(&self) -> bool {
+        self.name.is_empty() && self.also_called.is_none()
+    }
+
     /// The deck of its own that it is a card of. Java: `CardType.getGamePieceType`.
     pub fn own_deck(&self) -> Option<Zone> {
         if self.is(CoreType::Stickers) {

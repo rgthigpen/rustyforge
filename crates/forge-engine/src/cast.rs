@@ -1260,7 +1260,7 @@ impl Game {
             TargetLimit::DifferentControllers => others.iter().all(|c| c.controller != card.controller),
             TargetLimit::EachPlayer => others.iter().all(|c| c.controller != card.controller),
             TargetLimit::DifferentManaValue => others.iter().all(|c| mana_value(c) != mana_value(&card)),
-            TargetLimit::DifferentNames => others.iter().all(|c| c.rules.name != card.rules.name),
+            TargetLimit::DifferentNames => others.iter().all(|c| !c.rules.shares_name(&card.rules)),
             TargetLimit::SameCardType => others.iter().all(|c| shares(Shared::CardType, c, &card)),
             TargetLimit::TypeOf(d, kinds) => self.defined_cards(d, ctx, steps).iter().all(|o| {
                 let other = self.snap(o.id);

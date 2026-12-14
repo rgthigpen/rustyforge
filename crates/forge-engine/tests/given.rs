@@ -732,3 +732,29 @@ fn a_saga_about_its_own_edition() {
     assert!(p.board(ME).contains(&"Scathe Zombies"), "{}", p.log());
     assert!(!p.board(YOU).contains(&"Scathe Zombies"), "{}", p.log());
 }
+
+#[test]
+fn it_has_the_names_of_all_creatures() {
+    let mut p = with("Swamp", 3, &["Forest", "Isamaru, Hound of Konda"]);
+    p.game.library = common::library(&["Grizzly Bears", "Isamaru, Hound of Konda", "Shock"]);
+    let dog = find(&p, "Isamaru, Hound of Konda");
+    attached(&mut p, ME, "Spy Kit", dog);
+    p.field(YOU, &["Grizzly Bears", "Hill Giant"]);
+    p.hand(ME, &["Maelstrom Pulse"]);
+    p.moves(ME, &["cast Maelstrom Pulse", "Grizzly Bears"]);
+    p.run(1);
+    // no giant is in that library
+    assert_eq!(p.board(YOU), ["Hill Giant"], "{}", p.log());
+    assert_eq!(p.zone(dog), Zone::Graveyard, "{}", p.log());
+}
+
+#[test]
+fn each_nissa_is_another_one() {
+    let mut p = with("Forest", 8, &["The Disciple of Nissa"]);
+    p.game.library = common::library(&["Nissa, Vital Force", "Nissa, Steward of Elements", "Grizzly Bears"]);
+    p.moves(ME, &["attack The Disciple of Nissa", "then 2"]);
+    p.run(1);
+    let mut made: Vec<_> = p.board(ME).into_iter().filter(|n| n.starts_with("Nissa")).collect();
+    made.sort_unstable();
+    assert_eq!(made, ["Nissa, Steward of Elements", "Nissa, Vital Force"], "{}", p.log());
+}

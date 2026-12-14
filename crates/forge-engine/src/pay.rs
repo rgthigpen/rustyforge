@@ -227,10 +227,9 @@ impl Game {
             | Pay::ToLibrary { what: What::Source, .. } => !self.payable_with(part, bill).is_empty(),
             // Java: `CostDiscard.canPay` and `CostSacrifice.canPay`
             Pay::Sacrifice(What::Named(_, false)) | Pay::Discard(What::Named(_, false)) => {
-                let mut names: Vec<_> = self.payable_with(part, bill).into_iter().map(|id| self.name(id)).collect();
-                names.sort_unstable();
-                names.dedup();
-                names.len() >= count
+                let cards = self.payable_with(part, bill);
+                crate::chars::different_names(&cards.iter().map(|id| &self.card(*id).rules).collect::<Vec<_>>())
+                    >= count
             }
             Pay::Sacrifice(What::Named(_, true)) | Pay::Discard(What::Named(_, true)) => {
                 !self.with_twins(self.payable_with(part, bill)).is_empty()
@@ -1189,7 +1188,8 @@ impl Game {
 
     /// Those of which there is another one with the same name.
     fn with_twins(&self, cards: Vec<CardId>) -> Vec<CardId> {
-        let twin = |id: &CardId| cards.iter().any(|o| o != id && self.name(*o) == self.name(*id));
+        let twin =
+            |id: &CardId| cards.iter().any(|o| o != id && self.card(*o).rules.shares_name(&self.card(*id).rules));
         cards.iter().copied().filter(twin).collect()
     }
 
@@ -1231,7 +1231,7 @@ impl Game {
         for _ in 0..n {
             let Some(&id) = self.pick(io, bill, question.clone(), open.clone(), 1, None)?.first() else { break };
             picked.push(id);
-            open.retain(|o| *o != id && (self.name(*o) == self.name(id)) == same);
+            open.retain(|o| *o != id && self.card(*o).rules.shares_name(&self.card(id).rules) == same);
         }
         Ok(picked)
     }
