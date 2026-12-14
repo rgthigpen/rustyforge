@@ -1020,6 +1020,15 @@ public final class Record {
             return n;
         }
 
+        /** Of the creature, or of the source of an effect that asks for one sector: Space Beleren. */
+        @Override
+        public String chooseSector(Card assignee, String ai, List<String> sectors) {
+            String sector = super.chooseSector(assignee, ai, sectors);
+            out.line("choose", Recorder.who(player), assignee == null ? -1 : assignee.getId(), "sector", sector);
+            of(sectors.size(), 1, 1);
+            return sector;
+        }
+
         @Override
         public List<Card> chooseContraptionsToCrank(List<Card> contraptions) {
             List<Card> cranked = super.chooseContraptionsToCrank(contraptions);

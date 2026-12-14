@@ -85,6 +85,26 @@ public final class RecordTest {
         expect("a snapshot does not depend on what was written", before.equals(recorder.snapshot()), "");
         expect("it has all types", before.stream().anyMatch(l -> l.startsWith("is\t")), "");
         recorder.check();
+
+        // a Gilded Goose can make mana of a Golden Egg, but not for the ability that the Egg is sacrificed for
+        LobbyPlayerAi lobby = (LobbyPlayerAi) p.getLobbyPlayer();
+        RandomPlayer random = new RandomPlayer(game, p, lobby, new java.util.Random(1));
+        p.dangerouslySetController(random);
+        forest.removeChangedCardTypes(2, 0);
+        List<Card> there = new ArrayList<>();
+        for (String name : List.of("Golden Egg", "Gilded Goose")) {
+            Card c = Card.fromPaperCard(StaticData.instance().getCommonCards().getCard(name), p);
+            p.getZone(ZoneType.Battlefield).add(c);
+            c.setSickness(false);
+            there.add(c);
+        }
+        forge.game.spellability.SpellAbility life = there.get(0).getSpellAbilities().stream()
+                .filter(sa -> sa.getApi() == forge.game.ability.ApiType.GainLife).findFirst().orElseThrow();
+        life.setActivatingPlayer(p);
+        expect("Forge's AI would pay with the Egg", forge.ai.ComputerUtilCost.canPayCost(life, p, false), life.getPayCosts());
+        expect("the random player does not", !random.affordable(life), "");
+        p.getZone(ZoneType.Battlefield).add(Card.fromPaperCard(StaticData.instance().getCommonCards().getCard("Forest"), p));
+        expect("it does with two lands", random.affordable(life), "");
         System.out.println("the recorder forgets what it takes back");
         System.exit(0);
     }
