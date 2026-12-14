@@ -213,6 +213,16 @@ Read this before you try these again.
   pay, so Java never gets any further with a player who does not want to, and `payCostDuringRoll` of Forge's
   AI always refuses. A die that was changed is also gone from the list that `SubsForEach`,
   `UseDifferenceBetweenRolls` and `StoreResults` use, which can leave it empty. There is nothing sound to compare with.
+- Psychic Rebuttal and Ertai's Meddling copy a spell that is no longer on the stack (`CopySpellAbility` with
+  `Defined$ Remembered`). From reading `AbilityUtils.getDefinedSpellAbilities`: for a remembered card, as with Psychic
+  Rebuttal, Java takes every spell ability that the card has, not the one that was countered, so its targets and X
+  are gone and a card with two ways to be cast is copied twice. Ertai's Meddling keeps the ability itself and puts
+  the exiled card back onto the stack as the copy (`UseOriginalHost$`), which nothing else does. What comes of either
+  has to be seen in a recording with players that choose at random, before it is worth to build it.
+- Word of Command lets a player play a card while another one decides, and only that way to pay is open which uses
+  mana from lands for this card (`SpellAbilityProperty` with `ManaAbilityCantPaidFor`). That is asked of the cost that
+  is being paid, in the middle of paying it. Here a payment is planned as a whole before anything is tapped, so it
+  would need a second way to pay, for one card.
 
 ## Done
 
