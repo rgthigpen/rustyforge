@@ -221,6 +221,8 @@ enum Original {
     },
     /// A card that does not have to be in the game.
     Named(Arc<CardRules>),
+    /// The card with the name that was chosen.
+    ChosenName,
     /// Any creature card there is with this mana value, at random.
     AnyCreature(Amount),
 }
@@ -371,6 +373,9 @@ fn original(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Original
         }
         return Ok(Original::AnyCreature(l.amount(value)?));
     }
+    if r.flag("CopyFromChosenName")? {
+        return Ok(Original::ChosenName);
+    }
     if let Some(name) = r.get("DefinedName") {
         return Ok(Original::Named(l.card(name)?));
     }
@@ -410,6 +415,10 @@ impl Original {
         };
         let found = match self {
             Self::Named(rules) => return Ok(vec![(None, CardRules::clone(rules), Face::Original)]),
+            Self::ChosenName => {
+                let card = g.chosen(ctx).names.last().and_then(|n| g.library.find(n).ok());
+                return Ok(card.into_iter().map(|c| (None, CardRules::clone(&c), Face::Original)).collect());
+            }
             Self::AnyCreature(value) => {
                 let value = g.amount(value, ctx, steps);
                 let cost = |f: &forge_cards::compile::Face| {

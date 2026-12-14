@@ -398,6 +398,7 @@ pub trait Agent {
     }
 
     /// The card made at random out of these, or `None` to leave it to the engine. So many others are made before it.
+    /// A number past the last one if nothing is made at all.
     fn random_name(&mut self, _game: &Game, _player: PlayerId, _names: &[&str], _before: usize) -> Option<usize> {
         None
     }

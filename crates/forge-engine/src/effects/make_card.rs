@@ -60,8 +60,12 @@ enum What {
 pub(super) fn makes_chosen_name(l: Lower<'_>) -> bool {
     let face = l.script();
     let svars = face.svars.iter().filter_map(|(_, v)| if let SVar::Ability(a) = v { Some(a) } else { None });
-    let mut all = face.abilities.iter().chain(svars).filter(|a| a.api == ApiType::MakeCard);
-    all.any(|a| a.params.get("Name") == Some("ChosenName"))
+    let mut all = face.abilities.iter().chain(svars);
+    all.any(|a| match a.api {
+        ApiType::MakeCard => a.params.get("Name") == Some("ChosenName"),
+        ApiType::Clone => a.params.get("CopyFromChosenName").is_some(),
+        _ => false,
+    })
 }
 
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {

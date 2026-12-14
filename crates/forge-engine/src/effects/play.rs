@@ -218,8 +218,14 @@ impl Act for Play {
             }
             Cards::AnyOf(list) => {
                 let all: Vec<_> = (0..list.len()).collect();
-                let chosen = g.random_one("PlayEffect", &all).map(|i| Arc::clone(&list[i]));
-                chosen.map(|rules| g.create(rules, p, Zone::Nowhere, true)).into_iter().collect()
+                let names: Vec<_> = list.iter().map(|c| c.name.as_str()).collect();
+                let given = io[g.who_decides(p)].random_name(g, p, &names, 0);
+                let chosen = given.or_else(|| g.random_one("PlayEffect", &all));
+                chosen
+                    .and_then(|i| list.get(i).cloned())
+                    .map(|rules| g.create(rules, p, Zone::Nowhere, true))
+                    .into_iter()
+                    .collect()
             }
             _ => cards,
         };

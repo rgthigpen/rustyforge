@@ -205,6 +205,7 @@ card here asks for. None of them is impossible.
 | Gutmorn, Pactbound Servant | A trigger whose controller is named by `TriggerController$` and that has conditions as well |
 | Backdraft | The damage that a spell, kept as a copy, dealt this turn |
 | Thoughtsteal Sprites | Only Vendillion Clique, which is in its spellbook |
+| Discord, Lord of Disharmony | An ability in an effect that casts a card by its chosen name (`CopyFromChosenName` without a list, `CouldCastTiming`, `NamedSpell`), where any nonland card there is can come up, also one that cannot be played here yet. Forge keeps it out of its AI's decks |
 | Illusionary Mask | `CanPayManaCost`, which compares a mana cost with the mana that was spent on the ability, and an effect that turns the creature up before it assigns or deals damage (`AssignDealDamage`, which Java asks about at four places), is dealt damage or becomes tapped |
 
 ## Suspected bugs in Java

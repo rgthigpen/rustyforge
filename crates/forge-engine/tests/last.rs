@@ -2352,3 +2352,40 @@ fn what_dealt_the_damage_belongs_to_who_has_it_now() {
         assert_eq!(p.zone(blocks), zone, "{}", p.log());
     }
 }
+
+/// Any creature card with the same mana cost can be named, and nothing else. It lasts as long as the costume is worn.
+#[test]
+fn killer_cosplay_makes_a_copy_of_any_card() {
+    let mut p = with_lands();
+    p.game.library = common::library(&["Grizzly Bears", "Hill Giant", "Wild Mongrel", "Rampant Growth"]);
+    let cards = p.field(ME, &["Killer Cosplay", "Grizzly Bears", "Hill Giant"]);
+    p.moves(ME, &["use Killer Cosplay", "Grizzly Bears", "then Wild Mongrel"]);
+    p.run(1);
+    assert_eq!(p.game.card(cards[1]).rules.name, "Wild Mongrel", "{}", p.log());
+    p.moves(ME, &["use Killer Cosplay", "Hill Giant"]);
+    p.run(2);
+    // only Hill Giant costs as much as itself
+    let names = [cards[1], cards[2]].map(|id| p.game.card(id).rules.name.clone());
+    assert_eq!(names, ["Grizzly Bears", "Hill Giant"], "{}", p.log());
+}
+
+#[test]
+#[should_panic(expected = "never happened: [\"then Rampant Growth\"]")]
+fn killer_cosplay_names_no_sorcery() {
+    let mut p = with_lands();
+    p.game.library = common::library(&["Grizzly Bears", "Wild Mongrel", "Rampant Growth"]);
+    p.field(ME, &["Killer Cosplay", "Grizzly Bears"]);
+    p.moves(ME, &["use Killer Cosplay", "Grizzly Bears", "then Rampant Growth"]);
+    p.run(1);
+}
+
+#[test]
+fn mysterious_confluence_casts_another_one() {
+    let mut p = with_lands();
+    p.hand(ME, &["Mysterious Confluence"]);
+    // the dice of this game choose that one
+    p.moves(ME, &["cast Mysterious Confluence", "then cast Brokers Confluence"]);
+    p.run(1);
+    let cast = p.log().lines().filter(|l| l.contains("casts") && l.contains("Confluence")).count();
+    assert_eq!(cast, 2, "{}", p.log());
+}

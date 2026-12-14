@@ -1004,7 +1004,14 @@ impl Follower {
         field("sickness", r.get(6), if creature && !c.settled && !g.has(id, Kw::Haste) { "sick" } else { "ready" });
         field("damage", r.get(7), &c.damage.to_string());
         let size = if creature { format!("{}/{}", c.now.power, c.now.toughness) } else { "-".to_owned() };
-        field("size", r.get(8), &size);
+        // a size of `*/*` is not looked at again once the game is over. Java: `GameAction.checkStateEffects` ends
+        // before `checkStaticAbilities`
+        let defines = |s: &Arc<forge_engine::rules::Static>| {
+            matches!(&**s, forge_engine::rules::Static::Continuous { cda: true, .. })
+        };
+        if g.winner.is_none() || !c.rules.statics.iter().any(defines) {
+            field("size", r.get(8), &size);
+        }
         let mut counters: Vec<_> = c.counters.iter().map(|(k, n)| format!("{}={n}", k.name())).collect();
         counters.sort_unstable();
         let counters = if counters.is_empty() { "-".to_owned() } else { counters.join(",") };
@@ -1571,8 +1578,16 @@ impl Follower {
                 bands.into_values().collect()
             }
             Question::CombatDamage(a, b) => {
+                let attacker = &g.card(*a).rules;
+                let (divides, tramples) = (attacker.divides_damage, g.card(*a).now.kws.has(Kw::Trample));
                 let (a, b) = (self.java(*a)?, self.java(*b)?.to_string());
                 let i = self.find("damage", |r| r.id(1) == a)?;
+                // Butcher Orgg, which only divides it like that if its controller says so
+                let past = self.records[i].get(2).split(',').any(|s| s.starts_with("rest="));
+                if divides && !tramples && past && d.choices.len() == 1 {
+                    self.fail(format!("{AI_ODDITY}it divided damage as it liked after it had said no to that"));
+                    return None;
+                }
                 let shares = self.records[i].get(2).split(',').filter_map(|s| s.split_once('='));
                 let share = shares.filter(|(id, _)| *id == b).find_map(|(_, n)| n.parse().ok()).unwrap_or(0);
                 // ComputerUtilCombat.getEnoughDamageToKill counts what would change the damage, but how
@@ -2018,7 +2033,9 @@ impl Follower {
         };
         // a token that enters as a copy has not been seen yet
         let unseen = |s: CardId| self.java(s).is_none() && !self.ids.contains_key(&r.id(2));
-        let source = d.source.is_none_or(|s| self.is(r.id(2), s) || unseen(s));
+        // Java does not say which card asks for a sector that is not for a creature
+        let unnamed = wanted == Wanted::Sector && r.get(2) == "-1";
+        let source = unnamed || d.source.is_none_or(|s| self.is(r.id(2), s) || unseen(s));
         player(r.get(1)) == Some(d.player) && r.get(3) == kind && source
     }
 
@@ -2204,6 +2221,10 @@ impl Follower {
         }
         if answer.is_none() && r.get(2) == "use" && self.chose_for_other_x(g, card) {
             self.fail(format!("{AI_ODDITY}{OTHER_X}"));
+            return None;
+        }
+        if answer.is_none() && r.get(6).contains("RevealFromExile<") && r.get(6).contains("NotedFor") {
+            self.fail(format!("{AI_ODDITY}it used an ability without the card that has to be revealed for it"));
             return None;
         }
         if answer.is_none() && r.get(6).contains("Sac<") {
@@ -3088,7 +3109,9 @@ impl Follower {
         let mut failed = false;
         while self.problem.is_none() {
             let Some(i) = self.find("act", |r| r.get(2) != "land") else { return failed };
-            if self.records[i].get(2) == "special" {
+            let of = self.records[i].id(3);
+            let no = |r: &Record| r.kind() == "paid" && r.id(2) == of && r.get(3) == "no";
+            if self.records[i].get(2) == "special" && !self.records[i..self.until].iter().any(no) {
                 return failed;
             }
             let between = || self.records[i + 1..self.until].iter();
@@ -3911,12 +3934,16 @@ impl Agent for Seat {
         let mut f = self.0.borrow_mut();
         let made = f.records[f.at..f.until].iter().filter(|r| r.kind() == "move" && r.get(2) == "-");
         // a token that is a copy of any card is on the battlefield at once
-        let new = made.filter(|r| ["None", "Battlefield"].contains(&r.get(3)) && !f.ids.contains_key(&r.id(1)));
+        // out of a short list of spells one is cast at once
+        let spells = names.len() < 10;
+        let there = |r: &&Record| ["None", "Battlefield"].contains(&r.get(3)) || spells && r.get(3) == "Stack";
+        let new = made.filter(there).filter(|r| !f.ids.contains_key(&r.id(1)));
         let picked = new.skip(before).filter_map(|r| names.iter().position(|n| *n == r.get(4))).next();
         if let Some(Err(why)) = picked.map(|i| g.library.find(names[i])) {
             f.fail(format!("{NOT_HERE}{why}"));
         }
-        picked
+        // `PlayEffect` leaves out what Forge's AI should not have in a deck, such as Ignorant Bliss
+        if spells { picked.or(Some(names.len())) } else { picked }
     }
 
     fn offered(&mut self, _: &Game, p: PlayerId, names: &[&str], _: usize) -> Option<Vec<usize>> {
