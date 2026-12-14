@@ -122,7 +122,7 @@ impl Act for Recruit {
             }
             let gone = g.ask_cards(io, p, Question::Discard, Some(ctx.source.obj.id), choices, 1, 1)?;
             let spell = gone.iter().any(|id| !g.card(*id).rules.is(CoreType::Land));
-            g.discard(io, &gone)?;
+            g.discard_by(io, &gone, Some(ctx.you))?;
             g.moves_event();
             if spell {
                 g.enter_tokens(io, &self.soldier, p, 1)?;
@@ -160,7 +160,7 @@ impl Act for Connive {
                     let land = |id: &CardId| g.card(*id).rules.is(CoreType::Land);
                     let spells = gone.iter().filter(|id| !land(id)).count() as i32;
                     let still_there = g.on_battlefield(o);
-                    g.discard(io, &gone)?;
+                    g.discard_by(io, &gone, Some(ctx.you))?;
                     if still_there && g.on_battlefield(o) {
                         g.add_counters(io, p, o.id, &CounterKind::P1P1, spells)?;
                     }

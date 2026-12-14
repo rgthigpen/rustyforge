@@ -332,7 +332,7 @@ pub trait Agent {
 
     /// Whether this triggered ability is left out instead of going on the stack. The rules never
     /// allow it; it exists to follow recordings of players that do it anyway.
-    fn leaves_out(&mut self, _game: &Game, _source: CardId, _text: &str) -> bool {
+    fn leaves_out(&mut self, _game: &Game, _player: PlayerId, _source: CardId, _text: &str) -> bool {
         false
     }
 

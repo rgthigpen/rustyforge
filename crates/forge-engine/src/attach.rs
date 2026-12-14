@@ -137,6 +137,13 @@ impl Game {
                 self.detach(id, self.snap(host));
                 changed = true;
             }
+            // the same on a player, as a Curse that turns into a creature
+            let c = self.card(id);
+            let off = |p| c.rules.is(CoreType::Creature) || !self.can_enchant(c.controller, id, None, p);
+            if c.marks.enchants.is_some_and(off) && !c.rules.types.has_subtype("Aura") {
+                self.card_mut(id).marks.enchants = None;
+                changed = true;
+            }
             let c = self.card(id);
             let cursed = c.marks.enchants.is_some_and(|p| self.can_enchant(c.controller, id, None, p));
             if c.attached_to.is_none() && !cursed && c.rules.types.has_subtype("Aura") {

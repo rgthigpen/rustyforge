@@ -3623,15 +3623,19 @@ impl Agent for Seat {
     }
 
     /// Forge's AI drops triggers it sees no use for.
-    fn leaves_out(&mut self, g: &Game, card: CardId, text: &str) -> bool {
+    fn leaves_out(&mut self, g: &Game, p: PlayerId, card: CardId, text: &str) -> bool {
         let mut f = self.0.borrow_mut();
         if f.problem.is_some() {
             return false;
         }
         f.match_new_tokens(g);
         let Some(source) = f.java(card) else { return false };
-        let waits = |r: &Record| !r.used && r.kind() == "pending" && r.id(2) == source;
-        let goes_on = |r: &Record| !r.used && r.kind() == "stack" && r.id(2) == source && r.get(1) == "trigger";
+        // the same card can have one for each player
+        let waits = |r: &Record| !r.used && r.kind() == "pending" && r.id(2) == source && player(r.get(1)) == Some(p);
+        let goes_on = |r: &Record| {
+            let trigger = !r.used && r.kind() == "stack" && r.get(1) == "trigger";
+            trigger && r.id(2) == source && player(r.get(3)) == Some(p)
+        };
         // a card can have several; the text says which one is meant if Java has the same text
         let named = f.records[f.at..f.until].iter().any(|r| waits(r) && same_text(g, card, text, r.get(3)));
         // what else the card says is not meant by a text that Java words differently

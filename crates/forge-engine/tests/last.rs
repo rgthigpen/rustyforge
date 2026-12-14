@@ -2260,3 +2260,95 @@ fn obscura_confluence_returns_from_that_players_graveyard() {
     p.run(1);
     assert_eq!([p.zone(theirs), p.zone(mine)], [Zone::Hand; 2], "{}", p.log());
 }
+
+/// A first striker hits one, which then goes to whoever has another. The legend rule takes it there, so one player
+/// draws because it died and the other because it was lost.
+#[test]
+fn a_kharn_that_comes_to_another_one_is_drawn_for_twice() {
+    let mut p = with_lands();
+    let mine = p.field(ME, &["Khârn the Betrayer"])[0];
+    let theirs = p.field(YOU, &["Khârn the Betrayer", "Capashen Knight"])[0];
+    p.moves(ME, &["attack Khârn the Betrayer"]);
+    p.moves(YOU, &["Capashen Knight blocks Khârn the Betrayer"]);
+    p.run(1);
+    assert_eq!([p.zone(mine), p.zone(theirs)], [Zone::Graveyard, Zone::Battlefield], "{}", p.log());
+    assert_eq!((p.game.player(ME).hand.len(), p.game.player(YOU).hand.len()), (2, 2), "{}", p.log());
+}
+
+/// The same with one that has been on the other side before.
+#[test]
+fn a_kharn_that_comes_back_is_still_drawn_for_twice() {
+    let mut p = with_lands();
+    let khârn = p.field(ME, &["Khârn the Betrayer"])[0];
+    p.hand(ME, &["Shock", "Shock"]);
+    p.moves(ME, &["cast Shock", "Khârn the Betrayer"]);
+    p.run(1);
+    assert_eq!(p.game.card(khârn).controller, YOU, "{}", p.log());
+    p.moves(ME, &["cast Shock", "Khârn the Betrayer"]);
+    p.run(1);
+    assert_eq!(p.game.card(khârn).controller, ME, "{}", p.log());
+    p.field(YOU, &["Khârn the Betrayer", "Capashen Knight"]);
+    let hands = [ME, YOU].map(|q| p.game.player(q).hand.len());
+    // what enchants it goes away at the same time
+    p.hand(ME, &["Fearsome Temper"]);
+    p.moves(ME, &["cast Fearsome Temper", "Khârn the Betrayer", "attack Khârn the Betrayer"]);
+    p.moves(YOU, &["Capashen Knight blocks Khârn the Betrayer"]);
+    p.run(1);
+    assert_eq!(p.zone(khârn), Zone::Graveyard, "{}", p.log());
+    // and one for my turn
+    let now = [ME, YOU].map(|q| p.game.player(q).hand.len());
+    assert_eq!(now, [hands[0] + 3, hands[1] + 2], "{}", p.log());
+}
+
+#[test]
+fn library_of_leng_saves_a_card_from_conniving() {
+    let mut p = with_lands();
+    p.field(ME, &["Library of Leng"]);
+    let shock = p.hand(ME, &["Raffine's Informant", "Shock"])[1];
+    p.moves(ME, &["cast Raffine's Informant", "then Shock", "then yes"]);
+    p.run(1);
+    assert_eq!(p.zone(shock), Zone::Library, "{}", p.log());
+}
+
+/// Both begin with a Curse on me. At night it is a creature, and no creature is attached to anybody.
+#[test]
+fn a_curse_that_becomes_a_creature_comes_off() {
+    let mut p = with_lands();
+    let curse = p.hand(ME, &["Curse of Leeches"])[0];
+    p.moves(ME, &["cast Curse of Leeches", "you"]);
+    p.run(1);
+    assert_eq!(p.game.card(curse).marks.enchants, Some(YOU), "{}", p.log());
+    // the opponent casts nothing, and it becomes night
+    p.run(2);
+    assert_eq!(p.game.name(curse), "Leeching Lurker", "{}", p.log());
+    assert_eq!((p.game.card(curse).marks.enchants, p.zone(curse)), (None, Zone::Battlefield), "{}", p.log());
+    // two spells in one turn make it day, and as it turns back I choose whom it curses
+    p.hand(YOU, &["Shock", "Shock"]);
+    p.moves(YOU, &["cast Shock", "me", "cast Shock", "me"]);
+    p.moves(ME, &["then me"]);
+    let triggered = |p: &Position| p.log().matches("Curse of Leeches triggers").count();
+    let before = triggered(&p);
+    p.run(2);
+    assert_eq!(p.game.name(curse), "Curse of Leeches", "{}", p.log());
+    assert_eq!(p.game.card(curse).marks.enchants, Some(ME), "{}", p.log());
+    // that is before the upkeep begins
+    assert_eq!(triggered(&p), before + 1, "{}", p.log());
+}
+
+/// Khârn kills a creature, but by then he is on the other side. So he is not what my Etching looks for, and the
+/// creature is not exiled.
+#[test]
+fn what_dealt_the_damage_belongs_to_who_has_it_now() {
+    for (blocker, zone) in [("Grizzly Bears", Zone::Graveyard), ("Wall of Wood", Zone::Exile)] {
+        let mut p = with_lands();
+        p.hand(ME, &["Kumano Faces Kakkazan"]);
+        p.moves(ME, &["cast Kumano Faces Kakkazan"]);
+        p.run(4);
+        let blocks = p.field(YOU, &[blocker])[0];
+        p.field(ME, &["Khârn the Betrayer"]);
+        p.moves(ME, &["attack Khârn the Betrayer"]);
+        p.moves(YOU, &[&format!("{blocker} blocks Khârn the Betrayer")]);
+        p.run(1);
+        assert_eq!(p.zone(blocks), zone, "{}", p.log());
+    }
+}

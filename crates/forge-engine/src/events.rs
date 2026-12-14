@@ -1874,7 +1874,7 @@ impl Game {
                 mine.into_iter().partition(|t| self.has_targets(&t.trigger.effect, &t.ctx));
             mine = able;
             for t in hopeless {
-                io[self.who_decides(p)].leaves_out(self, t.ctx.source.obj.id, &t.trigger.text);
+                io[self.who_decides(p)].leaves_out(self, p, t.ctx.source.obj.id, &t.trigger.text);
             }
             let mut unwanted = Vec::new();
             for (i, t) in mine.iter().enumerate().filter(|(_, t)| t.ask_first) {
@@ -1883,7 +1883,7 @@ impl Game {
                 }
             }
             unwanted.into_iter().rev().for_each(|i| drop(mine.remove(i)));
-            mine.retain(|t| !io[self.who_decides(p)].leaves_out(self, t.ctx.source.obj.id, &t.trigger.text));
+            mine.retain(|t| !io[self.who_decides(p)].leaves_out(self, p, t.ctx.source.obj.id, &t.trigger.text));
             if mine.len() > 1 {
                 let choices = mine.iter().map(|t| t.as_choice());
                 let order =

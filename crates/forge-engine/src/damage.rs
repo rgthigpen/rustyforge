@@ -126,6 +126,12 @@ impl Game {
             table.0.first().map(|(source, target, n)| self.blow(source, *target, *n, combat, no_prevention).event.what);
         if sample.is_some_and(|what| self.could_be_replaced(&what)) {
             self.replace_damage(io, &mut table, combat, no_prevention)?;
+            // Java deals the damage with the card as it is by now, so somebody else can have the source
+            for (source, ..) in &mut table.0 {
+                if self.on_battlefield(source.obj) && self.card(source.obj.id).controller != source.controller {
+                    *source = self.snap(source.obj.id);
+                }
+            }
         }
 
         let mut sources: Vec<Arc<Snap>> = Vec::new();

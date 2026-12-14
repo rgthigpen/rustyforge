@@ -309,6 +309,9 @@ impl Game {
         match phase {
             Phase::Untap => {
                 self.untap_step(io, p)?;
+                // what the new time of day turned over, before anything triggers in the upkeep
+                self.refresh();
+                self.as_they_transform(io)?;
                 self.phase_event(Phase::Untap);
                 self.run_waiting(io)?;
                 self.end(|u| *u == Until::UntapOver(p));
