@@ -70,6 +70,12 @@ impl Game {
                 "{:?}",
                 (&c.seen_by, c.must_attack, &c.enters_with, c.foretold, c.plotted, c.x_paid, c.deathtouched)
             );
+            let _ = write!(
+                d,
+                "{:?}{:?}",
+                (&c.remembered, &c.imprinted, &c.detained, c.intensity, c.encoded_on, c.haunting),
+                c.cant_be_countered
+            );
             (Arc::as_ptr(&c.rules) as usize, c.changes.len(), c.stickers.len()).hash(&mut d.0);
         }
         for p in &self.players {

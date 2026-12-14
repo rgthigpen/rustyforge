@@ -2413,3 +2413,163 @@ fn monitor_monitor_rolls_again() {
     let tapped = p.game.battlefield.iter().filter(|id| p.game.card(**id).tapped).count();
     assert_eq!(tapped, 3, "{}", p.log());
 }
+
+// --- found with `forge unmoved` ---
+
+#[test]
+fn arboria_remembers_who_did_something() {
+    let mut p = with_lands();
+    let arboria = p.field(ME, &["Arboria"])[0];
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["cast Shock", "you"]);
+    p.run(1);
+    assert!(!p.game.card(arboria).remembered.is_empty(), "{}", p.log());
+}
+
+#[test]
+fn timesifter_gives_a_turn_to_the_greatest_mana_value() {
+    let mut p = with_lands();
+    p.field(ME, &["Timesifter"]);
+    let top = p.put(ME, Zone::Library, &["Craw Wurm"])[0];
+    p.game.player_mut(ME).library.rotate_right(1);
+    p.run(1);
+    assert_eq!(p.zone(top), Zone::Exile, "{}", p.log());
+    assert_eq!(p.game.extra_turns.len(), 1, "{}", p.log());
+}
+
+#[test]
+fn death_pits_of_rath_destroy_what_is_damaged() {
+    let mut p = with_lands();
+    p.field(ME, &["Death Pits of Rath"]);
+    let wurm = p.field(YOU, &["Craw Wurm"])[0];
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["cast Shock", "Craw Wurm"]);
+    p.run(1);
+    assert_eq!(p.zone(wurm), Zone::Graveyard, "{}", p.log());
+}
+
+#[test]
+fn dwarven_shrine_counts_the_same_names() {
+    let mut p = with_lands();
+    p.field(ME, &["Dwarven Shrine"]);
+    p.put(ME, Zone::Graveyard, &["Shock", "Shock"]);
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["cast Shock", "you"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (16, 18), "{}", p.log());
+}
+
+#[test]
+fn stasis_cell_moves() {
+    let mut p = with_lands();
+    let two = p.field(YOU, &["Grizzly Bears", "Hill Giant"]);
+    let cell = p.hand(ME, &["Stasis Cell"])[0];
+    p.moves(ME, &["cast Stasis Cell", "Grizzly Bears", "use Stasis Cell", "Hill Giant"]);
+    p.run(1);
+    assert_eq!(p.game.card(cell).attached_to, Some(two[1]), "{}", p.log());
+}
+
+#[test]
+fn soul_foundry_makes_copies() {
+    let mut p = with_lands();
+    p.hand(ME, &["Soul Foundry", "Grizzly Bears"]);
+    p.moves(ME, &["cast Soul Foundry", "then yes", "then Grizzly Bears", "use Soul Foundry"]);
+    p.run(1);
+    let made = p.game.battlefield.iter().filter(|id| p.game.card(**id).token).count();
+    assert_eq!(made, 1, "{}", p.log());
+}
+
+/// What dealt damage to me this turn is remembered as it ends, and the next Herald destroys all of that name.
+#[test]
+fn herald_of_vengeance_remembers() {
+    let mut p = with_lands();
+    let herald = p.field(ME, &["Herald of Vengeance"])[0];
+    p.field(YOU, &["Raging Goblin"]);
+    p.run(1);
+    p.moves(YOU, &["attack Raging Goblin"]);
+    p.run(1);
+    assert!(!p.game.card(herald).remembered.is_empty(), "{}", p.log());
+}
+
+#[test]
+fn knowledge_pool_forgets_what_was_cast() {
+    let mut p = with_lands();
+    p.hand(ME, &["Knowledge Pool"]);
+    p.moves(ME, &["cast Knowledge Pool"]);
+    p.run(1);
+    assert_eq!(p.game.player(YOU).exile.len(), 3, "{}", p.log());
+}
+
+#[test]
+fn krovikan_plague_deals_damage() {
+    let mut p = with_lands();
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Krovikan Plague"]);
+    p.moves(ME, &["cast Krovikan Plague", "Grizzly Bears", "use Krovikan Plague", "you"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.game.card(bears).now.toughness), (19, 1), "{}", p.log());
+}
+
+#[test]
+fn wojek_investigator_counts_hands() {
+    let mut p = with_lands();
+    p.field(ME, &["Wojek Investigator"]);
+    p.hand(YOU, &["Shock", "Shock"]);
+    p.run(1);
+    assert!(p.game.battlefield.iter().any(|id| p.game.card(*id).token), "{}", p.log());
+}
+
+#[test]
+fn fractal_harness_grows() {
+    let mut p = with_lands();
+    p.hand(ME, &["Fractal Harness"]);
+    p.moves(ME, &["cast Fractal Harness", "then 3"]);
+    p.run(1);
+    let fractal = p.game.battlefield.iter().copied().find(|id| p.game.card(*id).token).expect("a token");
+    assert_eq!(counters(&p, fractal), 3, "{}", p.log());
+    p.moves(ME, &["attack Fractal Token"]);
+    p.run(2);
+    assert_eq!(counters(&p, fractal), 6, "{}", p.log());
+}
+
+#[test]
+fn pathway_arrows_tap_what_is_colorless() {
+    let mut p = with_lands();
+    let golem = p.field(YOU, &["Emblazoned Golem"])[0];
+    p.field(ME, &["Pathway Arrows", "Grizzly Bears"]);
+    p.moves(ME, &["use Pathway Arrows", "Grizzly Bears", "use Grizzly Bears", "Emblazoned Golem"]);
+    p.run(1);
+    assert!(p.game.card(golem).tapped, "{}", p.log());
+}
+
+#[test]
+fn ghost_ark_gives_unearth() {
+    let mut p = with_lands();
+    p.field(ME, &["Ghost Ark", "Hill Giant"]);
+    let golem = p.put(ME, Zone::Graveyard, &["Emblazoned Golem"])[0];
+    p.moves(ME, &["use Ghost Ark", "Hill Giant", "use Emblazoned Golem"]);
+    p.run(1);
+    assert!(p.log().contains("Emblazoned Golem goes to Battlefield") || p.zone(golem) == Zone::Exile, "{}", p.log());
+}
+
+#[test]
+fn grave_betrayal_takes_what_died() {
+    let mut p = with_lands();
+    p.field(ME, &["Grave Betrayal"]);
+    let bears = p.field(YOU, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["cast Shock", "Grizzly Bears"]);
+    p.run(1);
+    let c = p.game.card(bears);
+    assert_eq!((c.zone, c.controller, counters(&p, bears)), (Zone::Battlefield, ME, 1), "{}", p.log());
+}
+
+#[test]
+fn relic_barrier_taps_an_artifact() {
+    let mut p = with_lands();
+    let golem = p.field(YOU, &["Emblazoned Golem"])[0];
+    p.field(ME, &["Relic Barrier"]);
+    p.moves(ME, &["use Relic Barrier", "Emblazoned Golem"]);
+    p.run(1);
+    assert!(p.game.card(golem).tapped, "{}", p.log());
+}

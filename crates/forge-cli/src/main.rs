@@ -49,7 +49,8 @@ Usage: forge [--res DIR] COMMAND
   decks DIR N [SEED [KNOWN]]  write random decks for N games. KNOWN is an older list of names:
                             half of each deck is then cards that were not on it
   unmoved DIR... [-v]       replay recorded games and list the parts of spells and abilities that ran at least
-                            three times in them (-v: once) and never changed anything
+                            three times in them (-v: once) and never changed anything. A number instead
+                            of DIR is for so many games with random decks of every playable card
   lockstep DIR [KNOWN] [-v] replay games recorded from Java and compare every state. With KNOWN, also
                             says how many of the cards that are not on that list were used
   combats FILE... [-v]      compare which attacks and blocks are allowed on boards from tools/combats.sh
@@ -99,14 +100,20 @@ fn proven(res: &Path, folders: &[&str], verbose: bool) -> io::Result<ExitCode> {
 }
 
 /// The parts of spells and abilities that ran in the games of these folders and never changed anything.
-fn unmoved(res: &Path, folders: &[&str], verbose: bool) -> io::Result<ExitCode> {
+fn unmoved(res: &Path, folders: &[&str], format: Format, verbose: bool) -> io::Result<ExitCode> {
     forge_engine::unmoved::start();
     for folder in folders {
-        let _ = lockstep::run(res, folder, None, false)?;
+        // a number is for so many games like those of `stress`
+        let _ = match folder.parse() {
+            Ok(n) => games::stress(res, n, 1, format, false)?,
+            Err(_) => lockstep::run(res, folder, None, false)?,
+        };
     }
     let mut all = forge_engine::unmoved::all();
-    // there often is nothing to forget, and some parts are only there to have targets
-    all.retain(|(_, what, ..)| what != "Nothing" && !what.starts_with("Act(Cleanup"));
+    // there often is nothing to forget, some parts only show something, and some are only there to have targets or
+    // modes, which are parts of their own
+    let quiet = ["Nothing", "Charm {", "Act(Cleanup", "Act(Peek", "Act(RevealHand", "Act(Reveal {", "Act(LookAtTop"];
+    all.retain(|(_, what, ..)| !quiet.iter().any(|q| what.starts_with(q)));
     let least = if verbose { 1 } else { 3 };
     let mut still: Vec<_> = all.iter().filter(|(_, _, ran, moved)| *moved == 0 && *ran >= least).collect();
     still.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| (&a.0, &a.1).cmp(&(&b.0, &b.1))));
@@ -158,7 +165,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }),
         ["proven", ref folders @ ..] if !folders.is_empty() => proven(&res, folders, verbose),
-        ["unmoved", ref folders @ ..] if !folders.is_empty() => unmoved(&res, folders, verbose),
+        ["unmoved", ref folders @ ..] if !folders.is_empty() => unmoved(&res, folders, format, verbose),
         ["idle"] => idle::run(&res, verbose),
         ["silent", ref folders @ ..] if !folders.is_empty() => silent::run(&res, folders, verbose),
         ["combats", ref files @ ..] if !files.is_empty() => combats::run(&res, files, verbose),
