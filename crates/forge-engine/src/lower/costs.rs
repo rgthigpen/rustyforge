@@ -349,6 +349,11 @@ impl Lower<'_> {
             }),
             CostKind::Exile => exile(vec![Zone::Battlefield], Owners::Payer)?,
             CostKind::ExileFromHand => exile(vec![Zone::Hand], Owners::Payer)?,
+            CostKind::ExileFromGrave if part.arg(1).is_some_and(|t| t.contains("+withTotalCMCGE")) => {
+                let (text, least) = part.arg(1).and_then(|t| t.split_once("+withTotalCMCGE")).ok_or_else(missing)?;
+                let amount = Amount::Fixed(least.parse().map_err(|_| missing())?);
+                return Ok(Some(Part { pay: Pay::ExileWorth(self.filter(&list(text))?), amount }));
+            }
             CostKind::ExileFromGrave => exile(vec![Zone::Graveyard], Owners::Payer)?,
             CostKind::ExileFromTop => exile(vec![Zone::Library], Owners::Payer)?,
             CostKind::ExileAnyGrave => exile(vec![Zone::Graveyard], Owners::Anyone)?,
@@ -366,6 +371,11 @@ impl Lower<'_> {
                 Pay::Choose(self.scripted_effect(ApiType::ChooseType, "Defined$ You | Type$ Creature")?)
             }
             CostKind::Exert => Pay::Exert(what()?),
+            // Java: `CostReveal` from all zones
+            CostKind::ChooseCard => {
+                let zones = vec![Zone::Battlefield, Zone::Hand, Zone::Graveyard, Zone::Exile, Zone::Library];
+                Pay::Reveal(zones, what()?)
+            }
             CostKind::Behold | CostKind::RevealOrChoose => Pay::Reveal(vec![Zone::Hand, Zone::Battlefield], what()?),
             CostKind::SubCounter if part.args.len() == 5 => {
                 // also from what is somewhere else, such as a suspended card

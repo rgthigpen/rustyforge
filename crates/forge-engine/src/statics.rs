@@ -631,7 +631,11 @@ impl Lower<'_> {
                     other_cost: false,
                 }],
                 M::ManaConvert => vec![Rule::SpendAs {
-                    player: filter("ValidPlayer")?,
+                    player: {
+                        // `StaticAbilityManaConvert` never looks at that
+                        r.get("AffectedZone");
+                        filter("ValidPlayer")?
+                    },
                     card: filter("ValidCard")?,
                     abilities: match r.get("ValidSA") {
                         None => Vec::new(),

@@ -160,7 +160,9 @@ impl Game {
             // Java: `CostSacrifice.canPay` wants every one of them to go
             Pay::SacrificeAll(_) => self.payable_with(part, bill).into_iter().all(|id| !self.cant_sacrifice(id)),
             Pay::Forage => payer.graveyard.len() >= 3 || !self.foods(bill.payer).is_empty(),
-            Pay::Evidence => self.payable_with(part, bill).iter().map(|id| self.value_of(*id)).sum::<i32>() >= n,
+            Pay::Evidence | Pay::ExileWorth(_) => {
+                self.payable_with(part, bill).iter().map(|id| self.value_of(*id)).sum::<i32>() >= n
+            }
             Pay::Counters(kind, what) => {
                 let enough = |id: &CardId| self.counters_left(*id, kind) >= n;
                 match what {
@@ -351,6 +353,7 @@ impl Game {
             },
             Pay::ExiledToGraveyard(f) => fit(&mut self.cards_in(Zone::Exile).into_iter(), f),
             Pay::Evidence => self.player(p).graveyard.clone(),
+            Pay::ExileWorth(f) => fit(&mut self.player(p).graveyard.iter().copied(), f),
             _ => Vec::new(),
         }
     }
@@ -989,11 +992,11 @@ impl Game {
                     self.move_cards(io, &[id], Zone::Graveyard)?;
                 }
             }
-            Pay::Evidence => {
+            Pay::Evidence | Pay::ExileWorth(_) => {
                 let cards = self.payable_with(part, bill);
                 let value = |g: &Self, id: &CardId| g.value_of(*id);
                 let cards = self.pick(io, bill, Question::Pay(Paying::Exile), cards, n, Some(&value))?;
-                note(self, Paid::Collected, &cards);
+                note(self, if part.pay == Pay::Evidence { Paid::Collected } else { Paid::Exiled }, &cards);
                 for id in cards {
                     self.exile_to_pay(io, id, bill.source())?;
                 }

@@ -1656,6 +1656,8 @@ pub enum Pay {
     ExiledToGraveyard(Filter),
     /// Exile cards from the graveyard with this much mana value together.
     Evidence,
+    /// The same with such cards. Java: `CostExile` with `withTotalCMCGE`.
+    ExileWorth(Filter),
     /// Exile three cards from the graveyard or sacrifice a Food.
     Forage,
     /// It does not untap in its controller's next untap step.
@@ -1710,7 +1712,8 @@ impl Pay {
             | Self::SacrificeThis(_)
             | Self::Exile { .. }
             | Self::ExiledToGraveyard(_)
-            | Self::Evidence => 15,
+            | Self::Evidence
+            | Self::ExileWorth(_) => 15,
             Self::UntapOthers { .. } => 18,
             Self::Untap | Self::Mill | Self::Draw(_) => 20,
         }

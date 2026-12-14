@@ -204,11 +204,16 @@ fn lines(keyword: Keyword, details: &str) -> Option<String> {
                  | TokenAttacking$ True | AtEOT$ Sacrifice"
             ),
         ),
-        K::Modular if n != "Sunburst" => {
+        K::Modular => {
             let event = format!("{DIES} | ValidCard$ Card.Self | OptionalDecider$ TriggeredCardController");
             let put = "DB$ PutCounter | ValidTgts$ Artifact.Creature | CounterType$ P1P1 | CounterNum$ KwCounters";
             let count = "SVar:KwCounters:TriggeredCard$CardCounters.P1P1";
-            with_counters("P1P1", format!("{}\n{count}", trigger(&event, put)))
+            let rest = format!("{}\n{count}", trigger(&event, put));
+            if n == "Sunburst" {
+                format!("K:etbCounter:P1P1:KwConverge\nSVar:KwConverge:Count$Converge\n{rest}")
+            } else {
+                with_counters("P1P1", rest)
+            }
         }
         K::Myriad => trigger(
             ATTACKS,
