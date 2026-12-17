@@ -2965,6 +2965,10 @@ fn a_giant_oyster_holds_its_pearl() {
     p.moves(ME, &["no"]);
     p.run(1);
     assert_eq!(m1m1(&p, wurm), 1, "{}", p.log());
+    // when it untaps at last, what it says about that still happens before the effect is over
+    p.moves(ME, &["yes"]);
+    p.run(2);
+    assert_eq!(m1m1(&p, wurm), 0, "{}", p.log());
 }
 
 #[test]
