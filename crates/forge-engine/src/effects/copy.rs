@@ -731,11 +731,13 @@ impl Act for Become {
             let mut memory = Memory {
                 remembered: std::mem::take(&mut card.remembered),
                 imprinted: std::mem::take(&mut card.imprinted),
+                host: None,
             };
             // Java forgets all of it for good if a card makes a copy of itself out of something
             if o == ctx.source.obj && !self.keeps_memory {
                 memory = Memory::default();
             }
+            memory.host = of.map(|of| g.trait_host(of));
             g.alter_at(time, vec![o], vec![What::Copy(Arc::clone(&rules), memory)], until.clone());
             if *self.pump != AbilityChange::default()
                 && let Some(until) = g.until(self.pump_until, ctx)

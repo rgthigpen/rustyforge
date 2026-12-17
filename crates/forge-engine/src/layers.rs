@@ -444,6 +444,9 @@ impl Modifiers {
 pub struct Memory {
     pub remembered: Vec<Target>,
     pub imprinted: Vec<Target>,
+    /// The card that the abilities of the copy still belong to. Java: `CardTraitBase.copyHelper` keeps the
+    /// `CardState` of the card that was copied, and `getOriginalHost` is its card.
+    pub host: Option<Obj>,
 }
 
 /// What some cards became, for others that are the same and are changed in the same way: hundreds of tokens, for example.
@@ -1711,13 +1714,25 @@ impl Game {
 
     /// What `giver` gives, with itself in it where that matters. The same each time.
     fn given_by(&mut self, change: &Arc<AbilityChange>, giver: Obj) -> Arc<AbilityChange> {
-        if let Some((.., own)) = self.given.iter().find(|(c, o, _)| Arc::ptr_eq(c, change) && *o == giver) {
+        // what it gives says "ORIGINALHOST" about the card it copied, if it is a copy (Masterwork of Ingenuity as a
+        // Shuriken: recordings `rec-unused2`, game 238)
+        let host = self.trait_host(giver);
+        let known = |(c, o, h, _): &&(Arc<AbilityChange>, Obj, Obj, Arc<AbilityChange>)| {
+            Arc::ptr_eq(c, change) && *o == giver && *h == host
+        };
+        if let Some((.., own)) = self.given.iter().find(known) {
             return Arc::clone(own);
         }
-        let Some(gain) = change.gain.given_by(giver) else { return Arc::clone(change) };
+        let Some(gain) = change.gain.given_by(host, giver.id) else { return Arc::clone(change) };
         let own = Arc::new(AbilityChange { gain, ..AbilityChange::clone(change) });
-        self.given.push((Arc::clone(change), giver, Arc::clone(&own)));
+        self.given.push((Arc::clone(change), giver, host, Arc::clone(&own)));
         own
+    }
+
+    /// The card that the abilities of this one belong to for Java: itself, unless it became a copy of another.
+    pub(crate) fn trait_host(&self, o: Obj) -> Obj {
+        let mut copies = self.card(o.id).changes.iter().rev();
+        copies.find_map(|a| if let What::Copy(_, m) = &a.what { m.host } else { None }).unwrap_or(o)
     }
 
     /// What a card that is about to be cast would be on the stack, if something gives spells abilities.

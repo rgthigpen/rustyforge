@@ -63,7 +63,7 @@ impl Act for Exchange {
         let time = g.tick();
         for (o, own, other) in [(a, &of_a, &of_b), (b, &of_b, &of_a)] {
             let card = g.card(o.id);
-            let memory = Memory { remembered: card.remembered.clone(), imprinted: card.imprinted.clone() };
+            let memory = Memory { remembered: card.remembered.clone(), imprinted: card.imprinted.clone(), host: None };
             let what = vec![What::Copy(Arc::new(own.with_text_of(other)), memory)];
             g.alter_at(time, vec![*o], what, until.clone());
         }

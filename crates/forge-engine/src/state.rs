@@ -1013,7 +1013,7 @@ pub struct Game {
     pub combat: Option<Combat>,
     /// Abilities as a certain card gives them, next to what it says it gives. They have to stay the same for
     /// limits on how often they are used.
-    pub given: Vec<(Arc<crate::rules::AbilityChange>, Obj, Arc<crate::rules::AbilityChange>)>,
+    pub given: Vec<(Arc<crate::rules::AbilityChange>, Obj, Obj, Arc<crate::rules::AbilityChange>)>,
     pub lasting: Vec<Lasting>,
     pub pending: Vec<PendingTrigger>,
     pub at_end_of_combat: Vec<PendingTrigger>,
