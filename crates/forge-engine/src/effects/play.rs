@@ -95,6 +95,8 @@ pub(super) struct Play {
     copy: bool,
     /// Casts the back of it, as a battle that was defeated is cast.
     transformed: bool,
+    /// Who decides for the player who plays the card, then and while the spell resolves.
+    controlled_by: Option<Defined>,
     remember: bool,
     imprint: bool,
     forget: bool,
@@ -203,6 +205,7 @@ fn lower_play(l: Lower<'_>, r: &Reader<'_>, cards: Cards) -> Lowered<Op> {
         repeats: r.flag("AllowRepeats")?,
         copy: r.flag("CopyCard")?,
         transformed: r.flag("CastTransformed")?,
+        controlled_by: r.get("ControlledByPlayer").map(|d| l.defined(d)).transpose()?,
         remember: r.flag("RememberPlayed")?,
         imprint: r.flag("ImprintPlayed")?,
         forget: r.flag("ForgetPlayed")?,
@@ -250,7 +253,24 @@ impl Act for Play {
             _ => cards,
         };
         let amount = self.amount.as_ref().map(|n| g.amount(n, ctx, steps));
-        for played in self.play(g, io, ctx, p, cards, amount)? {
+        // Java: `PlayEffect` with `ControlledByPlayer$`, as `Player.addController`
+        let by = self.controlled_by.as_ref().and_then(|d| g.defined_players(d, ctx, steps).first().copied());
+        if let Some(by) = by {
+            g.player_mut(p).reigns.push(crate::state::Reign { by, combat: false, begun: true });
+        }
+        let played = self.play(g, io, ctx, p, cards, amount);
+        if let Some(by) = by {
+            g.end_reign(p, by);
+        }
+        let played = played?;
+        if let Some(by) = by {
+            for id in &played {
+                if g.card(*id).zone == Zone::Stack {
+                    g.card_mut(*id).decided_while_resolving = Some(by);
+                }
+            }
+        }
+        for played in played {
             let now = Target::Card(g.obj(played));
             if self.remember {
                 g.remember(ctx, [now]);
@@ -563,6 +583,7 @@ impl Play {
             repeats: false,
             copy: false,
             transformed: false,
+            controlled_by: None,
             remember: false,
             imprint: false,
             forget: false,

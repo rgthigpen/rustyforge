@@ -1423,6 +1423,8 @@ pub enum SaProp {
     Card(Prop),
     /// One of its targets is one of these.
     Targeting(Defined),
+    /// Something is being paid for, and this can make no mana for any part of its mana cost.
+    CantPayFor,
 }
 
 impl SaFilter {

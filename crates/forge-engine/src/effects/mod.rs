@@ -263,7 +263,15 @@ impl Game {
         self.reset_triggers();
         let this = self.tick();
         let before = self.resolving.replace(this);
+        // Java: `MagicStack.resolveStack` gives the player to whoever controlled them as it was cast
+        let ruled = item.spell.and_then(|id| self.card_mut(id).decided_while_resolving.take());
+        if let Some(by) = ruled {
+            self.player_mut(item.ctx.you).reigns.push(crate::state::Reign { by, combat: false, begun: true });
+        }
         let fizzled = self.resolve_item(io, &mut item)?;
+        if let Some(by) = ruled {
+            self.end_reign(item.ctx.you, by);
+        }
         if self.restarted {
             return Err(Stop::Restarted);
         }

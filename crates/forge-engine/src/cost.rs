@@ -557,6 +557,7 @@ impl Game {
                 mana.is_some_and(|m| m.symbols.contains(symbol))
             }
             SaProp::CastFrom(zone) => self.cast_from(bill) == *zone,
+            SaProp::CantPayFor => self.cant_pay_for(bill),
             SaProp::CastFor(alt) => bill.is_spell() && self.card_of(bill).cast.is_some_and(|c| c.alt == Some(*alt)),
             SaProp::Special(what) => {
                 let Of::Special(kind) = bill.of else { return false };

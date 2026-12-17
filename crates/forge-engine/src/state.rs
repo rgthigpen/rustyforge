@@ -262,6 +262,8 @@ pub struct Card {
     pub made_by: Option<Arc<StackItem>>,
     /// Spells that an effect remembers as they were on the stack. Java: `RememberSpell$` of `EffectEffect`.
     pub kept_spells: Vec<Arc<StackItem>>,
+    /// Who decides for the controller of this spell while it resolves. Java: `SpellAbility.setControlledByPlayer`.
+    pub decided_while_resolving: Option<PlayerId>,
     /// Two of its loyalty abilities were activated this turn because something allows two.
     pub loyal_twice: bool,
     /// What ends such an effect.
@@ -1436,6 +1438,7 @@ impl Game {
             paid_when_cast: Vec::new(),
             made_by: None,
             kept_spells: Vec::new(),
+            decided_while_resolving: None,
             loyal_twice: false,
             until: Vec::new(),
             made_during: None,
@@ -1509,6 +1512,14 @@ impl Game {
     pub fn who_decides(&self, p: PlayerId) -> usize {
         let now = self.player(p).reigns.iter().rev().find(|r| r.begun && !self.player(r.by).lost);
         usize::from(now.map_or(p, |r| r.by).0)
+    }
+
+    /// Ends the last time that `by` decided for `p` for a while.
+    pub(crate) fn end_reign(&mut self, p: PlayerId, by: PlayerId) {
+        let reigns = &mut self.player_mut(p).reigns;
+        if let Some(at) = reigns.iter().rposition(|r| r.by == by && !r.combat) {
+            reigns.remove(at);
+        }
     }
 
     /// Whether somebody else decides for this player, who then cannot take anything from outside the game.

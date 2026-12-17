@@ -683,6 +683,32 @@ impl Game {
         (symbols, generic)
     }
 
+    /// Whether something is being paid for and this ability cannot make mana for any part of its mana cost. Java:
+    /// `ManaAbilityCantPaidFor` in `SpellAbilityProperty`, where the cost is the whole one that `PlayEffect` notes
+    /// for its AI, which pays the cost without changing that.
+    pub(crate) fn cant_pay_for(&self, bill: &Bill<'_>) -> bool {
+        let Some(item) = &self.paying_item else { return false };
+        let Some(cost) = item.spell.and_then(|id| self.card(id).rules.mana_cost.clone()) else { return false };
+        let Of::Ability(a) = bill.of else { return true };
+        // any mana pays for generic mana
+        // X, {2/W} and snow mana can be paid with mana of any kind as well
+        let any = |s: &ManaSymbol| s.mana_value() != 1 || s.kinds() == 0;
+        let wanted = if cost.generic > 0 || cost.symbols.iter().any(any) {
+            u8::MAX
+        } else {
+            cost.symbols.iter().fold(0, |all, s| all | s.kinds())
+        };
+        let id = bill.ctx.source.obj.id;
+        let ctx = self.ctx(id);
+        let mut makes = 0;
+        for e in a.effect.chain() {
+            let Op::Mana(m) = &e.op else { continue };
+            let one = Produced { amount: Amount::Fixed(1), ..m.clone() };
+            makes |= self.outputs(&one, &ctx).iter().flatten().fold(0, |s, k| s | k);
+        }
+        makes & wanted == 0
+    }
+
     /// The kinds of mana a card could make (Java: `Card.canProduceColorMana`).
     pub(crate) fn mana_made_by(&self, id: CardId) -> u8 {
         let itself = Like::MadeBy { cards: Valid::Defined(Defined::Source), colorless: true };

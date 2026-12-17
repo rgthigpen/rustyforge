@@ -790,6 +790,7 @@ impl Lower<'_> {
                 "Teamwork" => SaProp::Paid(Extra::Teamwork),
                 "YouCtrl" => SaProp::YouControl,
                 "OppCtrl" => SaProp::OpponentControls,
+                "ManaAbilityCantPaidFor" => SaProp::CantPayFor,
                 _ if name.starts_with("IsTargeting ") => {
                     SaProp::Targeting(self.defined(&name["IsTargeting ".len()..].replace('~', "+"))?)
                 }
