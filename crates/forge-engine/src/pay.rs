@@ -111,9 +111,11 @@ impl Game {
             let exiled = cost.parts.iter().find(|p| matches!(p.pay, Pay::Exile { .. }));
             let cards = exiled.map_or_else(Vec::new, |p| self.payable_with(p, bill));
             let with = |mana: &ManaCost| Cost { mana: mana.clone(), mana_of_exiled: false, ..Cost::clone(&cost) };
-            return cards
-                .iter()
-                .any(|id| self.card(*id).rules.mana_cost.as_ref().is_some_and(|mana| self.can_pay(&with(mana), bill)));
+            // Java: `ManaCost.NO_COST` is paid by nothing, so a card without a mana cost can be exiled for it
+            return cards.iter().any(|id| {
+                let mana = self.card(*id).rules.mana_cost.clone().unwrap_or_default();
+                self.can_pay(&with(&mana), bill)
+            });
         }
         cost.parts.iter().all(|p| self.can_pay_part(p, bill))
             && self.adds_up(&cost, bill)
@@ -556,7 +558,8 @@ impl Game {
         let mut cost = cost.clone();
         if cost.mana_of_exiled {
             let exiled = receipt.cards.iter().find(|(how, _)| *how == Paid::Exiled).map(|(_, card)| card);
-            let Some(mana) = exiled.and_then(|c| c.rules.mana_cost.clone()) else { return Ok(None) };
+            let Some(card) = exiled else { return Ok(None) };
+            let mana = card.rules.mana_cost.clone().unwrap_or_default();
             // the parts are paid, so nothing has to be left for them
             (cost.mana, cost.parts) = (mana, Vec::new());
         }
