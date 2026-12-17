@@ -929,3 +929,9 @@ Name:Hatching Spell
 ManaCost:1
 Types:Instant
 A:SP$ Dig | Defined$ Player | DigNum$ 1 | ChangeNum$ All | DestinationZone$ Exile | ExileWithCounters$ HATCHING | ExileFaceDown$ True
+
+Name:Graveyard Scribe
+ManaCost:1 U
+Types:Creature Human Wizard
+PT:1/1
+S:Mode$ Continuous | Affected$ Instant.YouOwn,Sorcery.YouOwn | AffectedZone$ Graveyard | AddKeyword$ Flashback | Description$ Each instant and sorcery card in your graveyard has flashback. The flashback cost is equal to that card's mana cost.

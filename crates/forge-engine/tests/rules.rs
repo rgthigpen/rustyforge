@@ -1077,6 +1077,18 @@ fn a_fused_spell_does_both_halves() {
     assert_eq!((p.zone(bears[0]), p.zone(bears[1])), (Zone::Graveyard, Zone::Hand), "{}", p.log());
 }
 
+/// Java: what a split card with Fuse does when it is cast with flashback is both halves.
+#[test]
+fn a_split_card_with_fuse_does_both_halves_with_flashback() {
+    let mut p = with_lands();
+    p.field(ME, &["Graveyard Scribe"]);
+    let bears = p.field(YOU, &["Grizzly Bears", "Craw Wurm"]);
+    p.put(ME, Zone::Graveyard, &["Far"]);
+    p.moves(ME, &["cast Far // Away with Flashback", "Craw Wurm", "you"]);
+    p.run(1);
+    assert_eq!((p.zone(bears[0]), p.zone(bears[1])), (Zone::Graveyard, Zone::Hand), "{}", p.log());
+}
+
 /// Java: `SpellAbility.getSATargetingPlayer` finds the nearest part that targets a player. But what
 /// happens to `Targeted` happens to the targets of both halves (`getAllTargetChoices`), so you lose the
 /// 2 life of Toil as well, which the card does not say. A recorded game did the same.
