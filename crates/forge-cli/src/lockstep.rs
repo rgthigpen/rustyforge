@@ -4010,6 +4010,8 @@ impl Agent for Seat {
         if d.question == Question::Mode && d.max == 0 {
             let java = d.source.and_then(|id| f.java(id));
             if f.find("modes", |r| Some(r.id(1)) == java && !r.get(2).is_empty()).is_some() {
+                // whoever chose the modes, not whoever had priority before
+                f.acting = Some(d.player);
                 f.fail(TOO_MANY_MODES.to_owned());
             }
             return;
@@ -4338,7 +4340,9 @@ fn special_fits(g: &Game, r: &Record, card: CardId, c: &Choice) -> bool {
     match c {
         // an ability that does not use the stack
         Choice::Activate(id, n) if *id == card && g.card(card).rules.activated[*n].immediate => {
-            same_text(g, card, &g.card(card).rules.activated[*n].text, r.get(4))
+            let a = &g.card(card).rules.activated[*n];
+            // `AnimateEffectBase` for a cost to end it, such as that of a Licid, has no text of its own in Java
+            same_text(g, card, &a.text, r.get(4)) || nameless && a.text == "end this effect"
         }
         Choice::Special(id, kind) => {
             let named = match r.get(8) {
