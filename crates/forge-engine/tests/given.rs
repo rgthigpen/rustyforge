@@ -490,7 +490,9 @@ fn an_aura_trades_places() {
 
 #[test]
 fn the_mana_cost_of_what_is_exiled() {
-    for (dead, lands, works) in [("Grizzly Bears", 2, true), ("Hill Giant", 2, false), ("Hill Giant", 4, true)] {
+    for (dead, lands, works) in
+        [("Grizzly Bears", 2, true), ("Hill Giant", 2, false), ("Hill Giant", 4, true), ("Dryad Arbor", 0, true)]
+    {
         // red or green, whichever it needs
         let mut p = with(if dead == "Hill Giant" { "Mountain" } else { "Forest" }, lands, &["Back from the Brink"]);
         let card = p.put(ME, Zone::Graveyard, &[dead])[0];

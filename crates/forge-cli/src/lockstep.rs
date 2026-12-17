@@ -416,6 +416,10 @@ impl Follower {
         }
         if differences.is_empty() {
             differences.extend(self.never_asked(g, start));
+            if !differences.is_empty() && self.played_although_barred(g, start) {
+                self.fail(format!("{AI_ODDITY}it cast a spell although a play effect may not cast anything"));
+                return;
+            }
         }
         if differences.is_empty() {
             self.note_unasked(g, start);
@@ -475,6 +479,19 @@ impl Follower {
         let mut here = self.records[self.at..start].iter();
         here.any(|r| r.kind() == "cardname" && r.get(2).is_empty())
             && here.any(|r| r.kind() == "choose" && r.get(3) == "name" && r.get(4) == "Morphling")
+    }
+
+    /// Whether the line that nobody asked for says yes to casting a card that a rule here forbids to cast. Java's
+    /// `getSpellsFromPlayEffect` and `PlayerControllerAi.playSaFromPlayEffect` never ask `StaticAbilityCantBeCast`.
+    fn played_although_barred(&self, g: &Game, start: usize) -> bool {
+        let Some(r) = self.records[self.at.min(start)..start]
+            .iter()
+            .find(|r| r.kind() == "confirm" && !r.used && r.get(2).starts_with("action") && r.get(3) == "yes")
+        else {
+            return false;
+        };
+        let card = r.get(2).rsplit(' ').next().and_then(|id| id.parse().ok()).and_then(|id| self.ids.get(&id));
+        player(r.get(1)).zip(card).is_some_and(|(p, id)| g.barred_from_casting(p, *id))
     }
 
     /// Something that happened or was decided in Java before this state and that nobody here wanted to know,

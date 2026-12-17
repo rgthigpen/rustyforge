@@ -1779,7 +1779,8 @@ class RandomPlayer extends PlayerControllerAi {
         }
         java.util.TreeSet<String> names = new java.util.TreeSet<>();
         for (Card c : getGame().getCardsInGame()) {
-            if (c.getRules() != null) {
+            // a token is no card, and its name is no card name
+            if (c.getRules() != null && !c.isToken()) {
                 for (ICardFace face : c.getRules().getAllFaces()) {
                     if (face != null && cpp.test(face)) {
                         names.add(face.getName());

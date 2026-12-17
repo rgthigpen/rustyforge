@@ -428,11 +428,12 @@ impl Game {
         }
         // changes can last as long as it stays tapped
         let o = self.obj(id);
-        self.end(|u| *u == Until::Untaps(o));
         self.card_mut(id).tapped = false;
         let card = self.snap(id);
         let player = card.controller;
         self.card_event(TriggerType::Untaps, card, Some(player));
+        // Java: `Card.untap` runs the triggers first, so what an effect says about it untapping still happens
+        self.end(|u| *u == Until::Untaps(o));
         true
     }
 
