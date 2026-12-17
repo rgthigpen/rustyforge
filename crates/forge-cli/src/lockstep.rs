@@ -2921,12 +2921,9 @@ impl Follower {
         act.get(2) == "use"
             && g.phase == Phase::DeclareBlockers
             && blocking
-            && g.card(card)
-                .rules
-                .activated
-                .iter()
-                .enumerate()
-                .any(|(i, a)| same_text(g, card, &a.text, act.get(4)) && (!g.usable_now(p, card, i, a) || no_cards(i, a)))
+            && g.card(card).rules.activated.iter().enumerate().any(|(i, a)| {
+                same_text(g, card, &a.text, act.get(4)) && (!g.usable_now(p, card, i, a) || no_cards(i, a))
+            })
     }
 
     /// Whether something is tapped for mana after it was sacrificed for other mana.
