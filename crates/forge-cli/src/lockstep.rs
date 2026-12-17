@@ -2056,6 +2056,13 @@ impl Follower {
                     && !offered()
                     && g.cards.iter().any(|c| c.printed.name == name)
                 {
+                    // `RandomPlayer.chooseCardName` took the name of a token from a card that had its rules, which
+                    // no person can name, until it was repaired (game 79 of the run a17)
+                    let token = !g.cards.iter().any(|c| c.printed.name == name && !c.token);
+                    if token && self.is_random(d.player) {
+                        self.fail(format!("{RECORDER_FAULT}a random player named a token"));
+                        return None;
+                    }
                     self.fail(format!("{AI_ODDITY}it named a card of another kind than it was asked for"));
                     return None;
                 }
