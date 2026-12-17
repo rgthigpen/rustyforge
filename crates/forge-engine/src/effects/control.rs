@@ -98,6 +98,8 @@ struct Generic {
     remember_chooser: bool,
     /// Nobody chooses.
     at_random: bool,
+    /// What was chosen at random gets its targets as it is chosen. Java: `AtRandom$ Urza`.
+    urza: bool,
     /// Only so many of them can be chosen, which is up to chance.
     offered: Option<Amount>,
     /// The source keeps what was chosen, for abilities that only it has then.
@@ -235,8 +237,10 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 }
                 None => aim.who("You")?,
             };
+            let urza = r.get("AtRandom") == Some("Urza");
             let choices = r.need("Choices")?.split(',').map(|name| {
-                let (effect, conditions) = l.restricted(name)?;
+                // Urza has some that target, which are asked as they are chosen
+                let (effect, conditions) = if urza { (l.sub(name)?, Vec::new()) } else { l.restricted(name)? };
                 Ok((effect, l.description(name), conditions))
             });
             Arc::new(Generic {
@@ -246,11 +250,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 amount: l.amount(r.get("ChoiceAmount").unwrap_or("1"))?,
                 villainous: api == ApiType::VillainousChoice,
                 remember_chooser: r.get("TempRemember").is_some() || api == ApiType::VillainousChoice,
-                at_random: match r.get("AtRandom") {
-                    // "Urza" then looks for targets as well
-                    Some("Urza") => return Err(r.bad("AtRandom", "Urza")),
-                    other => other.is_some(),
-                },
+                at_random: r.get("AtRandom").is_some(),
+                urza,
                 sets_mode: r.get("SetChosenMode").is_some(),
                 offered: r.get("NumRandomChoices").map(|n| l.amount(n)).transpose()?,
                 together: together(r)?,
@@ -272,6 +273,7 @@ pub(crate) fn either(who: Defined, choices: Vec<(Arc<Effect>, String)>, fallback
         amount: Amount::Fixed(1),
         villainous: false,
         at_random: false,
+        urza: false,
         remember_chooser: false,
         together: Together::default(),
     })
@@ -571,9 +573,39 @@ impl Act for Generic {
                 if mode.is_some() {
                     g.chosen_mut(ctx).mode = mode;
                 }
-                let effects: Vec<_> = picked.into_iter().map(|i| &open[i].0).collect();
-                let effects = if effects.is_empty() { self.fallback.iter().collect() } else { effects };
-                for effect in effects {
+                let mut effects: Vec<_> = picked.into_iter().map(|i| &open[i].0).collect();
+                // Java: those that target are asked now, and one that has nothing to target is replaced by another
+                let mut prepared: Vec<Option<Vec<Step>>> = vec![None; effects.len()];
+                if self.urza {
+                    for i in 0..effects.len() {
+                        loop {
+                            let Some(spec) = effects[i].target.as_ref() else { break };
+                            if g.legal_targets(spec, ctx, steps).is_empty() {
+                                let all: Vec<_> = (0..self.choices.len()).collect();
+                                match g.random_one("ChooseGenericEffect", &all) {
+                                    Some(k) => effects[i] = &self.choices[k].0,
+                                    None => break,
+                                }
+                                continue;
+                            }
+                            prepared[i] = g.choose_steps(io, p, effects[i], ctx)?;
+                            break;
+                        }
+                    }
+                }
+                let effects: Vec<_> = if effects.is_empty() {
+                    self.fallback.iter().map(|e| (e, None)).collect()
+                } else {
+                    effects.into_iter().zip(prepared).collect()
+                };
+                for (effect, chosen) in effects {
+                    if let Some(chosen) = chosen {
+                        let mut all = steps.to_vec();
+                        let from = all.len();
+                        all.extend(chosen);
+                        g.run_steps(io, ctx, &all, from, "")?;
+                        continue;
+                    }
                     if self.remember_chooser {
                         g.run_for(io, effect, p, ctx, steps)?;
                     } else {

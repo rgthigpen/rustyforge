@@ -208,3 +208,25 @@ fn redirecting_damage_to_the_same_creature_loses_some_of_it() {
     assert!(p.log().contains("Shock deals 1 damage to Grizzly Bears"), "{}", p.log());
     assert_eq!(p.zone(bears), Zone::Battlefield);
 }
+
+/// Java: `ChooseGenericEffect` with `AtRandom$ Urza` picks one of the twenty at random and asks for its targets then.
+#[test]
+fn urza_chooses_at_random_and_asks_for_targets_as_it_does() {
+    let mut asked = 0;
+    for seed in 0..30 {
+        let mut p = Position::new();
+        p.game.rng = forge_engine::rng::JavaRandom::new(seed);
+        let urza = p.field(ME, &["Urza, Academy Headmaster"])[0];
+        p.game.card_mut(urza).counters = vec![(CounterKind::Loyalty, 4)];
+        p.field(YOU, &["Grizzly Bears", "Hill Giant", "Forest"]);
+        p.field(ME, &["Elite Vanguard"]);
+        p.moves(ME, &["use Urza, Academy Headmaster"]);
+        p.run(1);
+        // it can target itself, and then it is gone
+        let loyalty = p.game.snap(urza).counters(&CounterKind::Loyalty);
+        assert!(loyalty == 5 || p.zone(urza) == Zone::Graveyard, "seed {seed}\n{}", p.log());
+        asked += usize::from(p.zone(urza) == Zone::Graveyard);
+    }
+    // one of them destroys a target that it was asked for, and it was Urza itself
+    assert!(asked > 0);
+}
