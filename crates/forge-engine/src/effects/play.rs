@@ -350,6 +350,7 @@ impl Play {
                 !self.optional
                     && !crate::cast::may_be_declined(&g.as_face(id, way.face).rules, *way, &self.terms)
                     && g.takes_no_mana(p, id, *way, &self.terms)
+                    && g.could_pay_for(p, id, *way, &self.terms)
             };
             let min = usize::from(ways.len() == 1 && forced(&ways[0]));
             let picked = g.ask(io, p, Question::PlayAs, Some(id), choices, min, 1)?.first().copied();
