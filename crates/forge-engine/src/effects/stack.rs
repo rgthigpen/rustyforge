@@ -94,7 +94,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 None if aim.targets => What::Spells(aim.who("Self")?),
                 None => return Err("param CopySpellAbility without Defined".to_owned()),
             };
-            let differs = ["NonLegendary", "SetPower", "SetToughness", "AddTypes", "SetColor"];
+            let differs = ["NonLegendary", "SetPower", "SetToughness", "AddTypes", "SetColor", "SetLoyalty"];
             Arc::new(Copy {
                 what,
                 except: differs.iter().any(|key| r.get(key).is_some()).then(|| Except::lower(l, r)).transpose()?,

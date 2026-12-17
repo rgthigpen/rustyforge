@@ -514,7 +514,7 @@ impl Game {
 
     /// Matching cards to be counted. What replaces an event does not see what the event has moved so
     /// far. Java: `AbilityUtils.xCount` with `getLastStateBattlefield` and `getLastStateGraveyard`.
-    fn present(&self, zone: Zone, f: &Filter, ctx: &Ctx) -> Vec<Arc<Snap>> {
+    pub(crate) fn present(&self, zone: Zone, f: &Filter, ctx: &Ctx) -> Vec<Arc<Snap>> {
         self.at_rest(|g| g.present_now(zone, f, ctx))
     }
 

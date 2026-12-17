@@ -170,7 +170,21 @@ fn lower_play(l: Lower<'_>, r: &Reader<'_>, cards: Cards) -> Lowered<Op> {
             n => Some(l.amount(n.unwrap_or("1"))?),
         },
         optional: r.flag("Optional")?,
-        terms: Terms { price, alt: None, exile, by: None, raise: None, spend_as, less },
+        terms: Terms {
+            price,
+            alt: None,
+            exile,
+            by: None,
+            raise: match r.get("PlayRaiseCost") {
+                None => None,
+                Some(text) => {
+                    let cost = forge_cards::cost::Cost::parse(text).map_err(|_| r.bad("PlayRaiseCost", text))?;
+                    Some(l.cost(&cost)?)
+                }
+            },
+            spend_as,
+            less,
+        },
         exiled: r.get("ReplaceGraveyardValid").map(|f| l.filter(f)).transpose()?,
         total: r.get("WithTotalCMC").map(|n| l.amount(n)).transpose()?,
         repeats: r.flag("AllowRepeats")?,
@@ -378,7 +392,7 @@ impl Play {
                 }
             }
         }
-        out.retain(|way| g.can_be_cast_now(p, &g.as_face(id, g.face_cast(id, *way))));
+        out.retain(|way| g.can_be_cast_now(p, &g.as_face(id, g.face_cast(id, *way)), false));
         out.retain(|way| {
             let Some(f) = &self.spell else { return true };
             let snap = Snap {

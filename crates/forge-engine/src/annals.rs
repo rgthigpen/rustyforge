@@ -43,6 +43,8 @@ pub struct PlayerPast {
     /// Damage taken in the turn before: all of it, and combat damage alone.
     pub hurt_last_turn: (i32, i32),
     pub life_lost_last_turn: i32,
+    /// Life as the turn began.
+    pub life: i32,
     /// Cards in hand as the turn began.
     pub hand: usize,
     /// Untapped lands as the player's own turn began.
@@ -165,6 +167,7 @@ pub enum Past {
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlayerPastStat {
     LifeLostLastTurn,
+    LifeAtTurnStart,
     /// Damage dealt this turn to the player, or to the player's opponents.
     Damage,
     DamageToOpponents,
@@ -303,6 +306,7 @@ impl Lower<'_> {
     pub(crate) fn player_past(self, text: &str, single: bool) -> Lowered<Option<PlayerPastStat>> {
         Ok(Some(match text {
             "LifeLostLastTurn" => PlayerPastStat::LifeLostLastTurn,
+            "LifeStartedThisTurnWith" => PlayerPastStat::LifeAtTurnStart,
             // Java only knows this one for all of the players together
             "DamageThisTurn" if !single => PlayerPastStat::Damage,
             "DamageToOppsThisTurn" => PlayerPastStat::DamageToOpponents,
@@ -392,6 +396,7 @@ impl Game {
             let hurt = (taken(false), taken(true));
             let (hand, lost) = (self.player(p).hand.len(), self.player(p).life_lost);
             let library = self.player(p).library.len() + hand;
+            let life = self.player(p).life;
             let mut attacked: Vec<PlayerId> = Vec::new();
             for (by, to) in &self.attacked_this_turn {
                 if let Target::Player(to) = to
@@ -406,6 +411,7 @@ impl Game {
                 past.library = library as i32;
             }
             (past.hurt_last_turn, past.hand, past.life_lost_last_turn) = (hurt, hand, lost);
+            past.life = life;
             past.tapped_land = false;
             past.bends.clear();
             past.rolls.clear();
@@ -557,6 +563,7 @@ impl Game {
         let past = self.past_of(p);
         match stat {
             PlayerPastStat::LifeLostLastTurn => past.life_lost_last_turn,
+            PlayerPastStat::LifeAtTurnStart => past.life,
             PlayerPastStat::Damage => self.damage_to(p, None),
             PlayerPastStat::DamageToOpponents => self.opponents(p).into_iter().map(|q| self.damage_to(q, None)).sum(),
             PlayerPastStat::NonCombatDamage => self.damage_to(p, Some(false)),

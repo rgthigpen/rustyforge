@@ -43,6 +43,11 @@ pub enum Quirk {
     SurveilsMore,
     /// Such abilities can be activated more often. Java: `StaticAbilityAdditionalActivations`.
     ActivatesMore,
+    /// Can keep permanents with echo without paying.
+    FreeEcho,
+    /// It stays day, or night.
+    StaysDay,
+    StaysNight,
     /// Planeswalkers stay without loyalty. Java: `StaticAbilityIgnoreZeroLoyalty`.
     NeedsNoLoyalty,
     /// Radiation gives life instead of taking it.
@@ -69,21 +74,20 @@ pub struct Oddity {
     pub more: Option<Amount>,
 }
 
+impl Oddity {
+    pub fn new(quirk: Quirk) -> Self {
+        let abilities = Vec::new();
+        Self { quirk, card: None, other: None, who: None, abilities, least: None, more: None }
+    }
+}
+
 impl Lower<'_> {
     /// `None` if this mode is not one of them.
     pub(crate) fn quirk(self, mode: StaticMode, r: &Reader<'_>) -> Lowered<Option<Rule>> {
         use StaticMode as M;
         let filter = |key: &str| r.get(key).map(|f| self.filter(f)).transpose();
         let amount = |key: &str| r.get(key).map(|n| self.amount(n)).transpose();
-        let mut odd = Oddity {
-            quirk: Quirk::CantBeCopied,
-            card: None,
-            other: None,
-            who: None,
-            abilities: Vec::new(),
-            least: None,
-            more: None,
-        };
+        let mut odd = Oddity::new(Quirk::CantBeCopied);
         odd.quirk = match mode {
             M::CantBeCopied => Quirk::CantBeCopied,
             M::CantPhaseIn => Quirk::CantPhaseIn,
@@ -111,6 +115,11 @@ impl Lower<'_> {
             M::ManaBurn => Quirk::ManaBurns,
             M::SurveilNum => Quirk::SurveilsMore,
             M::Activations => Quirk::ActivatesMore,
+            M::CantChangeDayTime => match r.need("NewTime")? {
+                "Night" => Quirk::StaysDay,
+                "Day" => Quirk::StaysNight,
+                other => return Err(r.bad("NewTime", other)),
+            },
             M::IgnorePlaneswalkerZeroLoyaltyRule => Quirk::NeedsNoLoyalty,
             M::GainLifeRadiation => Quirk::LivesOnRadiation,
             M::PhaseReversed => Quirk::PhasesReversed,

@@ -424,6 +424,7 @@ impl Game {
                     let card = self.card_mut(id);
                     card.marks.must_block.retain(|(_, this_combat)| !this_combat);
                     // Java: `Card.onEndOfCombat`
+                    card.enlisted = false;
                     if card.controller == p {
                         card.combat_modes = [std::mem::take(&mut card.combat_modes[1]), Vec::new()];
                     }
@@ -440,6 +441,9 @@ impl Game {
             Phase::Cleanup => self.cleanup(io)?,
             Phase::Upkeep => {
                 self.step(io, phase)?;
+                for card in &mut self.cards {
+                    card.fought_since.iter_mut().for_each(|since| since.retain(|q| *q != p));
+                }
                 // what is phased out gets older too. Java: `getCardsIncludePhasingIn`
                 let away = self.phased.iter().map(|c| c.card);
                 for id in self.battlefield.iter().copied().chain(away).collect::<Vec<_>>() {
@@ -795,6 +799,15 @@ impl Game {
         Ok(changed)
     }
 
+    /// The damage that counts for whether it is lethal. Java: `Card.getMaxDamageFromSource`.
+    fn marked_damage(&self, id: CardId) -> i32 {
+        let card = self.card(id);
+        if !self.has(id, Kw::DiesToOneSource) || card.damage == 0 {
+            return card.damage;
+        }
+        card.damage_from.iter().map(|(_, n)| *n).max().unwrap_or(0)
+    }
+
     /// One round of state-based actions (CR 704).
     fn state_based(&mut self, io: Io<'_, '_>) -> Result<bool, Stop> {
         let mut changed = self.complete_dungeons();
@@ -805,7 +818,7 @@ impl Game {
             if c.rules.is(CoreType::Creature) {
                 if c.now.toughness <= 0 {
                     dying.push(id);
-                } else if (c.damage > 0 && c.damage >= c.now.toughness || c.deathtouched)
+                } else if (self.marked_damage(id) > 0 && self.marked_damage(id) >= c.now.toughness || c.deathtouched)
                     && !self.has(id, Kw::Indestructible)
                 {
                     destroyed.push(id);

@@ -690,6 +690,8 @@ impl<'a> Lower<'a> {
         } else {
             match self.face.svars.get(name) {
                 Some(SVar::Number(_)) => self.amount(name)?,
+                // another effect of the card stores it as a number
+                None if self.is_named_by_effect(name) => self.amount(name)?,
                 Some(SVar::Expr(e)) if ["Count", "Number"].contains(&e.source.as_str()) => self.amount(name)?,
                 // not a count: it looks for cards in the zones that it names, and it names none
                 Some(SVar::Expr(e)) if e.source == "TriggeredCard" => Amount::Fixed(0),
@@ -1598,6 +1600,7 @@ impl<'a> Lower<'a> {
                 Some("Graveyard") => Prop::SharesWithAny(what, Zone::Graveyard, card()),
                 Some("Battlefield") => Prop::SharesWithAny(what, Zone::Battlefield, card()),
                 Some("NonToken") => Prop::SharesWithAny(what, Zone::Battlefield, self.filter("Card.!token")?),
+                Some("LastCastThisTurn") if what == Shared::Color => Prop::Look(Box::new(Look::LikeLastCast)),
                 Some("OtherYourBattlefield") => Prop::Look(Box::new(Look::NamedLikeYours)),
                 // Java takes anything else here for a filter
                 Some(text) if negated && !text.starts_with("Remembered") && !text.starts_with("Imprinted") => {
@@ -2511,7 +2514,7 @@ impl<'a> Lower<'a> {
                 r.get("ChangeNum");
                 match r.get("SacValid") {
                     None | Some("Self") if !targets => {
-                        if r.get("Defined").is_some_and(|d| d != "Self" && d != "You") {
+                        if r.get("Defined").is_some_and(|d| !["Self", "Card.Self", "You"].contains(&d)) {
                             return Err("param Sacrifice Defined".to_owned());
                         }
                         Op::SacrificeSource
@@ -3572,14 +3575,14 @@ impl<'a> Lower<'a> {
                 Static::AttackCost {
                     attacker: self.filter(r.need("ValidCard")?)?,
                     defender: r.get("Target").map(|t| self.filter(t)).transpose()?,
-                    cost: self.price(r.need("Cost")?)?,
+                    cost: self.price(r.need("Cost")?, r.flag("RememberingAttacker")?)?,
                     conditions,
                 }
             }
             StaticMode::CantBlockUnless => Static::BlockCost {
                 blocker: r.get("ValidCard").map_or_else(|| self.filter("Creature"), |f| self.filter(f))?,
                 attacker: r.get("Attacker").map(|f| self.filter(f)).transpose()?,
-                cost: self.price(r.need("Cost")?)?,
+                cost: self.price(r.need("Cost")?, r.flag("RememberingAttacker")?)?,
                 conditions,
             },
             StaticMode::ReduceCost | StaticMode::RaiseCost | StaticMode::SetCost => {
@@ -3618,9 +3621,16 @@ impl<'a> Lower<'a> {
     }
 
     /// A cost to attack or block. Java: `StaticAbilityCantAttackBlock.getAttackCost`.
-    fn price(self, text: &str) -> Lowered<Price> {
-        if self.face.svars.get(text).is_some() {
-            return Ok(Price::Mana(self.amount(text)?));
+    fn price(self, text: &str, remembers: bool) -> Lowered<Price> {
+        match self.face.svars.get(text) {
+            // what the attacker has, which Java remembers while it looks
+            Some(SVar::Expr(e)) if e.source == "Remembered" && remembers => {
+                let own = Expr { source: "Count".to_owned(), ..e.clone() };
+                return Ok(Price::OfAttacker(self.expr(&own)?));
+            }
+            Some(_) if !remembers => return Ok(Price::Mana(self.amount(text)?)),
+            _ if remembers => return Err("param CantAttackUnless RememberingAttacker".to_owned()),
+            _ => {}
         }
         let cost = self.cost(&ScriptCost::parse(text).map_err(|_| "cost to attack".to_owned())?)?;
         let simple = Cost { mana: cost.mana.clone(), parts: cost.parts.clone(), ..Cost::default() };
@@ -4137,7 +4147,9 @@ fn mentions(f: &Face, text: &str) -> bool {
 fn paid_times(body: &str) -> Option<Extra> {
     use Extra as E;
     let name = body.strip_prefix("Paid")?;
-    [E::Replicate, E::Squad, E::Offspring, E::Conspire, E::Casualty].into_iter().find(|e| e.name() == name)
+    [E::Replicate, E::Squad, E::Offspring, E::Conspire, E::Casualty, E::CasualtyX]
+        .into_iter()
+        .find(|e| e.name() == name)
 }
 
 /// What Forge calls the cards a cost was paid with. With `Cards` at the end they are the cards as
@@ -4214,6 +4226,9 @@ pub(crate) fn special_flags(text: &str) -> Option<KwSet> {
         "CARDNAME can't attack or block alone." => &[Kw::NotAttackingAlone, Kw::NotBlockingAlone],
         "CARDNAME can't attack unless at least two other creatures attack." => &[Kw::AttacksWithTwo],
         "CARDNAME can't block unless at least two other creatures block." => &[Kw::BlocksWithTwo],
+        "CARDNAME can't be destroyed by lethal damage unless lethal damage dealt by a single source is marked on it." => {
+            &[Kw::DiesToOneSource]
+        }
         "CARDNAME can't attack unless a creature with greater power also attacks." => &[Kw::AttacksWithStronger],
         "CARDNAME can't block unless a creature with greater power also blocks." => &[Kw::BlocksWithStronger],
         "CARDNAME can't attack unless a black or green creature also attacks." => &[Kw::AttacksWithBlackOrGreen],

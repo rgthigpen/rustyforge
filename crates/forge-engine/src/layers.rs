@@ -654,6 +654,8 @@ impl CardRules {
         self.statics.clear();
         self.replacements.clear();
         self.enters.clear();
+        // Java: `CardState.hasChapter` looks for the triggers
+        self.chapters = 0;
         self.ways.clear();
         (self.daybound, self.nightbound, self.rebound, self.aftermath) = (false, false, false, false);
         (self.foretell, self.cascade, self.has_suspend) = (false, 0, false);

@@ -86,7 +86,8 @@ pub(crate) fn enlisted() -> Arc<dyn Act> {
 impl Act for Enlisted {
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let helper = ctx.cause.as_ref().and_then(|c| c.card.clone());
-        let power = helper.map_or(0, |c| g.known(c.obj).unwrap_or(c).now.power);
+        // Java: `PumpEffect` takes nothing less than zero from `AbilityUtils.calculateAmount`
+        let power = helper.map_or(0, |c| g.known(c.obj).unwrap_or(c).now.power).max(0);
         g.alter(vec![ctx.source.obj], vec![What::Size(power, 0)], vec![Until::EndOfTurn]);
         Ok(())
     }

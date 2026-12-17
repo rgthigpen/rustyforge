@@ -90,6 +90,8 @@ pub enum Rule {
         unless_sorcery_time: bool,
         /// Only once they have cast this many such spells this turn.
         after: Option<usize>,
+        /// Only with a larger mana value than they have such permanents, or turns begun.
+        above: Option<Above>,
     },
     CantPlayLand {
         card: Option<Filter>,
@@ -101,6 +103,8 @@ pub enum Rule {
         who: Option<Filter>,
         /// Activated abilities instead of spells.
         abilities: Vec<SaFilter>,
+        /// Only spells that are cast like this.
+        only: Option<FlashIf>,
     },
     CantActivate {
         card: Option<Filter>,
@@ -289,6 +293,21 @@ pub struct AboutTriggers {
     pub zones: Vec<Zone>,
 }
 
+/// When a spell can be cast as though it had flash.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FlashIf {
+    Targets(Filter),
+    Paid(crate::rules::Extra),
+    UpToX(i32),
+}
+
+/// What a mana value is compared with. Java: `cmcGT` in `StaticAbilityCantBeCast`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Above {
+    Turns,
+    Permanents(Filter),
+}
+
 /// Which spells and abilities something is about.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AbilityFilter {
@@ -314,7 +333,7 @@ impl AbilityFilter {
         Some(out)
     }
 
-    fn matches(&self, kind: AbilityKind, mana: bool) -> bool {
+    pub(crate) fn matches(&self, kind: AbilityKind, mana: bool) -> bool {
         let right = match kind {
             AbilityKind::Spell => self.spells,
             AbilityKind::Activated => self.activated,
@@ -354,6 +373,12 @@ impl Lower<'_> {
                     Rule::CantSearch { who: who?, own: true }
                 }
                 Some("LimitSearchLibrary") => Rule::SearchesTop(who?, 4),
+                Some("You may pay 0 rather than pay the echo cost for permanents you control.") => {
+                    Rule::Odd(Box::new(crate::quirks::Oddity {
+                        who: who?,
+                        ..crate::quirks::Oddity::new(Quirk::FreeEcho)
+                    }))
+                }
                 _ => return Ok(None),
             });
             r.get("AddKeyword");
@@ -415,6 +440,11 @@ impl Lower<'_> {
                     after: match r.get("NumLimitEachTurn") {
                         None => None,
                         Some(n) => Some(n.parse().map_err(|_| r.bad("NumLimitEachTurn", n))?),
+                    },
+                    above: match r.get("cmcGT") {
+                        None => None,
+                        Some("Turns") => Some(Above::Turns),
+                        Some(kind) => Some(Above::Permanents(self.filter(kind)?)),
                     },
                 }],
                 M::Panharmonicon | M::DisableTriggers => {
@@ -490,7 +520,7 @@ impl Lower<'_> {
                 }
                 M::MustBlock => vec![Rule::MustBlock(filter("ValidCreature")?)],
                 M::CastWithFlash => {
-                    let (mut card, mut abilities) = (filter("ValidCard")?, Vec::new());
+                    let (mut card, mut abilities, mut only) = (filter("ValidCard")?, Vec::new(), None);
                     match r.get("ValidSA") {
                         None | Some("Spell") => {}
                         Some(f) if f.starts_with("Activated.") => abilities.push(self.sa_filter(f)?),
@@ -503,9 +533,18 @@ impl Lower<'_> {
                         {
                             card = Some(self.filter(&f.replacen("Spell.", "Card.", 1))?);
                         }
-                        Some(_) => return Err("param CastWithFlash ValidSA".to_owned()),
+                        Some("Spell.Teamwork") => only = Some(FlashIf::Paid(crate::rules::Extra::Teamwork)),
+                        Some(f) => {
+                            let missing = || "param CastWithFlash ValidSA".to_owned();
+                            only = Some(if let Some(f) = f.strip_prefix("Spell.IsTargeting Valid ") {
+                                FlashIf::Targets(self.filter(f)?)
+                            } else {
+                                let n = f.strip_prefix("Spell.XCostLE").and_then(|n| n.parse().ok());
+                                FlashIf::UpToX(n.ok_or_else(missing)?)
+                            });
+                        }
                     }
-                    vec![Rule::CastWithFlash { card, who: filter("Caster")?, abilities }]
+                    vec![Rule::CastWithFlash { card, who: filter("Caster")?, abilities, only }]
                 }
                 M::CantPlayLand => {
                     vec![Rule::CantPlayLand {
@@ -617,7 +656,11 @@ impl Lower<'_> {
                     other_cost: false,
                 }],
                 M::ManaConvert => vec![Rule::SpendAs {
-                    player: filter("ValidPlayer")?,
+                    player: {
+                        // `StaticAbilityManaConvert` never looks at that
+                        r.get("AffectedZone");
+                        filter("ValidPlayer")?
+                    },
                     card: filter("ValidCard")?,
                     abilities: match r.get("ValidSA") {
                         None => Vec::new(),
@@ -1273,7 +1316,14 @@ impl Game {
         let cast = Cast { way: Way::default(), alt: None, from: spell.zone, by: p, copied: false };
         let card = Snap { controller: p, zone: Zone::Stack, cast: Some(cast), ..Snap::clone(spell) };
         let forbids = |rule: &Rule, ctx: &Ctx| match rule {
-            Rule::CantBeCast { card: c, who, from, unless_sorcery_time, after } => {
+            Rule::CantBeCast { card: c, who, from, unless_sorcery_time, after, above } => {
+                let limit = |above: &Above| match above {
+                    Above::Turns => self.player(p).turns,
+                    Above::Permanents(f) => {
+                        let all = self.present(Zone::Battlefield, f, ctx);
+                        i32::try_from(all.iter().filter(|c| c.controller == p).count()).unwrap_or(i32::MAX)
+                    }
+                };
                 let cast = || self.cast_this_turn.iter().filter(|s| s.controller == p && self.fits(c, s, ctx)).count();
                 !self.ignores(p, ctx)
                     && self.fits(c, &card, ctx)
@@ -1281,6 +1331,7 @@ impl Game {
                     && from.as_ref().is_none_or(|z| z.contains(&spell.zone))
                     && !(*unless_sorcery_time && sorcery_time)
                     && after.is_none_or(|n| cast() >= n)
+                    && above.as_ref().is_none_or(|a| crate::chars::mana_value(&card) > limit(a))
             }
             _ => false,
         };
@@ -1313,10 +1364,23 @@ impl Game {
             return false;
         }
         self.any_law(Some(card.obj.id), |rule, ctx| match rule {
-            Rule::CastWithFlash { card: c, who, abilities } => {
+            Rule::CastWithFlash { card: c, who, abilities, only: None } => {
                 abilities.is_empty() && self.fits(c, card, ctx) && self.fits_player(who, p, ctx)
             }
             _ => false,
+        })
+    }
+
+    /// How a spell has to be cast to have flash. Java: `StaticAbilityCastWithFlash.anyWithFlashNeedsInfo`.
+    pub(crate) fn flash_if(&self, p: PlayerId, card: &Arc<Snap>) -> Option<FlashIf> {
+        if !self.knows(|r| matches!(r, Rule::CastWithFlash { only: Some(_), .. })) {
+            return None;
+        }
+        self.laws(Some(card.obj.id), |rule, ctx| match rule {
+            Rule::CastWithFlash { card: c, who, only: Some(only), .. } => {
+                (self.fits(c, card, ctx) && self.fits_player(who, p, ctx)).then(|| only.clone())
+            }
+            _ => None,
         })
     }
 
@@ -1329,7 +1393,7 @@ impl Game {
         let own = Ctx { you: p, kind: AbilityKind::Activated, ..self.ctx(id) };
         let bill = Bill { ctx: &own, payer: p, of: Of::Ability(a), steps: None };
         self.any_law(Some(id), |rule, ctx| match rule {
-            Rule::CastWithFlash { card: c, who, abilities } => {
+            Rule::CastWithFlash { card: c, who, abilities, .. } => {
                 abilities.iter().any(|f| self.sa_matches(f, &bill, ctx))
                     && self.fits(c, &card, ctx)
                     && self.fits_player(who, p, ctx)

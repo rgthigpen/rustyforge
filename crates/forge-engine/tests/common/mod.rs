@@ -89,6 +89,7 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             "w_1_1_cat_lifelink" => "Cat Token",
             "wu_2_2_detective" => "Detective Token",
             "r_1_1_goblin"
+            | "r_1_1_devil_burn"
             | "u_1_1_fish"
             | "r_3_3_ogre"
             | "g_1_1_saproling"

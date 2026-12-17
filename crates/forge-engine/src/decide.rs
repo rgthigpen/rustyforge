@@ -195,6 +195,8 @@ pub enum Paying {
     /// What to do to forage.
     Forage,
     Exert,
+    /// What to take off what it is attached to.
+    Unattach,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

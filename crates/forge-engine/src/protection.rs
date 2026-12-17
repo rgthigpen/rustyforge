@@ -12,6 +12,7 @@ use crate::filters::Fact;
 use crate::lower::{Lower, Lowered};
 use crate::rules::{CardRules, Defined, Filter, Gained, OfGiver, Prop, Static, Whose, Zone};
 use crate::state::{CardId, Ctx, Game, PlayerId, Snap, Target};
+use crate::statics::AbilityFilter;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Guard {
@@ -26,6 +27,8 @@ pub enum Guard {
     },
     /// Opponents cannot target it with these.
     HexproofFrom(Filter),
+    /// From such abilities, whatever they come from.
+    HexproofFromKind(AbilityFilter),
     /// Cannot be blocked by a player who controls one of these.
     Landwalk {
         lands: Filter,
@@ -102,7 +105,9 @@ impl Lower<'_> {
         let mut fields = details.split(':');
         let kind = fields.next().unwrap_or_default();
         if fields.next().is_some_and(|text| text.contains("abilities")) {
-            return Err(format!("keyword Hexproof from {kind}"));
+            let kind = AbilityFilter::parse(kind).ok_or_else(|| format!("keyword Hexproof from {kind}"))?;
+            rules.statics.push(Arc::new(Static::Guard(Guard::HexproofFromKind(kind))));
+            return Ok(());
         }
         let color = Colors::from_name(kind).is_some_and(|c| c.count() == 1);
         let from = match kind {
@@ -272,6 +277,11 @@ impl Game {
         self.guards(id).any(|g| match g {
             Guard::Protection { from, giver, .. } => {
                 from.as_ref().is_none_or(|f| self.matches(f, &source(), &self.ctx(giver.unwrap_or(id))))
+            }
+            Guard::HexproofFromKind(kind) => {
+                by.you != self.card(id).controller
+                    && kind.matches(by.kind, false)
+                    && !self.ignores_hexproof(by.you, Target::Card(self.obj(id)))
             }
             Guard::HexproofFrom(f) => {
                 by.you != self.card(id).controller

@@ -6,6 +6,7 @@ use forge_cards::mana::{Colors, ManaCost, ManaSymbol};
 use forge_cards::{CoreType, TriggerType};
 
 use crate::annals::Used;
+use crate::chars::shares;
 use crate::cost::{Bill, Of, Owed, waits_for_targets};
 use crate::decide::{Agent, Choice, Paying, Question, Wanted};
 use crate::events::Arrival;
@@ -13,7 +14,7 @@ use crate::mana::{ManaUse, Plan, Spend};
 use crate::quirks::Quirk;
 use crate::replace::{Attempt, Doing, What as About};
 use crate::rules::{
-    Amount, Cost, CounterKind, Filter, Kw, Owners, Part, Pay, Phase, Prop, Static, Tag, Together, What, Zone,
+    Amount, Cost, CounterKind, Filter, Kw, Owners, Part, Pay, Phase, Prop, Shared, Static, Tag, Together, What, Zone,
 };
 use crate::state::{
     AbilityKind, AbilityRef, CardId, Cause, Ctx, Game, Mana, Moved, Paid, PaidFor, PlayerId, Root, Snap, StackItem,
@@ -49,7 +50,7 @@ enum Use {
 
 fn use_of(pay: &Pay) -> Option<Use> {
     match pay {
-        Pay::TapOthers { .. } | Pay::TapThis(_) => Some(Use::Tapped),
+        Pay::TapOthers { .. } | Pay::TapAlike { .. } | Pay::TapThis(_) => Some(Use::Tapped),
         Pay::Sacrifice(_)
         | Pay::SacrificeAll(_)
         | Pay::SacrificeThis(_)
@@ -175,6 +176,11 @@ impl Game {
                     self.payable_with(part, bill).iter().map(|id| self.tap_power(&self.snap(*id), bill)).sum::<i32>();
                 power >= n
             }
+            // Java does not look at the amount there
+            Pay::TapAlike { .. } => !self.alike(self.payable_with(part, bill), Shared::CreatureType, 2).is_empty(),
+            Pay::Reveal(_, What::LikeColored) => {
+                !self.alike(self.payable_with(part, bill), Shared::Color, count).is_empty()
+            }
             Pay::Exert(What::Source)
             | Pay::Flip
             | Pay::Roll { .. }
@@ -194,7 +200,9 @@ impl Game {
             // Java: `CostSacrifice.canPay` wants every one of them to go
             Pay::SacrificeAll(_) => self.payable_with(part, bill).into_iter().all(|id| !self.cant_sacrifice(id)),
             Pay::Forage => payer.graveyard.len() >= 3 || !self.foods(bill.payer).is_empty(),
-            Pay::Evidence => self.payable_with(part, bill).iter().map(|id| self.value_of(*id)).sum::<i32>() >= n,
+            Pay::Evidence | Pay::ExileWorth(_) => {
+                self.payable_with(part, bill).iter().map(|id| self.value_of(*id)).sum::<i32>() >= n
+            }
             Pay::Counters(kind, what) => {
                 let enough = |id: &CardId| self.counters_left(*id, kind) >= n;
                 match what {
@@ -204,6 +212,8 @@ impl Game {
                         last.is_some_and(|s| counters_of(&s, kind) >= n)
                     }
                     What::Source => enough(&id),
+                    // all of them, as nothing else says `OriginalHost`. A person cannot pay with none
+                    What::This(id) => self.card(*id).zone == Zone::Battlefield && self.counters_left(*id, kind) > 0,
                     _ => self.payable_with(part, bill).iter().any(enough),
                 }
             }
@@ -292,14 +302,24 @@ impl Game {
                 };
                 fit(&mut field().filter(able), what)
             }
+            Pay::TapAlike { what, source_too } => {
+                let able = |id: &CardId| !self.card(*id).tapped && (*source_too || *id != source);
+                fit(&mut field().filter(able), what)
+            }
             Pay::UntapOthers { what, source_too } => {
                 let all = self.battlefield.iter().copied();
                 fit(&mut all.filter(|id| self.card(*id).tapped && (*source_too || *id != source)), what)
             }
             Pay::Unattach(what) => {
-                let what = (*what == What::Source).then_some(source);
                 let on = |id: &CardId| self.card(*id).attached_to.is_some() && self.card(*id).zone == Zone::Battlefield;
-                what.filter(on).into_iter().collect()
+                match what {
+                    // Java: `CostUnattach.findCardToUnattach` takes what is attached to the source
+                    What::Cards(f) => {
+                        let own = self.battlefield.iter().copied();
+                        fit(&mut own.filter(|id| self.card(*id).attached_to == Some(source)), f)
+                    }
+                    _ => Some(source).filter(on).into_iter().collect(),
+                }
             }
             Pay::SacrificeThis(id) => field().filter(|c| c == id).collect(),
             Pay::UnattachThis(id) => {
@@ -318,6 +338,8 @@ impl Game {
                 match what {
                     What::Source | What::This(_) => here(Zone::Hand),
                     What::Hand => hand.collect(),
+                    // only other parts of costs have these
+                    What::LikeColored | What::InZones(..) => Vec::new(),
                     What::Random | What::All => hand.filter(|id| *id != source).collect(),
                     What::LastDrawn => hand.filter(|id| self.past_of(p).last_drawn == Some(*id)).collect(),
                     // Java: `CostDiscard.canPay` takes any card while no colour is chosen
@@ -378,10 +400,18 @@ impl Game {
                     fit(&mut self.battlefield.iter().copied(), f)
                 }
                 What::Cards(f) => fit(&mut field(), f),
+                What::InZones(zones, f) => fit(
+                    &mut zones.iter().flat_map(|z| match z {
+                        Zone::Battlefield => field().collect::<Vec<_>>(),
+                        _ => self.payers_cards(*z, p),
+                    }),
+                    f,
+                ),
                 _ => here(Zone::Battlefield),
             },
             Pay::ExiledToGraveyard(f) => fit(&mut self.cards_in(Zone::Exile).into_iter(), f),
             Pay::Evidence => self.player(p).graveyard.clone(),
+            Pay::ExileWorth(f) => fit(&mut self.player(p).graveyard.iter().copied(), f),
             _ => Vec::new(),
         }
     }
@@ -645,6 +675,7 @@ impl Game {
             }
             if self.card(*id).zone == Zone::Graveyard {
                 self.exile_to_pay(io, *id, source)?;
+                self.card_mut(source).delved.push(*id);
             } else if self.tap_by(*id, Some(self.card(*id).controller)) {
                 tapped.push(*id);
             }
@@ -839,6 +870,13 @@ impl Game {
                 let tapped: Vec<_> = cards.into_iter().filter(|id| self.tap_by(*id, Some(p))).collect();
                 self.tapped_together(&tapped);
             }
+            Pay::TapAlike { .. } => {
+                let cards = self.alike(self.payable_with(part, bill), Shared::CreatureType, 2);
+                let cards = self.pick_alike(io, bill, Question::Pay(Paying::Tap), cards, n, Shared::CreatureType)?;
+                note(self, Paid::Tapped, &cards);
+                let tapped: Vec<_> = cards.into_iter().filter(|id| self.tap_by(*id, Some(p))).collect();
+                self.tapped_together(&tapped);
+            }
             Pay::UntapOthers { .. } => {
                 let cards = self.payable_with(part, bill);
                 let cards = self.pick(io, bill, Question::Pay(Paying::Untap), cards, n, None)?;
@@ -848,7 +886,11 @@ impl Game {
                 }
             }
             Pay::Unattach(_) | Pay::UnattachThis(_) => {
-                for id in self.payable_with(part, bill) {
+                let mut cards = self.payable_with(part, bill);
+                if matches!(part.pay, Pay::Unattach(What::Cards(_))) {
+                    cards = self.pick(io, bill, Question::Pay(Paying::Unattach), cards, 1, None)?;
+                }
+                for id in cards {
                     self.unattach(id);
                 }
                 self.refresh();
@@ -913,6 +955,7 @@ impl Game {
                 let mut cards = self.payable_with(part, bill);
                 match what {
                     What::Source | What::This(_) | What::LastDrawn => {}
+                    What::LikeColored | What::InZones(..) => {}
                     What::All | What::Hand => cards = self.in_graveyard_order(io, &cards),
                     What::Random => {
                         cards = match io[self.who_decides(p)].random_cards(self, p, &cards, count) {
@@ -981,14 +1024,21 @@ impl Game {
                 if matches!(what, What::Cards(_)) {
                     cards = self.pick(io, bill, Question::Pay(Paying::Reveal), cards, n, None)?;
                 }
+                if *what == What::LikeColored {
+                    cards = self.alike(cards, Shared::Color, 2);
+                    let question = Question::Pay(Paying::Reveal);
+                    cards = self.pick_alike(io, bill, question, cards, n, Shared::Color)?;
+                }
                 note(self, Paid::Revealed, &cards);
                 for id in &cards {
                     self.say(|g| format!("{} reveals {}", g.player(p).name, g.name(*id)));
                 }
             }
             Pay::Counters(kind, what) => {
-                let mut from = id;
-                if *what != What::Source {
+                let (mut from, mut n) = (id, n);
+                if let What::This(id) = what {
+                    (from, n) = (*id, self.counters_left(*id, kind));
+                } else if *what != What::Source {
                     let mut cards = self.payable_with(part, bill);
                     cards.retain(|id| self.counters_left(*id, kind) >= n);
                     match self.pick(io, bill, Question::Pay(Paying::Counters), cards, 1, None)?.first() {
@@ -1048,11 +1098,11 @@ impl Game {
                     self.move_cards(io, &[id], Zone::Graveyard)?;
                 }
             }
-            Pay::Evidence => {
+            Pay::Evidence | Pay::ExileWorth(_) => {
                 let cards = self.payable_with(part, bill);
                 let value = |g: &Self, id: &CardId| g.value_of(*id);
                 let cards = self.pick(io, bill, Question::Pay(Paying::Exile), cards, n, Some(&value))?;
-                note(self, Paid::Collected, &cards);
+                note(self, if part.pay == Pay::Evidence { Paid::Collected } else { Paid::Exiled }, &cards);
                 for id in cards {
                     self.exile_to_pay(io, id, bill.source())?;
                 }
@@ -1095,6 +1145,36 @@ impl Game {
                     picked.push(id);
                 }
             }
+        }
+        Ok(picked)
+    }
+
+    /// Those of which there are so many with something in common, with themselves.
+    fn alike(&self, cards: Vec<CardId>, what: Shared, n: usize) -> Vec<CardId> {
+        let all: Vec<_> = cards.iter().map(|id| self.snap(*id)).collect();
+        let enough = |id: &CardId| {
+            let card = self.snap(*id);
+            all.iter().filter(|c| shares(what, c, &card)).count() >= n
+        };
+        cards.iter().copied().filter(enough).collect()
+    }
+
+    /// One after another, each with something in common with the first one.
+    fn pick_alike(
+        &self,
+        io: Io<'_, '_>,
+        bill: &Bill<'_>,
+        question: Question,
+        mut open: Vec<CardId>,
+        n: i32,
+        what: Shared,
+    ) -> Result<Vec<CardId>, Stop> {
+        let mut picked: Vec<CardId> = Vec::new();
+        for _ in 0..n {
+            let Some(&id) = self.pick(io, bill, question.clone(), open.clone(), 1, None)?.first() else { break };
+            picked.push(id);
+            let first = self.snap(picked[0]);
+            open.retain(|o| *o != id && shares(what, &self.snap(*o), &first));
         }
         Ok(picked)
     }

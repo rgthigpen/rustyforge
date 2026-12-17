@@ -109,7 +109,16 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
         }
         Keyword::Bestow => AltCast { face: Some(Face::Bestowed), ..way(Alt::Bestow, cost()?, Pays::Only, Zone::Hand) },
         Keyword::Morph | Keyword::Megamorph | Keyword::Disguise => {
-            let cost = cost()?;
+            let mut fields = k.details.split(':');
+            let cost = match (fields.next(), fields.next()) {
+                // Java: `ReduceCost` of the ability that turns it up
+                (Some(first), Some(less)) if keyword == Keyword::Disguise => {
+                    let mut cost = l.cost(&paid(first, keyword)?)?;
+                    cost.less.push((l.amount(less)?, None));
+                    cost
+                }
+                _ => cost()?,
+            };
             rules.turn_up = Some((cost, keyword == Keyword::Megamorph));
             let three = Cost { mana: ManaCost { generic: 3, symbols: Vec::new() }, ..Cost::default() };
             let face = if keyword == Keyword::Disguise { Face::Cloaked } else { Face::FaceDown };
@@ -629,6 +638,19 @@ pub(crate) fn may_play(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>)
     r.get("MayPlayText");
     let cost = |key: &str| -> Lowered<Option<Cost>> {
         let Some(text) = r.get(key) else { return Ok(None) };
+        // Java writes the mana value of the card there
+        let value = || Amount::Count(Box::new(Count::SpellManaValue));
+        match text {
+            "ConvertedManaCost" => {
+                return Ok(Some(Cost { more: vec![crate::rules::More::Generic(value())], ..Cost::default() }));
+            }
+            "Waterbend<ConvertedManaCost>" => {
+                // as much as that has to be paid, and all of it with help
+                let more = vec![crate::rules::More::Generic(value())];
+                return Ok(Some(Cost { waterbend: Some(value()), more, ..Cost::default() }));
+            }
+            _ => {}
+        }
         l.cost(&ScriptCost::parse(text).map_err(|_| r.bad(key, text))?).map(Some)
     };
     let number = |n: &str| n.parse().map_err(|_| r.bad("MayPlayLimit", n));
@@ -703,7 +725,10 @@ fn overload(l: Lower<'_>) -> Lowered<Arc<Effect>> {
         (None, _) => "",
         (Some(_), _) => return Err("keyword Overload outside the battlefield".to_owned()),
     };
-    if spell.api == ApiType::Counter || spell.params.contains("TargetType") {
+    let of_spells = spell.params.get("TargetType");
+    if spell.api == ApiType::Counter && of_spells != Some("Spell")
+        || spell.api != ApiType::Counter && of_spells.is_some()
+    {
         return Err("keyword Overload of spells".to_owned());
     }
     let players =
@@ -713,7 +738,12 @@ fn overload(l: Lower<'_>) -> Lowered<Arc<Effect>> {
     for key in ["SP", "ValidTgts", "TgtPrompt", "TargetMin", "TargetMax"] {
         params.remove(key);
     }
-    params.set("Defined", &everything);
+    if of_spells.is_some() {
+        params.remove("TargetType");
+        params.set("Defined", &format!("ValidStack {}", valid.replace("Card", "Spell")));
+    } else {
+        params.set("Defined", &everything);
+    }
     l.effect(&Ability { params, targets: None, kind: AbilityKind::Sub, ..spell.clone() })
 }
 

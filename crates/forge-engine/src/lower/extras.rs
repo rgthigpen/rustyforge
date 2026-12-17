@@ -93,18 +93,27 @@ impl Lower<'_> {
                     K::Replicate => (Extra::Replicate, field().to_owned()),
                     K::Conspire => (Extra::Conspire, "tapXType<2/Creature.SharesColorWith>".to_owned()),
                     _ => match field() {
-                        "X" => return Err("keyword Casualty X".to_owned()),
+                        "X" => (Extra::CasualtyX, "Sac<1/Creature.powerGEKwCasualty>".to_owned()),
                         n => (Extra::Casualty, format!("Sac<1/Creature.powerGE{n}>")),
                     },
                 };
-                rules.optional.push((extra, self.extra(&cost)?));
-                let copies = if keyword == K::Replicate { " | Amount$ PaidTimes" } else { "" };
+                // the number that was named
+                let mut face = Face::clone(self.face);
+                let named = line(&format!("Count$Paid{}/Minus.1", Extra::CasualtyX.name()));
+                face.svars.insert("KwCasualty", named.clone());
+                rules.optional.push((extra, self.with_face(&face).extra(&cost)?));
+                let more = field().replace("Casualty", "KwCasualty");
+                let more =
+                    if keyword == K::Casualty && !more.is_empty() { format!(" | {more}") } else { String::new() };
+                let copies = if keyword == K::Replicate { " | Amount$ PaidTimes".to_owned() } else { more };
                 let effect =
                     format!("DB$ CopySpellAbility | Defined$ TriggeredSpellAbility | MayChooseTarget$ True{copies}");
                 let trigger = "Mode$ SpellCast | ValidCard$ Card.Self | TriggerZones$ Stack | CheckSVar$ PaidTimes \
                                | Execute$ KeywordEffect";
                 let paid = format!("Count$Paid{}", extra.name());
-                self.made_up(trigger, &[("KeywordEffect", &effect), ("PaidTimes", &paid)], Tag::Plain, rules)?;
+                let named = format!("Count$Paid{}/Minus.1", Extra::CasualtyX.name());
+                let svars = [("KeywordEffect", &effect[..]), ("PaidTimes", &paid), ("KwCasualty", &named)];
+                self.made_up(trigger, &svars, Tag::Plain, rules)?;
             }
             K::Squad | K::Offspring => {
                 let (extra, more) = match keyword {

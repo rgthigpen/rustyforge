@@ -193,6 +193,7 @@ fn question(game: &Game, d: &Decision) -> String {
         Question::Pay(how) => match how {
             Paying::Tap => "Tap to pay:",
             Paying::Untap => "Untap to pay:",
+            Paying::Unattach => "Unattach to pay:",
             Paying::Exile => "Exile to pay:",
             Paying::Return => "Return to pay:",
             Paying::Reveal => "Reveal to pay:",

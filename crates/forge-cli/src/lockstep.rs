@@ -107,6 +107,8 @@ const EXPLORES: &str = "it explores with a creature that it cannot target";
 const NO_TARGETS: &str = "it chose no targets for a spell that it had to cast";
 /// Where an ability is said to be that has left the stack.
 const GONE: u64 = u64::MAX;
+const UNNOTICED: &str = "it exiled cards with delve, and nothing noticed that they left a graveyard";
+
 const NO_EXTRA: &str = "it cast a spell without paying what that always costs in addition";
 
 const DYING_BLOCKER: &str = "a dying blocker used an ability when that is not allowed";
@@ -170,6 +172,8 @@ struct Follower {
     /// The first ability for which it did.
     other_x: Option<String>,
     /// Something odd that Forge's AI did since the last state, in case the next one differs.
+    /// What somebody did not really pay for, in which turn, and whether that was a random player.
+    wrong_payment: Option<(&'static str, u32, bool)>,
     suspect: Option<String>,
 }
 
@@ -208,9 +212,21 @@ impl Follower {
     /// Forge's AI may break Forge's rules. Players that choose at random may not: then something is
     /// wrong, if only with the recorder.
     fn fail(&mut self, problem: String) {
+        // whoever did not really pay for something, whoever acts by now
+        if let Some((odd, _, random)) = self.wrong_payment
+            && !problem.starts_with(AI_ODDITY)
+        {
+            let by = if random { RANDOM_ODDITY } else { AI_ODDITY };
+            self.problem.get_or_insert(format!("{by}{odd}"));
+            return;
+        }
         let problem = match problem.strip_prefix(AI_ODDITY) {
             Some(what)
                 if what != MANA_GONE
+                    // random players pay for mana like the AI
+                    && what != UNNOTICED
+                    // until `RandomPlayer` no longer leaves these spells to the AI
+                    && what != TOO_MANY_PRINTS
                     && what != NO_CARDS
                     // nor does `RandomPlayer` know a name if there is none
                     && what != MORPHLING
@@ -376,6 +392,7 @@ impl Follower {
         }
         self.compare_combat(g, start, end, &mut differences);
         self.compare_stack(g, start, end, &mut differences);
+        self.note_wrong_payment(g, start);
         if differences.len() == 1 && self.targeted_again(g, start, end) {
             self.fail(format!("{AI_ODDITY}it chose another target for a trigger that was on the stack"));
             return;
@@ -688,6 +705,67 @@ impl Follower {
     fn forgot_extra(&self, g: &Game, d: &Decision) -> bool {
         let costs = self.find("costs", |r| Some(r.id(1)) == d.source.and_then(|id| self.java(id)));
         costs.is_some_and(|i| self.free_of_extra(g, i))
+    }
+
+    /// Whether something was just exiled from a graveyard to help to pay.
+    fn delved(&self) -> bool {
+        let from_grave = |r: &Record| r.kind() == "move" && r.get(2) == "Graveyard" && r.get(3) == "Exile";
+        self.records[self.at..self.until].windows(2).any(|w| w[0].kind() == "help" && from_grave(&w[1]))
+    }
+
+    /// It can take until something resolves before it shows, but hardly longer than a turn.
+    fn note_wrong_payment(&mut self, g: &Game, end: usize) {
+        self.wrong_payment = self.wrong_payment.filter(|(_, turn, _)| *turn == g.turn);
+        if let Some((i, odd)) = (self.at..end).find_map(|i| Some((i, self.paid_wrongly(g, i)?))) {
+            let act = self.records[self.at..=i].iter().rev().find(|r| r.kind() == "act");
+            let by = act.and_then(|r| player(r.get(1)));
+            self.wrong_payment = Some((odd, g.turn, by.is_some_and(|p| self.is_random(p))));
+        }
+    }
+
+    /// Several Equipment of the same name give a creature abilities with the same words. Which of them it was only
+    /// shows in whose counters change next.
+    fn by_giver(&self, g: &Game, d: &Decision, act: usize, picked: usize) -> usize {
+        let given = |i: usize| match &d.choices[i] {
+            Choice::Activate(id, n) => {
+                let a = &g.card(*id).rules.activated[*n];
+                a.giver.map(|giver| (*id, a.text.as_str(), a.cost_text.as_str(), giver.id))
+            }
+            _ => None,
+        };
+        let Some((id, text, cost, _)) = given(picked) else { return picked };
+        let alike = (0..d.choices.len()).filter_map(|i| given(i).map(|a| (i, a)));
+        let alike: Vec<_> =
+            alike.filter(|(_, (i, t, c, _))| (*i, *t, *c) == (id, text, cost)).map(|(i, (.., by))| (i, by)).collect();
+        if alike.len() < 2 {
+            return picked;
+        }
+        let mut changes = self.records[act..].iter().filter(|r| r.kind() == "counters");
+        let next = changes.find_map(|r| {
+            let of = self.ids.get(&r.id(1))?;
+            alike.iter().find(|(_, by)| by == of).map(|(i, _)| *i)
+        });
+        next.unwrap_or(picked)
+    }
+
+    /// Costs for which `AiCostDecision` chooses something that does not pay them.
+    fn paid_wrongly(&self, g: &Game, i: usize) -> Option<&'static str> {
+        let r = &self.records[i];
+        match r.kind() {
+            "act" if r.get(6).contains("SubCounter<All/") && r.get(6).contains("/OriginalHost") => {
+                Some("it removed as many counters from an Equipment as there are on the creature")
+            }
+            "act" if r.get(6).contains("withTotalCMCGE") => {
+                Some("it exiled cards from any graveyard to pay for something")
+            }
+            "costs" if !r.get(2).contains("Revealed=") => {
+                let card = self.ids.get(&r.id(1)).map(|id| g.name(*id));
+                let wants =
+                    card == Some("Close Encounter") && self.records[self.at..i].iter().any(|p| p.kind() == "act");
+                wants.then_some("it chose no creature for a cost that asks for one")
+            }
+            _ => None,
+        }
     }
 
     /// `ComputerUtilMana.calculateManaCost` pays a trigger as often as there is mana, up to nine times, and never
@@ -1360,6 +1438,9 @@ impl Follower {
                 let n = match self.find("costs", |r| Some(r.id(1)) == source) {
                     Some(i) => self.records[i].get(3).split(',').find_map(|o| {
                         let (name, n) = o.split_once('=').unwrap_or((o, "1"));
+                        if *extra == Extra::CasualtyX && name == Extra::Casualty.name() {
+                            return n.parse::<i32>().ok().map(|n| n + 1);
+                        }
                         (name == extra.name()).then(|| n.parse().ok())?
                     }),
                     None => match self.find("stack", |r| Some(r.id(2)) == source) {
@@ -1921,6 +2002,7 @@ impl Follower {
                 }
                 Paying::Tap => self.taps(d),
                 Paying::Untap => self.paid_with(d, "Untapped"),
+                Paying::Unattach => self.paid_with(d, "Unattached"),
                 Paying::ToLibrary if self.paid_twice(self.at, self.until) => {
                     self.fail(format!("{AI_ODDITY}{PAID_TWICE}"));
                     None
@@ -2298,7 +2380,7 @@ impl Follower {
             self.fail(format!("{AI_ODDITY}it paid less for X than the cost allows"));
             return None;
         }
-        let picked = picked.or_else(any);
+        let picked = picked.or_else(any).map(|p| self.by_giver(g, d, i, p));
         let answer = picked.map(|i| self.by_payment(g, d, card, i)).map(|i| vec![i]);
         // `StaticAbilityCantBeCast` needs `Card.getCastFrom`, which is only known once the spell is on the
         // stack; `AiController.canPlaySa` sets it before it asks, other places that ask do not
@@ -3997,12 +4079,18 @@ impl Agent for Seat {
         let mut f = self.0.borrow_mut();
         // the source can be an effect that has just been made
         f.match_new_tokens(g);
+        let until = f.until;
+        f.note_wrong_payment(g, until);
         let top = g.stack.last()?;
         let at = f.find("stack", |_| true);
         let Some(r) = f.next("stack", |_| true).map(|r| r.fields.clone()) else {
             let spell = f.ids.iter().find(|(_, id)| top.spell == Some(**id)).map(|(java, _)| *java);
             if spell.is_some_and(|id| f.was_aborted(id)) {
                 f.fail(format!("{AI_ODDITY}{NO_TARGETS}"));
+                return None;
+            }
+            if top.trigger.as_ref().is_some_and(|t| matches!(t.event, Event::Moves { .. })) && f.delved() {
+                f.fail(format!("{AI_ODDITY}{UNNOTICED}"));
                 return None;
             }
             f.fail(format!("stack: {} (p{}) went on it here but not in Java", top.ctx.source.rules.name, p.0));
@@ -4429,6 +4517,7 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
         take_x,
         announced: Vec::new(),
         other_x: None,
+        wrong_payment: None,
         suspect: None,
     };
     let follower = Rc::new(RefCell::new(follower));

@@ -88,6 +88,7 @@ evergreen! {
     NotBlockingAlone = "can't block alone",
     AttacksWithTwo = "can't attack unless two others do",
     BlocksWithTwo = "can't block unless two others do",
+    DiesToOneSource = "can't be destroyed by lethal damage from several sources",
     AttacksWithStronger = "can't attack unless one with greater power does",
     BlocksWithStronger = "can't block unless one with greater power does",
     AttacksWithBlackOrGreen = "can't attack unless a black or green creature does",
@@ -868,6 +869,8 @@ pub enum Extra {
     Offspring,
     Conspire,
     Casualty,
+    /// Casualty with a number that its player names: one more than that number, or nothing.
+    CasualtyX,
     Teamwork,
     /// The cost of another card, to pay one mana of this color less.
     Reduce(Pip),
@@ -898,6 +901,7 @@ impl Extra {
             Self::Offspring => "OFFSPRING",
             Self::Conspire => "CONSPIRE",
             Self::Casualty => "CASUALTY",
+            Self::CasualtyX => "CASUALTYX",
             Self::Teamwork => "Teamwork",
             Self::Reduce(Pip::W) => "ReduceW",
             Self::Reduce(Pip::U) => "ReduceU",
@@ -923,18 +927,19 @@ impl Extra {
             Self::Teamwork => 10,
             Self::Reduce(pip) => 11 + pip as usize,
             Self::Announced(n) => 16 + n as usize,
+            Self::CasualtyX => 18,
         }
     }
 
     /// Whether it can be paid any number of times.
     pub const fn repeats(self) -> bool {
-        matches!(self, Self::Multikicker | Self::Replicate | Self::Squad)
+        matches!(self, Self::Multikicker | Self::Replicate | Self::Squad | Self::CasualtyX)
     }
 }
 
 /// How often each [`Extra`] was paid.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Extras([u8; 18]);
+pub struct Extras([u8; 19]);
 
 impl Extras {
     pub fn get(self, e: Extra) -> i32 {
@@ -1617,6 +1622,8 @@ impl PartialEq for dyn Act {
 pub enum Price {
     Cost(Box<Cost>),
     Mana(Amount),
+    /// As much mana as something about the creature itself says.
+    OfAttacker(Amount),
 }
 
 /// What something costs. Mana is paid after the parts whose [`Pay::order`] is negative and before
@@ -1693,6 +1700,10 @@ pub enum What {
     OnTop(Filter),
     /// Cards like this that all have the same name, or none of them the same as another.
     Named(Filter, bool),
+    /// Cards that share a color with the first of them.
+    LikeColored,
+    /// The same in these zones, instead of the usual one.
+    InZones(Vec<Zone>, Filter),
     /// Cards that also have to be something together.
     Set(Filter, Together),
     /// Cards that all have one of their card types in common.
@@ -1746,6 +1757,11 @@ pub enum Pay {
         what: Filter,
         source_too: bool,
     },
+    /// Tap permanents that share a creature type with the first of them.
+    TapAlike {
+        what: Filter,
+        source_too: bool,
+    },
     Sacrifice(What),
     /// Everything that matches.
     SacrificeAll(Filter),
@@ -1777,6 +1793,8 @@ pub enum Pay {
     ExiledToGraveyard(Filter),
     /// Exile cards from the graveyard with this much mana value together.
     Evidence,
+    /// The same with such cards. Java: `CostExile` with `withTotalCMCGE`.
+    ExileWorth(Filter),
     /// Exile three cards from the graveyard or sacrifice a Food.
     Forage,
     /// It does not untap in its controller's next untap step.
@@ -1819,6 +1837,7 @@ impl Pay {
             // beheld and then exiled
             Self::Exile { from, .. } if from[..] == [Zone::Hand, Zone::Battlefield] => 5,
             Self::TapOthers { .. }
+            | Self::TapAlike { .. }
             | Self::TapThis(_)
             | Self::Unattach(_)
             | Self::UnattachThis(_)
@@ -1841,7 +1860,8 @@ impl Pay {
             | Self::SacrificeThis(_)
             | Self::Exile { .. }
             | Self::ExiledToGraveyard(_)
-            | Self::Evidence => 15,
+            | Self::Evidence
+            | Self::ExileWorth(_) => 15,
             Self::UntapOthers { .. } => 18,
             Self::Untap | Self::Mill | Self::Draw(_) => 20,
         }
@@ -1988,6 +2008,7 @@ impl Cost {
             if let Pay::SacrificeThis(id)
             | Pay::TapThis(id)
             | Pay::UnattachThis(id)
+            | Pay::Counters(_, What::This(id))
             | Pay::Exile { what: What::This(id), .. } = &mut part.pay
                 && *id == GIVER.id
             {
