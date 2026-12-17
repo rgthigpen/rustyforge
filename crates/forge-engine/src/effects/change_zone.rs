@@ -707,6 +707,8 @@ struct MoveAll {
     shuffle: bool,
     random_order: bool,
     orderer: Defined,
+    /// Only this many of them, the first ones. Java: `TypeLimit$`.
+    limit: Option<Amount>,
 }
 
 /// Java: `ChangeZoneEffect` and `ChangeZoneAllEffect`.
@@ -883,6 +885,7 @@ fn move_all(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
         shuffle: r.flag("Shuffle")?,
         random_order: r.flag("RandomOrder")?,
         orderer: l.defined(r.get("DefinedPlayer").unwrap_or("You"))?,
+        limit: r.get("TypeLimit").map(|n| l.amount(n)).transpose()?,
     })))
 }
 
@@ -1328,6 +1331,9 @@ impl Act for MoveAll {
         let mut ids: Vec<_> = self.from.iter().flat_map(|z| g.cards_in(*z)).collect();
         ids.retain(|id| whose.iter().any(|p| g.is_in_zone_of(*id, *p)));
         ids = g.keep(&self.kind, ctx, &ids);
+        if let Some(n) = &self.limit {
+            ids.truncate(usize::try_from(g.amount(n, ctx, steps)).unwrap_or(0));
+        }
         if self.optional && !g.ask_yes(io, ctx.you, Question::May("move them".to_owned()), source)? {
             return Ok(());
         }

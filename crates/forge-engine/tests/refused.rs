@@ -161,3 +161,37 @@ fn master_of_the_wild_hunt_lets_its_victim_divide_the_damage_among_the_wolves() 
     assert!(hit(2) && hit(1), "{}", p.log());
     assert_eq!(wolves.iter().filter(|w| p.zone(**w) == Zone::Graveyard).count(), 1, "{}", p.log());
 }
+
+/// Java: `ChangeZoneAllEffect` with `TypeLimit`, in place of paying life.
+#[test]
+fn ashiok_exiles_cards_from_the_top_instead_of_paying_life() {
+    let mut p = Position::new();
+    let a = p.field(ME, &["Ashiok, Wicked Manipulator", "Life Drawer"]);
+    p.game.card_mut(a[0]).counters = vec![(CounterKind::Loyalty, 5)];
+    p.moves(ME, &["use Life Drawer"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 20, "{}", p.log());
+    assert_eq!(p.game.player(ME).exile.len(), 2, "{}", p.log());
+    assert_eq!(p.game.player(ME).hand.len(), 1, "{}", p.log());
+}
+
+/// Java: `ReplacementHandler.runSingleReplaceDamageEffect` puts back only what was not redirected when it is
+/// redirected to the creature that it was dealt to, and the rest of it ends up at one. Seen in recorded games
+/// where Forge's AI redirected to the creature itself.
+#[test]
+fn redirecting_damage_to_the_same_creature_loses_some_of_it() {
+    let mut p = Position::new();
+    p.field(ME, &["Plains", "Plains", "Plains"]);
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    p.field(YOU, &["Mountain"]);
+    p.hand(ME, &["Martyrdom"]);
+    p.hand(YOU, &["Shock"]);
+    let uses = ["use Grizzly Bears", "Grizzly Bears"];
+    let mut moves = vec!["cast Martyrdom", "Grizzly Bears", "respond"];
+    (0..5).for_each(|_| moves.extend(uses));
+    p.moves(ME, &moves);
+    p.moves(YOU, &["main2", "cast Shock", "Grizzly Bears"]);
+    p.run(1);
+    assert!(p.log().contains("Shock deals 1 damage to Grizzly Bears"), "{}", p.log());
+    assert_eq!(p.zone(bears), Zone::Battlefield);
+}

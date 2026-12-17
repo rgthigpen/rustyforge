@@ -2068,7 +2068,9 @@ impl Follower {
                     .or_else(|| self.shown(d))
                     .or_else(|| Some((0..d.min).collect())),
                 Paying::Exert => self.paid_with(d, "Exerted"),
-                Paying::GainControl => self.paid_with(d, "ControlGainedCards"),
+                Paying::GainControl => {
+                    self.paid_with(d, "ControlGainedCards").filter(|a| !a.is_empty()).or_else(|| self.gained(d))
+                }
                 Paying::Forage => {
                     let for_mana = self.paid_with.iter().find(|(card, _)| Some(*card) == d.source);
                     let text = match for_mana {
@@ -2740,6 +2742,21 @@ impl Follower {
         // a mana ability has an entry for each time it is used
         lists.retain(|(key, _)| !last || key != what);
         *text = lists.iter().map(left).collect::<Vec<_>>().join(";");
+        Some(picked)
+    }
+
+    /// What its payer controls by the next time the state is written down, of these. The AI that pays for an ability
+    /// as it resolves is not asked about it, and nothing else tells which one it was.
+    fn gained(&self, d: &Decision) -> Option<Vec<usize>> {
+        let dump = self.records.get(self.until + 1..)?;
+        let mut picked = Vec::new();
+        for r in dump.iter().take_while(|r| !matches!(r.kind(), "state" | "pass" | "act")) {
+            if r.kind() != "permanent" || player(r.get(3)) != Some(d.player) {
+                continue;
+            }
+            let found = d.choices.iter().position(|c| matches!(c, Choice::Card(x) if self.is(r.id(1), *x)));
+            picked.extend(found.filter(|f| picked.len() < d.max && !picked.contains(f)));
+        }
         Some(picked)
     }
 
