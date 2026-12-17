@@ -578,8 +578,7 @@ impl Act for Generic {
                 let mut prepared: Vec<Option<Vec<Step>>> = vec![None; effects.len()];
                 if self.urza {
                     for i in 0..effects.len() {
-                        loop {
-                            let Some(spec) = effects[i].target.as_ref() else { break };
+                        while let Some(spec) = effects[i].target.as_ref() {
                             if g.legal_targets(spec, ctx, steps).is_empty() {
                                 let all: Vec<_> = (0..self.choices.len()).collect();
                                 match g.random_one("ChooseGenericEffect", &all) {
