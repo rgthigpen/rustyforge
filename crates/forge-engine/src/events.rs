@@ -326,6 +326,8 @@ pub struct Batch {
     pub field: Arc<Vec<Arc<Snap>>>,
     /// What was there, in any case.
     pub there: Vec<Obj>,
+    /// What could trigger on it then.
+    able: Vec<(Obj, Arc<crate::rules::CardRules>)>,
     /// What each card was, what it has become, and where.
     pub(crate) moved: Vec<(Arc<Snap>, Obj, Zone)>,
     /// What was resolving when each of them did, as in [`Game::resolving`].
@@ -400,6 +402,7 @@ impl Game {
                 self.open_batch = Some(Batch {
                     field: Arc::new(field),
                     there,
+                    able: self.able_to_trigger(),
                     moved: Vec::new(),
                     by: Vec::new(),
                     entered_with: Vec::new(),
@@ -413,10 +416,11 @@ impl Game {
         if !opened {
             return;
         }
-        let Some(batch) = self.open_batch.take() else { return };
+        let Some(mut batch) = self.open_batch.take() else { return };
         if batch.moved.is_empty() {
             return;
         }
+        let able = std::mem::take(&mut batch.able);
         self.refresh();
         let arrived: Vec<_> =
             batch.moved.iter().filter(|(.., to)| *to == Zone::Battlefield).map(|(_, o, _)| o.id).collect();
@@ -494,6 +498,7 @@ impl Game {
         for (id, host) in hosts {
             self.attached_event(id, host);
         }
+        self.note_lost_triggers(able);
     }
 
     /// Whether something keeps this card off the battlefield.

@@ -1930,3 +1930,55 @@ fn life_can_pay_for_a_large_x() {
     p.run(1);
     assert_eq!((p.life(ME), p.life(YOU)), (4, 4), "{}", p.log());
 }
+
+#[test]
+fn what_was_milled_gives_the_mana_wherever_it_is() {
+    let mut p = Position::new();
+    p.field(ME, &["Charmed Pendant", "Tormod's Crypt"]);
+    let angel = on_top(&mut p, ME, &["Serra Angel"])[0];
+    let seeker = p.hand(ME, &["Glory Seeker"])[0];
+    let crypt = ["main1", "use Charmed Pendant", "respond", "use Tormod's Crypt", "me", "cast Glory Seeker"];
+    p.moves(ME, &crypt);
+    p.run(1);
+    assert_eq!((p.zone(seeker), p.zone(angel)), (Zone::Battlefield, Zone::Exile), "{}", p.log());
+}
+
+/// Java: `TriggerHandler.resetActiveTriggers` first asks the triggers that it knew. That is so in a recorded game
+/// (seed 7420000, game 17).
+#[test]
+fn a_creature_sees_the_aura_enter_that_takes_its_abilities() {
+    let mut p = Position::new();
+    p.field(ME, &["Plains"; 2]);
+    let dancers = p.field(ME, &["Ghostly Dancers"])[0];
+    p.hand(ME, &["Heliod's Punishment"]);
+    p.moves(ME, &["cast Heliod's Punishment", "Ghostly Dancers"]);
+    p.run(1);
+    assert!(p.game.card(dancers).rules.triggers.is_empty());
+    assert_eq!(p.log().matches("me creates 1 ").count(), 1, "{}", p.log());
+}
+
+/// Java: `GameAction.checkGameOverCondition`.
+#[test]
+fn everybody_else_has_lost_if_an_effect_wins_the_game() {
+    let mut p = Position::new();
+    let card = p.field(ME, &["Celestial Convergence"])[0];
+    p.game.card_mut(card).counters = vec![(CounterKind::Named("OMEN".into()), 1)];
+    p.game.player_mut(YOU).life = 10;
+    p.run(1);
+    assert_eq!((p.game.player(ME).lost, p.game.player(YOU).lost), (false, true), "{}", p.log());
+}
+
+/// Java: `PlaySpellAbility.announceType` asks for the opponent first, and then the graveyard is counted.
+#[test]
+fn spoils_of_war_counts_the_graveyard_of_the_chosen_opponent() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp"; 4]);
+    let [bears, seeker] = [0, 1].map(|i| p.field(ME, &[["Grizzly Bears", "Glory Seeker"][i]])[0]);
+    p.put(ME, Zone::Graveyard, &["Craw Wurm"]);
+    p.put(YOU, Zone::Graveyard, &["Craw Wurm", "Sol Ring", "Shock", "Glory Seeker"]);
+    p.hand(ME, &["Spoils of War"]);
+    p.moves(ME, &["cast Spoils of War", "Grizzly Bears", "Glory Seeker"]);
+    p.run(1);
+    let on = [bears, seeker].map(|id| counters(&p, id, &CounterKind::P1P1));
+    assert_eq!((on[0] + on[1], on.iter().all(|n| *n > 0)), (3, true), "{}", p.log());
+}

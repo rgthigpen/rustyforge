@@ -131,11 +131,45 @@ impl Game {
                 self.waiting[i].found = Some(found);
             }
         }
+        if self.waiting.iter().all(|w| w.found.is_some()) {
+            self.lost_triggers.clear();
+        }
     }
 
-    /// Works out what everything is after counters were put on something, and then says what happened. Only abilities that
-    /// were there before can trigger on that, but whether they do depends on what everything is now. Java: `checkStaticAbilities` comes before
-    /// `TriggerHandler.resetActiveTriggers`, which first asks the triggers that it knew.
+    /// The abilities that could trigger on what has happened and was not looked at yet. Java:
+    /// `TriggerHandler.activeTriggers`.
+    pub(crate) fn known_triggers(&self) -> Vec<(Obj, Arc<CardRules>)> {
+        if self.waiting.iter().all(|w| w.found.is_some()) { Vec::new() } else { self.able_to_trigger() }
+    }
+
+    pub(crate) fn able_to_trigger(&self) -> Vec<(Obj, Arc<CardRules>)> {
+        // what has just entered is judged by what it is there
+        let new =
+            |o: Obj| self.waiting.iter().any(|w| matches!(&w.event, Happened::Moved { after, .. } if after.obj == o));
+        let field = self.battlefield.iter().map(|id| (self.obj(*id), &self.card(*id).rules));
+        let able = field.filter(|(o, rules)| !rules.triggers.is_empty() && !new(*o));
+        able.map(|(o, rules)| (o, Arc::clone(rules))).collect()
+    }
+
+    /// Keeps those that are gone now. The creature that an Aura takes all abilities from still sees that Aura enter.
+    /// Java: `resetActiveTriggers` first asks the triggers that it knew. But turning into something else takes them away
+    /// at once (`clearActiveTriggers`).
+    pub(crate) fn note_lost_triggers(&mut self, before: Vec<(Obj, Arc<CardRules>)>) {
+        for (o, old) in before {
+            let now = &self.card(o.id).rules;
+            if !self.is_current(o) || Arc::ptr_eq(&old, now) || old.face != now.face || old.name != now.name {
+                continue;
+            }
+            let left = |t: &Arc<Trigger>| now.triggers.iter().any(|n| Arc::ptr_eq(n, t) || **n == **t);
+            let lost: Vec<_> = old.triggers.iter().filter(|t| !t.event.looks_back() && !left(t)).cloned().collect();
+            self.lost_triggers.extend(lost.into_iter().map(|t| (o, t)));
+        }
+    }
+
+    /// Works out what everything is after counters were put on something, and then says what happened. Only abilities
+    /// that were there before can trigger on that, but whether they do depends on what everything is now. Java:
+    /// `checkStaticAbilities` comes before `TriggerHandler.resetActiveTriggers`, which first asks the triggers that it
+    /// knew.
     pub(crate) fn refresh_with_old_triggers(&mut self, happens: impl FnOnce(&mut Self)) {
         let before: Vec<_> = self.cards.iter().map(|c| Arc::clone(&c.rules)).collect();
         self.refresh();
@@ -242,6 +276,9 @@ impl Game {
             }
             self.run_delayed(io, Some(&w), delayed)?;
         }
+        if self.waiting.is_empty() {
+            self.lost_triggers.clear();
+        }
         self.run_delayed(io, None, self.delayed.clone())?;
         Ok(changed)
     }
@@ -346,7 +383,8 @@ impl Game {
         let had: HashSet<CardId> =
             w.before.iter().filter(|s| any(s.obj.id, &s.rules.triggers)).map(|s| s.obj.id).collect();
         let then = Then::default();
-        let active = |id: CardId| any(id, &self.card(id).rules.triggers) || had.contains(&id);
+        let lost = |id: CardId| self.lost_triggers.iter().any(|(o, t)| o.id == id && wanted(t));
+        let active = |id: CardId| any(id, &self.card(id).rules.triggers) || had.contains(&id) || lost(id);
         let others = (0..self.cards.len()).map(|i| CardId(i as u32));
         // Java: `Game.forEachCardInGame`
         let elsewhere = |zone| !matches!(zone, Zone::Battlefield | Zone::Nowhere | Zone::Sideboard);
@@ -389,7 +427,8 @@ impl Game {
             t.event.looks_back() && then.is_some() && !had.rules.triggers.iter().any(|old| Arc::ptr_eq(old, t))
         };
         let gained = now.rules.triggers.iter().enumerate().filter(|(_, t)| at_once && !gone && new(t));
-        let all = here.chain(before).map(|t| (t, false)).chain(gained.map(|t| (t, true)));
+        let lost = self.lost_triggers.iter().filter(|(o, _)| !gone && *o == now.obj).map(|(_, t)| (usize::MAX, t));
+        let all = here.chain(before).chain(lost).map(|t| (t, false)).chain(gained.map(|t| (t, true)));
         for ((index, trigger), gained) in all {
             if !wanted(trigger) || !trigger.works_in(now.zone) || unseen && trigger.zones.is_some() {
                 continue;
@@ -434,7 +473,10 @@ impl Game {
             ctx.root = Some(Root::Trigger(Arc::clone(trigger)));
             // triggers that do the same thing share the limit
             let same = source.rules.triggers.iter().position(|t| !t.name.is_empty() && t.name == trigger.name);
-            let ability = AbilityRef::trigger(&source.rules, same.unwrap_or(index));
+            let ability = match same.or(Some(index).filter(|i| *i < source.rules.triggers.len())) {
+                Some(i) => AbilityRef::trigger(&source.rules, i),
+                None => AbilityRef::lost(trigger),
+            };
             let phase = trigger.phases.as_ref().is_none_or(|p| p.contains(&self.phase));
             let used_up = || {
                 trigger.per_turn.is_some_and(|n| self.trigger_uses(now.obj, ability) >= n)

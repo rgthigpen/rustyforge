@@ -345,6 +345,11 @@ impl AbilityRef {
         Self::of(&rules.triggers, index)
     }
 
+    /// One that its card does not have any more.
+    pub(crate) fn lost(ability: &Arc<crate::rules::Trigger>) -> Self {
+        Self::of(std::slice::from_ref(ability), 0)
+    }
+
     pub(crate) fn fixed(rules: &CardRules, index: usize) -> Self {
         Self::of(&rules.statics, index)
     }
@@ -1021,6 +1026,8 @@ pub struct Game {
     /// What happened and has not been looked at for triggers yet, or whose triggers were found but
     /// are not waiting for the stack yet.
     pub waiting: Vec<Waiting>,
+    /// Abilities that cards have lost since then, perhaps because of what happened. They still trigger on it.
+    pub(crate) lost_triggers: Vec<(Obj, Arc<crate::rules::Trigger>)>,
     pub delayed: Vec<Delayed>,
     /// Numbers of abilities in line for the stack that something else has triggered on. They keep them there.
     pub lined_up: Vec<u64>,
@@ -1184,6 +1191,7 @@ impl Game {
             transformed: Vec::new(),
             last_active: None,
             waiting: Vec::new(),
+            lost_triggers: Vec::new(),
             delayed: Vec::new(),
             lined_up: Vec::new(),
             frozen: false,

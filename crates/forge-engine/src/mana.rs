@@ -640,8 +640,9 @@ impl Game {
     /// The colored symbols in the mana costs of these cards, and how much generic mana there is.
     fn symbols_of(&self, of: &Defined, ctx: &Ctx) -> (Vec<ManaSymbol>, usize) {
         let (mut symbols, mut generic) = (Vec::new(), 0);
-        for o in self.defined_cards(of, ctx, &[]) {
-            let Some(cost) = &self.card(o.id).rules.mana_cost else { continue };
+        // what was milled for it, for example, can have gone somewhere else since
+        for card in self.as_they_were(of, ctx, &[]) {
+            let Some(cost) = &card.rules.mana_cost else { continue };
             symbols.extend(cost.symbols.iter().filter(|s| s.kinds() & ANY_COLOR != 0));
             generic += usize::try_from(cost.generic).unwrap_or(0);
         }

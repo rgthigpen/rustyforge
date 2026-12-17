@@ -939,6 +939,7 @@ impl Card {
 impl Game {
     /// Works out again what every card is.
     pub fn refresh(&mut self) {
+        let before = self.known_triggers();
         self.end_stale();
         let before = self.sayings();
         // again if something changed sides, which can end other changes
@@ -956,6 +957,7 @@ impl Game {
         self.twisted = self.odd_sum(crate::quirks::Quirk::TurnsReversed, self.active).1 % 2 == 1;
         self.part_pairs();
         self.follow_the_sun();
+        self.note_lost_triggers(before);
     }
 
     /// Everything as it is without static abilities.
