@@ -145,6 +145,19 @@ fn martyrdom_lets_only_its_player_redirect_damage_to_the_creature() {
     assert!(!offered.contains(&(YOU, "use Grizzly Bears".to_owned())));
 }
 
+/// Java: each counter of a cumulative upkeep is a part of the cost of its own, and decided before any is paid.
+#[test]
+fn herald_of_leshrac_pays_with_the_same_land_when_there_is_no_other() {
+    let mut p = Position::new();
+    let herald = p.field(ME, &["Herald of Leshrac"])[0];
+    let lands = p.field(YOU, &["Forest", "Forest"]);
+    p.moves(ME, &["yes", "Forest", "yes", "Forest"]);
+    // the second upkeep is two parts and there is only one land
+    p.run(3);
+    assert!(lands.iter().all(|l| p.game.card(*l).controller == ME), "{}", p.log());
+    assert_eq!(p.zone(herald), Zone::Battlefield, "{}", p.log());
+}
+
 /// Java: `DamageDealEffect` with `DividerOnResolution`: the controller of the creature divides what it deals.
 #[test]
 fn master_of_the_wild_hunt_lets_its_victim_divide_the_damage_among_the_wolves() {

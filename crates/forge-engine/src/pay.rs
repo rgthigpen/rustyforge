@@ -224,7 +224,7 @@ impl Game {
             Pay::AnyCounters(kind, _) => {
                 self.payable_with(part, bill).iter().map(|id| self.counters_left(*id, kind)).sum::<i32>() >= n
             }
-            Pay::PutCounters(..) => !self.payable_with(part, bill).is_empty(),
+            Pay::PutCounters(..) | Pay::GainControl(_) => !self.payable_with(part, bill).is_empty(),
             Pay::Discard(What::Set(_, how)) | Pay::Exile { what: What::Set(_, how), .. } => {
                 self.some_set(&self.payable_with(part, bill), &[], how, count, bill).is_some()
             }
@@ -797,7 +797,9 @@ impl Game {
 
     #[expect(clippy::too_many_lines, reason = "one arm for each kind of cost")]
     fn pay_part(&mut self, io: Io<'_, '_>, part: &Part, bill: &Bill<'_>, receipt: &mut Receipt) -> Result<bool, Stop> {
-        if !self.can_pay_part(part, bill) {
+        // Java decides every part of a cost alone, before paying any of them. One that takes what another part has
+        // taken already pays nothing more.
+        if !matches!(part.pay, Pay::GainControl(_)) && !self.can_pay_part(part, bill) {
             return Ok(false);
         }
         let (id, p) = (bill.source(), bill.payer);
@@ -1032,14 +1034,20 @@ impl Game {
                     self.move_cards(io, &[id], Zone::Hand)?;
                 }
             }
+            // Java: a cumulative upkeep makes a part of one card for each counter, and each is looked at alone
             Pay::GainControl(_) => {
-                let cards = self.payable_with(part, bill);
-                let cards = self.pick(io, bill, Question::Pay(Paying::GainControl), cards, n, None)?;
-                let time = self.tick();
-                for id in cards {
-                    self.alter_at(time, vec![self.obj(id)], vec![crate::layers::What::Control(p)], Vec::new());
+                for _ in 0..n.max(1) {
+                    let cards = self.payable_with(part, bill);
+                    if cards.is_empty() {
+                        break;
+                    }
+                    let cards = self.pick(io, bill, Question::Pay(Paying::GainControl), cards, 1, None)?;
+                    let time = self.tick();
+                    for id in cards {
+                        self.alter_at(time, vec![self.obj(id)], vec![crate::layers::What::Control(p)], Vec::new());
+                    }
+                    self.refresh();
                 }
-                self.refresh();
             }
             Pay::Reveal(_, what) => {
                 let mut cards = self.payable_with(part, bill);

@@ -409,7 +409,9 @@ impl Game {
         combat: bool,
         no_prevention: bool,
     ) -> Result<Vec<(Target, i32)>, Stop> {
-        let players = self.alive();
+        // Java: `Game.getPlayersInTurnOrder`, which does not begin with whose turn it is
+        let mut players = self.alive();
+        players.sort_by_key(|p| self.place_of(*p));
         let mut lists: Vec<Vec<Candidate>> = players.iter().map(|_| Vec::new()).collect();
         let mut blows: Vec<Blow> = Vec::new();
         for (source, target, n) in table.0.iter().filter(|h| h.2 > 0) {
