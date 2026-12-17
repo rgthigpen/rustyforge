@@ -526,6 +526,7 @@ impl<'a> Lower<'a> {
             Some("UntilLoseControlOfHost") => Duration::ControlLost,
             Some("AsLongAsControl") => Duration::WhileControlled,
             Some("UntilUntaps") => Duration::WhileTapped,
+            Some("UntilStateBasedActionChecked") => Duration::StateActions,
             Some("UntilAnimatedFaceup") if r.what() == "Animate" => Duration::WhileFaceDown,
             Some("UntilTargetedUntaps") => Duration::WhileTargetTapped,
             Some("UntilEndOfCombatYourNextTurn") => Duration::EndOfCombatYourNextTurn,

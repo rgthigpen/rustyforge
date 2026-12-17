@@ -79,7 +79,10 @@ impl Game {
         for id in own.chain(others).chain(commanders).chain(theirs).copied() {
             for way in self.ways(p, id) {
                 let usual = way == Way::default();
-                if way.alt.is_none() && self.as_face(id, way.face).rules.is(CoreType::Land) {
+                // the only other way to play a land
+                let listed = way.alt.and_then(|i| self.card(id).rules.ways.get(i));
+                let mayhem = || listed.is_some_and(|w| w.alt == Alt::Mayhem);
+                if (way.alt.is_none() || mayhem()) && self.as_face(id, way.face).rules.is(CoreType::Land) {
                     if self.sorcery_time(p) && self.has_land_play(p) && !self.cant_play_land(p, id) {
                         out.push(if usual { Choice::PlayLand(id) } else { Choice::PlayLandAs(id, way) });
                     }
@@ -186,7 +189,9 @@ impl Game {
                         Some(Price::Instead(_)) if self.may_play(Some(permit)).is_some_and(|m| m.instead_of_mana) => {
                             !rules.is(CoreType::Land) && alt.is_none_or(|i| rules.ways[i].can_be_free())
                         }
-                        Some(Price::Instead(_)) => alt.is_none_or(|i| rules.ways[i].takes_other_cost()),
+                        Some(Price::Instead(_) | Price::Suspend) => {
+                            alt.is_none_or(|i| rules.ways[i].takes_other_cost())
+                        }
                         Some(Price::Usual) | None => true,
                     };
                     let alternative = alt.map(|i| rules.ways[i].alt);

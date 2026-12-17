@@ -183,6 +183,37 @@ What is not yet as in Java, and what it would take to see it.
 | Every player is asked for the two colors of each Cryptic Spires before the game (`Game::mark_colors`), unless `Card::marked` is set already. That is something a deck can carry, so a user interface has to ask for it as the deck is built or before the game | Only computer players are asked (`GameAction.runPreOpeningHandActions`). A person's deck has the colors with the card (`PaperCard.getMarkedColors`), and without them the land makes colorless mana |
 | A static triggered ability of a spell belongs to whoever cast it, even if the spell has left the stack before the ability runs: Approach of the Second Sun, cast with Talent of the Telepath and put into the graveyard with the other revealed cards (seed 3110000, game 168) | `TriggerHandler.runWaitingTrigger` asks who controls the card by then, and in a graveyard that is its owner |
 
+Night Shift of the Living Dead and Xenosquirrels, which change a die after it was rolled, are played as their text
+says, and not as `RollDiceEffect.rollDiceForPlayer` does it. Two things there are different, both from reading only:
+whoever picked a die is asked again until they pay, so a game with Forge's AI never goes on, and a die that was changed
+is gone from the list that `SubsForEach`, `UseDifferenceBetweenRolls` and `StoreResults` use. Here a player is asked
+once for each of the cards, and the die stays. No recorded game can have these two cards.
+Monitor Monitor, which rolls dice again, has neither problem, but Forge's AI and random players never pay for it.
+
+## Cards that wait
+
+Cards from the list of single pieces that are still refused, because each needs something of its own that no other
+card here asks for. None of them is impossible.
+
+| Cards | What it would take |
+|---|---|
+| Raging River, Camouflage | Piles of blockers. Raging River keeps them as imprinted cards on effects it finds by name, Camouflage replaces the declaration of blocks (`DeclareBlocker`) and deals blockers out at random |
+| Urza, Academy Headmaster | `GenericChoice` whose sixty choices have targets of their own, and one of them at random |
+| Master of the Wild Hunt | `DividerOnResolution$`: damage that another player divides as if it were combat damage |
+| Herald of Leshrac | A cost that is paid by gaining control (`CostGainControl`) |
+| Killing Wave | `LoseLifeMap$`: several players lose life as one event for "whenever one or more" |
+| Ashiok, Wicked Manipulator | Paying life replaced by exiling from the library, for part of a cost (`NotDefinedReplacedSimultaneousETB`) |
+| Conundrum Sphinx | A named card for each player. Here a card has the names that were chosen for it |
+| Martyrdom | `TransferActivator$`: an ability that somebody gives away but only they can use |
+| Thromok the Insatiable | `Devour:X` where X is what it has devoured |
+| Vedalken Squirrel-Whacker | Trading a die result for power or toughness (`DicePTExchanges`) |
+| Wall of Shadows | Asks for the words in `ValidTgts$`, which are gone once they are read |
+| Gutmorn, Pactbound Servant | A trigger whose controller is named by `TriggerController$` and that has conditions as well |
+| Backdraft | The damage that a spell, kept as a copy, dealt this turn |
+| Thoughtsteal Sprites | Only Vendillion Clique, which is in its spellbook |
+| Discord, Lord of Disharmony | An ability in an effect that casts a card by its chosen name (`CopyFromChosenName` without a list, `CouldCastTiming`, `NamedSpell`), where any nonland card there is can come up, also one that cannot be played here yet. Forge keeps it out of its AI's decks |
+| Illusionary Mask | `CanPayManaCost`, which compares a mana cost with the mana that was spent on the ability, and an effect that turns the creature up before it assigns or deals damage (`AssignDealDamage`, which Java asks about at four places), is dealt damage or becomes tapped |
+
 ## Suspected bugs in Java
 
 Rulings that are copied as they are, because Java is the spec, but that look like mistakes in it. Mistakes of
@@ -194,7 +225,7 @@ enough: one entry that came from reading alone turned out to be wrong.
 | What happens | Java | Seen |
 |---|---|---|
 | Any number of counters of any kind are removed, and more count as removed than there were: three +1/+1 counters can be chosen as three, then two, then one. Eventide's Shadow draws that many cards | `CountersRemoveEffect.removeAnyType`, line 255: `tgtCounters.remove(chosenType)` is called on a `Multiset` and takes away one, not all of the kind. The comment above it says that nobody should be able to choose the same kind again | Seed 6103600, games 62, 68 and 107 |
-| Two effects of The Moment end at once, and the second one remembers what the first one gave back. It sends that away again, for good, if Forge's AI controls them; if a person does, everything comes back. Here it always comes back, and only the replayer follows the AI (`Agent::settles_triggers`) | A static trigger is played with `PlaySpellAbility.playAbility` for a person, which ends with `unfreezeStack` and so runs what waits, and with `ComputerUtil.playNoStack` for the AI, which does not | Seed 3110000, games 106 (a person) and 110 (the AI) |
+| Two effects of The Moment end at once, and the second one remembers what the first one gave back. It sends that away again, for good, if Forge's AI controls them; if a person does, everything comes back. The engine does it as a person gets it: everything comes back, whoever decides. Only the replayer follows the AI (`Agent::settles_triggers`) | A static trigger is played with `PlaySpellAbility.playAbility` for a person, which ends with `unfreezeStack` and so runs what waits, and with `ComputerUtil.playNoStack` for the AI, which does not | Seed 3110000, games 106 (a person) and 110 (the AI) |
 | Grip of Chaos can make a triggered ability its own target. It then asks and does nothing instead of fizzling | `SpellAbility.canTargetSpellAbility` takes the ability out of its `WrappedAbility` before `this.equals(topSA)`, but `this` is still the wrapper, which has another id. Activated abilities are not wrapped and leave themselves out | Seed 6104200, game 237 |
 | "Battle Cry" with a capital C has no trigger. Only Syr Joshua and Syr Saxon gives it with that spelling | `CardFactoryUtil`, line 678, looks for `keyword.equals("Battle cry")` | Seed 7370000, game 567: two of them attack together in turn 8, one with another creature in turn 10. Nothing triggers and every attacker keeps its size |
 | Brazen Bluff always exiles the spell, although its controller may say no | `ChangeZoneEffect.removeFromStack` does not look at `Optional$` | Seed 7380000, games 191 and 274 of the first run of 360: it resolves, nobody is asked, the spell is exiled |
@@ -222,11 +253,6 @@ Read this before you try these again.
   ability is there several times, and triggers several times, until `resetActiveTriggers` starts over. How
   often depends on how many of these calls happened in between. To play it as Java does means to copy each
   place that calls either of them.
-- Night Shift of the Living Dead, Xenosquirrels and Monitor Monitor change a die after it was rolled. From
-  reading `RollDiceEffect.rollDiceForPlayer`: who picked a die to change for the first two is asked again until they
-  pay, so Java never gets any further with a player who does not want to, and `payCostDuringRoll` of Forge's
-  AI always refuses. A die that was changed is also gone from the list that `SubsForEach`,
-  `UseDifferenceBetweenRolls` and `StoreResults` use, which can leave it empty. There is nothing sound to compare with.
 - Enter the Dungeon, Shahrazad and The Countdown Is at One play a game within the game (`SubgameEffect`). It needs a
   second `Game` with libraries of the first one, all its players asked in it, and the cards back afterwards, and the
   recorder and the replayer know one game at a time. For three cards that is too much.

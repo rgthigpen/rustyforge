@@ -81,6 +81,8 @@ pub struct Annals {
     pub damage: Vec<Dealt>,
     /// What has dealt damage to whom in this game.
     pub ever_hit: Vec<(Obj, PlayerId)>,
+    /// The same for permanents.
+    pub ever_hurt: Vec<(Obj, Obj)>,
     pub players: Vec<PlayerPast>,
     /// Counters removed this turn.
     pub removed: Vec<(CounterKind, Target, Option<Arc<Snap>>, i32)>,
@@ -200,6 +202,8 @@ pub enum PlayerDid {
     },
     /// Was dealt damage in this game by one of these.
     EverHurt(Defined),
+    /// Something of this type that you control, this turn.
+    AttackedYours(CoreType),
     AttackedYou {
         last_turn: bool,
     },
@@ -352,6 +356,10 @@ impl Lower<'_> {
         Ok(Some(match name {
             "attackedYouTheirLastTurn" => PlayerDid::AttackedYou { last_turn: true },
             "attackedYouTheirCurrentTurn" => PlayerDid::AttackedYou { last_turn: false },
+            _ if name.starts_with("attackedYouCtrlTheirCurrentTurn_") => {
+                let kind = name.rsplit('_').next().unwrap_or_default();
+                PlayerDid::AttackedYours(CoreType::from_script(kind).ok_or_else(|| format!("filter player {name}"))?)
+            }
             "attackedWithCreaturesThisTurn" => PlayerDid::Attacked,
             "CardsInHandAtBeginningOfTurn" => PlayerDid::HadCards,
             "TappedLandForManaThisTurn" => PlayerDid::TappedLand,
@@ -430,6 +438,7 @@ impl Game {
         self.annals.fought.clear();
         self.annals.regenerated.clear();
         self.annals.drawn.clear();
+        self.monarch_before = self.monarch;
         self.annals.used.clear();
         self.annals.investigated.clear();
         (self.annals.upkeeps, self.annals.ends, self.annals.most_sources) = (0, 0, 0);
@@ -451,6 +460,11 @@ impl Game {
             }
             let elsewhere = self.active != p && self.player(p).turns > 0;
             self.past_mut(p).combat_damage_since |= hit.combat && elsewhere;
+        }
+        if let Target::Card(o) = hit.to
+            && !self.annals.ever_hurt.contains(&(hit.by.obj, o))
+        {
+            self.annals.ever_hurt.push((hit.by.obj, o));
         }
         let dealer = (hit.by.obj, hit.combat);
         if !self.annals.dealers.contains(&dealer) {
@@ -636,6 +650,12 @@ impl Game {
                 let you = Target::Player(ctx.you);
                 self.attacked_this_turn.iter().any(|(by, to)| by.controller == p && *to == you)
             }
+            PlayerDid::AttackedYours(kind) => self.attacked_this_turn.iter().any(|(by, to)| {
+                let yours = |o: Obj| {
+                    self.on_battlefield(o) && self.card(o.id).controller == ctx.you && self.card(o.id).rules.is(*kind)
+                };
+                by.controller == p && matches!(to, Target::Card(o) if yours(*o))
+            }),
             PlayerDid::Attacked => self.attacked_this_turn.iter().any(|(by, _)| by.controller == p),
             PlayerDid::HadCards => past.hand > 0,
             PlayerDid::TappedLand => past.tapped_land,

@@ -872,6 +872,34 @@ impl Game {
         if a.blocked && (always || may && self.ask_yes(io, source.controller, question(), Some(source.obj.id))?) {
             return Ok(vec![(source, beyond, power)]);
         }
+        let theirs: Vec<_> = match self.defending_player(player) {
+            Some(p) if source.rules.divides_damage || source.rules.hits_creatures => {
+                let own = |id: &CardId| self.card(*id).controller == p && self.card(*id).rules.is(CoreType::Creature);
+                self.battlefield.iter().copied().filter(own).map(|id| self.obj(id)).collect()
+            }
+            _ => Vec::new(),
+        };
+        // Java: `Combat.assignAttackersDamage`
+        let divide = || Question::May(format!("divide the combat damage of {} as you choose", source.rules.name));
+        if source.rules.divides_damage
+            && !theirs.is_empty()
+            && self.ask_yes(io, source.controller, divide(), Some(source.obj.id))?
+        {
+            let others = theirs.iter().filter(|o| !blockers.contains(o)).copied();
+            let all: Vec<_> = blockers.iter().copied().chain(others).collect();
+            let to = self.defending_player(player).map_or(player, Target::Player);
+            return self.divide_freely(io, &source, &all, to);
+        }
+        let instead = || Question::May(format!("{} deals its damage to a creature instead", source.rules.name));
+        if source.rules.hits_creatures
+            && !a.blocked
+            && !theirs.is_empty()
+            && self.ask_yes(io, source.controller, instead(), Some(source.obj.id))?
+        {
+            let open: Vec<_> = theirs.into_iter().map(Target::Card).collect();
+            let chosen = self.choose_objects(io, source.controller, source.obj.id, &open, (1, 1))?;
+            return Ok(chosen.into_iter().map(|t| (Arc::clone(&source), t, power)).collect());
+        }
         // what is more than lethal for the planeswalker goes on to its controller
         if let Target::Card(o) = player
             && over
@@ -884,6 +912,26 @@ impl Game {
             return Ok(if !a.blocked || trample { vec![(source, player, power)] } else { Vec::new() });
         }
         self.divide_damage(io, &source, blockers, trample.then_some(player), so_far)
+    }
+
+    /// Divides a creature's damage in any way, and gives what is left to `rest`.
+    fn divide_freely(&self, io: Io<'_, '_>, source: &Arc<Snap>, among: &[Obj], rest: Target) -> Result<Vec<Hit>, Stop> {
+        let mut left = self.combat_power(source);
+        let mut out = Vec::new();
+        for o in among {
+            let choices = (0..=left).map(Choice::Number).collect();
+            let question = Question::CombatDamage(source.obj.id, o.id);
+            let picked = self.ask(io, source.controller, question, None, choices, 1, 1)?;
+            let share = picked.first().map_or(0, |i| *i as i32);
+            left -= share;
+            if share > 0 {
+                out.push((Arc::clone(source), Target::Card(*o), share));
+            }
+        }
+        if left > 0 {
+            out.push((Arc::clone(source), rest, left));
+        }
+        Ok(out)
     }
 
     /// Divides a creature's damage among others, and gives what is more than lethal to `rest`.

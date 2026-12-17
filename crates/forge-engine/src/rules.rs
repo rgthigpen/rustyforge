@@ -296,6 +296,8 @@ pub enum Base {
 /// A property of a card, or of a player for `YouCtrl`-like ones after a player base.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Prop {
+    /// One of these colors, as a source of damage.
+    SourceColor(Colors),
     /// The same card as the source, even if it has moved since.
     SelfCard,
     /// The source, and it has not been anywhere else since.
@@ -983,6 +985,10 @@ pub enum MathOp {
 /// Players or cards an effect refers to without targeting them.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Defined {
+    /// Of these, but not the players among them.
+    OnlyCards(Box<Defined>),
+    /// Of what was on the battlefield before the player lost who triggered this.
+    LastField(Filter),
     Source,
     You,
     Opponents,
@@ -1271,6 +1277,8 @@ pub enum Duration {
     WhileTapped,
     /// As long as what it targets is.
     WhileTargetTapped,
+    /// The next time state-based actions have been checked.
+    StateActions,
     /// For each card it is about: until that card is turned face up.
     WhileFaceDown,
     EndOfCombatYourNextTurn,
@@ -1346,6 +1354,8 @@ pub enum Valid {
 pub struct ManaSpec {
     /// It can only be spent on one of these, if there are any.
     pub only: Vec<SaFilter>,
+    /// It cannot be spent on generic mana.
+    pub colored_only: bool,
     /// It stays in the pool until the end of the turn.
     pub persistent: bool,
     /// It stays in the pool until the end of combat.
@@ -2880,6 +2890,25 @@ pub struct CardRules {
     /// The last chapter of a Saga.
     pub chapters: i32,
     /// What it may do from an opening hand, and whether only for a player who does not go first.
+    /// What it does from the library before the game begins.
+    pub from_deck: Vec<Arc<Effect>>,
+    /// Its controller may divide its combat damage among the defending player and that player's creatures.
+    pub divides_damage: bool,
+    /// Unblocked it may deal its combat damage to a creature of the defending player.
+    pub hits_creatures: bool,
+    /// Only colored mana is spent on X, and one of each color.
+    pub colors_of_x: bool,
+    /// After its controller rolls a die, this can be paid to change the result by one, and whether that is done only
+    /// once each turn.
+    pub changes_rolls: Option<(Cost, bool)>,
+    /// What its controller can pay once each turn to roll dice again.
+    pub rolls_again: Option<Cost>,
+    /// Its controller can cast it while searching a library that it is in.
+    pub cast_when_searching: bool,
+    /// It divides the battlefield into sectors.
+    pub sculptor: bool,
+    /// It has as many loyalty counters as there are of these.
+    pub loyalty_is: Option<Filter>,
     pub opening: Vec<(Arc<Effect>, bool)>,
     pub enchant: Option<Filter>,
     /// For a dungeon.

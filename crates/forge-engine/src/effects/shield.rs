@@ -39,6 +39,8 @@ struct Fog {
 struct Regenerate {
     rules: Arc<CardRules>,
     what: Defined,
+    /// What it remembers besides that.
+    also: Option<Defined>,
 }
 
 /// Java: `RegenerationEffect`. What happens instead of being destroyed.
@@ -133,6 +135,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 return Err("value Regenerate RegenerationAbility with targets".to_owned());
             }
             let end = Effect { next: then, ..end };
+            let also = r.get("RememberObjects").map(|d| l.defined_with(d, aim.targets)).transpose()?;
             let regenerate = Op::Act(Arc::new(Regeneration { what: Defined::Replaced }));
             let mut rules = effect_rules(name("Regeneration"));
             rules.colors = l.face.colors;
@@ -142,7 +145,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 ..Replacement::new(on, "Regeneration".to_owned())
             }));
             forget_on_moved(&mut rules);
-            Arc::new(Regenerate { rules: Arc::new(rules), what: aim.who("Self")? })
+            Arc::new(Regenerate { rules: Arc::new(rules), what: aim.defined_or_targets("Self")?, also })
         }
         _ => return Ok(None),
     };
@@ -242,8 +245,9 @@ impl Act for Fog {
 impl Act for Regenerate {
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let cards = g.defined_cards(&self.what, ctx, steps).into_iter().filter(|o| g.on_battlefield(*o));
-        let cards: Vec<_> = cards.map(Target::Card).collect();
+        let mut cards: Vec<_> = cards.map(Target::Card).collect();
         if !cards.is_empty() {
+            cards.extend(self.also.iter().flat_map(|d| g.defined(d, ctx, steps)));
             g.shield_effect(&self.rules, ctx.you, ctx, cards, 0);
         }
         Ok(())

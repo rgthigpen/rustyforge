@@ -138,6 +138,11 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
             let face = if keyword == Keyword::Disguise { Face::Cloaked } else { Face::FaceDown };
             AltCast { face: Some(face), ..way(Alt::FaceDown, three, Pays::Only, Zone::Hand) }
         }
+        // given without a cost, and then it costs two less than its mana cost. Java: `Card.setForetoldCostByEffect`
+        Keyword::Foretell if k.details.is_empty() => {
+            rules.foretell = true;
+            return Ok(true);
+        }
         Keyword::Foretell => {
             rules.foretell = true;
             way(Alt::Foretold, cost()?, Pays::Only, Zone::Exile)
@@ -296,6 +301,10 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
         }
         Keyword::Spectacle => way(Alt::Spectacle, cost()?, Pays::Only, Zone::Hand),
         Keyword::Surge => way(Alt::Surge, cost()?, Pays::Only, Zone::Hand),
+        // on a land, which is played and not cast
+        Keyword::Mayhem if k.details.is_empty() && rules.is(CoreType::Land) => {
+            way(Alt::Mayhem, Cost::default(), Pays::Only, Zone::Graveyard)
+        }
         Keyword::Mayhem if !k.details.is_empty() => way(Alt::Mayhem, cost()?, Pays::WithExtras, Zone::Graveyard),
         Keyword::WebSlinging => {
             let cost = cost()?.with(Pay::Return(What::Cards(l.filter("Creature.tapped")?)), 1);
@@ -1197,9 +1206,13 @@ impl Game {
                     let name = if kind == Special::Plot { g.name(id) } else { "a card" };
                     format!("{} exiles {name} for later ({kind:?})", g.player(p).name)
                 });
+                let own = self.card(id).rules.ways.iter().any(|w| w.alt == Alt::Foretold);
                 self.move_cards(io, &[id], Zone::Exile)?;
-                let card = self.card_mut(id);
-                card.foretold = kind == Special::Foretell;
+                self.card_mut(id).foretold = kind == Special::Foretell;
+                if kind == Special::Foretell {
+                    self.foretell_it(self.obj(id), !own);
+                    self.player_event(forge_cards::TriggerType::Foretell, p, 0, None);
+                }
                 if kind == Special::Plot {
                     self.make_plotted(id);
                 }

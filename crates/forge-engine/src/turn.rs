@@ -87,7 +87,18 @@ impl Game {
     pub fn resume(&mut self, io: Io<'_, '_>, max_turns: u32) -> Result<Outcome, Stop> {
         assert_eq!(io.len(), self.players.len(), "one agent per player");
         if self.turn == 0 {
+            for p in self.alive() {
+                for id in self.player(p).library.clone().into_iter().chain(self.player(p).hand.clone()) {
+                    for effect in self.card(id).rules.from_deck.clone() {
+                        let ctx = Ctx { you: p, ..self.ctx(id) };
+                        self.run_now(io, &effect, ctx)?;
+                    }
+                }
+            }
             self.use_opening_hands(io)?;
+            if let Some(p) = self.starts_instead.take() {
+                (self.active, self.first) = (p, Some(p));
+            }
         }
         let mut before = 0;
         while before + self.turn < max_turns {
@@ -272,6 +283,7 @@ impl Game {
             card.attacks_this_turn = 0;
             card.marks.visited = false;
             card.marks.turned_up = false;
+            card.marks.began_untapped = !card.tapped;
             card.taps_this_turn = 0;
         }
 
@@ -375,6 +387,9 @@ impl Game {
         match phase {
             Phase::Untap => {
                 self.untap_step(io, p)?;
+                // what the new time of day turned over, before anything triggers in the upkeep
+                self.refresh();
+                self.as_they_transform(io)?;
                 self.phase_event(Phase::Untap);
                 self.run_waiting(io)?;
                 self.end(|u| *u == Until::UntapOver(p));
@@ -785,6 +800,8 @@ impl Game {
         if self.winner.is_none() {
             changed |= self.check_losers(io)?;
         }
+        // Java: `Game.runSBACheckedCommands`
+        self.end(|u| *u == Until::StateActions);
         Ok(changed)
     }
 
@@ -830,7 +847,18 @@ impl Game {
                     destroyed.push(id);
                 }
             }
-            if c.rules.is(CoreType::Planeswalker)
+            if let Some(f) = self.card(id).rules.loyalty_is.clone() {
+                let there = self.find(Zone::Battlefield, &f, &self.ctx(id)).len() as i32;
+                let has = self.card(id).counters(&CounterKind::Loyalty);
+                let (card, by) = (Target::Card(self.obj(id)), self.card(id).controller);
+                if has < there {
+                    self.put_counters(io, vec![(card, CounterKind::Loyalty, there - has)], by)?;
+                } else if has > there {
+                    self.remove_counters(id, &CounterKind::Loyalty, has - there, None);
+                }
+                changed |= self.card(id).counters(&CounterKind::Loyalty) != has;
+            }
+            if self.card(id).rules.is(CoreType::Planeswalker)
                 && self.snap(id).counters(&CounterKind::Loyalty) <= 0
                 && !self.is_odd(Quirk::NeedsNoLoyalty, Some(&self.snap(id)), None)
             {
@@ -863,6 +891,7 @@ impl Game {
         fallen.extend(
             roles.iter().filter(|r| !fallen.contains(r) && roles.iter().any(|o| newer(o, r))).collect::<Vec<_>>(),
         );
+        changed |= self.assign_sectors(io)?;
         self.bless();
         changed |= self.start_engines();
         // all of these are there until the last of them has been found. Java: `noRegCreats`
@@ -994,7 +1023,10 @@ impl Game {
         }
         self.say(|g| format!("{} loses the game", g.player(p).name));
         self.player_mut(p).lost = true;
-        self.player_event(forge_cards::TriggerType::LosesGame, p, 0, None);
+        // what was there is known to what triggers, although the cards of that player leave at once
+        let field: Vec<_> = self.battlefield.iter().map(|id| Thing::Card(self.snap(*id))).collect();
+        let cause = Cause { player: Some(p), ..Cause::default() }.with(Key::Player, [Thing::Player(p)]);
+        self.happen_watched(forge_cards::TriggerType::LosesGame, cause.with(Key::LastField, field));
         Ok(true)
     }
 

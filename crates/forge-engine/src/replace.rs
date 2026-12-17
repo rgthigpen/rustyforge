@@ -87,11 +87,15 @@ pub enum Occasion {
         player: Option<Filter>,
         /// Not the first card in the draw step of whoever draws.
         not_first: bool,
+        /// Because of such a spell or ability.
+        cause: Option<crate::watched::SpellFilter>,
         /// Only the first in the turn that is not the first in the player's draw step.
         first_extra: bool,
     },
     GainsLife {
         player: Option<Filter>,
+        /// Because of a spell or ability that the player controls.
+        by_itself: bool,
     },
     /// Copies of a spell are made by this player.
     CopiesSpell {
@@ -818,7 +822,12 @@ impl Game {
                     && amount.as_ref().is_none_or(|(cmp, n)| cmp.test(d.amount, self.amount(n, ctx, &[])))
                     && to.as_ref().is_none_or(|to| self.defined(to, ctx, &[]).iter().all(|t| can_take(self, *t)))
             }
-            (Occasion::Draws { player: f, not_first, first_extra }, What::Draw) => {
+            (Occasion::Draws { cause: Some(f), .. }, What::Draw)
+                if !self.cause_now().is_some_and(|by| self.spell_matches(f, &by, ctx)) =>
+            {
+                false
+            }
+            (Occasion::Draws { player: f, not_first, first_extra, .. }, What::Draw) => {
                 let Target::Player(p) = event.affected else { return false };
                 let own = self.phase == Phase::Draw && self.active == p;
                 let first = own && self.player(p).drawn_in_step == 0;
@@ -826,7 +835,10 @@ impl Game {
                 let extra = || self.player(p).drawn_extra == i32::from(own);
                 player(f) && !(*not_first && first) && (!first_extra || extra())
             }
-            (Occasion::GainsLife { player: f }, What::GainLife(n)) => *n > 0 && player(f),
+            (Occasion::GainsLife { player: f, by_itself }, What::GainLife(n)) => {
+                let own = || self.cause_now().is_some_and(|by| event.affected == Target::Player(by.item.ctx.you));
+                *n > 0 && player(f) && (!by_itself || own())
+            }
             (Occasion::CopiesSpell { player: f, spell }, What::CopySpell(n, what)) => {
                 *n > 0 && player(f) && spell.as_ref().is_none_or(|f| self.spell_matches(f, what, ctx))
             }
@@ -1061,7 +1073,15 @@ impl Lower<'_> {
                 discarded: only("Discard"),
                 cycled: only("Cycling"),
                 found: r.flag("FoundSearchingLibrary")?,
-                by: r.get("ValidCause").map(|f| cx.moved_by(f, &r)).transpose()?,
+                by: match r.get("ValidCause") {
+                    Some(f) => Some(cx.moved_by(f, &r)?),
+                    // a spell or ability says so, and it is no cost
+                    None if r.peek("Discard").is_some() && r.flag("EffectOnly")? => {
+                        let anyone = Filter(vec![crate::lower::alternative(crate::rules::Base::Player)]);
+                        Some(vec![(By::Effect, Some(anyone))])
+                    }
+                    None => None,
+                },
             },
             T::Destroy => Occasion::Destroyed { card: filter("ValidCard")?, shield: r.flag("Regeneration")? },
             T::Untap => {
@@ -1091,8 +1111,16 @@ impl Lower<'_> {
                 player: filter("ValidPlayer")?,
                 not_first: r.flag("NotFirstCardInDrawStep")?,
                 first_extra: r.flag("FirstExtraCardDrawnThisTurn")?,
+                cause: r.get("ValidCause").map(|f| cx.spell_filter(f)).transpose()?,
             },
-            T::GainLife => Occasion::GainsLife { player: filter("ValidPlayer")? },
+            T::GainLife => Occasion::GainsLife {
+                player: filter("ValidPlayer")?,
+                by_itself: match (r.get("ValidSource"), r.flag("SourceController")?) {
+                    (None, false) => false,
+                    (Some("SpellAbility"), true) => true,
+                    (f, _) => return Err(r.bad("ValidSource", f.unwrap_or_default())),
+                },
+            },
             T::CopySpell => Occasion::CopiesSpell {
                 player: filter("ValidPlayer")?,
                 spell: r.get("ValidSpell").map(|f| cx.spell_filter(f)).transpose()?,

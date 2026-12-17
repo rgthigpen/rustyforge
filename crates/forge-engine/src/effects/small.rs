@@ -175,7 +175,7 @@ impl Act for Balance {
             }
         }
         if !discarded.is_empty() {
-            g.discard(io, &discarded)?;
+            g.discard_by(io, &discarded, Some(ctx.you))?;
         }
         Ok(())
     }

@@ -121,6 +121,9 @@ impl Act for Exchange {
             return Ok(());
         }
         let (a, b) = (g.card(one.id).controller, g.card(two.id).controller);
+        if !g.can_be_controlled(two.id, a) || !g.can_be_controlled(one.id, b) {
+            return Ok(());
+        }
         let time = g.tick();
         let give = |g: &mut Game, o: Obj, p| g.alter_at(time, vec![o], vec![What::Control(p)], Vec::new());
         give(g, two, a);

@@ -164,6 +164,12 @@ impl Game {
 
     /// Puts counters on a card without anything noticing.
     pub(crate) fn raise_counters(&mut self, id: CardId, kind: &CounterKind, n: i32) {
+        // this also takes them away
+        let room = self.most_counters(id, kind).map(|most| most - self.card(id).counters(kind));
+        let n = room.filter(|_| n > 0).map_or(n, |room| n.min(room.max(0)));
+        if n == 0 {
+            return;
+        }
         let time = self.tick();
         let card = self.card_mut(id);
         change(&mut card.counters, kind, n);

@@ -163,7 +163,10 @@ struct Swap {
 
 impl Act for Swap {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
-        let [one, two] = g.defined_players(&Defined::Targets, ctx, steps)[..] else { return Ok(()) };
+        // Java: `SpellAbilityEffect.sortAPNAP`
+        let [one, two] = g.in_turn_order(g.defined_players(&Defined::Targets, ctx, steps), None)[..] else {
+            return Ok(());
+        };
         let all = g.find(Zone::Battlefield, &self.of, ctx);
         let of = |g: &Game, p| all.iter().copied().filter(|id| g.card(*id).controller == p).collect::<Vec<_>>();
         let (first, second) = (of(g, one), of(g, two));
@@ -173,7 +176,18 @@ impl Act for Swap {
         let source = Some(ctx.source.obj.id);
         let first = g.ask_cards(io, ctx.you, question(one), source, choices(first), 0, most)?;
         let n = first.len();
-        let second = g.ask_cards(io, ctx.you, question(two), source, choices(second), n, n)?;
+        // as many or none, and then the first player gets nothing back
+        let mut given = g.ask_cards(io, ctx.you, question(two), source, choices(second.clone()), 0, n)?;
+        if !given.is_empty() {
+            let more: Vec<_> = second.into_iter().filter(|id| !given.contains(id)).collect();
+            given.extend(more.into_iter().take(n - given.len()));
+        }
+        let second = given;
+        // all or nothing
+        let able = |ids: &[crate::state::CardId], p| ids.iter().all(|id| g.can_be_controlled(*id, p));
+        if !able(&first, two) || !able(&second, one) {
+            return Ok(());
+        }
         let time = g.tick();
         for (ids, to) in [(first, two), (second, one)] {
             for id in ids {
@@ -225,6 +239,7 @@ impl Act for Shuffle {
             }
         }
         let time = g.tick();
+        gains.retain(|(id, p)| g.can_be_controlled(*id, *p));
         for (id, p) in gains {
             g.alter_at(time, vec![g.obj(id)], vec![What::Control(p)], Vec::new());
         }
@@ -257,7 +272,7 @@ impl Act for GainControl {
             }
         };
         for o in cards {
-            if !g.on_battlefield(o) || g.player(who).lost {
+            if !g.on_battlefield(o) || !g.can_be_controlled(o.id, who) {
                 continue;
             }
             let question = || Question::May(format!("get control of {}", g.name(o.id)));

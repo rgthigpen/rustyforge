@@ -70,6 +70,8 @@ pub(crate) struct Owed {
     pub life_for_black: bool,
     pub generic: i32,
     pub symbols: Vec<ManaSymbol>,
+    /// So much mana of different colors. Java: `ManaCostShard.COLORED_X`.
+    pub unlike: i32,
     pub spend_as: SpendAs,
 }
 
@@ -79,7 +81,7 @@ impl Owed {
         let mut symbols: Vec<_> = mana.symbols.iter().copied().filter(|s| *s != ManaSymbol::X).collect();
         symbols.sort_by_key(|s| s.rank());
         let generic = mana.generic.max(0) + x * i32::try_from(xs).unwrap_or(0);
-        Self { life_for_black: false, generic, symbols, spend_as: SpendAs::default() }
+        Self { life_for_black: false, generic, symbols, unlike: 0, spend_as: SpendAs::default() }
     }
 
     /// Whether two life pay for it. Java: `payPhyrexian`, and `PayLifeInsteadOf:B` where mana is paid.
@@ -90,11 +92,11 @@ impl Owed {
     }
 
     pub fn mana_value(&self) -> i32 {
-        self.generic + self.symbols.iter().map(|s| s.mana_value()).sum::<i32>()
+        self.generic + self.unlike + self.symbols.iter().map(|s| s.mana_value()).sum::<i32>()
     }
 
     pub fn is_nothing(&self) -> bool {
-        self.generic == 0 && self.symbols.is_empty()
+        self.generic == 0 && self.unlike == 0 && self.symbols.is_empty()
     }
 
     /// Takes off up to `n` symbols that fit.
@@ -232,7 +234,12 @@ impl Game {
         };
         // Forge's AI pays at least one for such an X
         let x = if cost.x_min > 0 { x.max(1) } else { x };
+        let unlike = self.card(bill.source()).rules.colors_of_x;
         let mut owed = match cost.x_kind {
+            None if unlike => {
+                let xs = cost.mana.symbols.iter().filter(|s| **s == ManaSymbol::X).count();
+                Owed { unlike: x * i32::try_from(xs).unwrap_or(0), ..Owed::new(&cost.mana, 0) }
+            }
             None => Owed::new(&cost.mana, x),
             Some(kind) => {
                 let mut owed = Owed::new(&cost.mana, 0);
@@ -673,7 +680,7 @@ fn is_target(d: &Defined) -> bool {
     use Defined as D;
     match d {
         D::Targets | D::AllTargets | D::TargetedCards | D::TargetedPlayers | D::ParentTargets => true,
-        D::ControllerOf(d) | D::OwnerOf(d) | D::Now(d) => is_target(d),
+        D::ControllerOf(d) | D::OwnerOf(d) | D::Now(d) | D::OnlyCards(d) => is_target(d),
         _ => false,
     }
 }

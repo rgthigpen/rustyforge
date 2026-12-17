@@ -114,6 +114,29 @@ const UNREAD: &[(&str, &str)] = &[
     ("Attacks", "TargetMax"),
     ("Attacks", "ValidSource"),
     ("CantSacrifice", "ActiveZones"),
+    // it is `EffectZone$`
+    ("Continuous", "ActivationZone"),
+    // a permanent that is cast goes to the battlefield anyway
+    ("Play", "Destination"),
+    // `RevealEffect` has `Optional$`
+    ("Reveal", "OptionalDecider"),
+    // `EffectEffect` reads none of these
+    ("Effect", "AddSVar"),
+    ("Effect", "AffectedZone"),
+    ("Effect", "Amount"),
+    ("Effect", "CounterType"),
+    ("Effect", "CounterNum"),
+    ("Effect", "Execute"),
+    // only what people are asked
+    ("Draw", "OrString"),
+    // it is `NumCards$`
+    ("Draw", "Amount"),
+    // triggers look at `TriggerZones$`, and without it they are there in every zone
+    ("DamageDoneOnce", "ActiveZones"),
+    // only `PlayerMustAttack` asks who attacks
+    ("MustAttack", "ValidPlayer"),
+    // a restriction on using an ability, which nobody does with a part of a trigger
+    ("Token", "ActivationPhases"),
     ("CastWithFlash", "AffectedZone"),
     ("ChangeZone", "Amount"),
     // only writes into the log of the game
@@ -973,7 +996,8 @@ impl<'a> Lower<'a> {
         };
         let cards = || match e.source.as_str() {
             "Targeted" => self.group_count(Group::Defined(Defined::TargetedCards), &e.body).ok_or_else(missing)?,
-            "Remembered" | "RememberedLKI" | "Imprinted" | "ExiledWith" | "ParentTargeted" | "TriggeredCard" => {
+            "Remembered" | "RememberedLKI" | "Imprinted" | "ImprintedLKI" | "ExiledWith" | "ParentTargeted"
+            | "TriggeredCard" => {
                 let name = if e.source == "ParentTargeted" { "ParentTarget" } else { &e.source };
                 let group = match self.defined(name)? {
                     Defined::Now(d) if *d == Defined::TriggerCard => Group::TriggerCard,
@@ -1469,6 +1493,8 @@ impl<'a> Lower<'a> {
             "hasNonManaActivatedAbility" => return yes(Prop::ActivatedForMana(false)),
             "TriggeredCrew" => return yes(Prop::In(Defined::TriggerTarget)),
             "IsSaddled" => return yes(Prop::Saddled),
+            "DifferentSector" => return yes(Prop::Look(Box::new(Look::OtherSector))),
+            "ChosenSector" => return yes(Prop::Look(Box::new(Look::ChosenSector))),
             "IsSuspected" => return yes(Prop::Suspected),
             "IsSolved" => return yes(Prop::Solved),
             "harnessed" => return yes(Prop::Harnessed),
@@ -1488,6 +1514,7 @@ impl<'a> Lower<'a> {
             "equipped" => return yes(Prop::Equipped),
             "ThisTurnEntered" => return yes(Prop::EnteredThisTurn),
             "NotDefinedReplacedSimultaneousETB" => return no(Prop::EntersNow),
+            "ThisTurnEnteredYourHand" => return yes(Prop::Look(Box::new(Look::NewInHand))),
             "IsCommander" => return yes(Prop::Commander),
             "HasCounters" => return yes(Prop::HasCounters),
             "nonChosenCard" => return no(Prop::ChosenCard(false)),
@@ -1786,9 +1813,12 @@ impl<'a> Lower<'a> {
     }
 
     pub(crate) fn type_or_color(self, name: &str) -> Option<Prop> {
-        // `RedSource` is about where damage comes from, which is the same so far
+        // `RedSource` is about where damage comes from
         let name = match name.strip_suffix("Source") {
-            Some(color @ ("White" | "Blue" | "Black" | "Red" | "Green")) => color,
+            // Java: `CardStateProperty`, where something can make it colorless only for that
+            Some(color @ ("White" | "Blue" | "Black" | "Red" | "Green")) => {
+                return Colors::from_name(color).map(Prop::SourceColor);
+            }
             _ => name,
         };
         if matches!(name, "White" | "Blue" | "Black" | "Red" | "Green") {
@@ -1927,6 +1957,11 @@ impl<'a> Lower<'a> {
             "ChosenCardOwner" => owner(Defined::ChosenCards),
             "ChosenPlayer" | "Player.Chosen" => Defined::ChosenPlayer,
             "ChoosingPlayer" => Defined::ModeChooser,
+            // whoever controlled it before
+            "TriggeredOriginalController" if self.trigger == Some(T::ChangesController) => Defined::TriggerPlayer,
+            "TriggeredCauseController" if self.trigger == Some(T::Discarded) => {
+                controller(Defined::Event(crate::watched::Key::Cause))
+            }
             "ActivePlayer" | "Player.Active" => Defined::ActivePlayer,
             // there are no teams, and it is only asked about damage in combat
             "AttackingPlayer" if matches!(self.trigger, Some(T::DamageDoneOnce | T::DamageDone)) => {
@@ -1943,11 +1978,15 @@ impl<'a> Lower<'a> {
             "ReplacedCard" | "ReplacedCardLKI" | "ReplacedPlayer" | "ReplacedTarget" if self.replacing.is_some() => {
                 Defined::Replaced
             }
-            "ReplacedCardController" | "ReplacedTargetController" if self.replacing.is_some() => {
+            "ReplacedCardController" | "ReplacedCardLKIController" | "ReplacedTargetController"
+                if self.replacing.is_some() =>
+            {
                 controller(Defined::Replaced)
             }
             "ReplacedCards" if self.replaces(ReplacementType::Cascade) => Defined::ReplacedCards,
-            "ReplacedSource" if self.replaces(ReplacementType::DamageDone) => Defined::ReplacedSource,
+            "ReplacedSource" if self.replaces(ReplacementType::DamageDone) || self.replaces(ReplacementType::Draw) => {
+                Defined::ReplacedSource
+            }
             "ReplacedCause" if self.replaces(ReplacementType::AssembleContraption) => Defined::ReplacedSource,
             "ReplacedSourceController" if self.replaces(ReplacementType::DamageDone) => {
                 controller(Defined::ReplacedSource)
@@ -1959,6 +1998,12 @@ impl<'a> Lower<'a> {
             _ if text.starts_with("Top_") && text.ends_with("OfLibrary") => {
                 let n = text.split('_').nth(1).unwrap_or_default();
                 Defined::TopOfLibrary(Box::new(self.amount(n)?))
+            }
+            _ if text.starts_with("TriggeredLastStateBattlefieldLKICopy.") && self.trigger == Some(T::LosesGame) => {
+                // Java puts "Card." before each of them
+                let valids = text["TriggeredLastStateBattlefieldLKICopy.".len()..].split(',');
+                let valids: Vec<_> = valids.map(|v| format!("Card.{v}")).collect();
+                Defined::LastField(self.filter(&valids.join(","))?)
             }
             _ if text.starts_with("ValidAll ") => {
                 let filter = self.filter(&text["ValidAll ".len()..])?;
@@ -1987,7 +2032,9 @@ impl<'a> Lower<'a> {
             }
             // Java looks at all players if it does not know what comes before the dot, and at no cards
             _ if text.starts_with('.') => self.defined_with(&format!("Player{text}"), targets)?,
-            _ if text.contains('.') && !text.contains(' ') => {
+            _ if text.contains('.')
+                && (!text.contains(' ') || text.starts_with("Remembered.") || text.starts_with("RememberedLKI.")) =>
+            {
                 let (name, rest) = text.split_once('.').unwrap_or_default();
                 // what an attacker attacks can be a planeswalker as well, but these are only about players
                 let defender = name == "TriggeredDefender" && rest == "Opponent";
@@ -2464,6 +2511,8 @@ impl<'a> Lower<'a> {
                     what if r.get("Defined").is_some_and(|d| d.starts_with("AttachedBy ")) => {
                         Defined::All(vec![Defined::Players, what])
                     }
+                    // `TargetedCard` is no player, although the same spell can have targeted one
+                    what if r.get("Defined").is_some_and(|d| d.ends_with("Card")) => Defined::OnlyCards(Box::new(what)),
                     what => what,
                 },
                 kind: counter_kind(r.need("CounterType")?)?,
@@ -2796,7 +2845,10 @@ impl<'a> Lower<'a> {
             }
             if let Some(who) = r.get("CheckDefinedPlayer") {
                 let (cmp, to) = self.compare(r.get("DefinedPlayerCompare").unwrap_or("GE1"))?;
-                let anyone = Filter(vec![alternative(Base::Player)]);
+                let (who, anyone) = match who.split_once('.') {
+                    Some((who, like)) if who.starts_with("Triggered") => (who, self.filter(&format!("Player.{like}"))?),
+                    _ => (who, Filter(vec![alternative(Base::Player)])),
+                };
                 let value = Count::Matching(self.defined(who)?, anyone);
                 out.push(Condition { value: Amount::Count(Box::new(value)), cmp, to });
             }
@@ -2975,6 +3027,10 @@ impl<'a> Lower<'a> {
         let named = named.filter(|_| a.kind != AbilityKind::Spell);
         if let Some(name) = named {
             return Lower { x_names: &[name], ..self }.ability(a, rules);
+        }
+        // it costs showing a card that was noted in a draft, and here nobody has noted any
+        if a.params.get("Cost").is_some_and(|c| c.contains("RevealFromExile<") && c.contains("NotedFor")) {
+            return Ok(());
         }
         let r = Reader::new(a.api.name(), &a.params);
         r.get("Cost");
@@ -3714,7 +3770,12 @@ impl<'a> Lower<'a> {
                 let back = "Origin$ Graveyard | Destination$ Hand | Defined$ Self";
                 let back = self.scripted_effect(ApiType::ChangeZone, back)?;
                 let library = Count::Cards(Zone::Library, self.filter("Card.YouOwn")?);
-                let on = Occasion::Draws { player: Some(self.filter("You")?), not_first: false, first_extra: false };
+                let on = Occasion::Draws {
+                    player: Some(self.filter("You")?),
+                    not_first: false,
+                    first_extra: false,
+                    cause: None,
+                };
                 rules.replacements.push(Arc::new(Replacement {
                     optional: Some(Defined::Players),
                     zones: Some(vec![Zone::Graveyard]),
@@ -3919,6 +3980,21 @@ impl<'a> Lower<'a> {
             }
             "AlternateAdditionalCost" => self.one_of_costs(raw.split_once(':').map_or("", |(_, c)| c), rules)?,
             "Class" => return self.class_level(raw.strip_prefix("Class:").unwrap_or_default(), rules),
+            // Java: `Player.initVariantsZones`, as the game is set up
+            "MayEffectFromOpeningDeck" => {
+                let name = fields.next().unwrap_or_default();
+                let Some(SVar::Ability(a)) = self.svar(name) else { return Err(format!("sub-ability {name}")) };
+                // what comes after that is only for drafts. Nobody drafts here, so the card is revealed and that is all
+                let draft = self
+                    .face
+                    .svars
+                    .iter()
+                    .any(|(_, s)| matches!(s, SVar::Ability(a) if a.params.contains("ConditionGameTypes")));
+                if draft && a.api == ApiType::Reveal {
+                    return Ok(());
+                }
+                rules.from_deck.push(self.nested(name)?);
+            }
             "MayEffectFromOpeningHand" => {
                 let effect = self.sub(fields.next().unwrap_or_default())?;
                 if effect.chain().any(|e| e.target.is_some() || matches!(e.op, Op::Charm { .. })) {
@@ -3937,6 +4013,28 @@ impl<'a> Lower<'a> {
                 let rule = Rule::LuresOne(self.filter(&name["MustBeBlockedBy ".len()..])?);
                 let law = Law { rule, conditions: Vec::new(), zones: None, ignore: None };
                 rules.statics.push(Arc::new(Static::Law(law)));
+            }
+            "You may assign CARDNAME's combat damage divided as you choose among defending player and/or any number of \
+             creatures they control." => rules.divides_damage = true,
+            "If CARDNAME is unblocked, you may have it assign its combat damage to a creature defending player \
+             controls." => rules.hits_creatures = true,
+            "Spend only colored mana on X. No more than one mana of each color may be spent this way." => {
+                rules.colors_of_x = true;
+            }
+            "While you're searching your library, you may cast CARDNAME from your library." => {
+                rules.cast_when_searching = true;
+            }
+            // Java: `RollDiceEffect.getRerollCards`
+            "Once each turn, you may pay {1} to reroll one or more dice you rolled." => {
+                rules.rolls_again = Some(self.extra("1")?);
+            }
+            // Java: `RollDiceEffect.getIncrementCards`
+            "After you roll a die, you may pay 1 life. If you do, increase or decrease the result by 1. Do this only \
+             once each turn." => rules.changes_rolls = Some((self.extra("PayLife<1>")?, true)),
+            "After you roll a die, you may remove a +1/+1 counter from Xenosquirrels. If you do, increase or decrease \
+             the result by 1." => rules.changes_rolls = Some((self.extra("SubCounter<1/P1P1>")?, false)),
+            "The number of loyalty counters on CARDNAME is equal to the number of Beebles you control." => {
+                rules.loyalty_is = Some(self.filter("Beeble.YouCtrl")?);
             }
             name if prevention(name).is_some() => {
                 rules.statics.extend(prevention(name).map(|g| Arc::new(Static::Guard(g))));

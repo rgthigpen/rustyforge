@@ -72,6 +72,7 @@ mod restart;
 mod retarget;
 mod reveal;
 mod rooms;
+mod sectors;
 pub(crate) mod set_state;
 mod shield;
 mod small;
@@ -178,6 +179,7 @@ const FAMILIES: &[Family] = &[
     change_zone::lower,
     choose::lower,
     contraptions::lower,
+    sectors::lower,
     control::lower,
     control::lower_more,
     copy::lower,
@@ -362,6 +364,18 @@ impl Game {
             if sneaks {
                 let whom = self.instead_of_paid(item.ctx.source.obj);
                 how.attacks.extend(whom.map(|defender| (id, Joins::Instead(defender))));
+            }
+            // an Aura that cannot be attached to what it targets. Java: `AttachEffect` leaves it as it is then, and
+            // `GameAction.changeZone` looks for something else that it can enchant
+            let enchant = self.card(id).rules.enchant.clone();
+            if let (Some(host), Some(enchant)) = (attach_to, enchant.filter(|_| how.enchants.is_empty()))
+                && !self.can_attach_for(item.ctx.you, id, None, host, false)
+            {
+                how.attach_to = None;
+                if !self.choose_host(io, id, item.ctx.you, &enchant, &mut how)? {
+                    self.move_cards(io, &[id], Zone::Graveyard)?;
+                    return Ok(false);
+                }
             }
             self.choose_entry(io, &[id], &mut how)?;
             self.move_cards_with(io, &[id], Zone::Battlefield, &how)?;
@@ -613,7 +627,9 @@ impl Game {
                 }
             }
             crate::seen::worked(&*effect);
+            let before = self.digest(ctx);
             self.run(io, &effect.op, ctx, steps)?;
+            self.ran(before, &effect.op, ctx);
             if ctx.attempt.is_none() {
                 self.return_cards(io)?;
                 self.forget_departed();
@@ -711,10 +727,7 @@ impl Game {
                 // Java: `getDefinedEntities`. With several names the same card can be there twice
                 let objects: Vec<_> = match what {
                     Defined::All(list) => list.iter().flat_map(|d| self.with_counters(d, ctx, steps)).collect(),
-                    what => {
-                        let objects = self.with_counters(what, ctx, steps).into_iter();
-                        objects.filter(|t| matches!(t, Target::Card(_))).collect()
-                    }
+                    what => self.with_counters(what, ctx, steps),
                 };
                 let puts = objects.into_iter().map(|t| (t, kind.clone(), n));
                 self.put_counters(io, puts.collect(), ctx.you)?;

@@ -562,6 +562,14 @@ impl Lasting {
     }
 }
 
+impl Game {
+    /// Whether this gives something the name that is chosen for it.
+    pub fn gives_chosen_name(&self, id: CardId) -> bool {
+        let gives = |s: &Arc<Static>| matches!(&**s, Static::Continuous { modifiers, .. } if modifiers.chosen_name);
+        self.card(id).whole.statics.iter().chain(&self.card(id).rules.statics).any(gives)
+    }
+}
+
 /// Ends a change of control as soon as a number of the card compares like this to one of the permanent that did it.
 /// It only looks while that is there. Java: `Card.getStaticCommandList`.
 #[derive(Clone, Debug)]
@@ -679,6 +687,9 @@ impl CardRules {
         self.ways.clear();
         (self.daybound, self.nightbound, self.rebound, self.aftermath) = (false, false, false, false);
         (self.foretell, self.cascade, self.has_suspend) = (false, 0, false);
+        (self.divides_damage, self.hits_creatures, self.loyalty_is) = (false, false, None);
+        (self.colors_of_x, self.changes_rolls, self.cast_when_searching) = (false, None, false);
+        (self.sculptor, self.rolls_again) = (false, None);
         (self.plot, self.madness, self.suspend, self.turn_up) = (None, None, None, None);
         self.miracle.clear();
         self.intensity = 0;
@@ -1317,7 +1328,9 @@ impl Game {
                         self.card_mut(id).apply_changes();
                     }
                 }
-                let chosen = || self.chosen(&self.ctx(l.host)).names.last().map(|n| Arc::from(n.as_str()));
+                let chosen = || {
+                    self.chosen(&self.ctx(l.host)).names.last().filter(|n| !n.is_empty()).map(|n| Arc::from(n.as_str()))
+                };
                 let Some(name) = m.name.clone().or_else(|| if m.chosen_name { chosen() } else { None }) else { return };
                 let mut twins = Twins::default();
                 for &id in affects {

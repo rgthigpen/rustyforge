@@ -55,6 +55,8 @@ pub enum Rule {
         /// The attacker as the blocker sees it.
         relative: Option<Filter>,
         defender: Option<Filter>,
+        /// The blocker as the attacker sees it.
+        blocker_relative: Option<Filter>,
     },
     /// Creatures can be blocked as though they didn't have landwalk.
     IgnoreLandwalk {
@@ -121,9 +123,9 @@ pub enum Rule {
         kind: Option<AbilityFilter>,
     },
     /// Abilities of these cards trigger once more.
-    TriggersAgain(AboutTriggers),
+    TriggersAgain(Box<AboutTriggers>),
     /// Abilities do not trigger.
-    NoTriggers(AboutTriggers),
+    NoTriggers(Box<AboutTriggers>),
     /// Permanents that also untap in the untap steps of these players.
     UntapsWithOthers {
         card: Option<Filter>,
@@ -177,6 +179,15 @@ pub enum Rule {
         except: Option<Filter>,
         /// The exception only means that what is attached already stays.
         only_stays: bool,
+        /// What cannot be attached, seen from what it would be attached to.
+        relative: Option<Filter>,
+    },
+    /// Nobody else can get control of it.
+    CantGainControl(Option<Filter>),
+    MaxCounter {
+        card: Option<Filter>,
+        kind: Option<CounterKind>,
+        most: Amount,
     },
     CantPutCounter {
         card: Option<Filter>,
@@ -279,6 +290,8 @@ pub enum TapPower {
 /// Which triggered abilities something is about, and what they trigger on.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AboutTriggers {
+    /// What was turned face up.
+    turned: Option<Filter>,
     pub card: Option<Filter>,
     /// Kinds of events by their script names.
     pub modes: Option<Vec<String>>,
@@ -436,6 +449,7 @@ impl Lower<'_> {
                         blocker: filter("ValidBlocker")?,
                         relative: filter("ValidAttackerRelative")?,
                         defender: filter("ValidDefender")?,
+                        blocker_relative: filter("ValidBlockerRelative")?,
                     }]
                 }
                 M::IgnoreLandwalk => vec![Rule::IgnoreLandwalk {
@@ -480,6 +494,7 @@ impl Lower<'_> {
                 M::Panharmonicon | M::DisableTriggers => {
                     let modes = r.get("ValidMode").map(|m| m.split(',').map(str::to_owned).collect::<Vec<_>>());
                     let about = AboutTriggers {
+                        turned: filter("ValidTurned")?,
                         card: filter("ValidCard")?,
                         cause: filter("ValidCause")?,
                         source: filter("ValidSource")?,
@@ -504,7 +519,11 @@ impl Lower<'_> {
                     if about.player.is_some() && !(gains && *mode == M::Panharmonicon) {
                         return Err("param Panharmonicon ValidPlayer".to_owned());
                     }
-                    vec![if *mode == M::Panharmonicon { Rule::TriggersAgain(about) } else { Rule::NoTriggers(about) }]
+                    vec![if *mode == M::Panharmonicon {
+                        Rule::TriggersAgain(Box::new(about))
+                    } else {
+                        Rule::NoTriggers(Box::new(about))
+                    }]
                 }
                 M::UntapOtherPlayer => {
                     vec![Rule::UntapsWithOthers { card: filter("ValidCard")?, who: filter("ValidPlayer")? }]
@@ -517,6 +536,13 @@ impl Lower<'_> {
                     to: filter("Target")?,
                     except: filter("Exceptions")?,
                     only_stays: r.get("ExceptionSBA").is_some(),
+                    relative: filter("ValidCardToTarget")?,
+                }],
+                M::CantGainControl => vec![Rule::CantGainControl(filter("ValidCard")?)],
+                M::MaxCounter => vec![Rule::MaxCounter {
+                    card: filter("ValidCard")?,
+                    kind: r.get("CounterType").map(crate::lower::counter_kind).transpose()?,
+                    most: self.amount(r.need("MaxNum")?)?,
                 }],
                 M::CantDiscard => {
                     let by = match (r.get("ValidCause"), r.get("ForCost")) {
@@ -961,9 +987,11 @@ impl Game {
         attacker.now.kws.has(Kw::Unblockable)
             || self.guarded_from_blocks(attacker, blocker)
             || self.any_law(None, |rule, ctx| match rule {
-                Rule::CantBlockBy { attacker: a, blocker: b, relative, defender } => {
+                Rule::CantBlockBy { attacker: a, blocker: b, relative, blocker_relative, defender } => {
+                    let to = || self.ctx_of(Arc::new(attacker.clone()));
                     let blocking = || Ctx { source: Arc::new(blocker.clone()), ..Ctx::clone(ctx) };
                     self.fits(a, attacker, ctx)
+                        && blocker_relative.as_ref().is_none_or(|f| self.matches(f, blocker, &to()))
                         && self.fits(b, blocker, ctx)
                         && (relative.is_none() || self.fits(relative, attacker, &blocking()))
                         && self.fits_player(defender, blocker.controller, ctx)
@@ -1067,7 +1095,11 @@ impl Game {
         }
         let (card, host) = (self.snap(id), self.snap(to));
         self.any_law(None, |rule, ctx| {
-            let Rule::CantAttach { card: c, to: t, except, only_stays } = rule else { return false };
+            let Rule::CantAttach { card: c, to: t, except, only_stays, relative } = rule else { return false };
+            // the filter is about the permanent it would be attached to
+            if relative.as_ref().is_some_and(|f| !self.matches(f, &card, &self.ctx(to))) {
+                return false;
+            }
             let excepted = (stays || !only_stays) && except.as_ref().is_some_and(|f| self.matches(f, &card, ctx));
             self.fits(c, &card, ctx) && self.fits(t, &host, ctx) && !excepted
         })
@@ -1098,6 +1130,38 @@ impl Game {
         // the increased limit only counts if it has been used already
         let spare = i32::from(twice && !self.card(id).loyal_twice);
         used < 1 + i32::from(twice) + more - spare
+    }
+
+    /// Java: `Card.canBeControlledBy`.
+    pub(crate) fn can_be_controlled(&self, id: CardId, by: PlayerId) -> bool {
+        if self.player(by).lost {
+            return false;
+        }
+        let card = self.snap(id);
+        card.controller == by
+            || !self.knows(|r| matches!(r, Rule::CantGainControl(_)))
+            || !self.any_law(None, |rule, ctx| matches!(rule, Rule::CantGainControl(f) if self.fits(f, &card, ctx)))
+    }
+
+    /// How many counters of this kind it can have. Java: `StaticAbilityMaxCounter.maxCounter`.
+    pub(crate) fn most_counters(&self, id: CardId, kind: &CounterKind) -> Option<i32> {
+        if !self.knows(|r| matches!(r, Rule::MaxCounter { .. })) {
+            return None;
+        }
+        let (card, mut least) = (self.snap(id), None::<i32>);
+        self.each_law(
+            |r| matches!(r, Rule::MaxCounter { .. }),
+            |rule, ctx| {
+                if let Rule::MaxCounter { card: f, kind: k, most } = rule
+                    && self.fits(f, &card, ctx)
+                    && k.as_ref().is_none_or(|k| k == kind)
+                {
+                    let n = self.amount(most, ctx, &[]);
+                    least = Some(least.map_or(n, |l| l.min(n)));
+                }
+            },
+        );
+        least
     }
 
     /// Java: `StaticAbilityNumLoyaltyAct.limitIncrease`.
@@ -1342,6 +1406,7 @@ impl Game {
                         let fits = |t: &Thing| matches!(t, Thing::Card(c) if self.fits(&about.cause, c, own));
                         about.cause.is_none() || cause.under(Key::Attackers).any(fits)
                     }
+                    Happened::TurnedUp { card, .. } => self.fits(&about.turned, card, own),
                     Happened::Attacks { card, .. } => self.fits(&about.cause, card, own),
                     Happened::Cast { card, player } => {
                         self.fits(&about.cause, card, own) && self.fits_player(&about.activator, *player, own)

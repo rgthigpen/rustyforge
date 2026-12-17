@@ -34,6 +34,10 @@ pub enum Question {
     Help,
     /// Which one of several costs to pay in addition.
     OneCost,
+    /// Which dice to roll again, if any.
+    RollAgain,
+    /// Which result of a die to change by one, if any.
+    ChangeRoll,
     /// What to get protection from.
     Protection,
     /// Which of these doors to lock or unlock.
@@ -172,6 +176,8 @@ pub enum Wanted {
     Vote,
     /// One of the player's stickers, as `Sheet STK1: text`.
     Sticker,
+    /// A sector of the battlefield.
+    Sector,
     /// Between two things, the first of them as "yes".
     Either,
 }
@@ -336,7 +342,7 @@ pub trait Agent {
 
     /// Whether this triggered ability is left out instead of going on the stack. The rules never
     /// allow it; it exists to follow recordings of players that do it anyway.
-    fn leaves_out(&mut self, _game: &Game, _source: CardId, _text: &str) -> bool {
+    fn leaves_out(&mut self, _game: &Game, _player: PlayerId, _source: CardId, _text: &str) -> bool {
         false
     }
 
@@ -408,6 +414,7 @@ pub trait Agent {
     }
 
     /// The card made at random out of these, or `None` to leave it to the engine. So many others are made before it.
+    /// A number past the last one if nothing is made at all.
     fn random_name(&mut self, _game: &Game, _player: PlayerId, _names: &[&str], _before: usize) -> Option<usize> {
         None
     }

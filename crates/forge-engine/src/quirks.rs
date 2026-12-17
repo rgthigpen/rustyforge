@@ -26,6 +26,8 @@ pub enum Quirk {
     /// The player's card can block the others as if it had reach.
     ReachesFlyers,
     NeverMonarch,
+    /// As a source of damage it has no color.
+    ColorlessSource,
     CantTransform,
     MoreDevotion,
     DrawsFromBottom,
@@ -99,6 +101,7 @@ impl Lower<'_> {
             M::CanAdapt => Quirk::Adapts,
             M::CanBlockIfReach => Quirk::ReachesFlyers,
             M::CantBecomeMonarch => Quirk::NeverMonarch,
+            M::ColorlessDamageSource => Quirk::ColorlessSource,
             M::CantTransform => Quirk::CantTransform,
             M::Devotion => Quirk::MoreDevotion,
             M::DrawFromBottom => Quirk::DrawsFromBottom,

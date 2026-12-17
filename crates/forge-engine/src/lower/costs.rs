@@ -604,7 +604,11 @@ impl Lower<'_> {
         let mut spec =
             ManaSpec { persistent: r.flag("PersistentMana")?, combat: r.flag("CombatMana")?, ..ManaSpec::default() };
         if let Some(text) = r.get("RestrictValid") {
-            spec.only = text.split(',').map(|one| self.restriction(one)).collect::<Lowered<_>>()?;
+            // Java: `meetsManaRestrictions` says yes to this one, and `meetsManaShardRestrictions` looks at what is paid
+            spec.colored_only = text == "CantPayGenericCosts";
+            if !spec.colored_only {
+                spec.only = text.split(',').map(|one| self.restriction(one)).collect::<Lowered<_>>()?;
+            }
         }
         if let Some(text) = r.get("AddsCounters") {
             let mut fields = text.split('_');

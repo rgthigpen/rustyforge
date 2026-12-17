@@ -25,7 +25,14 @@ const GENERIC_ONLY: u8 = 1 << 6;
 /// A kind may be snow, and it may be good only for what is being paid for in the end.
 const SNOW: usize = 1;
 const LAST_ONLY: usize = 2;
-const SLOTS: usize = KINDS * 4;
+/// It may not pay for generic mana.
+const COLORED_ONLY: usize = 4;
+const SLOTS: usize = KINDS * 8;
+/// All the flags: mana that can only be spent here first, snow last.
+const FLAGS: [usize; 8] = {
+    let (c, l, s) = (COLORED_ONLY, LAST_ONLY, SNOW);
+    [c | l, c, l, 0, c | l | s, c | s, l | s, s]
+};
 type Slots = [i16; SLOTS];
 
 /// Filters whose own cost is paid on the way.
@@ -97,6 +104,8 @@ struct Need {
     /// The kinds of snow mana that do.
     snow_kinds: u8,
     snow: bool,
+    /// No two of these are paid for with the same color.
+    unlike: bool,
     or: Or,
 }
 
@@ -128,6 +137,22 @@ struct State {
     spent: [Slots; MOST_STAGES + 1],
     generic: [i32; MOST_STAGES + 1],
     life: i32,
+    /// The colors that were spent on an X that takes each only once.
+    on_x: u8,
+}
+
+impl State {
+    /// Whether this kind of mana can still pay for that.
+    fn is_new(&self, need: &Need, kind: usize) -> bool {
+        !need.unlike || self.on_x & (1 << kind) == 0
+    }
+
+    fn pay(&mut self, need: &Need, kind: usize, flags: usize) {
+        self.spent[need.stage][kind + KINDS * flags] += 1;
+        if need.unlike {
+            self.on_x |= 1 << kind;
+        }
+    }
 }
 
 struct Pick {
@@ -151,7 +176,9 @@ struct Search<'a> {
 
 impl Mana {
     fn slot(&self, last_only: bool) -> usize {
-        self.kind + KINDS * (usize::from(self.snow) * SNOW + usize::from(last_only) * LAST_ONLY)
+        let colored_only = self.spec.as_ref().is_some_and(|s| s.colored_only);
+        let flags = usize::from(self.snow) * SNOW + usize::from(last_only) * LAST_ONLY;
+        self.kind + KINDS * (flags + usize::from(colored_only) * COLORED_ONLY)
     }
 }
 
@@ -270,7 +297,7 @@ impl Game {
         mana.iter().for_each(|m| pool[m.slot(false)] += 1);
         let mut needs = Vec::new();
         add_needs(owed, 0, &mut needs);
-        spends_all(&needs, owed.generic, &pool, life / 2)
+        spends_all(&needs, owed.generic, &pool, life / 2, 0)
     }
 
     /// A way to pay. Cards in `avoid` are not used up, nor tapped if that is said.
@@ -521,6 +548,7 @@ impl Game {
                 if let Some(spec) = &m.spec {
                     usable &= self.spec_allows(spec, &ctx.source, bill);
                     flags |= LAST_ONLY;
+                    flags |= if spec.colored_only { COLORED_ONLY } else { 0 };
                 }
                 different |= matches!(m.kinds, Kinds::Different(_)) && m.each.is_none();
             }
@@ -936,8 +964,9 @@ fn could_pay(pool: &Slots, sources: &[Source], owed: &Owed, filters: bool) -> bo
         .iter()
         .filter(|s| !owed.takes_life(**s) && s.mana_value() == 1 && !s.is_snow())
         .map(|s| owed.spend_as.paying(s.kinds()))
+        .chain((0..owed.unlike).map(|_| owed.spend_as.paying(ANY_COLOR)))
         .collect();
-    let fewest = owed.generic + owed.symbols.iter().filter(|s| !owed.takes_life(**s)).count() as i32;
+    let fewest = owed.generic + owed.unlike + owed.symbols.iter().filter(|s| !owed.takes_life(**s)).count() as i32;
     if total < fewest {
         return false;
     }
@@ -1006,7 +1035,19 @@ fn add_needs(owed: &Owed, stage: usize, needs: &mut Vec<Need>) {
             named,
             snow_kinds: owed.spend_as.paying_snow(named),
             snow: s.is_snow(),
+            unlike: false,
             or,
+        });
+    }
+    for _ in 0..owed.unlike {
+        needs.push(Need {
+            stage,
+            kinds: owed.spend_as.paying(ANY_COLOR),
+            named: ANY_COLOR,
+            snow_kinds: owed.spend_as.paying_snow(ANY_COLOR),
+            snow: false,
+            unlike: true,
+            or: Or::Nothing,
         });
     }
 }
@@ -1028,6 +1069,7 @@ fn search(
         spent: [[0; SLOTS]; MOST_STAGES + 1],
         generic: [0; MOST_STAGES + 1],
         life: 0,
+        on_x: 0,
     };
     state.pools[0] = pool;
     let mut search =
@@ -1068,7 +1110,7 @@ fn search(
     plan.uses.extend(filters);
     let mut spend = end.spent[last];
     // what helps is not mana
-    for flags in 0..4 {
+    for flags in FLAGS {
         spend[6 + KINDS * flags] = 0;
     }
     for (_, kind) in &plan.helpers {
@@ -1080,22 +1122,28 @@ fn search(
     Some(plan)
 }
 
-fn spends_all(needs: &[Need], generic: i32, pool: &Slots, most_life: i32) -> Option<i32> {
+fn spends_all(needs: &[Need], generic: i32, pool: &Slots, most_life: i32, on_x: u8) -> Option<i32> {
     let left = || pool.iter().map(|n| i32::from(*n)).sum::<i32>();
-    let Some((need, rest)) = needs.split_first() else { return (left() == generic).then_some(0) };
+    let colored = || (0..SLOTS).any(|at| pool[at] > 0 && (at / KINDS) & COLORED_ONLY != 0);
+    let Some((need, rest)) = needs.split_first() else { return (left() == generic && !colored()).then_some(0) };
     let fits = |at: &usize| {
         let (kind, flags) = (at % KINDS, at / KINDS);
-        pool[*at] > 0 && kind < 6 && need.kinds_with(flags) & (1 << kind) != 0 && (!need.snow || flags & SNOW != 0)
+        pool[*at] > 0
+            && kind < 6
+            && need.kinds_with(flags) & (1 << kind) != 0
+            && (!need.snow || flags & SNOW != 0)
+            && !(need.unlike && on_x & (1 << kind) != 0)
     };
     let one = (0..SLOTS).filter(fits).find_map(|at| {
         let mut pool = *pool;
         pool[at] -= 1;
-        spends_all(rest, generic, &pool, most_life)
+        let on_x = if need.unlike { on_x | 1 << (at % KINDS) } else { on_x };
+        spends_all(rest, generic, &pool, most_life, on_x)
     });
     one.or_else(|| match need.or {
         Or::Nothing => None,
-        Or::TwoGeneric => spends_all(rest, generic + 2, pool, most_life),
-        Or::Life if most_life > 0 => spends_all(rest, generic, pool, most_life - 1).map(|n| n + 1),
+        Or::TwoGeneric => spends_all(rest, generic + 2, pool, most_life, on_x),
+        Or::Life if most_life > 0 => spends_all(rest, generic, pool, most_life - 1, on_x).map(|n| n + 1),
         Or::Life => None,
     })
 }
@@ -1123,17 +1171,16 @@ impl Search<'_> {
     fn solve(&mut self, needs: &[Need], state: State) -> Option<State> {
         *self.left = self.left.checked_sub(1)?;
         let Some((need, rest)) = needs.split_first() else { return self.pay_generic(state) };
-        // mana that can only be spent here first, snow last
-        for flags in [LAST_ONLY, 0, LAST_ONLY | SNOW, SNOW] {
+        for flags in FLAGS {
             if !self.usable(flags, need.stage) || need.snow && flags & SNOW == 0 {
                 continue;
             }
-            for kind in (0..6).filter(|k| need.kinds_with(flags) & (1 << k) != 0) {
+            for kind in (0..6).filter(|k| need.kinds_with(flags) & (1 << k) != 0 && state.is_new(need, *k)) {
                 let at = kind + KINDS * flags;
                 let Some(from) = (0..=need.stage).find(|s| state.pools[*s][at] > 0) else { continue };
                 let mut next = state.clone();
                 next.pools[from][at] -= 1;
-                next.spent[need.stage][at] += 1;
+                next.pay(need, kind, flags);
                 if let Some(done) = self.solve(rest, next) {
                     return Some(done);
                 }
@@ -1152,13 +1199,13 @@ impl Search<'_> {
                 continue;
             }
             seen.push((kinds, flags, stage, pick));
-            for kind in (0..6).filter(|k| both & (1 << k) != 0) {
+            for kind in (0..6).filter(|k| both & (1 << k) != 0 && state.is_new(need, *k)) {
                 if !self.may_make(pick, nth, kind, &state) {
                     continue;
                 }
                 let mut next = state.clone();
                 next.open.remove(i);
-                next.spent[need.stage][kind + KINDS * flags] += 1;
+                next.pay(need, kind, flags);
                 let before = std::mem::replace(&mut self.picks[pick].made[nth], 1 << kind);
                 if let Some(done) = self.solve(rest, next) {
                     return Some(done);
@@ -1184,7 +1231,9 @@ impl Search<'_> {
                     }
                     let mut seen = 0;
                     for (nth, kinds) in output.iter().enumerate() {
-                        for kind in (0..6).filter(|k| need.paid_by(*kinds, way.flags) & (1 << k) != 0) {
+                        let pays =
+                            |k: &usize| need.paid_by(*kinds, way.flags) & (1 << k) != 0 && state.is_new(need, *k);
+                        for kind in (0..6).filter(pays) {
                             if seen & (1 << kind) != 0 {
                                 continue;
                             }
@@ -1200,7 +1249,7 @@ impl Search<'_> {
                                 next.open.retain(|o| (o.3, o.4) != (pick, nth));
                                 self.picks[pick].made[nth] = 1 << kind;
                             }
-                            next.spent[need.stage][at] += 1;
+                            next.pay(need, kind, way.flags);
                             if let Some(done) = self.solve(rest, next) {
                                 return Some(done);
                             }
@@ -1254,8 +1303,8 @@ impl Search<'_> {
 
     /// Spends one mana that is there: helpers and colorless before colors, snow last.
     fn one_generic(&mut self, state: &mut State, stage: usize) -> bool {
-        for flags in [LAST_ONLY, 0, LAST_ONLY | SNOW, SNOW] {
-            if !self.usable(flags, stage) {
+        for flags in FLAGS {
+            if !self.usable(flags, stage) || flags & COLORED_ONLY != 0 {
                 continue;
             }
             for kind in (0..KINDS).rev() {
@@ -1269,7 +1318,7 @@ impl Search<'_> {
         }
         for i in 0..state.open.len() {
             let (kinds, flags, since, pick, nth) = state.open[i];
-            if since > stage || !self.usable(flags, stage) {
+            if since > stage || !self.usable(flags, stage) || flags & COLORED_ONLY != 0 {
                 continue;
             }
             // a helper rather pays as just generic
@@ -1293,7 +1342,8 @@ impl Search<'_> {
             if self.used[i] {
                 continue;
             }
-            let ways = source.ways.iter().enumerate().filter(|(_, w)| w.owed.is_none() && self.usable(w.flags, stage));
+            let pays = |w: &Way| w.owed.is_none() && w.flags & COLORED_ONLY == 0 && self.usable(w.flags, stage);
+            let ways = source.ways.iter().enumerate().filter(|(_, w)| pays(w));
             let best = ways.min_by_key(|(_, w)| {
                 let n = most(w);
                 (if n >= wanted { n - wanted } else { 100 + wanted - n }, w.price)

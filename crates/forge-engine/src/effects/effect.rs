@@ -124,6 +124,8 @@ fn make_effect(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<MakeEffec
     }
     let phased_in = r.get("ForgetOnPhasedIn").is_some();
     let needs_counter = r.get("ForgetCounter").map(counter_kind).transpose()?;
+    // what belongs to a player who has lost is gone anyway
+    r.get("ExileOnLost");
     let copied = r.get("RememberLKI").into_iter().flat_map(|list| list.split(','));
     let copied: Vec<_> = copied.map(|d| l.defined_with(d, targets)).collect::<Lowered<_>>()?;
     let as_they_are = !copied.is_empty();

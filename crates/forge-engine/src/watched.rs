@@ -19,6 +19,8 @@ use crate::state::{Cause, Ctx, Game, Paid, PendingTrigger, PlayerId, Root, Snap,
 /// What an object is to an event. Java: `AbilityKey`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
+    /// The battlefield before a player lost. Java: `AbilityKey.LastStateBattlefield`.
+    LastField,
     Activator,
     /// What let a land be played. No script can refer to it.
     Allowing,
@@ -98,6 +100,7 @@ impl Key {
         matches!(
             self,
             Self::Cards
+                | Self::LastField
                 | Self::Fighters
                 | Self::Sources
                 | Self::Targets
@@ -271,6 +274,10 @@ pub enum Wish {
 /// What a trigger asks of an event.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Test {
+    /// One of the things that were dealt damage was dealt this much.
+    SomeHit(Cmp, i32),
+    /// Who was the monarch as the turn began.
+    MonarchBefore(Filter),
     /// It attacks a player, and something else attacks another one.
     AttackElsewhere,
     /// The defending player has poison counters.
@@ -390,7 +397,7 @@ pub(crate) fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         T::CounterTypeAddedAll => &[Key::Object],
         T::CounterPlayerAddedAll => &[Key::Source, Key::Object],
         T::Adapt | T::BecomeMonstrous | T::BecomeRenowned | T::Connives | T::Specializes => &[Key::Card],
-        T::LosesGame | T::TurnBegin => &[Key::Player],
+        T::LosesGame | T::TurnBegin | T::Foretell => &[Key::Player],
         T::ExcessDamage => &[Key::Target],
         T::ExcessDamageAll => &[Key::Targets],
         T::TokenCreated => &[Key::Player, Key::Card],
@@ -640,7 +647,7 @@ impl Lower<'_> {
                     tests.push(Test::Flag(Flag::Own, true));
                 }
             }
-            T::DungeonCompleted | T::TakesInitiative | T::LosesGame | T::TurnBegin => {
+            T::DungeonCompleted | T::TakesInitiative | T::LosesGame | T::TurnBegin | T::Foretell => {
                 any(&mut tests, "ValidPlayer", Key::Player)?
             }
             T::CounterTypeAddedAll => any(&mut tests, "ValidObject", Key::Object)?,
@@ -834,6 +841,19 @@ impl Lower<'_> {
             {
                 tests.push(Test::Amount(cmp, n));
             }
+            if mode == T::DamageDoneOnce && r.flag("FirstTime")? {
+                tests.push(Test::Flag(Flag::FirstTime, true));
+            }
+            if mode == T::DamageDealtOnce
+                && let Some((cmp, n)) = fixed("AtLeastOneInstance")?
+            {
+                tests.push(Test::SomeHit(cmp, n));
+            }
+        }
+        if mode == T::LifeLost
+            && let Some(f) = r.get("ValidCause")
+        {
+            tests.push(Test::Spell(Key::Cause, self.spell_filter(f)?));
         }
         if mode == T::LifeLost
             && let Some((cmp, n)) = fixed("LifeAmount")?
@@ -965,6 +985,19 @@ impl Lower<'_> {
                 }
                 if r.flag("FirstTime")? {
                     tests.push(Test::Flag(Flag::FirstTime, true));
+                }
+            }
+            T::BecomeMonarch => {
+                if let Some(f) = r.get("BeginTurn") {
+                    tests.push(Test::MonarchBefore(self.filter(f)?));
+                }
+            }
+            T::LifeLostAll => {
+                if let Some(text) = r.get("ValidAmountEach") {
+                    let (cmp, Amount::Fixed(n)) = self.compare(text)? else {
+                        return Err(r.bad("ValidAmountEach", text));
+                    };
+                    tests.push(Test::Amount(cmp, n));
                 }
             }
             T::Scry => {
@@ -1493,6 +1526,11 @@ impl Game {
                     let others = open.iter().filter(|t| !s.item.steps[part].targets.contains(t));
                     others.filter(|t| matches!(t, Target::Card(_))).any(|t| self.target_matches(f, *t, &theirs))
                 }),
+                Test::SomeHit(cmp, n) => {
+                    let hits = cause.objects.iter().filter(|(k, _)| *k == Key::Targets).flat_map(|(_, l)| l);
+                    hits.into_iter().any(|(_, by)| cmp.test(*by, *n))
+                }
+                Test::MonarchBefore(f) => self.monarch_before.is_some_and(|p| self.player_matches(f, p, ctx)),
                 Test::AttackElsewhere => {
                     let others = self.combat.iter().flat_map(|c| &c.attacks).map(|a| a.defender);
                     let player = |t: &Target| matches!(t, Target::Player(_));

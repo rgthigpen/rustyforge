@@ -63,6 +63,19 @@ pub enum Look {
     Delved,
     /// Shares a color with the last spell that was cast this turn.
     LikeLastCast,
+    /// The source has dealt damage to it in this game.
+    HurtBySource,
+    /// You have cast a spell with that name this turn.
+    NamedLikeCast,
+    /// Not in the sector that the source is in, and in the one chosen for the source.
+    OtherSector,
+    ChosenSector,
+    /// Untapped as the turn began.
+    BeganUntapped,
+    /// The player that the source enchants is not enchanted by anything with that name.
+    NewCurse,
+    /// It was put into your hand this turn.
+    NewInHand,
     /// One of these blocks it now.
     BlockedBy(Defined),
     /// Controlled by whoever the first remembered card attacks.
@@ -293,6 +306,13 @@ impl Lower<'_> {
             "enlistedThisCombat" => Look::EnlistedInCombat,
             "delved" => Look::Delved,
             "warped" => Look::Warped,
+            "wasDealtDamageByThisGame" => Look::HurtBySource,
+            "sharesNameWith ThisTurnCast" => Look::NamedLikeCast,
+            // nobody has noted anything in a draft
+            "NotedGuessPhantasm" => Look::Never,
+            _ if name.starts_with("NotedFor") => Look::Never,
+            "startedTheTurnUntapped" => Look::BeganUntapped,
+            "NameNotEnchantingEnchantedPlayer" => Look::NewCurse,
             "isBlockedByRemembered" => Look::BlockedBy(Defined::Remembered),
             "DefenderCtrlForRemembered" => Look::DefenderOfRemembered,
             "ChosenColorSource" => Look::ChosenColorSource,
@@ -436,6 +456,27 @@ impl Game {
             Look::LikeLastCast => {
                 let last = self.cast_this_turn.last();
                 last.is_some_and(|last| last.rules.colors.0 & card.rules.colors.0 != 0)
+            }
+            Look::HurtBySource => self.annals.ever_hurt.contains(&(ctx.source.obj, card.obj)),
+            Look::NamedLikeCast => {
+                let own = self.cast_this_turn.iter().filter(|s| s.controller == ctx.you);
+                let mut names = own.map(|s| &s.rules.name);
+                names.any(|name| *name == card.rules.name)
+            }
+            Look::OtherSector => card.marks.sector != ctx.source.marks.sector,
+            Look::ChosenSector => card.marks.sector == self.card(ctx.source.obj.id).marks.chosen_sector,
+            Look::BeganUntapped => self.card(card.obj.id).marks.began_untapped,
+            Look::NewCurse => self.card(ctx.source.obj.id).marks.enchants.is_some_and(|p| {
+                let same = |id: &crate::state::CardId| {
+                    self.card(*id).marks.enchants == Some(p) && self.card(*id).rules.name == card.rules.name
+                };
+                !self.battlefield.iter().any(same)
+            }),
+            Look::NewInHand => {
+                let mut entered = self.moves.iter().filter(|m| m.to == Zone::Hand);
+                card.entered_this_turn
+                    && self.card(card.obj.id).owner == ctx.you
+                    && entered.any(|m| m.after.obj.id == card.obj.id)
             }
             Look::PowerRaised => card.now.power > card.now.own_size.0,
             Look::BlockedBy(d) => {

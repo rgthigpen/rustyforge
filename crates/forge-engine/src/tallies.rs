@@ -37,6 +37,10 @@ pub enum Tally {
     CrewSize,
     AttacksEver,
     AttacksThisTurn,
+    /// The generic mana in the mana cost of what triggered it.
+    GenericOfTrigger,
+    /// How often something like this dealt combat damage to something like that this turn.
+    CombatHits(Filter, Filter),
     /// The creatures of whoever controls what the source is attached to.
     CreaturesOfHost,
     Regenerated,
@@ -122,6 +126,14 @@ impl Lower<'_> {
             "TypesSharedWith" => Tally::TypesShared(self.defined(rest)?),
             "CrewSize" => Tally::CrewSize,
             "CardNumAttacksThisGame" => Tally::AttacksEver,
+            "TriggeredManaCostGeneric" => Tally::GenericOfTrigger,
+            _ if body.starts_with("NumCombatDamageThisTurn ") => {
+                let mut parts = body.split(' ').skip(1);
+                let (Some(from), Some(to), None) = (parts.next(), parts.next(), parts.next()) else {
+                    return Err(missing());
+                };
+                Tally::CombatHits(self.filter(from)?, self.filter(to)?)
+            }
             "CardNumAttacksThisTurn" => Tally::AttacksThisTurn,
             "EnchantedControllerCreatures" => Tally::CreaturesOfHost,
             "RegeneratedThisTurn" => Tally::Regenerated,
@@ -246,6 +258,21 @@ impl Game {
             }
             Tally::CrewSize => count(ctx.source.marks.crewed.by.len()),
             Tally::AttacksEver => self.annals.attacks.iter().find(|(o, _)| *o == ctx.source.obj).map_or(0, |(_, n)| *n),
+            Tally::CombatHits(from, to) => {
+                let fits = |d: &&crate::annals::Dealt| {
+                    let hit = match (d.to, &d.snap) {
+                        (Target::Player(p), _) => self.player_matches(to, p, ctx),
+                        (_, Some(s)) => self.matches(to, s, ctx),
+                        _ => false,
+                    };
+                    d.combat && hit && self.matches(from, &d.by, ctx)
+                };
+                count(self.annals.damage.iter().filter(fits).count())
+            }
+            Tally::GenericOfTrigger => {
+                let card = ctx.cause.as_ref().and_then(|c| c.card.as_ref());
+                card.and_then(|c| c.rules.mana_cost.as_ref()).map_or(0, |m| m.generic)
+            }
             Tally::AttacksThisTurn => count(self.card(ctx.source.obj.id).attacks_this_turn as usize),
             Tally::CreaturesOfHost => {
                 let host = self.card(ctx.source.obj.id).attached_to.map(|h| self.card(h).controller);

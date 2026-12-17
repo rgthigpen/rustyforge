@@ -136,7 +136,9 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         }
         ApiType::EndTurn => {
             aim.mark();
-            Arc::new(EndTurn)
+            let who = if aim.targets { Some(Defined::Targets) } else { None };
+            let who = r.get("Defined").map(|d| l.defined_with(d, aim.targets)).transpose()?.or(who);
+            Arc::new(EndTurn { who, optional: r.flag("Optional")? })
         }
         ApiType::EndCombatPhase => {
             aim.mark();
@@ -174,7 +176,11 @@ impl Act for ExtraTurns {
 
 /// Java: `EndTurnEffect`.
 #[derive(Debug)]
-struct EndTurn;
+struct EndTurn {
+    /// Who is asked, if it is optional.
+    who: Option<Defined>,
+    optional: bool,
+}
 
 /// Java: `EndCombatPhaseEffect`.
 #[derive(Debug)]
@@ -202,6 +208,22 @@ impl Act for EndCombat {
     }
 }
 
+impl Act for EndTurn {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let who = self.who.as_ref().and_then(|d| g.defined_players(d, ctx, steps).first().copied()).unwrap_or(ctx.you);
+        let question = || Question::May("End the turn".to_owned());
+        if self.optional && !g.ask_yes(io, who, question(), Some(ctx.source.obj.id))? {
+            return Ok(());
+        }
+        g.exile_stack(io, ctx)?;
+        g.end(|u| *u == Until::EndOfCombat);
+        g.combats_over += i32::from(g.combat.take().is_some());
+        g.state_actions(io)?;
+        g.turn_over = true;
+        Ok(())
+    }
+}
+
 impl Game {
     /// Everything on the stack is exiled, with the spell or ability that does this, and nothing triggers.
     fn exile_stack(&mut self, io: Io<'_, '_>, ctx: &Ctx) -> Result<(), Stop> {
@@ -217,17 +239,6 @@ impl Game {
             g.leave_stack(io, id, Zone::Exile, true, &Arrival::default())?;
         }
         g.pending.clear();
-        Ok(())
-    }
-}
-
-impl Act for EndTurn {
-    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
-        g.exile_stack(io, ctx)?;
-        g.end(|u| *u == Until::EndOfCombat);
-        g.combats_over += i32::from(g.combat.take().is_some());
-        g.state_actions(io)?;
-        g.turn_over = true;
         Ok(())
     }
 }

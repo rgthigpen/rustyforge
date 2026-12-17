@@ -1877,7 +1877,11 @@ impl Game {
             // Java: what costs life ends by itself
             self.repeats.clear();
             self.say(|g| format!("{} loses {n} life ({})", g.player(p).name, g.player(p).life));
-            self.player_event(TriggerType::LifeLost, p, n, first.then_some(Flag::FirstTime));
+            let cause = Cause { player: Some(p), amount: n, ..Cause::default() }
+                .flag(Flag::FirstTime, first)
+                .with(Key::Player, [Thing::Player(p)])
+                .with(Key::Cause, if damage { None } else { self.cause_now().map(Thing::Spell) });
+            self.happen_watched(TriggerType::LifeLost, cause);
             self.deed_event(Deed::LoseLife, p, Vec::new(), n);
         }
         Ok(n)
@@ -2047,7 +2051,8 @@ impl Game {
             let card = self.snap(*id);
             let player = card.owner;
             self.player_mut(player).discarded += 1;
-            let cause = Cause { card: Some(Arc::clone(&card)), player: Some(player), ..Cause::default() };
+            let cause = Cause { card: Some(Arc::clone(&card)), player: Some(player), ..Cause::default() }
+                .with(Key::Cause, by.and_then(|_| self.cause_now()).map(Thing::Spell));
             self.happen(Happened::Discarded { card: Arc::clone(&card), player, by }, cause);
             self.player_mut(player).discarded_this_turn.push(Arc::clone(&card));
             cards.push(card);
@@ -2096,7 +2101,7 @@ impl Game {
                 mine.into_iter().partition(|t| self.has_targets(&t.trigger.effect, &t.ctx));
             mine = able;
             for t in hopeless {
-                io[self.who_decides(p)].leaves_out(self, t.ctx.source.obj.id, &t.trigger.text);
+                io[self.who_decides(p)].leaves_out(self, p, t.ctx.source.obj.id, &t.trigger.text);
             }
             let mut unwanted = Vec::new();
             for (i, t) in mine.iter().enumerate().filter(|(_, t)| t.ask_first) {
@@ -2105,7 +2110,7 @@ impl Game {
                 }
             }
             unwanted.into_iter().rev().for_each(|i| drop(mine.remove(i)));
-            mine.retain(|t| !io[self.who_decides(p)].leaves_out(self, t.ctx.source.obj.id, &t.trigger.text));
+            mine.retain(|t| !io[self.who_decides(p)].leaves_out(self, p, t.ctx.source.obj.id, &t.trigger.text));
             if mine.len() > 1 {
                 let choices = mine.iter().map(|t| t.as_choice(self));
                 let order =

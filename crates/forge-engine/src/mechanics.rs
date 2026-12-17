@@ -44,10 +44,17 @@ pub struct Marks {
     pub protector: Option<PlayerId>,
     /// The sprocket a Contraption is on, or -1 if it needs a new one.
     pub sprocket: i32,
+    /// The sector it is in, and the one that was chosen for what it does. Both begin with 1.
+    pub sector: u8,
+    pub chosen_sector: u8,
+    /// The turn in which it last changed the result of a die.
+    pub changed_roll: u32,
     /// An Attraction that was visited this turn.
     pub visited: bool,
     /// It was turned face up this turn.
     pub turned_up: bool,
+    /// It was untapped as the turn began.
+    pub began_untapped: bool,
     /// The player it enchants.
     pub enchants: Option<PlayerId>,
     /// What was sacrificed for it as it entered.
@@ -69,6 +76,10 @@ impl Lower<'_> {
         let number = || n.parse::<i32>().map_err(|_| format!("value {keyword} {n}"));
         let x_paid = || Amount::Count(Box::new(Count::XPaid));
         let trigger = match keyword {
+            Keyword::SpaceSculptor => {
+                rules.sculptor = true;
+                return Ok(true);
+            }
             Keyword::Compleated => {
                 rules.enters.push(Enters::Compleated);
                 return Ok(true);

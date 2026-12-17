@@ -188,18 +188,22 @@ struct FaceFilter {
     /// Types that it has, or has not.
     types: Vec<(bool, String)>,
     mana_value: Option<Amount>,
+    /// It has the same mana cost as this.
+    cost_of: Option<Defined>,
 }
 
 fn faces(l: Lower<'_>, text: &str) -> Lowered<Vec<FaceFilter>> {
     let one = |text: &str| {
         let (base, props) = text.split_once('.').unwrap_or((text, ""));
-        let mut out = FaceFilter { types: Vec::new(), mana_value: None };
+        let mut out = FaceFilter { types: Vec::new(), mana_value: None, cost_of: None };
         if base != "Card" {
             out.types.push((false, base.to_owned()));
         }
         for p in props.split('+').filter(|p| !p.is_empty()) {
             if let Some(n) = p.strip_prefix("cmcEQ") {
                 out.mana_value = Some(l.amount(n)?);
+            } else if p == "ManaCost=Equipped" {
+                out.cost_of = Some(Defined::AttachedTo);
             } else if p.contains("ManaCost") || base == "Permanent" {
                 return Err(format!("name of a card {text}"));
             } else {
@@ -325,9 +329,11 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             r.get("ValidDescription");
             r.get("SelectPrompt");
             let list = r.get("ChooseFromList").map(|t| t.split(',').map(|n| n.trim().replace(';', ",")).collect());
+            let any = list.is_none() && super::make_card::makes_chosen_name(l);
             Arc::new(Name {
                 who: aim.who("You")?,
-                valid: r.get("ValidCards").map(|f| l.filter(f)).transpose()?,
+                // what is asked of any card there is cannot be a filter for cards in the game
+                valid: r.get("ValidCards").filter(|_| !any).map(|f| l.filter(f)).transpose()?,
                 new: (list.is_some() || r.peek("ValidCards").is_some() && r.peek("AtRandom").is_some())
                     && r.get("ExcludeChosen").is_some(),
                 at_random: r.get("AtRandom").is_some(),
@@ -782,7 +788,9 @@ impl Act for Name {
         // Only names of cards in this game make a difference, so any other is the same as none of them.
         // A player who should not know what the others brought has to be shown more than these.
         let mut names = Vec::new();
-        for (i, c) in g.cards.iter().enumerate().filter(|(_, c)| !c.token) {
+        // nor are the cards of this game, if any card there is can be named
+        let from_game = self.valid.is_some() || self.all.is_none();
+        for (i, c) in g.cards.iter().enumerate().filter(|(_, c)| from_game && !c.token) {
             let mut snap = crate::state::Snap::clone(&g.snap(CardId(i as u32)));
             snap.rules = Arc::clone(&c.printed);
             if self.valid.as_ref().is_none_or(|f| g.matches(f, &snap, ctx)) {
@@ -795,8 +803,23 @@ impl Act for Name {
         if let Some(filters) = &self.all {
             let worth: Vec<_> =
                 filters.iter().map(|f| f.mana_value.as_ref().map(|n| g.amount(n, ctx, steps))).collect();
+            let sorted = |cost: &forge_cards::mana::ManaCost| {
+                let mut symbols = cost.symbols.clone();
+                symbols.sort_by_key(|s| s.rank());
+                (cost.generic, symbols)
+            };
+            let costs: Vec<_> = filters
+                .iter()
+                .map(|f| {
+                    let card = f.cost_of.as_ref().and_then(|d| g.defined_cards(d, ctx, steps).first().copied());
+                    card.map(|o| g.card(o.id).rules.mana_cost.as_ref().map(sorted))
+                })
+                .collect();
             let fits = |face: &forge_cards::compile::Face| {
-                filters.iter().zip(&worth).any(|(f, worth)| {
+                filters.iter().zip(&worth).zip(&costs).any(|((f, worth), cost)| {
+                    if f.cost_of.is_some() && *cost != Some(face.mana_cost.as_ref().map(sorted)) {
+                        return false;
+                    }
                     let value = face.mana_cost.as_ref().map_or(0, forge_cards::mana::ManaCost::mana_value);
                     f.types.iter().all(|(not, t)| has_type(&face.types, t) != *not) && worth.is_none_or(|n| n == value)
                 })
