@@ -589,8 +589,6 @@ pub enum Count {
     Measured(Measured),
     /// How many of these match.
     Matching(Defined, Filter),
-    /// Card types among matching cards.
-    TypesAmong(Zone, Filter),
     LifeLostThisWay,
     /// How many cards a delayed trigger remembers.
     Recalled,
@@ -658,8 +656,6 @@ pub enum Count {
     /// Whether it is one of your main phases.
     OwnMain,
     Energy(Defined),
-    /// Different card types in the graveyard.
-    TypesInGraveyard(Defined),
     /// Something about the cards the cost was paid with.
     PaidWith(Paid, OfCards),
     /// The second most common color among these permanents.

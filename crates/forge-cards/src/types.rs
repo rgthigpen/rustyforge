@@ -49,7 +49,7 @@ impl Kinds {
 }
 
 /// Every subtype name. Copies share the lists.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct TypeLists(Arc<Lists>);
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -60,6 +60,13 @@ struct Lists {
     creatures: Arc<BTreeSet<String>>,
     /// The same names by the heading they are under, in order.
     sections: Vec<(String, Vec<String>)>,
+}
+
+/// There is only one, so it says nothing about what has it.
+impl std::fmt::Debug for TypeLists {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TypeLists")
+    }
 }
 
 impl TypeLists {

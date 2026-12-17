@@ -4,10 +4,10 @@
 //! it. Some of these are simply rare. Others never happen, here and in Java or only here, because nothing asks for
 //! them. So this is a list to go through, and what is at the top had the most turns to do something.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::process::ExitCode;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use forge_engine::Library;
 use forge_engine::rules::{CardRules, Event, Static, Zone};
@@ -18,11 +18,44 @@ use crate::lockstep;
 /// Fewer turns on the battlefield than that say nothing.
 const TURNS: u32 = 30;
 
+/// What Java put on the stack in the recordings: abilities that triggered, by the name of their card and their text.
+static IN_JAVA: Mutex<BTreeSet<(String, String)>> = Mutex::new(BTreeSet::new());
+
+/// The same text, however it names its card.
+fn plain(card: &str, text: &str) -> String {
+    text.replace(card, "~").replace("CARDNAME", "~").replace("NICKNAME", "~")
+}
+
+/// Goes through the lines of a recording.
+pub fn note_java<'a>(records: impl Iterator<Item = &'a [String]>) {
+    let mut names: HashMap<&str, &str> = HashMap::new();
+    let mut found = BTreeSet::new();
+    for r in records {
+        let field = |i: usize| r.get(i).map(String::as_str).unwrap_or_default();
+        match field(0) {
+            "card" => drop(names.insert(field(1), field(3))),
+            "move" => drop(names.insert(field(1), field(4))),
+            "permanent" | "token" => drop(names.insert(field(1), field(2))),
+            "stack" if field(1) == "trigger" => {
+                if let Some(card) = names.get(field(2)) {
+                    found.insert(((*card).to_owned(), plain(card, field(7))));
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Ok(mut all) = IN_JAVA.lock() {
+        all.extend(found);
+    }
+}
+
 struct Ability {
     card: String,
     turns: u32,
     text: String,
     worked: bool,
+    /// It is a trigger that Java did put on the stack.
+    in_java: bool,
 }
 
 /// The variant of an enum, or the two outer ones.
@@ -33,7 +66,9 @@ fn variant(debug: &str) -> String {
 fn abilities(rules: &CardRules, turns: u32, out: &mut BTreeMap<String, Vec<Ability>>) {
     let here = |zones: &Option<Vec<Zone>>| zones.as_ref().is_none_or(|z| z.contains(&Zone::Battlefield));
     let mut add = |kind: String, text: &str, worked: bool| {
-        let ability = Ability { card: rules.name.clone(), turns, text: text.to_owned(), worked };
+        let key = (rules.name.clone(), plain(&rules.name, text));
+        let in_java = kind.starts_with("trigger") && IN_JAVA.lock().is_ok_and(|all| all.contains(&key));
+        let ability = Ability { card: rules.name.clone(), turns, text: text.to_owned(), worked, in_java };
         let of_kind = out.entry(kind).or_default();
         // a second one for the same text, such as for another zone, is enough
         match of_kind.iter_mut().find(|a| a.card == ability.card && a.text == ability.text) {
@@ -102,7 +137,9 @@ pub fn run(res: &Path, folders: &[&str], verbose: bool) -> std::io::Result<ExitC
     never.sort_by_key(|a| std::cmp::Reverse(a.0));
     for (turns, kind, list) in never {
         let names: Vec<_> = list.iter().take(4).map(|a| a.card.as_str()).collect();
-        println!("{turns:>7}  {kind}, {}: {}", list.len(), names.join("; "));
+        let java = list.iter().filter(|a| a.in_java).count();
+        let java = if java > 0 { format!(", {java} IN JAVA") } else { String::new() };
+        println!("{turns:>7}  {kind}, {}{java}: {}", list.len(), names.join("; "));
     }
     println!("\nThe others, with their turns:");
     for (kind, list) in &mut some {
@@ -114,7 +151,8 @@ pub fn run(res: &Path, folders: &[&str], verbose: bool) -> std::io::Result<ExitC
         }
         println!("{kind}: {working} did something, {} did not", list.len());
         for a in list.iter().take(if verbose { usize::MAX } else { 8 }) {
-            println!("{:>7}  {}: {}", a.turns, a.card, a.text.chars().take(200).collect::<String>());
+            let java = if a.in_java { "IN JAVA " } else { "" };
+            println!("{:>7}  {java}{}: {}", a.turns, a.card, a.text.chars().take(200).collect::<String>());
         }
     }
     Ok(ExitCode::SUCCESS)
