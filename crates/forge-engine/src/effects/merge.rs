@@ -104,7 +104,8 @@ impl Act for Mutate {
         (c.zone, c.stay) = (Zone::Nowhere, c.stay + 1);
         let time = g.tick();
         let rules = g.merged_rules(below);
-        let token = g.card(below).merged.first().is_some_and(|top| *top != host && g.card(*top).token);
+        // Java: `Card.isToken` asks the card on top, and the copy of a spell that mutates is one too
+        let token = g.card(below).merged.first().is_some_and(|top| g.card(*top).token);
         let c = g.card_mut(below);
         c.mutated = Some((time, Arc::new(rules)));
         c.token = token;
