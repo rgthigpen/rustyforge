@@ -50,6 +50,7 @@ some lists against this (`sacrificed`, `discarded`), but mana is not part of the
 | Pays the life for a spell twice, 6 instead of 3: Krovikan Rot, cast from the library with Gwenom, Remorseless | `ComputerUtilAbility.getSpellAbilities` keeps the ways to cast a card if the usual one is not possible, and `getOriginalAndAltCostAbilities` then applies the same permission to them once more | Read in Java |
 | Pays 2 life so that a spell costs one colored mana less, and then all of the mana: Defiler of Instinct, if there is another way to cast the spell (Dream Halls) | all copies of a spell share `SpellAbility.pipsToReduce`, and `getOriginalAndAltCostAbilities` empties it when it looks at the next way | Read in Java |
 | Exiles every spell on the stack, and the permanents that abilities there come from, for a cost that wants one spell: Synthesis Pod | `AiCostDecision.visit(CostExileFromStack)` takes whatever on the stack matches, without counting and without asking whether it is a spell | Read in Java |
+| Pays a cumulative upkeep of gaining control of lands with the same land for each age counter: Herald of Leshrac with two counters takes one land, not two | `Cost.mergeTo` makes one `CostGainControl` part for each counter, and `AiCostDecision.visit(CostGainControl)` chooses the lowest-power land for every part before any is paid | Seen in recorded games 2, 31 of seed 97000 |
 
 **In Rust:** choose and pay one part at a time, or take what is already chosen out of every later
 choice, mana included.

@@ -2747,7 +2747,7 @@ impl Follower {
 
     /// What its payer controls by the next time the state is written down, of these. The AI that pays for an ability
     /// as it resolves is not asked about it, and nothing else tells which one it was.
-    fn gained(&self, d: &Decision) -> Option<Vec<usize>> {
+    fn gained(&mut self, d: &Decision) -> Option<Vec<usize>> {
         let dump = self.records.get(self.until + 1..)?;
         let mut picked = Vec::new();
         for r in dump.iter().take_while(|r| !matches!(r.kind(), "state" | "pass" | "act")) {
@@ -2756,6 +2756,11 @@ impl Follower {
             }
             let found = d.choices.iter().position(|c| matches!(c, Choice::Card(x) if self.is(r.id(1), *x)));
             picked.extend(found.filter(|f| picked.len() < d.max && !picked.contains(f)));
+        }
+        // a cumulative upkeep makes a part of the cost for each counter, and the AI decides them all before it pays
+        if picked.len() < d.min {
+            self.fail(format!("{AI_ODDITY}{PAID_TWICE}"));
+            return None;
         }
         Some(picked)
     }
