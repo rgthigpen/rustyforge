@@ -523,6 +523,12 @@ impl Game {
     }
 
     fn present_now(&self, zone: Zone, f: &Filter, ctx: &Ctx) -> Vec<Arc<Snap>> {
+        // what a replacement counts in a graveyard while something resolves is what was there as it began, also if
+        // that same replacement has taken cards out since (Forbidden Crypt: recordings `rec-unused5`, game 182)
+        if let Some(then) = self.graves_then.as_ref().filter(|_| zone == Zone::Graveyard && ctx.before_event) {
+            let then = then.iter().map(|o| if self.is_current(*o) { Some(self.snap(o.id)) } else { self.known(*o) });
+            return then.flatten().filter(|c| self.matches(f, c, ctx)).collect();
+        }
         let moved = match &self.open_batch {
             Some(batch) if ctx.before_event && matches!(zone, Zone::Battlefield | Zone::Graveyard) => &batch.moved[..],
             _ => &[],

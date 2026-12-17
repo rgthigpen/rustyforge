@@ -884,6 +884,9 @@ impl AltCast {
                     | Alt::Blitz
                     | Alt::Cleave
                     | Alt::Dash
+                    // a permission makes its zone any (`GameActionUtil.getMayPlaySpellOptions`): Covert Cutpurse cast
+                    // with Osteomancer Adept, recordings `rec-unused2`, game 370
+                    | Alt::Disturb
                     | Alt::Emerge
                     | Alt::Evoke
                     | Alt::FaceDown

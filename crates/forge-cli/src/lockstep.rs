@@ -111,6 +111,10 @@ const UNNOTICED: &str = "it exiled cards with delve, and nothing noticed that th
 
 const NO_EXTRA: &str = "it cast a spell without paying what that always costs in addition";
 
+/// `TargetOnlyAi.generic` and others choose from `TargetRestrictions.getAllCandidates`, which has the cards on the
+/// stack and not the spells. A person always targets the spell: `TargetSelection.chooseCardFromStack`.
+const SPELL_CARD: &str = "it targeted the card of a spell instead of the spell";
+
 const DYING_BLOCKER: &str = "a dying blocker used an ability when that is not allowed";
 
 /// Lines that make up one state.
@@ -1539,6 +1543,8 @@ impl Follower {
                 number(i32::try_from(made).ok()? - cost)
             }
             Question::X if self.given_for_trigger(source).is_some() => number(self.given_for_trigger(source)?),
+            // nothing tapped for a trigger's "tap any number" cost: the X of the stack is that of what it made then
+            Question::X if self.tapped_none_for_trigger(g, d) => number(0),
             // something turned face up for X. Only what was paid says how much
             Question::X if self.special_paid(source).is_some() => number(self.special_paid(source)?),
             Question::X if !self.records[self.at..self.until].iter().any(|r| !r.used && r.kind() == "stack") => {
@@ -2050,6 +2056,13 @@ impl Follower {
                     && !offered()
                     && g.cards.iter().any(|c| c.printed.name == name)
                 {
+                    // `RandomPlayer.chooseCardName` took the name of a token from a card that had its rules, which
+                    // no person can name, until it was repaired (game 79 of the run a17)
+                    let token = !g.cards.iter().any(|c| c.printed.name == name && !c.token);
+                    if token && self.is_random(d.player) {
+                        self.fail(format!("{RECORDER_FAULT}a random player named a token"));
+                        return None;
+                    }
                     self.fail(format!("{AI_ODDITY}it named a card of another kind than it was asked for"));
                     return None;
                 }
@@ -2382,6 +2395,14 @@ impl Follower {
         let card = *self.ids.get(&r.id(3))?;
         if self.sacrificed_too_often(i) {
             self.fail(format!("{AI_ODDITY}it paid a sacrifice with something already sacrificed for mana"));
+            return None;
+        }
+        // what is done to the spell then is not done to it: Undersimplify and Denied! counter nothing
+        let java = self.records[i].id(3);
+        let stacked = (i..self.until).find(|j| self.records[*j].kind() == "stack" && self.records[*j].id(2) == java);
+        if stacked.is_some_and(|j| self.records[j].get(6).split([',', ';']).any(|t| t.contains('!'))) {
+            let blame = if self.is_random(d.player) { RANDOM_ODDITY } else { AI_ODDITY };
+            self.fail(format!("{blame}{SPELL_CARD}"));
             return None;
         }
         let r = &self.records[i];
@@ -2890,20 +2911,19 @@ impl Follower {
     fn dying_blocker(&self, g: &Game, p: PlayerId, act: &Record) -> bool {
         let Some(card) = self.ids.get(&act.id(3)).copied() else { return false };
         let hand = g.player(p).hand.len() as i32;
-        let no_cards = |a: &Activated| {
+        // too few cards, or none of the kind (Borborygmos Enraged with no land: recordings `rec-unused3`, game 95)
+        let no_cards = |i: usize, a: &Activated| {
             let of = |p: &forge_engine::rules::Part| matches!(p.pay, Pay::Discard(What::Cards(_)));
             a.cost.parts.iter().any(|p| of(p) && matches!(p.amount, Amount::Fixed(n) if n > hand))
+                || a.cost.parts.iter().any(of) && !g.can_activate(p, card, i, a)
         };
         let blocking = g.combat.iter().flat_map(|c| &c.attacks).flat_map(|a| &a.blockers).any(|b| b.id == card);
         act.get(2) == "use"
             && g.phase == Phase::DeclareBlockers
             && blocking
-            && g.card(card)
-                .rules
-                .activated
-                .iter()
-                .enumerate()
-                .any(|(i, a)| same_text(g, card, &a.text, act.get(4)) && (!g.usable_now(p, card, i, a) || no_cards(a)))
+            && g.card(card).rules.activated.iter().enumerate().any(|(i, a)| {
+                same_text(g, card, &a.text, act.get(4)) && (!g.usable_now(p, card, i, a) || no_cards(i, a))
+            })
     }
 
     /// Whether something is tapped for mana after it was sacrificed for other mana.
@@ -3219,6 +3239,26 @@ impl Follower {
         let left = |r: &&&Record| r.kind() == "move" && matches!(r.get(2), "Battlefield" | "Graveyard");
         let cards = given.iter().filter(|r| left(r) || r.kind() == "tap");
         taken.next().or(Some(cards.count() as i32).filter(|n| *n > 0))
+    }
+
+    /// A triggered ability that costs tapping any number of permanents, which Java paid without tapping any and
+    /// without mana (Yotia Declares War: recordings `rec-unused1`, game 298).
+    fn tapped_none_for_trigger(&self, g: &Game, d: &Decision) -> bool {
+        let Some(id) = d.source else { return false };
+        let source = self.java(id);
+        let taps = |c: &forge_engine::rules::Cost| {
+            c.parts.iter().any(|p| matches!(p.pay, Pay::TapOthers { .. }) && !matches!(p.amount, Amount::Fixed(_)))
+        };
+        if !g.card(id).rules.triggers.iter().filter_map(|t| t.cost.as_ref()).any(taps) {
+            return false;
+        }
+        let now = &self.records[self.at..self.until];
+        let Some(cost) = now.iter().position(|r| r.kind() == "cost" && Some(r.id(2)) == source && r.get(3) == "yes")
+        else {
+            return false;
+        };
+        let mut next = now[cost + 1..].iter();
+        next.next().is_some_and(|r| r.kind() == "paying" && Some(r.id(2)) == source && r.get(3) == "{0}")
     }
 
     /// Whether a triggered ability with a cost was paid for: wanted first, and then possible.

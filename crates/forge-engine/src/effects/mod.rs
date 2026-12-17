@@ -263,6 +263,8 @@ impl Game {
         self.reset_triggers();
         let this = self.tick();
         let before = self.resolving.replace(this);
+        let graves = self.cards_in(Zone::Graveyard).into_iter().map(|id| self.obj(id)).collect();
+        let graves_before = self.graves_then.replace(Arc::new(graves));
         // Java: `MagicStack.resolveStack` gives the player to whoever controlled them as it was cast
         let ruled = item.spell.and_then(|id| self.card_mut(id).decided_while_resolving.take());
         if let Some(by) = ruled {
@@ -276,6 +278,7 @@ impl Game {
             return Err(Stop::Restarted);
         }
         self.resolving = before;
+        self.graves_then = graves_before;
         self.refresh();
         // Java: `resolveStack` ends with `checkStaticAbilities`, which runs `TriggerType.Always`
         self.bless();

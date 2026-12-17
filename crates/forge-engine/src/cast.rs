@@ -454,6 +454,21 @@ impl Game {
         self.owed(&self.raised(&cost, &bill), 0, &bill).is_nothing()
     }
 
+    /// Whether what is left to pay for a spell that an effect casts can be paid, and it has targets. If not, nobody
+    /// is forced to cast it: Forge's AI declines (`PlayerControllerAi.playSaFromPlayEffect`), and a person cancels
+    /// paying (New Blood without an untapped Vampire, from Jeleva, Nephalia's Scourge: recordings `rec-unused6`,
+    /// game 293).
+    pub(crate) fn could_pay_for(&self, p: PlayerId, id: CardId, way: Way, terms: &Terms) -> bool {
+        let listed = self.as_face(id, way.face);
+        let source = self.as_face(id, self.face_cast(id, way));
+        let cost = plain_cost(&listed.rules, way, Some(terms));
+        let spell = spell_of(&listed.rules, &source.rules, way);
+        let mut ctx = Ctx { you: p, kind: AbilityKind::Spell, ..self.ctx_of(source) };
+        let cast = Cast { way, alt: terms.alt, from: self.card(id).zone, by: p, copied: false };
+        Arc::make_mut(&mut ctx.source).cast = Some(cast);
+        self.can_start(p, &cost, Of::Spell, spell.as_deref(), &ctx)
+    }
+
     fn is_legend(&self, p: PlayerId, id: CardId) -> bool {
         let c = self.card(id);
         c.controller == p
@@ -524,7 +539,8 @@ impl Game {
         false
     }
 
-    fn can_activate(&self, p: PlayerId, id: CardId, index: usize, a: &Activated) -> bool {
+    /// Whether the ability can be activated now and paid for.
+    pub fn can_activate(&self, p: PlayerId, id: CardId, index: usize, a: &Activated) -> bool {
         self.usable_now(p, id, index, a)
             && (self.full_cost(id, &a.cost).is_some_and(|cost| self.can_start_for(p, id, a, &cost))
                 || self.other_costs(p, id, a).iter().any(|cost| self.can_start_for(p, id, a, cost)))

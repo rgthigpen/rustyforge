@@ -1778,11 +1778,14 @@ class RandomPlayer extends PlayerControllerAi {
             return super.chooseCardName(sa, cpp, valid, message);
         }
         java.util.TreeSet<String> names = new java.util.TreeSet<>();
+        forge.card.CardDb cards = forge.StaticData.instance().getCommonCards();
         for (Card c : getGame().getCardsInGame()) {
-            // a token is no card, and its name is no card name
+            // a token is no card, and its name is no card name, also where the rules of something else are a token's:
+            // a person chooses from the cards there are (PlayerControllerHuman.chooseCardName), which have no
+            // "Spirit Token" (game 79 of the run a17)
             if (c.getRules() != null && !c.isToken()) {
                 for (ICardFace face : c.getRules().getAllFaces()) {
-                    if (face != null && cpp.test(face)) {
+                    if (face != null && cpp.test(face) && cards.contains(face.getName())) {
                         names.add(face.getName());
                     }
                 }
