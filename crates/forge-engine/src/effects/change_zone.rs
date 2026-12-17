@@ -458,6 +458,16 @@ impl Landing {
         }
         let able = ids.iter().copied().filter(|id| !self.transformed || g.can_transform(*id, false));
         let able: Vec<_> = able.filter(|id| to != Zone::Exile || !g.cant_exile(*id)).collect();
+        // a copy of a spell is only taken off the stack. Java: `GameAction.changeZone` with `isCopiedSpell`
+        let copy = |g: &Game, id: CardId| g.card(id).zone == Zone::Stack && g.card(id).token && to != Zone::Battlefield;
+        let (copies, able): (Vec<_>, Vec<_>) = able.into_iter().partition(|id| self.ends_spell && copy(g, *id));
+        for id in copies {
+            g.say(|g| format!("{} is gone", g.name(id)));
+            let gone = g.stack.iter().filter(|s| s.spell == Some(id)).cloned().map(Arc::new);
+            let gone: Vec<_> = gone.collect();
+            g.taken_off_stack.extend(gone);
+            g.end_spell_copy(id);
+        }
         let ids = &able[..];
         let before: Vec<_> = ids.iter().map(|id| (g.obj(*id), g.card(*id).zone)).collect();
         for id in ids {
