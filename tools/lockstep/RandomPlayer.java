@@ -768,9 +768,11 @@ class RandomPlayer extends PlayerControllerAi {
             return null;
         }
         TargetChoices old = sa.getTargets();
+        // a copy of a spell that never had targets (Psychic Rebuttal) gets as many as a person has to choose
+        int n = old.isEmpty() ? sa.getMinTargets() : old.size();
         sa.clearTargets();
-        pick(sa, old.size(), filter);
-        if (sa.getTargets().size() == old.size()) {
+        pick(sa, n, filter);
+        if (sa.getTargets().size() == n) {
             return sa.getTargets();
         }
         sa.setTargets(old);
