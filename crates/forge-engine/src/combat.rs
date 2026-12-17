@@ -484,9 +484,10 @@ impl Game {
             // Java: `PhaseHandler.declareBlockersFor`
             let declares = self.player(p).blocks_by.unwrap_or(p);
             // Java: `CombatUtil.canBlock(Player, Combat)`, then the replacement effects of Camouflage
-            if self.can_block_any(p, &combat) {
+            let declaring = replace::What::DeclareBlockers { declarer: declares };
+            if self.could_be_replaced(&declaring) && self.can_block_any(p, &combat) {
                 self.combat = Some(combat.clone());
-                let mut event = Attempt::about_player(p, replace::What::DeclareBlockers { declarer: declares });
+                let mut event = Attempt::about_player(p, declaring);
                 if self.replace(io, &mut event)?.is_some() {
                     combat = self.combat.clone().unwrap_or(combat);
                     continue;

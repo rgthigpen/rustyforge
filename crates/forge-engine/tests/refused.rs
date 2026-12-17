@@ -237,3 +237,86 @@ fn thoughtsteal_sprites_offers_vendilion_clique() {
     let sprites = common::rules("Thoughtsteal Sprites");
     assert_eq!(sprites.name, "Thoughtsteal Sprites");
 }
+
+/// Java: `CopySpellAbility` with `Defined$ Remembered` copies the spell of the countered card as it is in the
+/// graveyard, without targets: the copy has nothing to aim at unless its controller chooses new targets
+/// (seed 98200, where every copy fizzled).
+#[test]
+fn psychic_rebuttal_copies_the_countered_spell_without_its_targets() {
+    let mut p = Position::new();
+    p.field(ME, &["Island", "Island"]);
+    p.put(ME, Zone::Graveyard, &["Opt", "Shock"]);
+    p.hand(ME, &["Psychic Rebuttal"]);
+    p.field(YOU, &["Mountain"]);
+    let bolt = p.hand(YOU, &["Lightning Bolt"])[0];
+    p.moves(YOU, &["cast Lightning Bolt", "me"]);
+    p.moves(ME, &["respond", "cast Psychic Rebuttal", "Lightning Bolt"]);
+    p.run(1);
+    assert_eq!(p.zone(bolt), Zone::Graveyard, "{}", p.log());
+    assert!(p.log().contains("me copies Lightning Bolt"), "{}", p.log());
+    assert_eq!((p.life(ME), p.life(YOU)), (20, 20), "{}", p.log());
+
+    // the copy can be given a target
+    let mut p = Position::new();
+    p.field(ME, &["Island", "Island"]);
+    p.put(ME, Zone::Graveyard, &["Opt", "Shock"]);
+    p.hand(ME, &["Psychic Rebuttal"]);
+    p.field(YOU, &["Mountain"]);
+    p.hand(YOU, &["Lightning Bolt"]);
+    p.moves(YOU, &["cast Lightning Bolt", "me"]);
+    p.moves(ME, &["respond", "cast Psychic Rebuttal", "then no", "you"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (20, 17), "{}", p.log());
+
+    // without spell mastery there is no copy
+    let mut p = Position::new();
+    p.field(ME, &["Island", "Island"]);
+    p.put(ME, Zone::Graveyard, &["Opt"]);
+    p.hand(ME, &["Psychic Rebuttal"]);
+    p.field(YOU, &["Mountain"]);
+    p.hand(YOU, &["Lightning Bolt"]);
+    p.moves(YOU, &["cast Lightning Bolt", "me"]);
+    p.moves(ME, &["respond", "cast Psychic Rebuttal", "Lightning Bolt"]);
+    p.run(1);
+    assert!(!p.log().contains("copies"), "{}", p.log());
+}
+
+/// Java: `UseOriginalHost$` puts the exiled card itself back onto the stack as the copy, with the targets and X it
+/// had, and it goes to the graveyard afterwards (seed 98200).
+#[test]
+fn ertais_meddling_puts_the_card_back_onto_the_stack_as_it_was() {
+    let mut p = Position::new();
+    p.field(ME, &["Island", "Island"]);
+    p.hand(ME, &["Ertai's Meddling"]);
+    p.field(YOU, &["Mountain"]);
+    let bolt = p.hand(YOU, &["Lightning Bolt"])[0];
+    p.moves(YOU, &["cast Lightning Bolt", "me"]);
+    p.moves(ME, &["respond", "cast Ertai's Meddling", "1", "Lightning Bolt"]);
+    p.run(1);
+    assert_eq!(p.zone(bolt), Zone::Exile, "{}", p.log());
+    assert_eq!(p.game.snap(bolt).counters(&CounterKind::Named("DELAY".into())), 1, "{}", p.log());
+    assert_eq!(p.life(ME), 20, "{}", p.log());
+    // in the upkeep of its controller
+    p.run(1);
+    assert_eq!(p.zone(bolt), Zone::Graveyard, "{}", p.log());
+    assert_eq!(p.life(ME), 17, "{}", p.log());
+    assert!(p.game.player(YOU).command.is_empty(), "{}", p.log());
+}
+
+/// Java: `CamouflageEffect`. A person divides creatures into one pile for each attacker; what cannot block the
+/// attacker that its pile goes to does not block.
+#[test]
+fn camouflage_has_the_defender_divide_creatures_into_piles() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest"]);
+    p.field(ME, &["Serra Angel"]);
+    p.hand(ME, &["Camouflage"]);
+    let blockers = p.field(YOU, &["Grizzly Bears", "Giant Spider"]);
+    p.moves(ME, &["attack Serra Angel", "declareattackers", "cast Camouflage"]);
+    p.moves(YOU, &["then Grizzly Bears", "Giant Spider"]);
+    p.run(1);
+    // only the spider can block a creature with flying
+    assert_eq!(p.zone(blockers[0]), Zone::Battlefield, "{}", p.log());
+    assert!(p.log().contains("Giant Spider blocks Serra Angel"), "{}", p.log());
+    assert!(!p.log().contains("Grizzly Bears blocks"), "{}", p.log());
+}
