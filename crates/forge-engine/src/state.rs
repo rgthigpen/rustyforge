@@ -1518,6 +1518,15 @@ impl Game {
         usize::from(now.map_or(p, |r| r.by).0)
     }
 
+    /// From now on whoever decides for `by` decides for `p` as well, until [`Game::end_reign`] with what this returns.
+    /// Java: `Player.addController`, whose `createMindSlaveController` asks the lobby player of `by`, which is that of
+    /// whoever controls `by` at the time.
+    pub(crate) fn give_reign(&mut self, p: PlayerId, by: PlayerId) -> PlayerId {
+        let by = PlayerId(u8::try_from(self.who_decides(by)).unwrap_or(by.0));
+        self.player_mut(p).reigns.push(Reign { by, combat: false, begun: true });
+        by
+    }
+
     /// Ends the last time that `by` decided for `p` for a while.
     pub(crate) fn end_reign(&mut self, p: PlayerId, by: PlayerId) {
         let reigns = &mut self.player_mut(p).reigns;

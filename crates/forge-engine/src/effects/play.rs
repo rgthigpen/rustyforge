@@ -255,12 +255,10 @@ impl Act for Play {
         let amount = self.amount.as_ref().map(|n| g.amount(n, ctx, steps));
         // Java: `PlayEffect` with `ControlledByPlayer$`, as `Player.addController`
         let by = self.controlled_by.as_ref().and_then(|d| g.defined_players(d, ctx, steps).first().copied());
-        if let Some(by) = by {
-            g.player_mut(p).reigns.push(crate::state::Reign { by, combat: false, begun: true });
-        }
+        let reign = by.map(|by| g.give_reign(p, by));
         let played = self.play(g, io, ctx, p, cards, amount);
-        if let Some(by) = by {
-            g.end_reign(p, by);
+        if let Some(reign) = reign {
+            g.end_reign(p, reign);
         }
         let played = played?;
         if let Some(by) = by {
