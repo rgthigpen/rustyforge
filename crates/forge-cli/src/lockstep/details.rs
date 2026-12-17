@@ -147,7 +147,10 @@ impl Follower {
             let usual = (!there).then(|| types(&front.types, front));
             let java_types = self.types_of.get(&java).cloned().or(usual).unwrap_or_else(|| "unknown".to_owned());
             let here = types(&c.rules.types, &c.rules);
-            if java_types != here {
+            // Java: `PlayerControllerAi.playSaFromPlayEffect` can say no after the card was turned up to look at
+            // what can be cast, and then nothing turns it down. Here it is a no that turns it down again
+            let turned_up = c.face.is_down() && c.zone == Zone::Exile && java_types == types(&front.types, front);
+            if java_types != here && !turned_up {
                 out.push(format!("types of {} in {:?}: Java {java_types}, here {here}", g.name(id), c.zone));
             }
             if !there {

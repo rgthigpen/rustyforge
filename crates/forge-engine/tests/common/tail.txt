@@ -917,3 +917,15 @@ ManaCost:1
 Types:Artifact Creature Wall
 PT:0/4
 K:Defender
+
+Name:Hatchery Keeper
+ManaCost:1 B
+Types:Creature Dragon
+PT:1/1
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Card.Self | Execute$ TrigPlay | TriggerDescription$ When CARDNAME dies, you may cast a creature spell from among cards you own in exile with hatching counters on them without paying its mana cost.
+SVar:TrigPlay:DB$ Play | Valid$ Creature.YouOwn+counters_GE1_HATCHING | ValidSA$ Spell.Creature | ValidZone$ Exile | Controller$ You | WithoutManaCost$ True | Optional$ True
+
+Name:Hatching Spell
+ManaCost:1
+Types:Instant
+A:SP$ Dig | Defined$ Player | DigNum$ 1 | ChangeNum$ All | DestinationZone$ Exile | ExileWithCounters$ HATCHING | ExileFaceDown$ True

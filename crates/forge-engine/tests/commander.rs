@@ -616,3 +616,24 @@ fn what_is_discovered_and_must_not_be_cast_is_offered_anyway() {
         assert_eq!(p.zone(found), zone, "{answer}: {}", p.log());
     }
 }
+
+/// Java: `PlayEffect` turns a face-down card up to look at what can be cast, and turns it down again if it is
+/// declined. If it is wanted but then not cast, nothing turns it down.
+fn hatching(answers: &[&str]) -> (Position, CardId, CardId) {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp", "Swamp", "Swamp", "Swamp"]);
+    let keeper = p.field(ME, &["Hatchery Keeper"])[0];
+    let bears = p.put(ME, Zone::Library, &["Grizzly Bears"])[0];
+    p.game.player_mut(ME).library.rotate_right(1);
+    p.hand(ME, &["Hatching Spell", "Murder"]);
+    let moves = ["cast Murder", "Hatchery Keeper", "respond", "cast Hatching Spell"];
+    p.moves(ME, &[&moves[..], answers].concat());
+    p.run(1);
+    (p, keeper, bears)
+}
+
+#[test]
+fn a_face_down_card_stays_down_if_nobody_wants_to_cast_it() {
+    let (p, keeper, bears) = hatching(&["no"]);
+    assert_eq!((p.zone(keeper), p.game.card(bears).face.is_down()), (Zone::Graveyard, true), "{}", p.log());
+}

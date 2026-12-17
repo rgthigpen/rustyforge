@@ -359,11 +359,6 @@ impl Play {
             }
             let Some(i) = picked else {
                 *g = before;
-                // Java: `PlayEffect` turns it up before it looks for what can be cast, and nothing turns it down if
-                // there is nothing (`getSpellsFromPlayEffect` leaves nothing)
-                if was_down && !self.copy && g.show_face(id, Face::Original) {
-                    g.refresh();
-                }
                 continue;
             };
             left -= 1;
