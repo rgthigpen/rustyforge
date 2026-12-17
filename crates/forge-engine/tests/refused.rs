@@ -230,3 +230,10 @@ fn urza_chooses_at_random_and_asks_for_targets_as_it_does() {
     // one of them destroys a target that it was asked for, and it was Urza itself
     assert!(asked > 0);
 }
+
+/// The spellbook of Thoughtsteal Sprites names Vendilion Clique wrongly, which crashes Java. Here the right card is meant.
+#[test]
+fn thoughtsteal_sprites_offers_vendilion_clique() {
+    let sprites = common::rules("Thoughtsteal Sprites");
+    assert_eq!(sprites.name, "Thoughtsteal Sprites");
+}

@@ -316,3 +316,167 @@ ManaCost:no cost
 Colors:blue
 Types:Creature Octopus
 PT:8/8
+
+Name:Thoughtsteal Sprites
+ManaCost:1 U
+Types:Creature Faerie Rogue
+PT:2/1
+K:Flying
+K:Double team
+T:Mode$ SpellCast | ValidActivatingPlayer$ You | TriggerZones$ Battlefield | OpponentTurn$ True | Execute$ TrigDraft | ActivationLimit$ 1 | TriggerDescription$ Whenever you cast a spell during an opponent's turn, draft a card from CARDNAME's spellbook, then discard a card. This ability triggers only once each turn.
+SVar:TrigDraft:DB$ Draft | Spellbook$ Bitterblossom,Brazen Borrower,Faebloom Trick,Faerie Fencing,Faerie Mastermind,Flitterwing Nuisance,Glen Elendra Guardian,High Fae Prankster,Hypnotic Sprite,Likeness Looter,Pestermite,Picklock Prankster,Spell Stutter,Vendillion Clique,Voracious Tome-Skimmer | SubAbility$ DBDiscard
+SVar:DBDiscard:DB$ Discard | Defined$ You | Mode$ TgtChoose | NumCards$ 1
+
+Name:Vendilion Clique
+ManaCost:1 U U
+Types:Legendary Creature Faerie Wizard
+PT:3/1
+K:Flying
+K:Flash
+T:Mode$ ChangesZone | ValidCard$ Card.Self | Origin$ Any | Destination$ Battlefield | Execute$ TrigPickCard | TriggerDescription$ When CARDNAME enters, look at target player's hand. You may choose a nonland card from it. If you do, that player reveals the chosen card, puts it on the bottom of their library, then draws a card.
+SVar:TrigPickCard:DB$ ChangeZone | ValidTgts$ Player | Origin$ Hand | Destination$ Library | LibraryPosition$ -1 | ChangeType$ Card.nonLand | ChangeNum$ 1 | Hidden$ True | RememberChanged$ True | Chooser$ You | Optional$ True | IsCurse$ True | SubAbility$ DBDraw
+SVar:DBDraw:DB$ Draw | Defined$ Targeted | NumCards$ 1 | SubAbility$ DBCleanup | ConditionDefined$ Remembered | ConditionPresent$ Card | ConditionCompare$ EQ1
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+
+Name:Bitterblossom
+ManaCost:1 B
+Types:Kindred Enchantment Faerie
+T:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigLoseLife | TriggerDescription$ At the beginning of your upkeep, you lose 1 life and create a 1/1 black Faerie Rogue creature token with flying.
+SVar:TrigLoseLife:DB$ LoseLife | LifeAmount$ 1 | SubAbility$ DBToken
+SVar:DBToken:DB$ Token | TokenScript$ b_1_1_faerie_rogue_flying | TokenOwner$ You
+
+
+Name:Faerie Fencing
+ManaCost:X B
+Types:Instant
+A:SP$ Pump | ValidTgts$ Creature | NumAtt$ -XPlus | NumDef$ -XPlus | IsCurse$ True | SpellDescription$ Target creature gets -X/-X until end of turn. That creature gets an additional -3/-3 until end of turn if you controlled a Faerie as you cast this spell.
+SVar:X:Count$xPaid
+SVar:XPlus:Count$xPaid/Plus.Y
+SVar:Y:Count$Compare FaerieCheck GE1.3.0
+SVar:FaerieCheck:Count$LastStateBattlefieldWithFallback Faerie.YouCtrl
+DeckHints:Type$Faerie
+
+Name:Faerie Mastermind
+ManaCost:1 U
+Types:Creature Faerie Rogue
+PT:2/1
+K:Flash
+K:Flying
+T:Mode$ Drawn | ValidPlayer$ Opponent | Number$ 2 | TriggerZones$ Battlefield | Execute$ TrigDraw | TriggerDescription$ Whenever an opponent draws their second card each turn, you draw a card.
+SVar:TrigDraw:DB$ Draw | Defined$ You | NumCards$ 1
+A:AB$ Draw | Cost$ 3 U | Defined$ Player | SpellDescription$ Each player draws a card.
+
+Name:Flitterwing Nuisance
+ManaCost:U
+Types:Creature Faerie Rogue
+PT:2/2
+K:Flying
+K:etbCounter:M1M1:1
+A:AB$ Effect | Cost$ 2 U RemoveAnyCounter<1/Any/CARDNAME/this creature> | Triggers$ TriggerDamage | SpellDescription$ Whenever a creature you control deals combat damage to a player or planeswalker this turn, draw a card.
+SVar:TriggerDamage:Mode$ DamageDone | ValidSource$ Creature.YouCtrl | ValidTarget$ Player,Planeswalker | CombatDamage$ True | Execute$ TrigDraw | TriggerDescription$ Whenever a creature you control deals combat damage to a player or planeswalker this turn, draw a card.
+SVar:TrigDraw:DB$ Draw
+
+Name:High Fae Prankster
+ManaCost:2 U B
+Types:Creature Faerie Rogue
+PT:1/4
+K:Flying
+K:Deathtouch
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigCharm | TriggerDescription$ When CARDNAME enters, ABILITY
+SVar:TrigCharm:DB$ Charm | MinCharmNum$ 0 | Choices$ Exchange,Switch
+SVar:Exchange:DB$ ExchangePower | ValidTgts$ Creature | TargetMin$ 2 | TargetMax$ 2 | TargetUnique$ True | BasePower$ True | Duration$ Perpetual | SpellDescription$ Perpetually exchange target creature's base power with another target creature's base power.
+SVar:Switch:DB$ Animate | Duration$ Perpetual | Power$ 4 | Toughness$ 1 | SpellDescription$ CARDNAME perpetually has base power and toughness 4/1.
+SVar:NeedsToPlay:Creature.OppCtrl+powerGE4
+
+
+Name:Likeness Looter
+ManaCost:U B
+Types:Creature Faerie Shapeshifter
+PT:1/1
+K:Flying
+A:AB$ Draw | Cost$ T | SubAbility$ DBDiscard | SpellDescription$ Draw a card, then discard a card.
+SVar:DBDiscard:DB$ Discard | Mode$ TgtChoose
+A:AB$ Clone | Cost$ X | ValidTgts$ Creature.YouOwn+cmcEQX | TgtZone$ Graveyard | TgtPrompt$ Select target creature card in your graveyard | SorcerySpeed$ True | GainThisAbility$ True | AddKeywords$ Flying | SpellDescription$ CARDNAME becomes a copy of target creature card in your graveyard with mana value X, except it has flying and this ability. Activate only as a sorcery.
+SVar:X:Count$xPaid
+DeckHas:Ability$Discard
+DeckHints:Ability$Graveyard
+
+Name:Pestermite
+ManaCost:2 U
+Types:Creature Faerie Rogue
+PT:2/1
+K:Flying
+K:Flash
+T:Mode$ ChangesZone | ValidCard$ Card.Self | Origin$ Any | Destination$ Battlefield | Execute$ TrigTapOrUntap | OptionalDecider$ You | TriggerDescription$ When CARDNAME enters, you may tap or untap target permanent.
+SVar:TrigTapOrUntap:DB$ TapOrUntap | ValidTgts$ Permanent
+
+
+Name:Spell Stutter
+ManaCost:1 U
+Types:Instant
+A:SP$ Counter | TargetType$ Spell | ValidTgts$ Card | UnlessCost$ Y | StackDescription$ SpellDescription | SpellDescription$ Counter target spell unless its controller pays {2} plus an additional {1} for each Faerie you control.
+SVar:Y:Count$Valid Faerie.YouCtrl/Plus.2
+DeckHints:Type$Faerie
+
+Name:b_1_1_faerie_rogue_flying
+ManaCost:no cost
+Colors:black
+Types:Creature Faerie Rogue
+PT:1/1
+K:Flying
+
+
+
+
+
+
+Name:Brazen Borrower
+ManaCost:1 U U
+Types:Creature Faerie Rogue
+PT:3/1
+K:Flash
+K:Flying
+S:Mode$ CantBlockBy | ValidAttacker$ Creature.withoutFlying | ValidBlocker$ Creature.Self | Description$ CARDNAME can block only creatures with flying.
+AlternateMode:Adventure
+ALTERNATE
+Name:Petty Theft
+ManaCost:1 U
+Types:Instant Adventure
+A:SP$ ChangeZone | ValidTgts$ Permanent.nonLand+OppCtrl | TgtPrompt$ Select target nonland permanent an opponent controls | Origin$ Battlefield | Destination$ Hand | SpellDescription$ Return target nonland permanent an opponent controls to its owner's hand.
+
+Name:Voracious Tome-Skimmer
+ManaCost:UB UB UB
+Types:Creature Faerie Rogue
+PT:2/3
+K:Flying
+T:Mode$ SpellCast | ValidCard$ Card | ValidActivatingPlayer$ You | TriggerZones$ Battlefield | OpponentTurn$ True | Execute$ TrigDraw | TriggerDescription$ Whenever you cast a spell during an opponent's turn, you may pay 1 life. If you do, draw a card.
+SVar:TrigDraw:AB$ Draw | Cost$ PayLife<1> | NumCards$ 1
+
+Name:Hypnotic Sprite
+ManaCost:U U
+Types:Creature Faerie
+PT:2/1
+K:Flying
+AlternateMode:Adventure
+ALTERNATE
+Name:Mesmeric Glare
+ManaCost:2 U
+Types:Instant Adventure
+A:SP$ Counter | TargetType$ Spell | TgtPrompt$ Select target spell with mana value 3 or less | ValidTgts$ Card.cmcLE3 | SpellDescription$ Counter target spell with mana value 3 or less. (Then exile this card. You may cast the creature later from exile.)
+
+Name:Picklock Prankster
+ManaCost:1 U
+Types:Creature Faerie Rogue
+PT:1/3
+K:Flying
+K:Vigilance
+DeckHas:Ability$Mill|Graveyard
+DeckHints:Type$Instant|Sorcery|Faerie
+AlternateMode:Adventure
+ALTERNATE
+Name:Free the Fae
+ManaCost:1 U
+Types:Instant Adventure
+A:SP$ Mill | NumCards$ 4 | RememberMilled$ True | SubAbility$ DBChangeZone | SpellDescription$ Mill four cards. Then put an instant, sorcery, or Faerie card from among the milled cards into your hand.
+SVar:DBChangeZone:DB$ ChangeZone | Hidden$ True | Origin$ Graveyard,Exile | Mandatory$ True | Destination$ Hand | ChangeType$ Card.IsRemembered+Faerie,Card.IsRemembered+Sorcery,Card.IsRemembered+Instant | SelectPrompt$ Put an instant, sorcery, or Faerie card from among the milled cards into your hand | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
