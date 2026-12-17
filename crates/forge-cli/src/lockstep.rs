@@ -1875,10 +1875,15 @@ impl Follower {
                 let copy = d.source.filter(|id| g.card(*id).token);
                 let original =
                     |c: JavaId| self.ids.get(&c).is_some_and(|id| copy.is_some_and(|copy| g.name(*id) == g.name(copy)));
-                let picks = self.find("picks", |r| {
+                // only what comes before the spell is on the stack: what comes after is for the next one that is played
+                let until_cast = (self.at..self.until)
+                    .find(|i| self.records[*i].kind() == "stack" && !self.records[*i].used)
+                    .unwrap_or(self.until);
+                let picks = (self.at..until_cast).find(|i| {
+                    let r = &self.records[*i];
                     let about_it = |c: JavaId| Some(c) == source || original(c);
                     let about_it = r.get(3) == "refused" || list(r.get(4)).any(about_it);
-                    about_it && player(r.get(1)) == Some(d.player)
+                    !r.used && r.kind() == "picks" && about_it && player(r.get(1)) == Some(d.player)
                 });
                 if let Some(i) = picks {
                     self.done(i);
