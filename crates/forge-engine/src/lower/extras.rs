@@ -108,12 +108,20 @@ impl Lower<'_> {
                 let copies = if keyword == K::Replicate { " | Amount$ PaidTimes".to_owned() } else { more };
                 let effect =
                     format!("DB$ CopySpellAbility | Defined$ TriggeredSpellAbility | MayChooseTarget$ True{copies}");
-                let trigger = "Mode$ SpellCast | ValidCard$ Card.Self | TriggerZones$ Stack | CheckSVar$ PaidTimes \
-                               | Execute$ KeywordEffect";
+                // Java: `CardFactoryUtil`, where casualty says nothing
+                let words = match keyword {
+                    K::Replicate => " | TriggerDescription$ Copy CARDNAME for each time you paid its replicate cost.",
+                    K::Conspire => " | TriggerDescription$ Copy CARDNAME if its conspire cost was paid",
+                    _ => "",
+                };
+                let trigger = format!(
+                    "Mode$ SpellCast | ValidCard$ Card.Self | TriggerZones$ Stack | CheckSVar$ PaidTimes \
+                     | Execute$ KeywordEffect{words}"
+                );
                 let paid = format!("Count$Paid{}", extra.name());
                 let named = format!("Count$Paid{}/Minus.1", Extra::CasualtyX.name());
                 let svars = [("KeywordEffect", &effect[..]), ("PaidTimes", &paid), ("KwCasualty", &named)];
-                self.made_up(trigger, &svars, Tag::Plain, rules)?;
+                self.made_up(&trigger, &svars, Tag::Plain, rules)?;
             }
             K::Squad | K::Offspring => {
                 let (extra, more) = match keyword {
