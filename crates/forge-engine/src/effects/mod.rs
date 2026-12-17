@@ -263,11 +263,14 @@ impl Game {
         self.reset_triggers();
         let this = self.tick();
         let before = self.resolving.replace(this);
+        let graves = self.cards_in(Zone::Graveyard).into_iter().map(|id| self.obj(id)).collect();
+        let graves_before = self.graves_then.replace(Arc::new(graves));
         let fizzled = self.resolve_item(io, &mut item)?;
         if self.restarted {
             return Err(Stop::Restarted);
         }
         self.resolving = before;
+        self.graves_then = graves_before;
         self.refresh();
         // Java: `resolveStack` ends with `checkStaticAbilities`, which runs `TriggerType.Always`
         self.bless();

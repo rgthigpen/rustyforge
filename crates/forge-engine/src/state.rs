@@ -1076,6 +1076,9 @@ pub struct Game {
     pub last_damage: i32,
     /// A number for the spell or ability that is resolving, if any.
     pub resolving: Option<u64>,
+    /// The graveyards as the spell or ability that is resolving began. Java: `Game.copyLastState` in
+    /// `MagicStack.resolveStack`, which replacement effects count from (`getLastStateGraveyard`).
+    pub graves_then: Option<Arc<Vec<Obj>>>,
     /// Replacement effects that are being applied. Each gets one chance at an event.
     pub applying: Vec<(CardId, Arc<Replacement>)>,
     /// What left the battlefield during the current effect. Some of its abilities still trigger.
@@ -1231,6 +1234,7 @@ impl Game {
             at_turns: Vec::new(),
             extra_phases: Vec::new(),
             resolving: None,
+            graves_then: None,
             applying: Vec::new(),
             departed: Vec::new(),
             seen_leaving: Vec::new(),
