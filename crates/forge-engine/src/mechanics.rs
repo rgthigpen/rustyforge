@@ -88,7 +88,9 @@ impl Lower<'_> {
             Keyword::ReadAhead => return Ok(true),
             Keyword::Devour => {
                 let valid = fields.next().filter(|t| !t.is_empty()).unwrap_or("Creature");
-                rules.enters.push(Enters::Devour(self.filter(&format!("{valid}.Other"))?, number()?));
+                // Java: the counters are `Count$RememberedSize/Times.X`, and the X of the card has to be that size
+                let n = if n == "X" { None } else { Some(number()?) };
+                rules.enters.push(Enters::Devour(self.filter(&format!("{valid}.Other"))?, n));
                 return Ok(true);
             }
             Keyword::Tribute => {

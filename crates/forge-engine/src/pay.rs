@@ -333,6 +333,10 @@ impl Game {
             }
             Pay::TapThis(id) => field().filter(|c| c == id && !self.card(*c).tapped).collect(),
             Pay::Sacrifice(What::Source) | Pay::Return(What::Source) => field().filter(|id| *id == source).collect(),
+            // Java: `CostGainControl.canPay` looks at every permanent
+            Pay::GainControl(What::Cards(f)) => {
+                fit(&mut self.battlefield.iter().copied().filter(|id| self.can_be_controlled(*id, p)), f)
+            }
             Pay::Sacrifice(What::Cards(f) | What::Named(f, _))
             | Pay::SacrificeAll(f)
             | Pay::Return(What::Cards(f))
@@ -814,7 +818,10 @@ impl Game {
             }
             Pay::Life => {
                 if n > 0 && self.does(io, Target::Player(p), Doing::PayLife, n)?.is_some() {
-                    self.lose_life(io, p, n)?;
+                    self.paying_life = true;
+                    let lost = self.lose_life(io, p, n);
+                    self.paying_life = false;
+                    lost?;
                     receipt.life = n;
                     let paid = Cause { player: Some(p), amount: n, ..Cause::default() };
                     self.happen_watched(TriggerType::PayLife, paid.with(Key::Player, [Thing::Player(p)]));
@@ -1024,6 +1031,15 @@ impl Game {
                 for id in cards {
                     self.move_cards(io, &[id], Zone::Hand)?;
                 }
+            }
+            Pay::GainControl(_) => {
+                let cards = self.payable_with(part, bill);
+                let cards = self.pick(io, bill, Question::Pay(Paying::GainControl), cards, n, None)?;
+                let time = self.tick();
+                for id in cards {
+                    self.alter_at(time, vec![self.obj(id)], vec![crate::layers::What::Control(p)], Vec::new());
+                }
+                self.refresh();
             }
             Pay::Reveal(_, what) => {
                 let mut cards = self.payable_with(part, bill);

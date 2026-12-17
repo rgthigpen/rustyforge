@@ -11,9 +11,9 @@ use crate::lower::{Lower, Lowered, Reader, any_zones};
 use crate::quirks::Quirk;
 use crate::rules::{
     Activated, Amount, Condition, Cost, CounterKind, Defined, Event, Extra, Face, Filter, Kw, Pip, SaFilter, SpendAs,
-    Static, Trigger, Way, Zone,
+    Static, TargetLimit, TargetSpec, Trigger, Way, Zone,
 };
-use crate::state::{AbilityKind, CardId, Cast, Cause, Ctx, Game, MovedTogether, PlayerId, Root, Snap, Target};
+use crate::state::{AbilityKind, CardId, Cast, Cause, Ctx, Game, MovedTogether, PlayerId, Root, Snap, Step, Target};
 use crate::still::{Host, Laws};
 use crate::watched::{Key, Test, Thing};
 
@@ -121,6 +121,8 @@ pub enum Rule {
         who: Option<Filter>,
         zones: Option<Vec<Zone>>,
         kind: Option<AbilityFilter>,
+        /// Only spells and abilities that can target nothing but this, as their script says.
+        only: Option<String>,
     },
     /// Abilities of these cards trigger once more.
     TriggersAgain(Box<AboutTriggers>),
@@ -626,6 +628,7 @@ impl Lower<'_> {
                     who: filter("Activator")?,
                     zones: zones("AffectedZone")?,
                     kind: kind()?,
+                    only: r.get("SourceCanOnlyTarget").map(str::to_string),
                 }],
                 M::CantDraw => {
                     let most = r.get("DrawLimit").unwrap_or("0");
@@ -1796,12 +1799,19 @@ impl Game {
         })
     }
 
-    pub(crate) fn cant_target(&self, t: Target, card: Option<&Snap>, by: &Ctx) -> bool {
+    pub(crate) fn cant_target(
+        &self,
+        t: Target,
+        card: Option<&Snap>,
+        by: &Ctx,
+        spec: &TargetSpec,
+        steps: &[Step],
+    ) -> bool {
         if !self.knows(|r| matches!(r, Rule::CantTarget { .. })) {
             return false;
         }
         self.any_law(None, |rule, ctx| {
-            let Rule::CantTarget { what, source, who, zones, kind } = rule else { return false };
+            let Rule::CantTarget { what, source, who, zones, kind, only } = rule else { return false };
             let affected = match (t, card) {
                 (Target::Player(p), _) => zones.is_none() && self.fits_player(what, p, ctx),
                 (Target::Card(_), Some(card)) => {
@@ -1814,6 +1824,17 @@ impl Game {
                 && self.fits(source, &by.source, ctx)
                 && self.fits_player(who, by.you, ctx)
                 && kind.as_ref().is_none_or(|k| k.matches(by.kind, false))
+                && only.as_ref().is_none_or(|only| {
+                    // Java: every targeting part of the root ability, and its sub-abilities, names only this. Only
+                    // the parts up to this one are known here; no script has a later part that targets nothing else.
+                    let written = |s: &TargetSpec| {
+                        s.limits.iter().any(|l| {
+                            matches!(l, TargetLimit::Written(w)
+                                if w.contains(only.as_str()) && !w.contains(',') && !w.contains(&format!("non{only}")))
+                        })
+                    };
+                    written(spec) && steps.iter().filter_map(|s| s.effect.target.as_ref()).all(written)
+                })
         })
     }
 

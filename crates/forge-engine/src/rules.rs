@@ -1213,6 +1213,9 @@ pub enum TargetLimit {
     Kind(Filter),
     /// Not one of these cards.
     NoneOf(Defined),
+    /// What the script says it may target, when that names a kind of card that a static ability asks for
+    /// (`SourceCanOnlyTarget`). Only written for those.
+    Written(String),
 }
 
 /// One step of a spell or ability, with whatever follows it.
@@ -1802,6 +1805,8 @@ pub enum Pay {
         what: What,
     },
     Return(What),
+    /// Gain control of these permanents, for good. Java: `CostGainControl`.
+    GainControl(What),
     /// Show cards from these zones.
     Reveal(Vec<Zone>, What),
     /// Remove counters of one kind from one permanent.
@@ -1875,7 +1880,7 @@ impl Pay {
             Self::Flip => 22,
             Self::Roll { .. } => 5,
             Self::HalfLife | Self::Life | Self::Energy => 7,
-            Self::Damage | Self::Counters(..) | Self::AnyCounters(..) => 8,
+            Self::Damage | Self::Counters(..) | Self::AnyCounters(..) | Self::GainControl(_) => 8,
             Self::ChooseColor => 8,
             Self::RevealChosen { .. } => 20,
             Self::Discard(_) | Self::Return(_) | Self::ToLibrary { .. } => 10,
@@ -2812,7 +2817,8 @@ pub enum Enters {
     /// So many counters if an opponent likes.
     Tribute(i32),
     /// So many counters for each of these sacrificed.
-    Devour(Filter, i32),
+    /// `None` if the number of counters for each creature is that of creatures devoured. Java: `Devour` with X.
+    Devour(Filter, Option<i32>),
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

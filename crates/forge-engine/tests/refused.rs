@@ -1,0 +1,197 @@
+//! Cards that were refused for a long time, each with what made them wait.
+
+#[allow(dead_code, reason = "shared with other tests")]
+mod common;
+
+use common::{ME, Position, YOU};
+use forge_engine::rules::{CounterKind, Zone};
+use forge_engine::state::CardId;
+
+fn p1p1(p: &Position, id: CardId) -> i32 {
+    p.game.snap(id).counters(&CounterKind::P1P1)
+}
+
+/// Java: `StaticAbilityCantTarget` with `SourceCanOnlyTarget`.
+#[test]
+fn wall_of_shadows_cannot_be_the_target_of_what_only_targets_walls() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain"]);
+    let wall = p.field(YOU, &["Wall of Shadows"])[0];
+    p.hand(ME, &["Wall Smasher", "Shock"]);
+    p.moves(ME, &["cast Shock", "Wall of Shadows"]);
+    p.run(1);
+    assert!(p.offered.borrow().iter().all(|(_, m)| m != "cast Wall Smasher"), "{:?}", p.offered);
+    // other spells can
+    assert_eq!(p.zone(wall), Zone::Graveyard, "{}", p.log());
+
+    let mut p = Position::new();
+    p.field(ME, &["Mountain"]);
+    let wall = p.field(YOU, &["Wall of Shadows", "Plain Wall"]);
+    p.hand(ME, &["Wall Smasher"]);
+    p.moves(ME, &["cast Wall Smasher", "Plain Wall"]);
+    p.run(1);
+    assert_eq!((p.zone(wall[0]), p.zone(wall[1])), (Zone::Battlefield, Zone::Graveyard), "{}", p.log());
+}
+
+/// Java: `CostGainControl`, here as a cumulative upkeep.
+#[test]
+fn herald_of_leshrac_takes_a_land_each_upkeep_and_gives_them_back() {
+    let mut p = Position::new();
+    let herald = p.field(ME, &["Herald of Leshrac"])[0];
+    let lands = p.field(YOU, &["Forest", "Forest"]);
+    p.moves(ME, &["yes", "Forest"]);
+    p.run(1);
+    let mine = lands.iter().filter(|id| p.game.card(**id).controller == ME).count();
+    assert_eq!(mine, 1, "{}", p.log());
+    assert_eq!(p.game.snap(herald).now.power, 3, "{}", p.log());
+    p.field(YOU, &["Swamp", "Swamp", "Swamp"]);
+    p.hand(YOU, &["Murder"]);
+    p.moves(YOU, &["cast Murder", "Herald of Leshrac"]);
+    p.run(1);
+    assert_eq!(p.zone(herald), Zone::Graveyard, "{}", p.log());
+    assert!(lands.iter().all(|id| p.game.card(*id).controller == YOU), "{}", p.log());
+}
+
+/// Java: `Devour` with X puts `Count$RememberedSize` counters for each creature.
+#[test]
+fn thromok_gets_as_many_counters_for_each_as_it_devoured() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain", "Forest", "Forest", "Forest", "Forest", "Grizzly Bears", "Glistener Elf"]);
+    let thromok = p.hand(ME, &["Thromok the Insatiable"])[0];
+    p.moves(ME, &["cast Thromok the Insatiable", "yes", "Grizzly Bears", "Glistener Elf"]);
+    p.run(1);
+    assert_eq!(p1p1(&p, thromok), 4, "{}", p.log());
+    assert_eq!(p.game.player(ME).graveyard.len(), 2);
+}
+
+/// Java: `TriggerHandler.runSingleTrigger` gives the ability to the player who discarded, while the turn that it
+/// asks for stays the one of the controller of Gutmorn.
+#[test]
+fn gutmorn_gives_each_discarded_card_to_the_other_player() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp", "Swamp", "Swamp"]);
+    p.hand(ME, &["Gutmorn, Pactbound Servant", "Shock"]);
+    p.hand(YOU, &["Divination"]);
+    p.moves(ME, &["cast Gutmorn, Pactbound Servant", "Shock"]);
+    p.moves(YOU, &["Divination"]);
+    p.run(1);
+    let names = |who| -> Vec<String> { p.game.player(who).hand.iter().map(|id| p.game.name(*id).to_owned()).collect() };
+    assert_eq!(names(ME), vec!["Divination"], "{}", p.log());
+    assert_eq!(names(YOU), vec!["Shock"], "{}", p.log());
+}
+
+/// Java: `RepeatEachEffect` with `LoseLifeMap`, and `Bookkeeping` that is only done unless life is paid.
+#[test]
+fn killing_wave_sacrifices_what_its_controller_does_not_pay_life_for() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp", "Swamp"]);
+    let mine = p.field(ME, &["Grizzly Bears", "Glistener Elf"]);
+    let theirs = p.field(YOU, &["Hill Giant"]);
+    p.hand(ME, &["Killing Wave"]);
+    p.moves(ME, &["cast Killing Wave", "1", "Grizzly Bears", "yes"]);
+    p.run(1);
+    assert_eq!(
+        (p.zone(mine[0]), p.zone(mine[1]), p.zone(theirs[0])),
+        (Zone::Battlefield, Zone::Graveyard, Zone::Graveyard),
+        "{}",
+        p.log()
+    );
+    assert_eq!(p.life(ME), 19, "{}", p.log());
+}
+
+/// Java: `ImprintedLKI$TotalDamageDoneByThisTurn`, which is what that sorcery did this turn.
+#[test]
+fn backdraft_hurts_for_half_of_what_a_sorcery_dealt() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain", "Mountain"]);
+    p.field(YOU, &["Mountain", "Mountain", "Mountain", "Mountain", "Mountain"]);
+    p.hand(ME, &["Backdraft"]);
+    p.hand(YOU, &["Fireball"]);
+    p.run(1);
+    p.moves(YOU, &["cast Fireball", "4", "me"]);
+    p.moves(ME, &["main2", "cast Backdraft"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (16, 18), "{}", p.log());
+}
+
+/// Java: `CardProperty` with `NamedByRememberedPlayer`.
+#[test]
+fn conundrum_sphinx_draws_the_card_that_each_player_named() {
+    let mut p = Position::new();
+    p.field(ME, &["Conundrum Sphinx"]);
+    p.moves(ME, &["attack Conundrum Sphinx", "Forest", "Forest"]);
+    p.run(1);
+    assert_eq!(p.game.player(ME).hand.len(), 1, "{}", p.log());
+    assert_eq!(p.game.player(YOU).hand.len(), 0, "{}", p.log());
+}
+
+/// Java: `AnimateEffectBase` with `TransferActivator`, and `ReplaceSplitDamage`.
+#[test]
+fn martyrdom_lets_only_its_player_redirect_damage_to_the_creature() {
+    let mut p = Position::new();
+    p.field(ME, &["Plains", "Plains", "Plains"]);
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    p.field(YOU, &["Mountain"]);
+    p.hand(ME, &["Martyrdom"]);
+    p.hand(YOU, &["Shock"]);
+    p.moves(ME, &["cast Martyrdom", "Grizzly Bears", "respond", "use Grizzly Bears", "me"]);
+    p.moves(YOU, &["main2", "cast Shock", "me"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 19, "{}", p.log());
+    assert!(p.log().contains("Shock deals 1 damage to Grizzly Bears"), "{}", p.log());
+    assert_eq!(p.zone(bears), Zone::Battlefield);
+    let offered = p.offered.borrow();
+    assert!(offered.contains(&(ME, "use Grizzly Bears".to_owned())));
+    assert!(!offered.contains(&(YOU, "use Grizzly Bears".to_owned())));
+}
+
+/// Java: `DamageDealEffect` with `DividerOnResolution`: the controller of the creature divides what it deals.
+#[test]
+fn master_of_the_wild_hunt_lets_its_victim_divide_the_damage_among_the_wolves() {
+    let mut p = Position::new();
+    let master = p.field(ME, &["Master of the Wild Hunt"])[0];
+    let wolves = p.field(ME, &["Wolf Token", "Wolf Token"]);
+    let giant = p.field(YOU, &["Hill Giant"])[0];
+    p.moves(ME, &["use Master of the Wild Hunt", "Hill Giant"]);
+    p.run(1);
+    assert_eq!(p.zone(giant), Zone::Graveyard, "{}", p.log());
+    assert!(p.game.card(master).tapped);
+    // the player of the Giant chose how its three damage went, not the player of the Wolves
+    let hit = |n| p.log().contains(&format!("Hill Giant deals {n} damage to Wolf Token"));
+    assert!(hit(2) && hit(1), "{}", p.log());
+    assert_eq!(wolves.iter().filter(|w| p.zone(**w) == Zone::Graveyard).count(), 1, "{}", p.log());
+}
+
+/// Java: `ChangeZoneAllEffect` with `TypeLimit`, in place of paying life.
+#[test]
+fn ashiok_exiles_cards_from_the_top_instead_of_paying_life() {
+    let mut p = Position::new();
+    let a = p.field(ME, &["Ashiok, Wicked Manipulator", "Life Drawer"]);
+    p.game.card_mut(a[0]).counters = vec![(CounterKind::Loyalty, 5)];
+    p.moves(ME, &["use Life Drawer"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 20, "{}", p.log());
+    assert_eq!(p.game.player(ME).exile.len(), 2, "{}", p.log());
+    assert_eq!(p.game.player(ME).hand.len(), 1, "{}", p.log());
+}
+
+/// Java: `ReplacementHandler.runSingleReplaceDamageEffect` puts back only what was not redirected when it is
+/// redirected to the creature that it was dealt to, and the rest of it ends up at one. Seen in recorded games
+/// where Forge's AI redirected to the creature itself.
+#[test]
+fn redirecting_damage_to_the_same_creature_loses_some_of_it() {
+    let mut p = Position::new();
+    p.field(ME, &["Plains", "Plains", "Plains"]);
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    p.field(YOU, &["Mountain"]);
+    p.hand(ME, &["Martyrdom"]);
+    p.hand(YOU, &["Shock"]);
+    let uses = ["use Grizzly Bears", "Grizzly Bears"];
+    let mut moves = vec!["cast Martyrdom", "Grizzly Bears", "respond"];
+    (0..5).for_each(|_| moves.extend(uses));
+    p.moves(ME, &moves);
+    p.moves(YOU, &["main2", "cast Shock", "Grizzly Bears"]);
+    p.run(1);
+    assert!(p.log().contains("Shock deals 1 damage to Grizzly Bears"), "{}", p.log());
+    assert_eq!(p.zone(bears), Zone::Battlefield);
+}

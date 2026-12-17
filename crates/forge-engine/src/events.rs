@@ -1882,7 +1882,11 @@ impl Game {
                 .with(Key::Player, [Thing::Player(p)])
                 .with(Key::Cause, if damage { None } else { self.cause_now().map(Thing::Spell) });
             self.happen_watched(TriggerType::LifeLost, cause);
-            self.deed_event(Deed::LoseLife, p, Vec::new(), n);
+            match &mut self.loss_map {
+                // Java: `Player.payLife` is the only one that puts what was lost in the map
+                Some(map) if self.paying_life => map.push((p, n)),
+                _ => self.deed_event(Deed::LoseLife, p, Vec::new(), n),
+            }
         }
         Ok(n)
     }

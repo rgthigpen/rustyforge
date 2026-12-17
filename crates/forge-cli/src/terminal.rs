@@ -198,6 +198,7 @@ fn question(game: &Game, d: &Decision) -> String {
             Paying::Unattach => "Unattach to pay:",
             Paying::Exile => "Exile to pay:",
             Paying::Return => "Return to pay:",
+            Paying::GainControl => "Gain control to pay:",
             Paying::Reveal => "Reveal to pay:",
             Paying::Counters => "Remove a counter from:",
             Paying::PutCounters => "Put counters on:",

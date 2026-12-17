@@ -944,7 +944,21 @@ impl Game {
         rest: Option<Target>,
         so_far: &[Hit],
     ) -> Result<Vec<Hit>, Stop> {
-        let mut left = self.combat_power(source);
+        self.divide_damage_as(io, source, blockers, rest, so_far, (self.combat_power(source), None))
+    }
+
+    /// The same for this much damage, and with somebody else dividing it if there is a player.
+    /// Java: `PlayerController.assignCombatDamage`
+    pub(crate) fn divide_damage_as(
+        &self,
+        io: Io<'_, '_>,
+        source: &Arc<Snap>,
+        blockers: &[Obj],
+        rest: Option<Target>,
+        so_far: &[Hit],
+        (power, chooser): (i32, Option<PlayerId>),
+    ) -> Result<Vec<Hit>, Stop> {
+        let mut left = power;
         let trample = rest.is_some();
         if left <= 0 {
             return Ok(Vec::new());
@@ -954,6 +968,7 @@ impl Game {
         let attacked =
             self.combat.iter().flat_map(|c| &c.attacks).find(|a| a.attacker == source.obj).map(|a| a.defender);
         let player = match attacked {
+            _ if let Some(chooser) = chooser => chooser,
             // not a planeswalker's controller. Java: `Combat.distributeAttackersDamage`
             Some(Target::Player(p)) if self.player(p).kws.has(Kw::AssignsDamageOfAttackers) => p,
             _ => self.card(band.map_or(source.obj.id, |b| b.id)).controller,

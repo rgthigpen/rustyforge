@@ -399,6 +399,7 @@ impl Lower<'_> {
             CostKind::ExileFromStack => exile(vec![Zone::Stack], Owners::Anyone)?,
             CostKind::ExileCtrlOrGrave => exile(vec![Zone::Battlefield, Zone::Graveyard], Owners::Payer)?,
             CostKind::Return => Pay::Return(what()?),
+            CostKind::GainControl => Pay::GainControl(what()?),
             CostKind::Reveal => {
                 Pay::Reveal(vec![Zone::Hand], if part.arg(1) == Some("Hand") { What::Hand } else { what()? })
             }

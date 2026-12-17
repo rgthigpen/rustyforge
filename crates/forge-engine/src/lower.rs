@@ -2349,6 +2349,7 @@ impl<'a> Lower<'a> {
         let Some(filter) = r.get("ValidTgts").or(own) else { return Ok(None) };
         // Java: `CardProperty`, `NotDefined`, where only this one is in any script
         let other = filter.contains(".NotDefinedParentTarget");
+        let filter_text = filter;
         let filter = self.filter(&filter.replace(".NotDefinedParentTarget", ""))?;
         let moves = matches!(api, ApiType::ChangeZone | ApiType::ChangeZoneAll);
         let players = filter.0.iter().any(|a| matches!(a.base, Base::Player | Base::You | Base::Opponent | Base::Any));
@@ -2417,6 +2418,10 @@ impl<'a> Lower<'a> {
         }
         if other {
             limits.push(TargetLimit::NoneOf(seen_before("ParentTarget")?));
+        }
+        // Java: `StaticAbilityCantTarget` looks at the text of `ValidTgts`; only Wall of Shadows asks, for Walls
+        if filter_text.contains("Wall") {
+            limits.push(TargetLimit::Written(filter_text.to_string()));
         }
         if moves && let Some(kind) = r.get("TargetType") {
             limits.push(TargetLimit::Kind(self.filter(kind)?));
@@ -3453,10 +3458,7 @@ impl<'a> Lower<'a> {
             Some(c) => conditions.push(cx.named_condition(c)?),
         }
         let controller = r.get("TriggerController").map(|d| cx.defined(d)).transpose()?;
-        // they are about who controls the source, and are checked again as the ability resolves
-        if controller.is_some() && !conditions.is_empty() {
-            return Err(format!("param {} TriggerController with conditions", r.what));
-        }
+        // they are about who controls the source, also when the ability resolves: `Trigger.requirementsCheck`
         let decider = r.get("OptionalDecider").map(|d| cx.defined(d)).transpose()?;
         let (effect, cost) = cx.executed(r.need("Execute")?)?;
         let trigger = Trigger {

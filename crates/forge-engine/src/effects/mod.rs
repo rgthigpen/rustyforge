@@ -338,9 +338,17 @@ impl Game {
 
         if let Some(t) = item.trigger.clone().filter(|_| !item.bare) {
             let checked = self.all_hold(&t.resolving, &item.ctx);
-            if !checked
-                || t.recheck && !self.all_hold(&t.conditions, &item.ctx)
-                || self.resolved_too_often(&t, &item.ctx)
+            // Java: `Trigger.requirementsCheck` asks about the controller of the source, not the one that the
+            // trigger gave the ability
+            let owner = match t.controller {
+                None => item.ctx.clone(),
+                Some(_) => {
+                    let source = item.ctx.source.obj;
+                    let you = self.known(source).map_or(item.ctx.source.controller, |s| s.controller);
+                    Ctx { you, ..item.ctx.clone() }
+                }
+            };
+            if !checked || t.recheck && !self.all_hold(&t.conditions, &owner) || self.resolved_too_often(&t, &item.ctx)
             {
                 return Ok(false);
             }

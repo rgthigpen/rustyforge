@@ -515,6 +515,8 @@ impl PartialEq for Mana {
 #[derive(Clone, Debug, Default)]
 pub struct Player {
     pub name: String,
+    /// The card name that this player chose last, when nobody chose at random. Java: `Player.getNamedCard`.
+    pub named: String,
     pub life: i32,
     /// Top card first, as in Forge.
     pub library: Vec<CardId>,
@@ -1121,6 +1123,10 @@ pub struct Game {
     pub table: Table,
     /// Above zero while several effects move cards as one.
     pub holding_moves: u32,
+    /// Life that was paid during an effect that tells of it once, with who lost it. Java: `SpellAbility.loseLifeMap`.
+    pub loss_map: Option<Vec<(PlayerId, i32)>>,
+    /// Life is being paid for a cost or for what a player may pay instead.
+    pub paying_life: bool,
     /// What moved more than once this turn, as it was before the last move but one, if its abilities
     /// can still ask what it remembers.
     pub ghosts: Vec<Arc<Snap>>,
@@ -1250,6 +1256,8 @@ impl Game {
             first: None,
             table: Table::default(),
             holding_moves: 0,
+            loss_map: None,
+            paying_life: false,
             ghosts: Vec::new(),
             mains: 0,
             later: Vec::new(),
