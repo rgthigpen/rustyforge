@@ -1744,7 +1744,12 @@ impl Game {
 
 /// What a card does when it is cast this way. `rules` are those of the face it is cast as.
 fn spell_of(listed: &CardRules, rules: &CardRules, way: Way) -> Option<Arc<Effect>> {
-    way.alt.and_then(|i| listed.ways[i].instead.clone()).or_else(|| rules.spell.clone())
+    let fused = || listed.ways.iter().find(|w| w.alt == Alt::Fuse).and_then(|w| w.instead.clone());
+    // Java: the first spell of a split card that has Fuse is the one that does both, which is what flashback casts
+    way.alt
+        .and_then(|i| listed.ways[i].instead.clone())
+        .or_else(|| rules.spell.clone())
+        .or_else(|| (way.face == Face::Original).then(fused).flatten())
 }
 
 /// CR 118.8c: nobody has to cast a spell if that costs a card of a certain kind from a hidden zone. Java:

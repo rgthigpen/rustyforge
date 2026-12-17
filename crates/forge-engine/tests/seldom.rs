@@ -4745,3 +4745,19 @@ fn a_cirdan_offers_players_as_they_sit() {
     p.run(1);
     assert_eq!(p.log().matches("me draws a card").count(), 2, "{}", p.log());
 }
+
+/// Java: `CardFactoryUtil` describes the trigger of replicate, which is how recordings tell it from casualty.
+#[test]
+fn the_replicate_trigger_says_what_it_does() {
+    let mut p = with_lands();
+    p.field(ME, &["Hill Giant"]);
+    p.field(YOU, &["Grizzly Bears", "Craw Wurm", "Serra Angel", "Hill Giant"]);
+    p.hand(ME, &["Twin Drowse"]);
+    p.moves(
+        ME,
+        &["cast Twin Drowse", "2", "yes", "Hill Giant", "Grizzly Bears", "Craw Wurm", "Serra Angel", "Hill Giant"],
+    );
+    p.run(1);
+    assert!(p.log().contains("triggers: Copy Twin Drowse for each time you paid its replicate cost."), "{}", p.log());
+    assert_eq!(p.log().matches("me copies Twin Drowse").count(), 3, "{}", p.log());
+}

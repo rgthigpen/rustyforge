@@ -1302,6 +1302,12 @@ impl Follower {
             && java.iter().any(|t| is_protected(g, *t, s.ctx.source.obj.id))
         {
             out.push(format!("{AI_ODDITY}{EXPLORES}"));
+        } else if java != here && **name == *"Lazotep Quarry" {
+            // `SpecialCardAi.TheScarabGod` takes the best creature of an opponent's graveyard for any card that says
+            // `AILogic$ TheScarabGod`, whatever that card allows
+            out.push(format!(
+                "{AI_ODDITY}it targeted a card in an opponent's graveyard that the ability does not allow"
+            ));
         } else if java != here {
             out.push(format!("targets of {name}: Java {targets}, here {here:?}"));
         }

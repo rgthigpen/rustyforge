@@ -3739,3 +3739,10 @@ SVar:DBRepeatDraw:DB$ RepeatEach | RepeatPlayers$ Player | RepeatSubAbility$ DBD
 SVar:DBDraw:DB$ Draw | Defined$ Remembered | NumCards$ Votes
 SVar:DBRepeatPut:DB$ RepeatEach | RepeatPlayers$ Player | RepeatSubAbility$ DBChangeZone | AmountFromVotes$ True | SubAbility$ DBChangeZone
 SVar:DBChangeZone:DB$ ChangeZone | DefinedPlayer$ Remembered | ConditionCheckSVar$ Votes | ConditionSVarCompare$ EQ0 | ChangeType$ Permanent | Origin$ Hand | Destination$ Battlefield
+
+Name:Twin Drowse
+ManaCost:U
+Types:Instant
+K:Replicate:U
+K:Casualty:1
+A:SP$ Tap | ValidTgts$ Permanent | SpellDescription$ Tap target permanent.
