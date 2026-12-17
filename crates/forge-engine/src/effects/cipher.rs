@@ -18,7 +18,9 @@ impl Act for Encode {
             own.filter(|id| g.card(*id).rules.is(forge_cards::CoreType::Creature)).collect()
         };
         let able = creatures(g);
-        if !g.is_current(source) || g.card(source.id).token || able.is_empty() {
+        // Java: `host.isToken()` is not true of the copy of a spell
+        let token = g.card(source.id).token && !g.card(source.id).cast.is_some_and(|c| c.copied);
+        if !g.is_current(source) || token || able.is_empty() {
             return Ok(());
         }
         let question = Question::May("exile it encoded on a creature".to_owned());

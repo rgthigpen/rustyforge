@@ -2346,6 +2346,19 @@ fn a_ciphered_card_is_copied_whenever_its_creature_deals_damage() {
     assert_eq!((p.zone(slice), p.life(YOU)), (Zone::Exile, 12 - 2 - 3), "{}", p.log());
 }
 
+/// Java: `EncodeEffect` only leaves out tokens, and the copy of a spell is not one.
+#[test]
+fn the_copy_of_a_spell_with_cipher_may_be_encoded_too() {
+    let mut p = with_lands();
+    p.field(ME, &["Grizzly Bears", "Island", "Island", "Island", "Island"]);
+    let slice = p.hand(ME, &["Shadow Slice"])[0];
+    p.hand(ME, &["Twincast"]);
+    // the copy resolves first and is asked, then the spell is asked and says no
+    p.moves(ME, &["cast Shadow Slice", "you", "respond", "cast Twincast", "yes", "no"]);
+    p.run(1);
+    assert_eq!((p.zone(slice), p.life(YOU)), (Zone::Graveyard, 20 - 3 - 3), "{}", p.log());
+}
+
 #[test]
 fn an_ability_can_sacrifice_the_equipment_that_gives_it() {
     let mut p = with_lands();
