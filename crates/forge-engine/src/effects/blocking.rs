@@ -261,7 +261,8 @@ impl Act for Camouflage {
         }
         for (pile, at) in piles.into_iter().zip(order) {
             let attacker = combat.attacks[at].attacker.id;
-            let mut pile: Vec<Obj> = pile.into_iter().filter(|b| g.may_block_now(defender, &combat, b.id, at)).collect();
+            let mut pile: Vec<Obj> =
+                pile.into_iter().filter(|b| g.may_block_now(defender, &combat, b.id, at)).collect();
             let (min, max) = g.blocker_limits_for(attacker, Some(defender));
             if pile.len() < min {
                 continue;

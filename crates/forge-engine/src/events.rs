@@ -335,8 +335,11 @@ pub struct Batch {
     /// What was resolving when each of them did, as in [`Game::resolving`].
     by: Vec<Option<u64>>,
     /// The counters that something entered with.
-    pub(crate) entered_with: Vec<(Obj, Vec<(CounterKind, i32)>, Option<PlayerId>)>,
+    pub(crate) entered_with: Vec<EnteredWith>,
 }
+
+/// Counters a card entered with, and who put them on it if not its controller.
+type EnteredWith = (Obj, Vec<(CounterKind, i32)>, Option<PlayerId>);
 
 /// Cards that moved because of one effect, for abilities that only look at it as a whole. Java:
 /// `CardZoneTable`.
