@@ -659,6 +659,8 @@ struct Search {
     /// Whose zones, if the script says so.
     who: Option<Defined>,
     targeted: bool,
+    /// Only what the targeted player owns, of all that is found.
+    owned_by_target: bool,
     chooser: Option<Defined>,
     optional: bool,
     mandatory: bool,
@@ -837,6 +839,7 @@ fn search(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<Op> {
         landing,
         who,
         targeted: targets,
+        owned_by_target: own.is_some(),
         chooser: r.get("Chooser").map(|d| l.defined_with(d, targets)).transpose()?,
         optional: r.get("Optional").is_some(),
         mandatory: r.flag("Mandatory")?,
@@ -1141,7 +1144,10 @@ impl Search {
                 there.filter(|id| g.card(*id).zone != Zone::Nowhere || made(*id)).collect()
             }
             None if !from.contains(&Zone::Library) && !from.contains(&Zone::Hand) && self.who.is_none() => {
-                from.iter().flat_map(|z| g.cards_in(*z)).collect()
+                // Java looks through every graveyard, and "OwnedBy ThisTargetedPlayer" keeps only theirs (Obscura
+                // Confluence: recordings `rec-unused6`, game 162)
+                let all = from.iter().flat_map(|z| g.cards_in(*z));
+                all.filter(|id| !self.owned_by_target || g.card(*id).owner == p).collect()
             }
             None => from.iter().flat_map(|z| g.cards_of_player(p, *z)).collect(),
         };
