@@ -1500,6 +1500,12 @@ impl Game {
         self.any_law(Some(spell.obj.id), |rule, ctx| forbids(rule, ctx)) || own()
     }
 
+    /// Whether something says that `p` can't cast this card at all, whatever it is cast as.
+    pub fn barred_from_casting(&self, p: PlayerId, id: CardId) -> bool {
+        let face = if self.card(id).whole.face(Face::Backside).is_some() { Face::Backside } else { Face::Original };
+        self.cant_cast(p, &self.as_face(id, face), false)
+    }
+
     /// Whether something says that this card can't be cast by `p` from the zone it is in, such as a graveyard.
     pub fn barred_from_zone(&self, p: PlayerId, id: CardId) -> bool {
         // it can be face down there
