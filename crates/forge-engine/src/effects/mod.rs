@@ -581,7 +581,8 @@ impl Game {
                 if let Some((of, more)) = &unless.cost_of {
                     // nobody can pay for a card that is not there
                     let card = self.as_they_were(of, ctx, steps).into_iter().next();
-                    match card.and_then(|c| c.rules.mana_cost.clone()) {
+                    // Java: `ManaCost.NO_COST` is a cost of nothing, which anybody can pay
+                    match card.map(|c| c.rules.mana_cost.clone().unwrap_or_default()) {
                         Some(mut mana) => {
                             mana.generic = (mana.generic + more).max(0);
                             unless.cost = crate::rules::Cost { mana, ..Default::default() };
