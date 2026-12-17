@@ -1815,7 +1815,8 @@ impl Follower {
                 let (wanted, trigger) = (r.get(3) == "yes", r.get(2).starts_with("trigger"));
                 // it can be wanted and then not be paid for, with or without a line that says so
                 let asked = |r: &Record| trigger && player(r.get(1)) == Some(d.player) && Some(r.id(2)) == source;
-                let paying = |r: &Record| player(r.get(1)) == Some(d.player) && Some(r.id(2)) == source;
+                // the one who decides need not be the one who controls the trigger (`OptionalDecider$`)
+                let paying = |r: &Record| (trigger || player(r.get(1)) == Some(d.player)) && Some(r.id(2)) == source;
                 let left = |i: usize| {
                     if self.records[i].get(3) == "no" {
                         self.was_refused(i)
@@ -3178,7 +3179,8 @@ impl Follower {
             return Some(self.records[self.at..self.until].iter().any(paid));
         };
         let wanted = wanted.get(3) == "yes";
-        let mine = |r: &Record| player(r.get(1)) == Some(d.player) && r.id(2) == source;
+        // the one who decides need not be the one who controls the trigger (`OptionalDecider$`)
+        let mine = |r: &Record| r.id(2) == source;
         // it can want to pay, find nothing to do that with that it does not need, and leave it
         // there is no such line for one that costs nothing
         let wanted = wanted && self.next("cost", mine).is_none_or(|r| r.get(3) == "yes");
@@ -4534,6 +4536,12 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
             if r.get(4) == "Companion" {
                 game.make_companion(card);
             }
+        }
+    }
+    // the colors that a computer player circled on each Cryptic Spires, as `GameAction.runPreOpeningHandActions` asks
+    for r in records[..first].iter().filter(|r| r.kind() == "choose" && r.get(3) == "colors") {
+        if let (Some(card), Ok(mask)) = (ids.get(&r.id(2)).copied(), r.get(4).parse::<u8>()) {
+            game.card_mut(card).marked = forge_cards::mana::Colors(mask);
         }
     }
     // what opening hands did besides that is only in the lines before

@@ -305,7 +305,11 @@ impl Game {
             // Java makes an effect that skips it (`SkipPhaseEffect.createSkipPhaseEffect`)
             let skipped = phase == Phase::Untap && std::mem::take(&mut self.no_untap_step);
             if std::mem::take(&mut quiet) {
-                self.priority(io)?;
+                // Java: `PhaseHandler.endCombatPhaseByEffect` goes on without `onPhaseEnd`, which would empty the pools
+                self.skipped_to_end_of_combat = true;
+                let done = self.priority(io);
+                self.skipped_to_end_of_combat = false;
+                done?;
             } else if skipped || self.replace(io, begins)?.is_some() {
                 if phase == Phase::BeginCombat {
                     phase = Phase::EndCombat;
@@ -700,7 +704,9 @@ impl Game {
                 player = self.next_player(player);
                 if passes >= self.alive().len() {
                     if self.stack.is_empty() {
-                        self.empty_pools(io)?;
+                        if !self.skipped_to_end_of_combat {
+                            self.empty_pools(io)?;
+                        }
                         return Ok(());
                     }
                     self.resolved += 1;
@@ -709,7 +715,9 @@ impl Game {
                     }
                     self.resolve_top(io)?;
                     if self.turn_over || self.combat_over {
-                        self.empty_pools(io)?;
+                        if self.turn_over {
+                            self.empty_pools(io)?;
+                        }
                         return Ok(());
                     }
                     (player, passes) = (self.active, 0);

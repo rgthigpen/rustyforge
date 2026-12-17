@@ -1064,6 +1064,8 @@ pub struct Game {
     pub turn_over: bool,
     /// The same for the combat phase.
     pub combat_over: bool,
+    /// The end of combat that an effect skips to has no step in Java, so no mana is lost there.
+    pub skipped_to_end_of_combat: bool,
     /// The damage that is about to be dealt can't be prevented.
     pub no_prevention: bool,
     /// Nor can it be dealt to something else instead.
@@ -1212,6 +1214,7 @@ impl Game {
             extra_turns: Vec::new(),
             turn_over: false,
             combat_over: false,
+            skipped_to_end_of_combat: false,
             no_prevention: false,
             no_redirection: false,
             last_damage: 0,
