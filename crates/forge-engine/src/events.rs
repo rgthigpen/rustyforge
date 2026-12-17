@@ -366,10 +366,14 @@ impl Game {
     ) -> Result<Vec<Obj>, Stop> {
         let before: Vec<_> = ids.iter().map(|id| self.obj(*id)).collect();
         let opened = self.open_batch(ids);
+        // Java: `SimultaneousETB`
+        let entering = if to == Zone::Battlefield { ids.to_vec() } else { Vec::new() };
+        let before_them = std::mem::replace(&mut self.entering, entering);
         for id in ids {
             self.move_one(io, *id, to, how)?;
             self.look_between(ids.len());
         }
+        self.entering = before_them;
         self.enter_attacking(io, &how.attacks)?;
         self.close_batch(opened);
         Ok(before.iter().filter(|o| !self.is_current(**o)).map(|o| self.obj(o.id)).collect())
@@ -560,6 +564,7 @@ impl Game {
         }
         face.map(|face| self.show_face(id, face));
         let start = self.timestamp;
+        let (waiting, later) = (self.pending.len(), self.delayed.len());
         let mut how = how.clone();
         let own = std::mem::take(&mut how.own_counters);
         how.counters.extend(own.into_iter().filter(|(c, ..)| *c == id).map(|(_, kind, n)| (kind, n)));
@@ -646,10 +651,20 @@ impl Game {
             // Java takes it off first, and only what saw it leave still knows what it was attached to
             self.card_mut(id).last = Some(Arc::new(Snap { attached_to: None, ..Snap::clone(&old) }));
         }
-        // what it got while it was entering is meant for what it is now
+        // what it got while it was entering is meant for what it is now, and what enters the battlefield keeps
+        // everything: it stays the same object in Java (`GameAction.changeZone`)
         let new = self.obj(id);
-        for l in self.lasting.iter_mut().filter(|l| l.time > start) {
+        for l in self.lasting.iter_mut().filter(|l| l.time > start || to == Zone::Battlefield) {
             l.affected.iter_mut().filter(|o| **o == old.obj).for_each(|o| *o = new);
+        }
+        // and "when you do" belongs to what it is now, too
+        if to == Zone::Battlefield && (self.pending.len() > waiting || self.delayed.len() > later) {
+            let now = self.snap(id);
+            let pending = self.pending.iter_mut().skip(waiting).map(|t| &mut t.ctx);
+            let delayed = self.delayed.iter_mut().skip(later).map(|d| &mut d.from);
+            for ctx in pending.chain(delayed).filter(|ctx| ctx.source.obj == old.obj) {
+                ctx.source = Arc::clone(&now);
+            }
         }
         if prepared {
             self.refresh();
@@ -1432,6 +1447,7 @@ impl Game {
     /// Java: `Card.setPlotted`.
     pub(crate) fn make_plotted(&mut self, id: CardId) {
         self.card_mut(id).plotted = true;
+        self.allow_plotted(id);
         let card = self.snap(id);
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(card.controller), ..Cause::default() };
         self.happen(Happened::Plotted { card }, cause);
@@ -1929,7 +1945,7 @@ impl Game {
     }
 
     pub(crate) fn sacrifice(&mut self, io: Io<'_, '_>, ids: &[CardId]) -> Result<(), Stop> {
-        let ids: Vec<_> = ids.iter().copied().filter(|id| !self.cant_sacrifice(*id)).collect();
+        let ids: Vec<_> = ids.iter().copied().filter(|id| !self.cant_sacrifice(*id, None)).collect();
         let ids = &ids[..];
         let snaps: Vec<_> = ids.iter().map(|id| self.snap(*id)).collect();
         for s in &snaps {

@@ -54,6 +54,20 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
     let cost = || match (&k.args, k.details.split_once(':')) {
         _ if own_cost => Ok(Cost::default()),
         (KeywordArgs::Cost(KeywordCost::Paid(c)), None) => l.cost(c),
+        // its own mana cost, perhaps less of it. Java: `PlayCost$ ManaCost` and `PlayReduceCost$`
+        _ if matches!(keyword, Keyword::Madness | Keyword::Miracle) && k.details.starts_with("ManaCost") => {
+            let less = k.details["ManaCost".len()..].strip_prefix(':').map(|n| l.amount(n)).transpose()?;
+            Ok(Cost { own_mana: true, less: less.map(|n| (n, None)).into_iter().collect(), ..Cost::default() })
+        }
+        // as much as it would cost otherwise, but generic
+        (_, Some((x, "XAlternative$ Number$ConvertedManaCost"))) if keyword == Keyword::Encore => {
+            Ok(Cost { x: Some(Amount::Count(Box::new(Count::SourceManaValue))), ..l.cost(&paid(x, keyword)?)? })
+        }
+        // Java asks that again before it is paid for (`ValidAfterStack`). It is what decides who is given this, so it
+        // is always true then.
+        (_, Some((first, "Spell.Legendary+nonColorless"))) if keyword == Keyword::WebSlinging => {
+            l.cost(&paid(first, keyword)?)
+        }
         // only how to describe it, or a hint for the AI
         (_, Some((first, _))) if matches!(keyword, Keyword::Craft | Keyword::Bestow) => l.cost(&paid(first, keyword)?),
         _ => Err(format!("keyword {keyword} with parameters")),
@@ -252,8 +266,10 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
         }
         // added to the spell once that has been read
         Keyword::Epic | Keyword::Paradigm => return Ok(true),
-        // it only does something for a card that starts outside of the game, and nothing can here
-        Keyword::Companion => return Ok(true),
+        Keyword::Companion => {
+            rules.companion = Some(crate::companion::lower(l, k)?);
+            return Ok(true);
+        }
         Keyword::Emerge => {
             let (c, what) = k.details.split_once(':').unwrap_or((&k.details, "Creature"));
             let cost = l.cost(&ScriptCost::parse(c).map_err(|_| "keyword Emerge".to_owned())?)?;
@@ -622,6 +638,8 @@ pub(crate) fn may_play(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>)
         None | Some("Battlefield") => Some(Zone::Battlefield),
         // the card itself is looked at wherever it is
         Some("All") if r.get("Affected").is_some_and(|f| f.contains("Self")) => None,
+        // only itself, and just where it can be cast from
+        Some(z) if r.get("Affected") == Some("Card.Self") && zones(z)? == affected_in => None,
         Some(z) => Some(crate::lower::zone(z).map_err(|_| r.bad("EffectZone", z))?),
     };
     let who = match r.get("MayPlayPlayer") {
@@ -636,6 +654,8 @@ pub(crate) fn may_play(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>)
     let mine = r.peek("MayLookAt") == Some("True") && who == Permitted::Exiler;
     let look = looker(r)?.map(|to| if mine { Viewer::Exiler } else { to });
     r.get("MayPlayText");
+    // Java does not look at this in a static ability
+    r.get("Duration");
     let cost = |key: &str| -> Lowered<Option<Cost>> {
         let Some(text) = r.get(key) else { return Ok(None) };
         // Java writes the mana value of the card there
@@ -674,9 +694,12 @@ pub(crate) fn may_play(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>)
         flash: r.flag("MayPlayWithFlash")?,
         // Java: `CardPlayOption.applyManaConvert`
         spend_as: if r.flag("MayPlayIgnoreType")? {
+            r.get("MayPlayIgnoreColor");
             SpendAs::read("AnyType->AnyType")
         } else if r.flag("MayPlayIgnoreColor")? {
             SpendAs::read("AnyType->AnyColor")
+        } else if r.flag("MayPlaySnowIgnoreColor")? {
+            Some(SpendAs::default().snow_as_any())
         } else {
             None
         },
@@ -785,6 +808,7 @@ pub(crate) fn mummy(card: &CardRules, cost: Cost, kind: Mummy) -> Activated {
             types: Arc::new(types),
             power,
             toughness,
+            embalmed: kind == Mummy::Embalm,
             ..card.clone()
         };
         crate::effects::tokens::one(token)
@@ -1023,7 +1047,13 @@ impl Game {
             // Java: `CardState.getNonManaAbilities` of the front, which can have lost them
             Special::TurnUp => {
                 let front = self.as_face(id, Face::Original);
-                front.rules.turn_up.as_ref().map(|(cost, _)| cost.clone())
+                let (cost, _) = front.rules.turn_up.as_ref()?;
+                if !cost.own_mana {
+                    return Some(cost.clone());
+                }
+                // the mana cost of what is under it
+                let mana = Cost { mana: front.rules.mana_cost.clone()?, ..Cost::default() };
+                Some(Cost { own_mana: false, ..cost.clone() }.and(&mana))
             }
             Special::Unmanifest => {
                 let mana = rules.mana_cost.clone().filter(|_| self.card(id).manifested && rules.is(CoreType::Creature));
@@ -1034,6 +1064,11 @@ impl Game {
                 self.card(id).rules.foretell.then(|| Cost { mana, ..Cost::default() })
             }
             Special::Plot => self.card(id).rules.plot.clone(),
+            Special::Companion => {
+                let mana = ManaCost { generic: 3, symbols: Vec::new() };
+                (self.card(id).companion && self.card(id).zone == Zone::Command)
+                    .then(|| Cost { mana, ..Cost::default() })
+            }
             Special::UnlockLeft | Special::UnlockRight => {
                 let door = if kind == Special::UnlockLeft { Face::LeftSplit } else { Face::RightSplit };
                 let half = self.card(id).original().face(door).filter(|_| self.is_locked(id, door))?;
@@ -1078,8 +1113,12 @@ impl Game {
         let rooms = rooms.flat_map(|id| [(*id, Special::UnlockLeft), (*id, Special::UnlockRight)]);
         let curses = self.battlefield.iter().filter(|id| self.cost_to_ignore(**id, p).is_some());
         let curses = curses.map(|id| (*id, Special::Ignore));
-        let hand = self.player(p).hand.iter();
+        // Java: `StaticAbilityPlotZone`, whatever zone that is, and it is always this one
+        let top = self.player(p).library.first().filter(|id| self.can_plot_there(**id));
+        let hand = self.player(p).hand.iter().chain(top);
         let hand = hand.flat_map(|id| [Special::Foretell, Special::Plot, Special::Suspend].map(|kind| (*id, kind)));
+        let companion = self.player(p).command.iter().filter(|id| self.card(**id).companion);
+        let companion = companion.map(|id| (*id, Special::Companion));
         let timely = |id: CardId, kind: Special| match kind {
             // whenever it could be cast
             Special::Suspend => {
@@ -1090,7 +1129,7 @@ impl Game {
             Special::TurnUp | Special::Unmanifest => self.can_turn_up(id),
             Special::Foretell => self.active == p || self.can_foretell_any_turn(p, id),
             Special::Ignore => true,
-            Special::Plot | Special::UnlockLeft | Special::UnlockRight => self.sorcery_time(p),
+            Special::Plot | Special::UnlockLeft | Special::UnlockRight | Special::Companion => self.sorcery_time(p),
         };
         let payable = |id: CardId, kind| {
             let ctx = Ctx { you: p, ..self.ctx(id) };
@@ -1102,6 +1141,7 @@ impl Game {
         down.chain(rooms)
             .chain(curses)
             .chain(hand)
+            .chain(companion)
             .filter(|(id, kind)| timely(*id, *kind) && payable(*id, *kind))
             .collect()
     }
@@ -1138,6 +1178,10 @@ impl Game {
             }
             Special::UnlockLeft => self.unlock(id, p, Face::LeftSplit),
             Special::UnlockRight => self.unlock(id, p, Face::RightSplit),
+            Special::Companion => {
+                self.say(|g| format!("{} takes {} into the hand", g.player(p).name, g.name(id)));
+                self.move_cards(io, &[id], Zone::Hand)?;
+            }
             Special::TurnUp => {
                 let counter = self.card(id).whole.turn_up.as_ref().is_some_and(|(_, mega)| *mega);
                 self.turn_up(io, id, p, counter)?;

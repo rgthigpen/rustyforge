@@ -11,7 +11,7 @@ use crate::events::Arrival;
 use crate::lasting::Until;
 use crate::lower::{Aim, Lower, Lowered, Reader, phases, simple};
 use crate::replace::{Attempt, Layer, Loss, Occasion, Outcome, Replacement, What};
-use crate::rules::{Amount, CardRules, Defined, Duration, Op, Phase, Trigger, Zone};
+use crate::rules::{Amount, Base, CardRules, Defined, Duration, Event, Filter, Op, Phase, Trigger, Zone};
 use crate::state::{Ctx, Game, Step};
 use crate::triggers::{Delayed, ExtraTurn, Starts};
 use crate::turn::{COMBAT, Stop};
@@ -37,6 +37,8 @@ struct ExtraPhases {
     trigger: Option<Arc<Trigger>>,
     /// How often all of them.
     n: Amount,
+    /// Only before the first main phase after combat has ended.
+    in_time: bool,
 }
 
 /// Java: `SkipTurnEffect` and `SkipPhaseEffect`. The effect does it when the time comes.
@@ -47,6 +49,8 @@ struct Skip {
     /// How many turns. Not used for phases.
     n: Amount,
     duration: Duration,
+    /// Not before their next upkeep.
+    later: bool,
 }
 
 /// One of the turns to skip is skipped.
@@ -77,7 +81,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             effect: act.map(simple),
             ..Replacement::new(on, "Skip it.".to_owned())
         }));
-        Ok(Arc::new(Skip { rules: Arc::new(rules), who: aim.who("You")?, n, duration }))
+        let later = r.get("Start").is_some();
+        Ok(Arc::new(Skip { rules: Arc::new(rules), who: aim.who("You")?, n, duration, later }))
     };
     let act: Arc<dyn Act> = match api {
         ApiType::AddTurn => {
@@ -106,7 +111,9 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 (Some(trigger), Some(effect)) => Some(Arc::new(l.turn_trigger(trigger, effect)?)),
                 _ => return Err("param AddPhase ExtraPhaseDelayedTrigger".to_owned()),
             };
-            Arc::new(ExtraPhases { after, phases: list, trigger, n: l.amount(r.get("NumPhases").unwrap_or("1"))? })
+            let n = l.amount(r.get("NumPhases").unwrap_or("1"))?;
+            let in_time = r.flag("BeforeFirstPostCombatMainEnd")?;
+            Arc::new(ExtraPhases { after, phases: list, trigger, n, in_time })
         }
         ApiType::SkipTurn => {
             let on = Occasion::TurnBegins { player: Some(l.filter("You")?), extra: None };
@@ -120,6 +127,10 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             match r.get("Duration") {
                 None => skip(on, Some(end), Amount::Fixed(0), Duration::Permanent)?,
                 Some("NextThisTurn") => skip(on, Some(end), Amount::Fixed(0), Duration::EndOfTurn)?,
+                // it begins in that turn, and so lasts until its end
+                Some("UntilTheEndOfTargetedNextTurn") if r.get("Start").is_some() => {
+                    skip(on, None, Amount::Fixed(0), Duration::EndOfTurn)?
+                }
                 Some(_) => skip(on, None, Amount::Fixed(0), l.duration(r)?)?,
             }
         }
@@ -223,6 +234,10 @@ impl Act for EndTurn {
 
 impl Act for ExtraPhases {
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        // Java: `PhaseHandler.beforeFirstPostCombatMainEnd`
+        if self.in_time && g.mains > if g.phase == Phase::Main2 { 2 } else { 1 } {
+            return Ok(());
+        }
         let from = self.after.unwrap_or(g.phase);
         let last = self.phases.len() - 1;
         for _ in 0..g.amount(&self.n, ctx, steps) {
@@ -255,6 +270,22 @@ impl Act for Skip {
         let n = g.amount(&self.n, ctx, steps);
         let source = g.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
         for p in g.defined_players(&self.who, ctx, steps) {
+            if self.later {
+                let (rules, duration) = (Arc::clone(&self.rules), self.duration);
+                let then = Skip { rules, who: Defined::You, n: Amount::Fixed(n), duration, later: false };
+                let phases = vec![Phase::Upkeep];
+                let event = Event::Phase {
+                    phases,
+                    player: Filter(vec![crate::lower::alternative(Base::You)]),
+                    second_main: false,
+                };
+                let trigger = Trigger::new(event, simple(Op::Act(Arc::new(then))), String::new());
+                let trigger = Arc::new(Trigger { immediate: true, ..trigger });
+                let from = Ctx { you: p, targets: Vec::new(), attempt: None, before_event: false, ..ctx.clone() };
+                let number = g.tick();
+                g.delayed.push(Delayed { trigger, from, this_turn: false, starts: Starts::Now, number });
+                continue;
+            }
             let id = g.add_effect(Arc::clone(&self.rules), p, &source, until.clone());
             g.card_mut(id).chosen.number = Some(n);
         }
@@ -281,9 +312,10 @@ impl Act for Over {
                 if g.winner.is_none() && g.replace(io, &mut Attempt::about_player(p, What::WinGame))?.is_none() {
                     g.say(|g| format!("{} wins the game", g.player(p).name));
                     g.winner = Some(Some(p));
-                    // Java: `GameAction.checkGameOverCondition`, "then the rest have lost"
+                    // Java: `GameAction.checkGameOverCondition`: all the others lose, and nothing can stop that
                     let others: Vec<_> = g.alive().into_iter().filter(|q| *q != p).collect();
                     others.into_iter().for_each(|q| g.player_mut(q).lost = true);
+                    g.remove_losers(io)?;
                 }
             } else {
                 g.lose_game(io, p, Loss::Effect)?;

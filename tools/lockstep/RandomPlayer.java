@@ -14,6 +14,7 @@ import forge.LobbyPlayer;
 import forge.ai.AiCostDecision;
 import forge.ai.ComputerUtilAbility;
 import forge.ai.ComputerUtilCost;
+import forge.ai.ComputerUtilMana;
 import forge.ai.PlayerControllerAi;
 import forge.card.ColorSet;
 import forge.card.ICardFace;
@@ -124,6 +125,8 @@ class RandomPlayer extends PlayerControllerAi {
     private final Set<String> failed = new HashSet<>();
     /** While the AI pays mana, its own choices have to go together. */
     private int paying;
+    /** The creature that this player wanted to have its damage divided in another way, when last asked. */
+    private Card divides;
 
     RandomPlayer(Game game, Player p, LobbyPlayer lp, Random dice) {
         super(game, p, lp);
@@ -332,10 +335,57 @@ class RandomPlayer extends PlayerControllerAi {
             // some rules only look at these, which are set once it is there
             seen.setCastSA(sa);
             seen.setCastFrom(host.getZone());
-            return sa.checkRestrictions(player) && sa.isLegalAfterStack() && hasOffering(sa) ? aimed(sa) : null;
+            if (seen != host) {
+                // a copy keeps the mana value that it had before it became a prototype or was turned face down
+                seen.setLKICMC(-1);
+                seen.setLKICMC(seen.getCMC());
+            }
+            if (sa.checkRestrictions(player)) {
+                return sa.isLegalAfterStack() && hasOffering(sa) ? aimed(sa) : null;
+            }
+            int x = enoughX(sa, seen);
+            if (x < 0 || !hasOffering(sa)) {
+                return null;
+            }
+            Boolean paid = aimed(sa);
+            return paid == null ? null : paid && ComputerUtilCost.setMaxXValue(sa, player, false) >= x;
         } finally {
             seen.setCastSA(castBefore);
             seen.setCastFrom(fromBefore);
+            sa.setHostCard(host);
+        }
+    }
+
+    /**
+     * The smallest X with which it may be cast, or -1. {@link PlaySpellAbility} asks about that only after X was
+     * announced, and X counts for the mana value of what is on the stack.
+     */
+    private int enoughX(SpellAbility sa, Card seen) {
+        Cost cost = sa.getPayCosts();
+        int xs = cost == null || !cost.hasManaCost() || seen.getManaCost() == null ? 0 : Math.min(cost.getCostMana().getAmountOfX(), seen.getManaCost().countX());
+        if (xs == 0) {
+            return -1;
+        }
+        Card there = forge.game.card.CardCopyService.getLKICopy(seen);
+        there.setController(player, 0);
+        there.setCastSA(sa);
+        there.setCastFrom(seen.getCastFrom());
+        int without = seen.getCMC();
+        Integer before = sa.getXManaCostPaid();
+        Card host = sa.getHostCard();
+        try {
+            sa.setHostCard(there);
+            var bounds = forge.game.ability.AbilityUtils.getAnnouncementBounds(sa, "X");
+            for (int x = bounds.getMinimum(); x <= Math.min(20, bounds.getMaximum()); x++) {
+                sa.setXManaCostPaid(x);
+                there.setLKICMC(without + x * xs);
+                if (sa.checkRestrictions(player) && sa.isLegalAfterStack()) {
+                    return x;
+                }
+            }
+            return -1;
+        } finally {
+            sa.setXManaCostPaid(before);
             sa.setHostCard(host);
         }
     }
@@ -470,19 +520,48 @@ class RandomPlayer extends PlayerControllerAi {
         return true;
     }
 
-    private boolean affordable(SpellAbility sa) {
+    protected final boolean affordable(SpellAbility sa) {
         // trying to pay tells the card where it is cast from, but not by what, and some amounts ask for both
         Card host = sa.getHostCard();
         SpellAbility before = host.getCastSA();
         if (!sa.isSpell() || before != null) {
-            return ComputerUtilCost.canPayCost(sa, player, false);
+            return ComputerUtilCost.canPayCost(sa, player, false) && !paysWithItself(sa);
         }
         try {
             host.setCastSA(sa);
-            return ComputerUtilCost.canPayCost(sa, player, false);
+            return ComputerUtilCost.canPayCost(sa, player, false) && !paysWithItself(sa);
         } finally {
             host.setCastSA(null);
         }
+    }
+
+    /**
+     * Whether mana for this would come from giving up its own source, which its cost still needs: a Golden Egg for
+     * "{2}, {T}, Sacrifice Golden Egg" as the Food of a Gilded Goose. Java then puts the ability on the stack although
+     * only half of it was paid.
+     */
+    private boolean paysWithItself(SpellAbility sa) {
+        Cost cost = sa.getPayCosts();
+        Card source = sa.getHostCard();
+        if (cost == null || !cost.hasManaCost() || !source.isInPlay() || cost.getCostParts().stream().noneMatch(p -> p.payCostFromSource()
+                && (p instanceof CostSacrifice || p instanceof CostReturn || p instanceof forge.game.cost.CostExile))) {
+            return false;
+        }
+        CardCollection payers = ComputerUtilMana.getManaSourcesToPayCost(ComputerUtilMana.calculateManaCost(cost, sa, player, true, 0, false), sa, player, false);
+        if (payers == null) {
+            return false;
+        }
+        for (Card payer : payers) {
+            for (SpellAbility mana : payer.getManaAbilities()) {
+                for (CostPart part : mana.getPayCosts().getCostParts()) {
+                    if ((part instanceof CostSacrifice || part instanceof CostReturn || part instanceof forge.game.cost.CostExile) && !part.payCostFromSource()
+                            && source.isValid(part.getType().split(";"), player, payer, mana)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     /** Whether this put something on the stack or a land onto the battlefield. */
@@ -531,6 +610,11 @@ class RandomPlayer extends PlayerControllerAi {
     @Override
     public int chooseSprocket(Card assignee, List<Integer> sprockets) {
         return isRandom() ? sprockets.get(between(0, sprockets.size() - 1)) : super.chooseSprocket(assignee, sprockets);
+    }
+
+    @Override
+    public String chooseSector(Card assignee, String ai, List<String> sectors) {
+        return isRandom() ? any(sectors) : super.chooseSector(assignee, ai, sectors);
     }
 
     @Override
@@ -1370,7 +1454,8 @@ class RandomPlayer extends PlayerControllerAi {
     @Override
     public Map<Card, Integer> assignCombatDamage(Card attacker, CardCollectionView blockers, CardCollectionView remaining, int damage,
             GameEntity defender, boolean overrideOrder) {
-        boolean asYouLike = overrideOrder && attacker.hasKeyword(
+        // `overrideOrder` is always true with the rules of today, so what was answered has to tell
+        boolean asYouLike = attacker.equals(divides) && attacker.hasKeyword(
                 "You may assign CARDNAME's combat damage divided as you choose among defending player and/or any number of creatures they control.");
         boolean over = attacker.hasKeyword(Keyword.TRAMPLE) && defender != null;
         if (!isRandom() || !overrideOrder || !over && blockers.size() < 2 && !asYouLike || blockers.isEmpty()) {
@@ -1436,7 +1521,11 @@ class RandomPlayer extends PlayerControllerAi {
 
     @Override
     public boolean confirmStaticApplication(Card host, PlayerActionConfirmMode mode, String message, String logic) {
-        return isRandom() ? chance(0.5) : super.confirmStaticApplication(host, mode, message, logic);
+        boolean yes = isRandom() ? chance(0.5) : super.confirmStaticApplication(host, mode, message, logic);
+        if (mode == PlayerActionConfirmMode.AlternativeDamageAssignment) {
+            divides = yes ? host : null;
+        }
+        return yes;
     }
 
     @Override
@@ -1679,7 +1768,10 @@ class RandomPlayer extends PlayerControllerAi {
         return isRandom() && !faces.isEmpty() ? any(faces).getName() : super.chooseCardName(sa, faces, message);
     }
 
-    /** A card in the game, if its name is one that can be chosen. Forge's AI does not look at what can be. */
+    /**
+     * A card in the game, if its name is one that can be chosen, and otherwise any card that there is. Forge's AI does
+     * not look at what can be, and says Morphling in the end.
+     */
     @Override
     public String chooseCardName(SpellAbility sa, java.util.function.Predicate<ICardFace> cpp, String valid, String message) {
         if (!isRandom()) {
@@ -1695,7 +1787,12 @@ class RandomPlayer extends PlayerControllerAi {
                 }
             }
         }
-        return names.isEmpty() ? super.chooseCardName(sa, cpp, valid, message) : any(new ArrayList<>(names));
+        if (names.isEmpty()) {
+            forge.StaticData.instance().ensureAllCardsLoaded();
+            forge.StaticData.instance().getCommonCards().streamAllFaces().filter(cpp).forEach(face -> names.add(face.getName()));
+        }
+        // the effect takes no name for an answer
+        return names.isEmpty() ? "" : any(new ArrayList<>(names));
     }
 
     @Override

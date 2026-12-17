@@ -697,7 +697,9 @@ impl Game {
                 ctx.life_lost = n * players.len() as i32;
             }
             Op::Pump { what, power, toughness, kws, duration } => {
-                let affected = self.defined_cards(what, ctx, steps);
+                // Java: `PumpEffect`, whose `PumpZone$` is the battlefield if nothing else is said
+                let mut affected = self.defined_cards(what, ctx, steps);
+                affected.retain(|o| self.on_battlefield(*o));
                 let (p, t) = (self.amount(power, ctx, steps), self.amount(toughness, ctx, steps));
                 if let Some(until) = self.until(*duration, ctx) {
                     let what = vec![What::Size(p, t), What::Abilities(Arc::new(AbilityChange::keywords(*kws)))];
@@ -745,7 +747,7 @@ impl Game {
                 let before = self.find(Zone::Battlefield, filter, ctx);
                 for p in self.defined_players(who, ctx, steps) {
                     let mut own: Vec<_> = before.iter().copied().filter(|id| self.card(*id).controller == p).collect();
-                    own.retain(|id| !self.cant_sacrifice(*id));
+                    own.retain(|id| !self.cant_sacrifice(*id, None));
                     let n = n.min(own.len());
                     let choices = own.into_iter().map(Choice::Card).collect();
                     let chosen = self.ask_cards(io, p, Question::Sacrifice, source, choices, n, n)?;

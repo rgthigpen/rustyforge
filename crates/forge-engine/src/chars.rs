@@ -162,6 +162,7 @@ impl Game {
                 None => self.opponents(ctx.you).contains(&p),
                 Some(d) => self.defined_players(d, ctx, &[]).contains(&p),
             }),
+            Prop::EntersNow => self.entering.contains(&card.obj.id),
             Prop::Haunted => self.card(ctx.source.obj.id).haunting == Some(card.obj),
             Prop::Suspended => {
                 let time = CounterKind::Named("TIME".into());

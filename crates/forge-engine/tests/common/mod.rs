@@ -17,7 +17,7 @@ use forge_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
 const TYPES: &str = "[BasicTypes]\nForest\nMountain\nIsland\nPlains\nSwamp\n[LandTypes]\nGate\nUrza's\nMine\nPower-Plant\nTower\n\
     [EnchantmentTypes]\nAura\nRoom\nSaga\nRole\nCurse\n[SpellTypes]\nArcane\nLesson\nAdventure\nOmen\n[ArtifactTypes]\nAttraction\nContraption\nEquipment\nBook\nFood\nTreasure\nPowerstone\nIncubator\nCommunicator\nVehicle\nSpacecraft\n\
     [CreatureTypes]\nCleric\nRigger\nRogue\nWarrior\nFrog\nHorror\nPhyrexian\nDemon\nWerewolf\nGoblin\nElf\nZombie\nBear\nBeast\nDinosaur\nWall\nBird\nTreefolk\nScarecrow\nGiant\nFaerie\nWizard\nHuman\nKnight\nDragon\nCat\nSamurai\nElemental\n\
-    Skeleton\nTroll\nShaman\nDetective\nOtter\nAlly\nKithkin\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nImp\nSiren\nMerfolk\nSalamander\nSliver\nArtificer\nFlagbearer\nCyclops\nEfreet\nVampire\nMinotaur\nInsect\nMutant\nWolf\nAvatar\nDog\nEldrazi\nFungus\nGargoyle\nAdvisor\nNoble\nDauthi\nKraken\nLeviathan\nOctopus\nSerpent\nGamma\nNightmare\nScientist\nHalfling\nMinion\nPegasus\nCitizen\nConstruct\nApe\nHomunculus\nTime\nVarmint\nBoar\nDevil\nMoonfolk\nWarlock\nBorg\nSpecter\nEye\nOgre\nSpider\nKavu\nOyster\nRebel\nHorse\nIllusion\nBerserker\nCentaur\nAssassin\nHydra\nMonger\nOctopus\nOrc\nPirate\nSymbiote\nUnicorn\nVillain\nDryad\nGoat\nKraken\nMercenary\nPhoenix\nSnake\nNinja\nOoze\nThopter\nTurtle\nRobot\nSphinx\nGolem\nBarbarian\nIncarnation\nMyr\nDruid\nAssembly-Worker\nCockatrice\nMouse\nShapeshifter\nSpike\nLhurgoyf\nDjinn\nElder\nBeholder\nWurm\nMonk\nScout\nGod\nHippogriff\nProcessor\nSorcerer\nSerpent\nTime Lord\nDoctor\nArcher\nCyberman\nGenasi\nDrake\nCrocodile\nRat\nScorpion\nTiefling\nTrilobite\nSurvivor\nNephilim\nElephant\nVedalken\nClown\nStarfish\nMite\nGlimmer\nLeech\nOx\nPlant\nRhino\nSquid\nFractal\nGuest\nElk\n[WalkerTypes]\nNissa\nBolas\nJace\nKaito\n[BattleTypes]\nSiege\n";
+    Skeleton\nTroll\nShaman\nDetective\nOtter\nAlly\nKithkin\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nImp\nSiren\nMerfolk\nSalamander\nSliver\nArtificer\nFlagbearer\nCyclops\nEfreet\nVampire\nMinotaur\nInsect\nMutant\nWolf\nAvatar\nDog\nEldrazi\nFungus\nGargoyle\nAdvisor\nNoble\nDauthi\nKraken\nLeviathan\nOctopus\nSerpent\nGamma\nNightmare\nScientist\nHalfling\nMinion\nPegasus\nCitizen\nConstruct\nApe\nHomunculus\nTime\nVarmint\nBoar\nDevil\nMoonfolk\nWarlock\nBorg\nSpecter\nEye\nOgre\nSpider\nKavu\nOyster\nRebel\nHorse\nIllusion\nBerserker\nCentaur\nAssassin\nHydra\nMonger\nOctopus\nOrc\nPirate\nSymbiote\nUnicorn\nVillain\nDryad\nGoat\nKraken\nMercenary\nPhoenix\nSnake\nNinja\nOoze\nThopter\nTurtle\nRobot\nSphinx\nGolem\nBarbarian\nIncarnation\nMyr\nDruid\nAssembly-Worker\nCockatrice\nMouse\nShapeshifter\nSpike\nLhurgoyf\nDjinn\nElder\nBeholder\nWurm\nMonk\nScout\nGod\nHippogriff\nProcessor\nSorcerer\nSerpent\nTime Lord\nDoctor\nArcher\nCyberman\nGenasi\nDrake\nCrocodile\nRat\nScorpion\nTiefling\nTrilobite\nSurvivor\nNephilim\nElephant\nVedalken\nClown\nStarfish\nMite\nGlimmer\nLeech\nOx\nPlant\nRhino\nSquid\nFractal\nGuest\nElk\nHero\nOuphe\nArchon\nPerformer\nHellion\nHippo\n[WalkerTypes]\nNissa\nBolas\nJace\nKaito\n[BattleTypes]\nSiege\n";
 
 /// Every card the tests use, as Forge scripts them.
 const CARDS: [&str; 21] = [
@@ -107,6 +107,8 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             "w_2_2_knight_vigilance" | "w_2_2_knight" => "Knight Token",
             "w_2_2_soldier" => "Soldier Token",
             "c_a_gold_sac" => "Gold Token",
+            "g_2_1_spider_reach" => "Spider Token",
+            "rg_4_4_beast_trample" => "Beast Token",
             "gu_0_0_fractal" => "Fractal Token",
             "cordyceps_infected" => "Cordyceps Infected",
             "b_2_2_zombie" => "Zombie Token",
@@ -286,6 +288,8 @@ pub struct Position {
     /// Who was fighting each time that changed and somebody had priority.
     pub fights: Rc<RefCell<Vec<String>>>,
     pub offered: Offered,
+    /// Play from the very beginning, with what is done before the first turn.
+    pub from_start: bool,
 }
 
 impl Position {
@@ -303,6 +307,7 @@ impl Position {
             moves: (0..n).map(|_| Rc::default()).collect(),
             fights: Rc::default(),
             offered: Rc::default(),
+            from_start: false,
         }
     }
 
@@ -343,7 +348,12 @@ impl Position {
         if shown.is_some() {
             forge_engine::seen::start();
         }
-        let outcome = self.game.resume(&mut agents, until).unwrap_or_else(|e| panic!("{e:?}\n{}", self.log()));
+        let played = if std::mem::take(&mut self.from_start) {
+            self.game.play(&mut agents, until)
+        } else {
+            self.game.resume(&mut agents, until)
+        };
+        let outcome = played.unwrap_or_else(|e| panic!("{e:?}\n{}", self.log()));
         self.game.check().unwrap_or_else(|e| panic!("{e}\n{}", self.log()));
         for m in &self.moves {
             assert!(!m.borrow().iter().any(|m| is_move(m)), "never happened: {:?}\n{}", m.borrow(), self.log());

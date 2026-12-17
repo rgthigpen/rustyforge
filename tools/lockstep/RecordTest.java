@@ -35,6 +35,11 @@ public final class RecordTest {
         return new ArrayList<>(recorder.lines.subList(from, recorder.lines.size())).stream().filter(l -> l.startsWith("is\t")).toList();
     }
 
+    /** The spells that the recorder says could be cast. */
+    private static List<String> offered(RandomPlayer p) {
+        return p.allowed().keySet().stream().filter(forge.game.spellability.SpellAbility::isSpell).map(sa -> sa.getHostCard().getName()).sorted().toList();
+    }
+
     private static void expect(String what, boolean right, Object said) {
         System.out.println((right ? "right: " : "WRONG: ") + what + " " + said);
         if (!right) {
@@ -85,6 +90,39 @@ public final class RecordTest {
         expect("a snapshot does not depend on what was written", before.equals(recorder.snapshot()), "");
         expect("it has all types", before.stream().anyMatch(l -> l.startsWith("is\t")), "");
         recorder.check();
+
+        // a Gilded Goose can make mana of a Golden Egg, but not for the ability that the Egg is sacrificed for
+        LobbyPlayerAi lobby = (LobbyPlayerAi) p.getLobbyPlayer();
+        RandomPlayer random = new RandomPlayer(game, p, lobby, new java.util.Random(1));
+        p.dangerouslySetController(random);
+        forest.removeChangedCardTypes(2, 0);
+        List<Card> there = new ArrayList<>();
+        for (String name : List.of("Golden Egg", "Gilded Goose")) {
+            Card c = Card.fromPaperCard(StaticData.instance().getCommonCards().getCard(name), p);
+            p.getZone(ZoneType.Battlefield).add(c);
+            c.setSickness(false);
+            there.add(c);
+        }
+        forge.game.spellability.SpellAbility life = there.get(0).getSpellAbilities().stream()
+                .filter(sa -> sa.getApi() == forge.game.ability.ApiType.GainLife).findFirst().orElseThrow();
+        life.setActivatingPlayer(p);
+        expect("Forge's AI would pay with the Egg", forge.ai.ComputerUtilCost.canPayCost(life, p, false), life.getPayCosts());
+        expect("the random player does not", !random.affordable(life), "");
+        p.getZone(ZoneType.Battlefield).add(Card.fromPaperCard(StaticData.instance().getCommonCards().getCard("Forest"), p));
+        expect("it does with two lands", random.affordable(life), "");
+
+        // what may be cast depends on the mana value that it will have
+        for (String name : List.of("Blaze", "Shock", "Iron-Craw Crusher")) {
+            p.getZone(ZoneType.Hand).add(Card.fromPaperCard(StaticData.instance().getCommonCards().getCard(name), p));
+        }
+        Card law = Card.fromPaperCard(StaticData.instance().getCommonCards().getCard("Plains"), game.getPlayers().get(1));
+        game.getPlayers().get(1).getZone(ZoneType.Battlefield).add(law);
+        expect("three cards in four ways", offered(random).equals(List.of("Blaze", "Iron-Craw Crusher", "Iron-Craw Crusher", "Shock")), offered(random));
+        var small = law.addStaticAbility("Mode$ CantBeCast | ValidCard$ Card.cmcLE3 | Caster$ Opponent | Description$ Nothing small.");
+        expect("X can be large enough", offered(random).equals(List.of("Blaze", "Iron-Craw Crusher", "Iron-Craw Crusher")), offered(random));
+        law.getCurrentState().removeStaticAbility(small);
+        law.addStaticAbility("Mode$ CantBeCast | ValidCard$ Card.cmcGE5 | Caster$ Opponent | Description$ Nothing large.");
+        expect("a prototype is smaller", offered(random).equals(List.of("Blaze", "Iron-Craw Crusher", "Shock")), offered(random));
         System.out.println("the recorder forgets what it takes back");
         System.exit(0);
     }

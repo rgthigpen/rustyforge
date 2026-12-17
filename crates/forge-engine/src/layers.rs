@@ -76,6 +76,7 @@ pub struct Casting {
     pub foretell: bool,
     pub has_suspend: bool,
     pub plot: Option<Cost>,
+    pub turn_up: Option<(Cost, bool)>,
     pub madness: Option<Cost>,
     pub miracle: Vec<Cost>,
     pub enchant: Option<Filter>,
@@ -97,6 +98,7 @@ impl Casting {
             foretell: take(&mut rules.foretell),
             has_suspend: take(&mut rules.has_suspend),
             plot: rules.plot.take(),
+            turn_up: rules.turn_up.take(),
             madness: rules.madness.take(),
             miracle: take(&mut rules.miracle),
             enchant: rules.enchant.take(),
@@ -123,6 +125,7 @@ impl Casting {
             foretell,
             has_suspend,
             plot,
+            turn_up,
             madness,
             miracle,
             enchant,
@@ -139,6 +142,9 @@ impl Casting {
         rules.foretell |= foretell;
         rules.has_suspend |= has_suspend;
         let first = |have: &mut Option<Cost>, new: &Option<Cost>| *have = have.take().or_else(|| new.clone());
+        if rules.turn_up.is_none() {
+            rules.turn_up.clone_from(turn_up);
+        }
         first(&mut rules.plot, plot);
         first(&mut rules.madness, madness);
         rules.miracle.extend(miracle.iter().cloned());
@@ -159,6 +165,7 @@ impl Casting {
             foretell,
             has_suspend,
             plot,
+            turn_up,
             madness,
             miracle,
             enchant,
@@ -179,6 +186,9 @@ impl Casting {
                 *have = None;
             }
         };
+        if turn_up.is_some() && rules.turn_up == *turn_up {
+            rules.turn_up = None;
+        }
         lose(&mut rules.plot, plot);
         lose(&mut rules.madness, madness);
         for lost in miracle {
@@ -235,6 +245,8 @@ impl AbilityChange {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Modifiers {
     pub name: Option<Arc<str>>,
+    /// The whole text of this card, if it is one of these, and these abilities.
+    pub text: Option<(Defined, Filter, Arc<Gained>)>,
     /// Who controls it.
     pub control: Option<Defined>,
     pub types: Option<Arc<TypeChange>>,
@@ -395,7 +407,13 @@ impl Modifiers {
         match layer {
             Layer::Copy => false,
             Layer::Control => self.control.is_some(),
-            Layer::Names => self.name.is_some() || self.chosen_name || self.creature_names || self.chosen_words,
+            Layer::Names => {
+                self.name.is_some()
+                    || self.chosen_name
+                    || self.text.is_some()
+                    || self.creature_names
+                    || self.chosen_words
+            }
             Layer::Types => self.types.is_some(),
             Layer::Colors => self.colors.is_some(),
             Layer::Abilities => {
@@ -472,6 +490,8 @@ pub enum What {
     Name(Arc<str>),
     /// More names.
     Names(Arc<std::collections::BTreeSet<String>>),
+    /// Everything that another card says, which is nothing that a copy gets.
+    Text(Arc<CardRules>),
     /// A word in its text became another one.
     Words(Arc<crate::words::Reworded>),
     /// Another mana cost, or with `true` this in addition, which also adds its colors. Java: `PerpetualManaCost`
@@ -730,6 +750,10 @@ impl Card {
 
     /// The same with the words that were changed, which is nothing that a copy gets.
     fn worded(&self) -> &Arc<CardRules> {
+        let text = self.changes.iter().rev().find_map(|a| if let What::Text(t) = &a.what { Some(t) } else { None });
+        if let Some(text) = text {
+            return text;
+        }
         let base = self.base();
         match &self.reworded {
             Some((from, _, to)) if !self.face.is_down() && Arc::ptr_eq(from, self.original()) => {
@@ -1072,8 +1096,12 @@ impl Game {
                         }
                     }
                 }
-                let gives = |l: &Live| l.modifiers().abilities.as_ref().is_some_and(|a| gives_statics(&a.gain));
-                if layer != Layer::Abilities || added.is_empty() && !gives(&live[next]) {
+                let gives = |l: &Live| match layer {
+                    Layer::Names => l.modifiers().text.is_some(),
+                    Layer::Abilities => l.modifiers().abilities.as_ref().is_some_and(|a| gives_statics(&a.gain)),
+                    _ => false,
+                };
+                if !matches!(layer, Layer::Abilities | Layer::Names) || added.is_empty() && !gives(&live[next]) {
                     continue;
                 }
                 for id in affects {
@@ -1274,6 +1302,18 @@ impl Game {
                     for &id in affects {
                         self.card_mut(id).put(new(What::Words(Arc::clone(&word))));
                         self.reword(id);
+                        self.card_mut(id).apply_changes();
+                    }
+                }
+                if let Some((of, filter, gain)) = &m.text {
+                    let ctx = self.ctx(l.host);
+                    let found = self.defined_cards(of, &ctx, &[]).first().copied();
+                    let Some(card) = found.filter(|o| self.matches(filter, &self.snap(o.id), &ctx)) else { return };
+                    let mut rules = CardRules::clone(self.card(card.id).base());
+                    rules.gain(gain);
+                    let rules = Arc::new(rules);
+                    for &id in affects {
+                        self.card_mut(id).put(new(What::Text(Arc::clone(&rules))));
                         self.card_mut(id).apply_changes();
                     }
                 }
@@ -1777,7 +1817,7 @@ impl What {
         match self {
             Self::Copy(..) => Layer::Copy,
             Self::Control(_) => Layer::Control,
-            Self::Name(_) | Self::Names(_) | Self::Words(_) | Self::Mana(..) => Layer::Names,
+            Self::Name(_) | Self::Names(_) | Self::Text(_) | Self::Words(_) | Self::Mana(..) => Layer::Names,
             Self::Types(_) => Layer::Types,
             Self::Colors(_) => Layer::Colors,
             Self::Abilities(_) => Layer::Abilities,

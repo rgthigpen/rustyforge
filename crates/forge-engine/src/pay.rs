@@ -161,7 +161,7 @@ impl Game {
                 chosen && then.entered_under == bill.payer
             }
             Pay::Untap => on_battlefield && card.tapped && !self.sick(id),
-            Pay::Life => n <= 0 || payer.life >= n && !self.cant_pay_life(bill.payer),
+            Pay::Life => n <= 0 || payer.life >= n && !self.cant_pay_life(bill),
             Pay::Energy => self.count_on(Target::Player(bill.payer), &crate::poison::energy()) >= n,
             Pay::Damage | Pay::Discard(What::Hand) | Pay::Reveal(_, What::Hand) => true,
             Pay::Mill => count <= payer.library.len(),
@@ -196,10 +196,12 @@ impl Game {
                 own().any(|a| alike(a) >= count)
             }
             Pay::PlayerCounters(_) | Pay::Exile { what: What::All, .. } => true,
-            Pay::HalfLife => payer.life <= 0 || !self.cant_pay_life(bill.payer),
+            Pay::HalfLife => payer.life <= 0 || !self.cant_pay_life(bill),
             // Java: `CostSacrifice.canPay` wants every one of them to go
-            Pay::SacrificeAll(_) => self.payable_with(part, bill).into_iter().all(|id| !self.cant_sacrifice(id)),
-            Pay::Forage => payer.graveyard.len() >= 3 || !self.foods(bill.payer).is_empty(),
+            Pay::SacrificeAll(_) => {
+                self.payable_with(part, bill).into_iter().all(|id| !self.cant_sacrifice(id, Some(bill)))
+            }
+            Pay::Forage => payer.graveyard.len() >= 3 || !self.foods(bill).is_empty(),
             Pay::Evidence | Pay::ExileWorth(_) => {
                 self.payable_with(part, bill).iter().map(|id| self.value_of(*id)).sum::<i32>() >= n
             }
@@ -252,9 +254,10 @@ impl Game {
         }
     }
 
-    fn foods(&self, p: PlayerId) -> Vec<CardId> {
-        let own = self.battlefield.iter().copied().filter(|id| self.card(*id).controller == p);
-        let food = |id: &CardId| self.card(*id).rules.types.has_subtype("Food") && !self.cant_sacrifice(*id);
+    fn foods(&self, bill: &Bill<'_>) -> Vec<CardId> {
+        let own = self.battlefield.iter().copied().filter(|id| self.card(*id).controller == bill.payer);
+        let food =
+            |id: &CardId| self.card(*id).rules.types.has_subtype("Food") && !self.cant_sacrifice(*id, Some(bill));
         own.filter(food).collect()
     }
 
@@ -270,7 +273,7 @@ impl Game {
     pub(crate) fn payable_with(&self, part: &Part, bill: &Bill<'_>) -> Vec<CardId> {
         let mut cards = self.fitting(part, bill);
         if matches!(part.pay, Pay::Sacrifice(_) | Pay::SacrificeThis(_)) {
-            cards.retain(|id| !self.cant_sacrifice(*id));
+            cards.retain(|id| !self.cant_sacrifice(*id, Some(bill)));
         }
         cards
     }
@@ -928,7 +931,7 @@ impl Game {
                 self.run_now(io, effect, ctx)?;
             }
             Pay::Forage => {
-                let (foods, grave) = (self.foods(p), self.player(p).graveyard.clone());
+                let (foods, grave) = (self.foods(bill), self.player(p).graveyard.clone());
                 let names = ["exile three cards", "sacrifice a Food"];
                 let open = names.iter().zip([grave.len() >= 3, !foods.is_empty()]).filter(|(_, can)| *can);
                 let open: Vec<_> = open.map(|(name, _)| *name).collect();

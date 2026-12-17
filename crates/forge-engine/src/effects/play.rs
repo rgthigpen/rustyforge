@@ -416,8 +416,10 @@ struct Miracle(Cost);
 impl Act for Miracle {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let o = ctx.source.obj;
-        if g.is_current(o) {
-            let price = Price::Instead(Box::new(self.0.clone()));
+        if g.is_current(o)
+            && let Some(cost) = g.full_cost(o.id, &self.0).map(std::borrow::Cow::into_owned)
+        {
+            let price = Price::Instead(Box::new(cost));
             let play =
                 Play::one(Terms { price, alt: None, exile: false, by: None, raise: None, spend_as: None, less: None });
             play.play(g, io, ctx, ctx.you, vec![o.id], Some(1))?;
@@ -436,8 +438,12 @@ impl Act for Madness {
         if !g.is_current(o) {
             return Ok(());
         }
+        let Some(cost) = g.full_cost(o.id, &self.0).map(std::borrow::Cow::into_owned) else {
+            g.move_cards(io, &[o.id], Zone::Graveyard)?;
+            return Ok(());
+        };
         let play = Play::one(Terms {
-            price: Price::Instead(Box::new(self.0.clone())),
+            price: Price::Instead(Box::new(cost)),
             alt: Some(Alt::Madness),
             exile: false,
             by: None,
@@ -738,7 +744,8 @@ impl Act for Encore {
             g.card_mut(effect).remembered.extend([Target::Card(*o), Target::Player(opponent)]);
         }
         let haste = AbilityChange::keywords(KwSet::EMPTY.with(Kw::Haste));
-        g.alter(made, vec![What::Abilities(Arc::new(haste))], vec![Until::EndOfTurn]);
+        // for good, as Java's script for it has no `PumpDuration$`. That shows if something keeps them
+        g.alter(made, vec![What::Abilities(Arc::new(haste))], Vec::new());
         g.leave_later(ctx.source.obj.id, &tokens, Departure::Sacrifice, ctx.you);
         Ok(())
     }

@@ -272,11 +272,17 @@ impl Game {
         }
     }
 
+    /// How much damage a creature needs to die. Java: `Card.getLethal`.
+    pub(crate) fn lethal(&self, id: CardId) -> i32 {
+        let now = self.card(id).now;
+        if self.has(id, Kw::DiesByPower) { now.power } else { now.toughness }
+    }
+
     /// Damage it takes to destroy a permanent. Java: `Card.getExcessDamageValue`.
     pub(crate) fn takes(&self, id: CardId) -> i32 {
         let c = self.card(id);
         let creature = c.rules.is(CoreType::Creature).then(|| {
-            let left = (c.now.toughness - c.damage).max(0);
+            let left = (self.lethal(id) - c.damage).max(0);
             if c.deathtouched { 0 } else { left }
         });
         let counters = SHIELDED.iter().filter(|(t, _)| c.rules.is(*t));

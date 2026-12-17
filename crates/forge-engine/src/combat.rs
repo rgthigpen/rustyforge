@@ -916,7 +916,7 @@ impl Game {
             let card = self.card(b.id);
             let assigned = so_far.iter().filter(|(_, t, _)| *t == Target::Card(*b)).map(|(.., n)| n).sum::<i32>();
             let left_of_it = match card.rules.is(CoreType::Creature) {
-                true => card.now.toughness - card.damage,
+                true => self.lethal(b.id) - card.damage,
                 false => self.count_on(Target::Card(*b), &CounterKind::Loyalty),
             };
             let toughness = (left_of_it - assigned).max(0);

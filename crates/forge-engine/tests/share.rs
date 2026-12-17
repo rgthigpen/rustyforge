@@ -3,7 +3,7 @@
 mod common;
 
 use common::{ME, Position, THIRD, YOU};
-use forge_engine::rules::{CounterKind, Face, Zone};
+use forge_engine::rules::{CounterKind, Face, Kw, Zone};
 use forge_engine::state::CardId;
 
 /// Whether I was able to do this whenever I had priority so far.
@@ -742,4 +742,670 @@ fn what_happens_at_the_end_of_turn_is_also_set_up_for_what_has_left() {
     p.moves(YOU, &["respond", "cast Naturalize", "Chimeric Coils"]);
     p.run(1);
     assert!(p.log().contains("Chimeric Coils triggers: Sacrifice at End"), "{}", p.log());
+}
+
+#[test]
+fn each_other_creature_becomes_a_copy_of_the_chosen_one() {
+    let mut p = Position::new();
+    p.field(ME, &["Island", "Island", "Island", "Island", "Craw Wurm", "Grizzly Bears", "Grizzly Bears"]);
+    p.hand(ME, &["Sakashima's Will"]);
+    let clone = "Choose a creature you control. Each other creature you control becomes a copy of that creature \
+                 until end of turn.";
+    p.moves(
+        ME,
+        &["cast Sakashima's Will", clone, "Craw Wurm", "attack Craw Wurm", "attack Craw Wurm", "attack Craw Wurm"],
+    );
+    p.run(1);
+    assert_eq!(p.life(YOU), 2, "{}", p.log());
+}
+
+#[test]
+fn an_embalmed_vizier_is_a_white_zombie_whatever_it_copies() {
+    let mut p = Position::new();
+    p.field(ME, &["Island", "Island", "Island", "Island", "Island", "Grizzly Bears"]);
+    p.put(ME, Zone::Graveyard, &["Vizier of Many Faces"]);
+    p.moves(ME, &["use Vizier of Many Faces", "yes", "Grizzly Bears"]);
+    p.run(1);
+    let token = p.game.battlefield.iter().copied().find(|id| p.game.card(*id).token).expect("a token");
+    let rules = &p.game.card(token).rules;
+    assert_eq!((rules.name.as_str(), rules.colors.0, &rules.mana_cost), ("Grizzly Bears", 1, &None), "{}", p.log());
+    assert!(rules.types.has_subtype("Zombie") && rules.types.has_subtype("Bear"), "{:?}", rules.types);
+    // cast from the hand it is just a Bear
+    let mut p = Position::new();
+    p.field(ME, &["Island", "Island", "Island", "Island", "Grizzly Bears"]);
+    let vizier = p.hand(ME, &["Vizier of Many Faces"])[0];
+    p.moves(ME, &["cast Vizier of Many Faces", "yes", "Grizzly Bears"]);
+    p.run(1);
+    let rules = &p.game.card(vizier).rules;
+    assert_eq!((rules.name.as_str(), rules.mana_cost.is_some()), ("Grizzly Bears", true), "{}", p.log());
+    assert!(!rules.types.has_subtype("Zombie"), "{:?}", rules.types);
+}
+
+#[test]
+fn a_shapeshifter_stops_being_a_copy_when_it_is_turned_down() {
+    let mut p = Position::new();
+    p.field(ME, &["Island", "Island", "Island", "Island", "Island", "Craw Wurm"]);
+    let shifter = p.hand(ME, &["Vesuvan Shapeshifter"])[0];
+    p.moves(ME, &["cast Vesuvan Shapeshifter", "yes", "Craw Wurm"]);
+    p.run(2);
+    assert_eq!(p.game.card(shifter).rules.name, "Craw Wurm", "{}", p.log());
+    p.moves(ME, &["yes"]);
+    p.run(1);
+    assert!(p.game.card(shifter).face.is_down(), "{}", p.log());
+    assert_eq!(p.game.card(shifter).now.power, 2, "{}", p.log());
+}
+
+#[test]
+fn a_planeswalker_can_be_used_again() {
+    let mut p = Position::new();
+    p.field(ME, &["The Chain Veil", "Island", "Island", "Island", "Island"]);
+    let jace = p.field(ME, &["Jace, Mirror Mage"])[0];
+    p.game.card_mut(jace).counters = vec![(CounterKind::Loyalty, 4)];
+    p.moves(ME, &["use Jace, Mirror Mage", "use The Chain Veil", "use Jace, Mirror Mage"]);
+    p.run(1);
+    // twice +1, and no life is lost for not using any
+    let loyalty = p.game.snap(jace).counters(&CounterKind::Loyalty);
+    assert_eq!((loyalty, p.life(ME)), (6, 20), "{}", p.log());
+}
+
+#[test]
+fn a_false_peace_begins_with_the_next_turn() {
+    let mut p = Position::new();
+    p.field(ME, &["Plains", "Grizzly Bears"]);
+    p.hand(ME, &["False Peace"]);
+    p.moves(ME, &["cast False Peace", "me", "attack Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 18, "{}", p.log());
+    // there is no combat in my next turn, so this has to wait for the turn after it
+    p.moves(ME, &["attack Grizzly Bears"]);
+    p.run(4);
+    let log = p.log();
+    let second = log.rfind("Grizzly Bears attacks").expect("an attack");
+    assert!(second > log.find("--- Turn 5").expect("a fifth turn"), "{log}");
+    assert_eq!(p.life(YOU), 16, "{log}");
+}
+
+#[test]
+fn halfdane_changes_at_the_end_of_the_next_upkeep() {
+    let mut p = Position::new();
+    let halfdane = p.field(ME, &["Halfdane"])[0];
+    let wurm = p.field(YOU, &["Craw Wurm"])[0];
+    let size = |p: &Position| (p.game.card(halfdane).now.power, p.game.card(halfdane).now.toughness);
+    p.run(1);
+    assert_eq!(size(&p), (6, 4), "{}", p.log());
+    p.run(1);
+    assert_eq!(size(&p), (6, 4), "{}", p.log());
+    // without another creature nothing new is chosen, and it ends
+    p.game.card_mut(wurm).damage = 4;
+    p.run(1);
+    assert_ne!(size(&p), (6, 4), "{}", p.log());
+}
+
+#[test]
+fn a_world_at_war_fights_twice() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain", "Mountain", "Mountain", "Mountain", "Mountain", "Grizzly Bears"]);
+    p.hand(ME, &["World at War"]);
+    p.moves(ME, &["attack Grizzly Bears", "main2", "cast World at War", "attack Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 16, "{}", p.log());
+}
+
+#[test]
+fn squee_comes_back_from_anywhere() {
+    for zone in [Zone::Graveyard, Zone::Exile] {
+        let mut p = Position::new();
+        p.field(ME, &["Mountain", "Mountain", "Mountain"]);
+        let squee = p.put(ME, zone, &["Squee, the Immortal"])[0];
+        p.moves(ME, &["cast Squee, the Immortal"]);
+        p.run(1);
+        assert_eq!(p.zone(squee), Zone::Battlefield, "{zone:?}: {}", p.log());
+    }
+}
+
+#[test]
+fn abilities_can_be_safe_from_being_countered() {
+    for (punk, life) in [(false, 20), (true, 19)] {
+        let mut p = Position::new();
+        p.field(ME, &["Prodigal Sorcerer"]);
+        if punk {
+            p.field(ME, &["Spider-Punk"]);
+        }
+        p.field(YOU, &["Island"]);
+        p.hand(YOU, &["Stifle"]);
+        p.moves(ME, &["use Prodigal Sorcerer", "you"]);
+        p.moves(YOU, &["respond", "cast Stifle"]);
+        p.run(1);
+        assert_eq!(p.life(YOU), life, "{}", p.log());
+    }
+}
+
+#[test]
+fn nobody_sacrifices_creatures_or_pays_life_as_a_cost() {
+    let mut p = Position::new();
+    p.field(ME, &["Angel of Jubilation", "Subversive Acolyte", "Swamp", "Swamp"]);
+    p.run(1);
+    assert!(!could(&p, "use Subversive Acolyte"), "{}", p.log());
+    let mut p = Position::new();
+    let acolyte = p.field(ME, &["Subversive Acolyte", "Swamp", "Swamp"])[0];
+    let cleric = "CARDNAME becomes a Human Cleric. It gets +1/+1 and gains lifelink.";
+    p.moves(ME, &["use Subversive Acolyte", cleric]);
+    p.run(1);
+    // Java looks for one type with the name `Human Cleric`, and so it has none
+    let card = p.game.card(acolyte);
+    assert_eq!((card.now.power, card.rules.types.subtypes.len()), (card.rules.power + 1, 0), "{}", p.log());
+}
+
+#[test]
+fn tokens_of_the_master_stay() {
+    let mut p = Position::with_players(3);
+    p.field(ME, &["The Master, Multiplied"]);
+    p.moves(ME, &["attack The Master, Multiplied", "yes"]);
+    p.run(1);
+    let masters = p.board(ME).iter().filter(|n| **n == "The Master, Multiplied").count();
+    assert_eq!(masters, 2, "{}", p.log());
+}
+
+#[test]
+fn an_opponent_gets_the_angel() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain", "Mountain", "Mountain", "Mountain", "Mountain"]);
+    p.hand(ME, &["Balefang the Unslayable"]);
+    p.moves(ME, &["cast Balefang the Unslayable"]);
+    p.run(1);
+    assert_eq!(p.board(YOU), ["Baneslayer Angel"], "{}", p.log());
+}
+
+#[test]
+fn copies_can_lack_what_made_them() {
+    let mut p = Position::new();
+    p.field(ME, &["Plains", "Plains", "Inchblade Companion", "Grizzly Bears"]);
+    p.moves(ME, &["use Inchblade Companion", "Grizzly Bears"]);
+    p.run(1);
+    let token = p.game.battlefield.iter().copied().find(|id| p.game.card(*id).token).expect("a token");
+    let rules = &p.game.card(token).rules;
+    assert_eq!((rules.name.as_str(), rules.triggers.len()), ("Inchblade Companion", 0), "{}", p.log());
+    // a kicked Jace brings another one with one counter
+    let mut p = Position::new();
+    p.field(ME, &["Island", "Island", "Island", "Island", "Island"]);
+    p.hand(ME, &["Jace, Mirror Mage"]);
+    p.moves(ME, &["cast Jace, Mirror Mage", "1"]);
+    p.run(1);
+    let token = p.game.battlefield.iter().copied().find(|id| p.game.card(*id).token).expect("a token");
+    assert_eq!(p.game.snap(token).counters(&CounterKind::Loyalty), 1, "{}", p.log());
+}
+
+#[test]
+fn a_mirror_match_blocks_everything() {
+    let mut p = Position::new();
+    let wurm = p.field(ME, &["Craw Wurm"])[0];
+    p.field(YOU, &["Island", "Island", "Island", "Island", "Island", "Island"]);
+    p.hand(YOU, &["Mirror Match"]);
+    p.moves(ME, &["attack Craw Wurm"]);
+    p.moves(YOU, &["declareblockers", "cast Mirror Match"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.zone(wurm)), (20, Zone::Graveyard), "{}", p.log());
+}
+
+#[test]
+fn oil_makes_the_fuseling_stronger() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain"]);
+    let fuseling = p.hand(ME, &["Exuberant Fuseling"])[0];
+    p.moves(ME, &["cast Exuberant Fuseling"]);
+    p.run(1);
+    let card = p.game.card(fuseling);
+    assert_eq!(card.now.power, card.rules.power + 1, "{}", p.log());
+}
+
+#[test]
+fn the_irencrag_becomes_an_equipment_if_i_like() {
+    for (answer, name) in [("yes", "Everflame, Heroes' Legacy"), ("no", "The Irencrag")] {
+        let mut p = Position::new();
+        let crag = p.field(ME, &["The Irencrag", "Mountain", "Mountain", "Mountain"])[0];
+        p.hand(ME, &["Squee, the Immortal"]);
+        p.moves(ME, &["cast Squee, the Immortal", answer]);
+        p.run(1);
+        let rules = &p.game.card(crag).rules;
+        assert_eq!((rules.name.as_str(), rules.types.has_subtype("Equipment")), (name, answer == "yes"), "{}", p.log());
+    }
+}
+
+#[test]
+fn a_stolen_identity_keeps_its_owner_tapped() {
+    let mut p = Position::new();
+    p.field(ME, &["Island", "Island", "Island", "Island"]);
+    let wurm = p.field(YOU, &["Craw Wurm"])[0];
+    let wall = p.hand(ME, &["Wall of Stolen Identity"])[0];
+    p.moves(ME, &["cast Wall of Stolen Identity", "yes", "Craw Wurm"]);
+    p.run(1);
+    assert!(p.game.card(wurm).tapped, "{}", p.log());
+    p.run(1);
+    assert_eq!((p.game.card(wall).rules.name.as_str(), p.game.card(wurm).tapped), ("Craw Wurm", true), "{}", p.log());
+}
+
+#[test]
+fn mana_gives_riot() {
+    let mut p = Position::new();
+    let domri = p.field(ME, &["Domri, Chaos Bringer", "Forest"])[0];
+    p.game.card_mut(domri).counters = vec![(CounterKind::Loyalty, 5)];
+    let bears = p.hand(ME, &["Grizzly Bears"])[0];
+    p.moves(ME, &["use Domri, Chaos Bringer", "cast Grizzly Bears", "yes"]);
+    p.run(1);
+    assert_eq!(p.game.snap(bears).counters(&CounterKind::P1P1), 1, "{}", p.log());
+}
+
+#[test]
+fn miracles_can_cost_less_than_the_card() {
+    // {1}{W}{W} less {4} is {W}{W}
+    let mut p = Position::new();
+    p.field(ME, &["Aminatou, Veil Piercer", "Plains", "Plains"]);
+    p.run(1);
+    // the upkeep looks at it first, and leaves it there
+    let anthem = p.put(ME, Zone::Library, &["Glorious Anthem"])[0];
+    p.game.player_mut(ME).library.rotate_right(1);
+    p.run(1);
+    p.moves(ME, &["then yes", "then cast Glorious Anthem"]);
+    p.run(1);
+    assert_eq!(p.zone(anthem), Zone::Battlefield, "{}", p.log());
+}
+
+#[test]
+fn vampires_have_madness_for_their_mana_cost() {
+    let mut p = Position::new();
+    p.field(ME, &["Falkenrath Gorger", "Mountain", "Swamp", "Swamp"]);
+    p.hand(ME, &["Faithless Looting", "Forest"]);
+    let vampire = p.hand(ME, &["Vampire Interloper"])[0];
+    p.moves(ME, &["cast Faithless Looting", "Vampire Interloper", "Forest", "then cast Vampire Interloper"]);
+    p.run(1);
+    assert_eq!(p.zone(vampire), Zone::Battlefield, "{}", p.log());
+}
+
+#[test]
+fn outlaws_have_encore_for_as_much_as_they_cost() {
+    let mut p = Position::new();
+    let lands = p.field(ME, &["Swamp", "Swamp", "Swamp"]);
+    p.field(ME, &["Graywater's Fixer"]);
+    p.put(ME, Zone::Graveyard, &["Vampire Interloper", "Goblin Guide"]);
+    // a Vampire Scout is none, but the Fixer's own kind is
+    let fixer = p.put(ME, Zone::Graveyard, &["Construction Arsonist"])[0];
+    p.moves(ME, &["use Construction Arsonist"]);
+    p.run(1);
+    assert_eq!(p.zone(fixer), Zone::Exile, "{}", p.log());
+    assert_eq!(lands.iter().filter(|id| p.game.card(**id).tapped).count(), 2, "{}", p.log());
+}
+
+#[test]
+fn it_can_be_plotted_from_the_library() {
+    let mut p = Position::new();
+    p.field(ME, &["Fblthp, Lost on the Range", "Forest", "Forest"]);
+    let bears = p.put(ME, Zone::Library, &["Grizzly Bears"])[0];
+    // not while something else is on top
+    p.run(1);
+    assert!(!could(&p, "special Plot Grizzly Bears"), "{}", p.log());
+    p.run(1);
+    // it is the second card, as the first one is drawn
+    let at = p.game.player(ME).library.iter().position(|id| *id == bears).expect("it is there");
+    p.game.player_mut(ME).library.remove(at);
+    p.game.player_mut(ME).library.insert(1, bears);
+    p.moves(ME, &["special Plot Grizzly Bears"]);
+    p.run(1);
+    assert!(p.zone(bears) == Zone::Exile && p.game.card(bears).plotted, "{}", p.log());
+    // plot was only given to it in the library, and still it can be cast now
+    p.moves(ME, &["cast Grizzly Bears with Plotted"]);
+    p.run(2);
+    assert_eq!(p.zone(bears), Zone::Battlefield, "{}", p.log());
+}
+
+#[test]
+fn a_creature_with_little_power_dies_to_little_damage() {
+    for (zilortha, dies) in [(false, false), (true, true)] {
+        let mut p = Position::new();
+        p.field(ME, &["Mountain"]);
+        // 2/5
+        let vizier = p.field(YOU, &["Gavi, Nest Warden"])[0];
+        if zilortha {
+            p.field(ME, &["Zilortha, Strength Incarnate"]);
+        }
+        let own = p.field(ME, &["Gavi, Nest Warden"])[0];
+        p.hand(ME, &["Shock"]);
+        p.moves(ME, &["cast Shock", "Gavi, Nest Warden"]);
+        p.run(1);
+        // only my own creatures, and the first Gavi is mine
+        let gone = [own, vizier].iter().any(|id| p.zone(*id) == Zone::Graveyard);
+        assert_eq!(gone, dies, "{}", p.log());
+    }
+}
+
+#[test]
+fn a_ghoul_is_as_large_as_what_it_has_eaten() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp", "Swamp", "Swamp", "Swamp", "Swamp", "Swamp", "Swamp"]);
+    p.put(ME, Zone::Graveyard, &["Craw Wurm", "Grizzly Bears"]);
+    let ghoul = p.hand(ME, &["Sutured Ghoul"])[0];
+    p.moves(ME, &["cast Sutured Ghoul", "Craw Wurm", "Grizzly Bears"]);
+    p.run(1);
+    let now = p.game.card(ghoul).now;
+    assert_eq!((now.power, now.toughness), (8, 6), "{}", p.log());
+}
+
+#[test]
+fn a_taxi_is_a_copy_for_one_turn_and_remembers_what_of() {
+    let mut p = Position::new();
+    p.field(ME, &["Island", "Island", "Grizzly Bears", "Grizzly Bears"]);
+    p.put(ME, Zone::Graveyard, &["Craw Wurm"]);
+    let taxi = p.hand(ME, &["Dermotaxi"])[0];
+    p.moves(ME, &["cast Dermotaxi", "Craw Wurm"]);
+    p.run(2);
+    for _ in 0..2 {
+        p.moves(ME, &["use Dermotaxi", "attack Craw Wurm"]);
+        p.run(2);
+    }
+    assert_eq!(p.life(YOU), 8, "{}", p.log());
+    assert_eq!(p.game.card(taxi).rules.name, "Dermotaxi", "{}", p.log());
+}
+
+#[test]
+fn takklemaggot_returns_as_an_enchantment_that_remembers() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp", "Swamp", "Swamp", "Swamp"]);
+    p.field(YOU, &["Goblin Guide"]);
+    let maggot = p.hand(ME, &["Takklemaggot"])[0];
+    p.moves(ME, &["cast Takklemaggot", "Goblin Guide"]);
+    // -0/-1 at each of their upkeeps, until it dies and there is nothing else to enchant
+    p.run(6);
+    assert_eq!(p.zone(maggot), Zone::Battlefield, "{}", p.log());
+    assert!(!p.game.card(maggot).rules.types.has_subtype("Aura"), "{}", p.log());
+    let before = p.life(YOU);
+    p.run(2);
+    assert_eq!(p.life(YOU), before - 1, "{}", p.log());
+}
+
+#[test]
+fn cosima_comes_back_with_what_she_has_seen() {
+    let mut p = Position::new();
+    let cosima = p.field(ME, &["Cosima, God of the Voyage"])[0];
+    p.moves(ME, &["yes"]);
+    p.run(1);
+    assert_eq!(p.zone(cosima), Zone::Exile, "{}", p.log());
+    p.hand(ME, &["Island", "Island"]);
+    p.moves(ME, &["main1", "play Island", "yes"]);
+    p.run(2);
+    assert_eq!(p.zone(cosima), Zone::Exile, "{}", p.log());
+    p.moves(ME, &["main1", "play Island", "no"]);
+    p.run(2);
+    assert_eq!(p.zone(cosima), Zone::Battlefield, "{}", p.log());
+    assert_eq!(p.game.snap(cosima).counters(&CounterKind::P1P1), 1, "{}", p.log());
+}
+
+#[test]
+fn a_hidden_agent_is_turned_up_for_its_mana_cost() {
+    let mut p = Position::new();
+    p.field(ME, &["Disguise Agent", "Forest", "Forest", "Forest", "Forest", "Forest"]);
+    let bears = p.hand(ME, &["Grizzly Bears"])[0];
+    p.game.card_mut(bears).commander = true;
+    p.moves(ME, &["cast Grizzly Bears with FaceDown", "main2", "special TurnUp Grizzly Bears"]);
+    p.run(1);
+    // three for a card that is face down, and {1}{G} for this one
+    let tapped = p.game.battlefield.iter().filter(|id| p.game.card(**id).tapped).count();
+    assert_eq!((p.game.card(bears).face.is_down(), tapped), (false, 5), "{}", p.log());
+}
+
+#[test]
+fn a_creature_remembers_the_spell_that_was_exiled_for_it() {
+    let mut p = Position::new();
+    p.field(ME, &["Massimo, the Magician", "Forest", "Forest"]);
+    let shock = p.put(ME, Zone::Graveyard, &["Shock"])[0];
+    p.hand(ME, &["Grizzly Bears"]);
+    p.moves(ME, &["cast Grizzly Bears", "Shock"]);
+    p.run(2);
+    assert_eq!(p.zone(shock), Zone::Exile, "{}", p.log());
+    p.moves(ME, &["attack Grizzly Bears", "then cast Shock", "then you"]);
+    p.run(1);
+    // two from the Bears and two from the copy, while the card stays where it is
+    assert_eq!((p.life(YOU), p.zone(shock)), (16, Zone::Exile), "{}", p.log());
+}
+
+#[test]
+fn a_spell_becomes_a_creature_that_casts_it() {
+    let mut p = Position::new();
+    p.field(ME, &["Magar of the Magic Strings", "Mountain", "Swamp", "Swamp"]);
+    let shock = p.put(ME, Zone::Graveyard, &["Shock"])[0];
+    p.moves(ME, &["use Magar of the Magic Strings", "Shock"]);
+    p.run(2);
+    assert_eq!(p.game.card(shock).now.power, 3, "{}", p.log());
+    p.moves(ME, &["attack a face-down card", "then cast Shock", "then you"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 15, "{}", p.log());
+}
+
+#[test]
+fn a_card_from_exile_can_have_undaunted() {
+    let mut p = Position::new();
+    p.field(ME, &["Durnan of the Yawning Portal", "Forest"]);
+    let bears = p.put(ME, Zone::Library, &["Grizzly Bears"])[0];
+    p.game.player_mut(ME).library.rotate_right(1);
+    p.game.player_mut(ME).library.swap(0, 1);
+    p.moves(ME, &["attack Durnan of the Yawning Portal", "then Grizzly Bears", "main2", "cast Grizzly Bears"]);
+    p.run(1);
+    // {1}{G} is only {G} against one opponent
+    assert_eq!(p.zone(bears), Zone::Battlefield, "{}", p.log());
+}
+
+#[test]
+fn what_the_saga_exiled_is_cast_with_any_mana() {
+    let mut p = Position::new();
+    p.field(ME, &["Island", "Swamp", "Mountain"]);
+    p.hand(ME, &["King Narfi's Betrayal"]);
+    let bears = p.put(YOU, Zone::Graveyard, &["Grizzly Bears"])[0];
+    p.moves(ME, &["cast King Narfi's Betrayal", "then Grizzly Bears"]);
+    p.run(2);
+    assert_eq!(p.zone(bears), Zone::Exile, "{}", p.log());
+    p.moves(ME, &["main1", "cast Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.zone(bears), p.game.card(bears).controller), (Zone::Battlefield, ME), "{}", p.log());
+}
+
+#[test]
+fn snow_mana_casts_what_is_frozen() {
+    for (land, cast) in [("Snow-Covered Swamp", true), ("Swamp", false)] {
+        let mut p = Position::new();
+        p.field(ME, &["Draugr Necromancer", land, land, "Mountain", "Prodigal Sorcerer"]);
+        let bears = p.field(YOU, &["Grizzly Bears"])[0];
+        p.hand(ME, &["Shock"]);
+        p.moves(ME, &["cast Shock", "Grizzly Bears"]);
+        p.run(1);
+        // it would have died
+        assert_eq!(p.zone(bears), Zone::Exile, "{}", p.log());
+        assert_eq!(p.game.snap(bears).counters(&CounterKind::named("ICE")), 1, "{}", p.log());
+        p.run(1);
+        p.offered.borrow_mut().clear();
+        if cast {
+            p.moves(ME, &["cast Grizzly Bears"]);
+        }
+        p.run(1);
+        assert_eq!(could(&p, "cast Grizzly Bears"), cast, "{}", p.log());
+        assert_eq!(p.zone(bears) == Zone::Battlefield, cast, "{}", p.log());
+    }
+}
+
+#[test]
+fn a_spell_is_cast_by_swinging_home() {
+    // Isamaru is legendary and white, Grizzly Bears are not legendary
+    let mut p = Position::new();
+    let peter = p.field(ME, &["Peter Parker"])[0];
+    p.field(ME, &["Forest", "Plains", "Island", "Forest", "Plains", "Island", "Plains", "Plains"]);
+    let sick = p.field(ME, &["Craw Wurm"])[0];
+    p.moves(ME, &["use Peter Parker", "attack Craw Wurm"]);
+    p.run(2);
+    assert_ne!(p.game.card(peter).face, Face::Original, "{}", p.log());
+    p.hand(ME, &["Isamaru, Hound of Konda", "Grizzly Bears"]);
+    p.offered.borrow_mut().clear();
+    p.moves(ME, &["attack Craw Wurm", "main2", "cast Isamaru, Hound of Konda with WebSlinging", "Craw Wurm"]);
+    p.run(1);
+    assert_eq!(p.zone(sick), Zone::Hand, "{}", p.log());
+    assert!(p.board(ME).contains(&"Isamaru, Hound of Konda"), "{}", p.log());
+    assert!(!could(&p, "cast Grizzly Bears with WebSlinging"));
+}
+
+#[test]
+fn a_shapeshifter_says_what_the_top_of_the_graveyard_says() {
+    let mut p = Position::new();
+    let shifter = p.field(ME, &["Volrath's Shapeshifter", "Island", "Island"])[0];
+    let angel = p.put(ME, Zone::Graveyard, &["Serra Angel"])[0];
+    p.hand(ME, &["Goblin Guide", "Island"]);
+    p.moves(ME, &["attack Serra Angel", "main2", "use Serra Angel", "Goblin Guide"]);
+    p.run(1);
+    // it flew for four, and now it is a Goblin with haste
+    assert_eq!(p.life(YOU), 16, "{}", p.log());
+    let card = p.game.card(shifter);
+    assert_eq!((card.rules.name.as_str(), card.now.power, card.now.kws.has(Kw::Haste)), ("Goblin Guide", 2, true));
+    assert!(!card.now.kws.has(Kw::Flying) && card.rules.types.has_subtype("Goblin"), "{:?}", card.rules.types);
+    // a copy of it is none of that
+    assert_eq!(card.original().name, "Volrath's Shapeshifter");
+    // without a creature on top it is only itself
+    p.put(ME, Zone::Graveyard, &["Island"]);
+    p.game.refresh();
+    assert_eq!((p.game.name(shifter), p.game.card(shifter).now.power), ("Volrath's Shapeshifter", 0));
+    assert_eq!(p.zone(angel), Zone::Graveyard);
+}
+
+#[test]
+fn the_text_of_another_card_can_help_others() {
+    let mut p = Position::new();
+    p.field(ME, &["Volrath's Shapeshifter"]);
+    let elves = p.field(ME, &["Llanowar Elves"])[0];
+    let before = p.game.card(elves).now.power;
+    p.put(ME, Zone::Graveyard, &["Elvish Archdruid"]);
+    p.game.refresh();
+    assert_eq!(p.game.card(elves).now.power, before + 1);
+}
+
+#[test]
+fn a_monster_is_made_of_others() {
+    for (cards, zone) in [(2, Zone::Battlefield), (1, Zone::Graveyard)] {
+        let mut p = Position::new();
+        p.field(ME, &["Swamp", "Swamp", "Swamp", "Swamp"]);
+        let parts = p.put(ME, Zone::Graveyard, &["Craw Wurm", "Grizzly Bears"][..cards]);
+        let monster = p.hand(ME, &["Frankenstein's Monster"])[0];
+        p.moves(ME, &["cast Frankenstein's Monster", "2"]);
+        if cards == 2 {
+            p.moves(ME, &["then Craw Wurm", "then Grizzly Bears", "then 1", "then 0"]);
+        }
+        p.run(1);
+        assert_eq!(p.zone(monster), zone, "{}", p.log());
+        let gone = parts.iter().filter(|id| p.zone(**id) == Zone::Exile).count();
+        // without enough of them none is taken. Java: `ConditionCheckSVar$ CheckYard`
+        assert_eq!(gone, if cards == 2 { 2 } else { 0 }, "{}", p.log());
+        if cards == 2 {
+            // 0/1, one +2/+0 and one +0/+2
+            let now = p.game.card(monster).now;
+            assert_eq!((now.power, now.toughness), (2, 3), "{}", p.log());
+        }
+    }
+}
+
+#[test]
+fn a_deck_has_to_fit_its_companion() {
+    let all = [
+        "Umori, the Collector",
+        "Gyruda, Doom of Depths",
+        "Zirda, the Dawnwaker",
+        "Obosh, the Preypiercer",
+        "Kaheera, the Orphanguard",
+        "Keruga, the Macrosage",
+        "Lutri, the Spellchaser",
+        "Yorion, Sky Nomad",
+        "Lurrus of the Dream-Den",
+    ];
+    let open = |cards: &[&str]| {
+        let mut p = Position::new();
+        p.put(ME, Zone::Library, cards);
+        p.game.add_sideboard(ME, all.iter().map(|n| common::rules(n)).collect());
+        let found = p.game.possible_companions(ME);
+        found.iter().map(|id| p.game.name(*id).split([',', ' ']).next().unwrap().to_owned()).collect::<Vec<_>>()
+    };
+    // ten Forests: only the size is wrong
+    let most = ["Umori", "Gyruda", "Zirda", "Obosh", "Kaheera", "Keruga", "Lutri", "Lurrus"];
+    assert_eq!(open(&[]), most);
+    assert_eq!(open(&["Forest"; 70]), [&most[..7], &["Yorion", "Lurrus"]].concat());
+    // {1}{G}, a Bear, and twice the same
+    assert_eq!(open(&["Grizzly Bears", "Grizzly Bears"]), ["Umori", "Gyruda", "Lurrus"]);
+    // {4}{G}{G}, a Wurm
+    assert_eq!(open(&["Craw Wurm"]), ["Umori", "Gyruda", "Keruga", "Lutri"]);
+    // a creature and an instant for {R} share no type
+    assert_eq!(open(&["Llanowar Elves", "Shock"]), ["Zirda", "Obosh", "Lutri", "Lurrus"]);
+}
+
+#[test]
+fn a_companion_is_taken_into_the_hand_for_three() {
+    let mut p = Position::new();
+    p.game.add_sideboard(ME, vec![common::rules("Lurrus of the Dream-Den")]);
+    let lurrus = p.game.possible_companions(ME)[0];
+    p.game.make_companion(lurrus);
+    let lands = p.field(ME, &["Forest", "Forest", "Forest"]);
+    p.field(YOU, &["Forest", "Forest", "Forest"]);
+    p.moves(ME, &["special Companion Lurrus of the Dream-Den"]);
+    p.run(1);
+    assert_eq!(p.zone(lurrus), Zone::Hand, "{}", p.log());
+    assert!(lands.iter().all(|id| p.game.card(*id).tapped), "{}", p.log());
+    // whose turn it is not cannot do it
+    let offered = p.offered.borrow().iter().any(|(who, what)| *who == YOU && what.starts_with("special Companion"));
+    assert!(!offered);
+}
+
+#[test]
+fn a_companion_is_chosen_before_the_game() {
+    for choice in ["Lutri, the Spellchaser", "nothing"] {
+        let mut p = Position::new();
+        p.game.add_sideboard(ME, vec![common::rules("Lutri, the Spellchaser")]);
+        let lutri = p.game.player(ME).sideboard[0];
+        p.moves(ME, &[choice]);
+        p.from_start = true;
+        p.run(1);
+        let there = if choice == "nothing" { Zone::Sideboard } else { Zone::Command };
+        assert_eq!((p.zone(lutri), p.game.card(lutri).companion), (there, choice != "nothing"), "{}", p.log());
+    }
+}
+
+#[test]
+fn what_comes_back_has_lost_what_it_had() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain"; 10]);
+    p.field(ME, &["The Guardian of Forever"]);
+    let wall = p.field(ME, &["Flowstone Wall"])[0];
+    // six times +1/-1 waits on the stack while it is sacrificed, and does nothing to the card in the graveyard
+    p.moves(ME, &["use Flowstone Wall"; 6]);
+    p.moves(ME, &["use The Guardian of Forever", "Flowstone Wall"]);
+    p.run(1);
+    assert_eq!(p.zone(wall), Zone::Battlefield, "{}", p.log());
+}
+
+#[test]
+fn what_left_with_its_equipment_gets_no_counters() {
+    let mut p = Position::new();
+    p.field(ME, &["Plains", "Plains", "Plains", "Plains", "Plains", "Plains"]);
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    let cleaver = p.field(ME, &["Tarrian's Soulcleaver"])[0];
+    p.field(ME, &["Craw Wurm"]);
+    p.game.card_mut(cleaver).attached_to = Some(bears);
+    p.game.refresh();
+    p.hand(ME, &["Planar Cleansing"]);
+    p.moves(ME, &["cast Planar Cleansing"]);
+    p.run(1);
+    assert!(p.log().contains("Tarrian's Soulcleaver triggers"), "{}", p.log());
+    assert_eq!((p.zone(bears), p.game.snap(bears).counters(&CounterKind::P1P1)), (Zone::Graveyard, 0), "{}", p.log());
+}
+
+#[test]
+fn everybody_else_loses_when_somebody_wins() {
+    let mut p = Position::with_players(3);
+    p.field(ME, &["Felidar Sovereign"]);
+    p.game.player_mut(ME).life = 40;
+    let wurm = p.field(THIRD, &["Craw Wurm"])[0];
+    p.run(1);
+    assert_eq!(p.game.winner, Some(Some(ME)), "{}", p.log());
+    assert!(p.game.player(YOU).lost && p.game.player(THIRD).lost && !p.game.player(ME).lost);
+    // Java takes away what they had, except for the last of them
+    assert!(p.game.player(YOU).gone && p.zone(wurm) == Zone::Battlefield, "{}", p.log());
 }

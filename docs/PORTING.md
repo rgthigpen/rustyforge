@@ -201,9 +201,10 @@ enough: one entry that came from reading alone turned out to be wrong.
 | What leaves the battlefield is turned to its front before replacement effects look at it. "If a creature would die" does nothing for a Dragon-Kami's Egg, whose front is a Saga, although the Egg is a creature | `GameAction.changeZone`, where `setState(CardStateName.Original)` comes before `ReplacementType.Moved` | In recordings |
 | A card that is discovered and must not be cast, for example because of Drannith Magistrate, is offered anyway. Whoever says yes leaves it in exile instead of getting it into the hand | `DiscoverEffect` | In recordings |
 | What was exiled with a card still counts after its owner has lost and it has left the game, for example for River Song's Diary | `Game.onPlayerLost` takes such cards out of what others remember, but not out of `Card.exiledCards` | In a recording |
-| Triggers of a player who has lost, from an effect that goes on without them, wait for ever | `MagicStack.chooseOrderOfSimultaneousStackEntry` | Read in Java |
+| Triggers of a player who has lost, from an effect that goes on without them, wait for ever | `MagicStack.chooseOrderOfSimultaneousStackEntry` | Shown by calling `addAllTriggeredAbilitiesToStack` in Java with three players, one of whom has lost |
 | AWOL only exiles the creature and does not remove it from the game | `RemoveFromGameEffect` is given the target as it was on the battlefield. `GameAction.changeZone` has made another `Card` for exile, and that one stays there | Seed 8140000, game 328 |
 | A token that is a copy never finds what it has stored on itself. Bell Borca, Spectral Sergeant notes the greatest mana value that was exiled; a token copy of it has the number of the card that was copied, or 0 if that was no card in the game | The abilities of the copy keep the `CardState` of the original, as `CardState.resetOriginalHost` only changes it if they came from the prototype of the token. `CardTraitBase.getSVar` looks there first, and `StoreSVarEffect` writes to the token | Seed 6106700, game 140 |
+| Subversive Acolyte has no creature type left after it "becomes a Human Cleric" | Its script has `Types$ Human Cleric` with a space instead of a comma. `CardType.addAll` takes that for one type, which no list has, and forgets it | Seed 1160000, game 100 |
 | Tokens that are made together end each other's effects. As soon as one of them leaves the battlefield, everything is over that should last until one of the others does: what an ability of the other token has exiled comes back, a copy of it ends (Zygon Infiltrator), and if it was the Ring-bearer, it is not any more | `CardCopyService.copyCard` passes on the list of `getLeavesPlayCommands` itself, not a copy of it, and all these tokens are copied from one card | Seed 6106300, games 156 and 168 |
 | Replacing the creature type Bat also changes "Battlefield" in the scripts. Wingnut, Bat on the Belfry gets triggers that work in the zone "Elftlefield", which is none | `AbilityUtils.getReplacedText` only asks that a word begins there, not that it ends | Shown by calling `Card.addChangedTextTypeWord` in Java |
 | A card that asks for one of several additional costs is cast without any of them if it is face down in exile. Disruption Protocol then costs only its mana | `PlaySpellAbility.playSpellAbility` turns the card up after `GameActionUtil.getAdditionalCostSpell` has asked it for its keywords | Seed 7400000, game 187: cast from exile with Gonti, Night Minister, with {U}{U} paid and nothing tapped |
@@ -258,7 +259,9 @@ Read this before you try these again.
 ## Done
 
 - Bring in the newest `main` (`git merge main`) and solve the conflicts, keeping both sides' work.
-- `tools/check.sh RECORDINGS` passes, where `RECORDINGS` are games that matched before.
+- `tools/check.sh RECORDINGS` passes, where `RECORDINGS` are games that matched before. Before a push it is
+  `tools/check.sh RECORDINGS full`, which also replays the older games that `tools/pack.sh` has packed. A recorded
+  game that shows a fault of ours gets a line in `tools/lockstep/faults.txt`, so that it is always replayed.
 - New games recorded after the merge show no difference you have not explained.
 - Commit with explicit paths, never `git add -A`, `git add .` or `git commit -a`. Look at
   `git status --short` first.

@@ -130,6 +130,7 @@ it afterwards.
 | Casts Close Encounter without choosing a creature for its cost, so the spell deals no damage | `AiCostDecision.visit(CostReveal)` only looks in the hand, and the creatures are on the battlefield or in exile. `PaymentDecision.card` of nothing pays the cost | Read in Java, and seen 24 times in recordings with players that choose at random, who used the same method: seed 2250000 |
 | Uses "remove all aim counters from Hankyu" without removing any, for no damage | `AiCostDecision.visit(CostRemoveCounter)` counts the counters on the creature that has the ability, not those on the Equipment that gives it | Read in Java, and seen in the same recordings |
 | Pays for The Capitoline Triad with cards from the graveyards of others | `AiCostDecision.visit(CostExile)` takes `getGame().getCardsIn` for `withTotalCMCGE`, where `CostExile.canPay` only counts its own | Read in Java, and seen in the same recordings, game 17 |
+| Copies nothing although it has to choose a creature, if only its own side has one: Wall of Stolen Identity then enters as a 0/0 and dies (seed 1160000, games 12 and 41) | `CloneAi.chooseSingleCard` with `AiChoiceLogic$ BestOppCtrl` only looks at creatures of opponents and answers null if there are none; `CloneEffect.resolve` then does nothing | Recorded |
 
 **In Rust:** "none of them is worth it" belongs in the decision to play the card. After that, the least
 bad choice has to be made.

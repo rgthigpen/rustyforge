@@ -248,6 +248,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         ApiType::ChooseCard => {
             // only what the window says
             r.get("ChoiceTitleAppend");
+            // Java only looks at it to find the X of the spell, which is what X means here anyway
+            r.get("ETB");
             let who = match r.get("Defined") {
                 Some(d) => {
                     aim.mark();

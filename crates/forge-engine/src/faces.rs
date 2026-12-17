@@ -341,6 +341,8 @@ impl Game {
         }
         let time = self.tick();
         self.card_mut(id).timestamp = time;
+        let this = self.obj(id);
+        self.end(|u| *u == crate::lasting::Until::TurnedDown(this));
         self.refresh();
         true
     }

@@ -22,6 +22,13 @@ pub enum Until {
     EndStepOf(PlayerId),
     /// The end of this player's untap step.
     UntapOver(PlayerId),
+    /// The end of this player's next upkeep. Only counts once `armed`, which happens at the end of the upkeep that
+    /// it began in. Java: `Phase.registerUntilEnd`.
+    EndOfUpkeepOf {
+        player: PlayerId,
+        armed: bool,
+    },
+    TurnedDown(Obj),
     /// The end of this player's next turn. Only counts once `armed`, which happens at the end of
     /// the turn it began in if that is the player's own.
     EndOfTurnOf {
@@ -72,6 +79,11 @@ impl Game {
             Duration::YourNextUpkeep => vec![Until::Upkeep(you)],
             Duration::YourNextEndStep => vec![Until::EndStepOf(you)],
             Duration::EndOfYourNextUntap => vec![Until::UntapOver(you)],
+            Duration::EndOfYourNextUpkeep => {
+                vec![Until::EndOfUpkeepOf { player: you, armed: self.phase != crate::rules::Phase::Upkeep }]
+            }
+            // what enters as something is not there yet
+            Duration::FaceUp => vec![Until::TurnedDown(o), Until::TurnedDown(Obj { stay: o.stay + 1, ..o })],
             Duration::EndOfYourNextTurn => vec![Until::EndOfTurnOf { player: you, armed: self.active != you }],
             Duration::HostLeaves if exists => vec![Until::Leaves(o)],
             Duration::HostLeavesOrEndOfTurn if exists => vec![Until::Leaves(o), Until::EndOfTurn],
@@ -125,6 +137,18 @@ impl Game {
                 Until::EndOfTurnOf { player, armed } if *player == active => *armed = true,
                 Until::EndOfNextTurn => *u = Until::EndOfTurn,
                 _ => {}
+            }
+        }
+    }
+
+    /// At the end of a player's upkeep.
+    pub(crate) fn end_of_upkeep(&mut self, p: PlayerId) {
+        self.end(|u| *u == Until::EndOfUpkeepOf { player: p, armed: true });
+        for u in self.everything_lasting() {
+            if let Until::EndOfUpkeepOf { player, armed } = u
+                && *player == p
+            {
+                *armed = true;
             }
         }
     }

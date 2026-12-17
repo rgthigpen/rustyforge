@@ -47,7 +47,7 @@ impl<'a> Lower<'a> {
         let affected_zones = match r.get("AffectedZone") {
             None => vec![Zone::Battlefield],
             Some(z) => {
-                if r.get("AffectedDefined").is_some() {
+                if r.get("AffectedDefined").is_some() && z != "Battlefield" {
                     // Java looks at both only for cards about to enter
                     return Err(r.bad("AffectedZone", z));
                 }
@@ -123,6 +123,17 @@ impl<'a> Lower<'a> {
                 Some("AllNonLegendaryCreatureNames") => true,
                 Some(names) => return Err(r.bad("AddNames", names)),
             },
+            text: match r.get("GainTextOf") {
+                None => None,
+                Some(of) => {
+                    let (of, filter) = of.split_once('.').ok_or_else(|| r.bad("GainTextOf", of))?;
+                    let mut gain = Gained::default();
+                    for name in r.get("GainTextAbilities").into_iter().flat_map(|t| t.split(" & ")) {
+                        self.gain_ability(name, &mut gain)?;
+                    }
+                    Some((self.defined(of)?, self.filter(filter)?, Arc::new(gain)))
+                }
+            },
             control: r.get("GainControl").map(|who| self.defined(who)).transpose()?,
             types: self.type_change(r, "AddType", "RemoveType", " & ")?,
             chosen_type: adds_chosen_type(r, "AddType", " & "),
@@ -151,9 +162,9 @@ impl<'a> Lower<'a> {
             set_toughness: amount("SetToughness")?,
             power: amount("AddPower")?,
             toughness: amount("AddToughness")?,
-            hidden: match r.get("AddHiddenKeyword") {
-                None => KwSet::EMPTY,
-                Some(text) => hidden_keywords(text)?,
+            hidden: {
+                let more = r.get("AddHiddenKeyword").map_or(Ok(KwSet::EMPTY), hidden_keywords)?;
+                if r.flag("LethalDamageByPower")? { more.with(Kw::DiesByPower) } else { more }
             },
             blocks: if r.flag("CanBlockAny")? {
                 Some(Blocks::Any)
@@ -315,6 +326,8 @@ impl<'a> Lower<'a> {
                 }
                 "AllNonBasicLandType" => self.types.special_lands().into_iter().for_each(|t| change.add.add(t)),
                 name if self.type_or_color(name).is_some() && Colors::from_name(name).is_none() => change.add.add(name),
+                // Java takes `Human Cleric` for one type, and forgets it as no list has that (`CardType.addAll`)
+                name if name.contains(' ') && name.split(' ').all(|t| self.types.contains(t)) => {}
                 name => return Err(r.bad(add, name)),
             }
         }
@@ -503,6 +516,8 @@ impl<'a> Lower<'a> {
             Some("UntilYourNextEndStep") => Duration::YourNextEndStep,
             Some("UntilTheEndOfYourNextTurn") => Duration::EndOfYourNextTurn,
             Some("UntilTheEndOfYourNextUntap") => Duration::EndOfYourNextUntap,
+            Some("UntilTheEndOfYourNextUpkeep") => Duration::EndOfYourNextUpkeep,
+            Some("UntilFacedown") => Duration::FaceUp,
             Some("ThisTurnAndNextTurn") => Duration::EndOfNextTurn,
             Some("UntilHostLeavesPlay") => Duration::HostLeaves,
             Some("AsLongAsInPlay") => Duration::WhileThere,
@@ -535,6 +550,12 @@ impl Gained {
         }
         for (_, cost) in &mut gain.casting.optional {
             cost.own_mana = true;
+        }
+        if let Some((cost, _)) = &mut gain.casting.turn_up {
+            // only this, and not what it costs face down
+            cost.own_mana = true;
+            gain.casting.ways.iter_mut().for_each(|w| Arc::make_mut(w).pays = Pays::Only);
+            return true;
         }
         if let Some((cost, _)) = &mut gain.casting.mummy {
             cost.own_mana = true;

@@ -13,8 +13,8 @@ use crate::amounts::{Group, Measure, Measured, Stat};
 use crate::cost::is_plain;
 use crate::rules::{
     ANY_COLOR, Activated, Alt, Amount, COLORLESS_MANA, Change, Cmp, Condition, Cost, Count, Defined, Duration, Effect,
-    Event, Extra, Filter, Gained, Kinds, KwSet, Like, ManaSpec, More, Op, Owners, Part, Pay, PriceChange, Produced,
-    Prop, SaBase, SaFilter, SaProp, SpecialFor, Spent, Tag, Times, Together, Valid, What, Zone,
+    Event, Extra, Filter, Kinds, KwSet, Like, ManaSpec, More, Op, Owners, Part, Pay, PriceChange, Produced, Prop,
+    SaBase, SaFilter, SaProp, SpecialFor, Spent, Tag, Times, Together, Valid, What, Zone,
 };
 use crate::tallies::Tally;
 
@@ -201,17 +201,6 @@ impl Lower<'_> {
             }
             _ => return self.plain_condition(name),
         })
-    }
-
-    /// Keywords that are no more than a yes or no.
-    fn plain_keywords(self, text: &str) -> Lowered<KwSet> {
-        let granted = self.granted(text)?;
-        let kws = granted.gain.kws;
-        let plain = granted.gain == Gained { kws, ..Gained::default() };
-        if !plain || granted.hidden != KwSet::EMPTY || granted.switches > 0 {
-            return Err(format!("value Mana AddsKeywords$ {text}"));
-        }
-        Ok(kws)
     }
 
     /// `UnlessCost$`, which can also be a plain amount (Java: `calculateUnlessCost`).
@@ -639,7 +628,12 @@ impl Lower<'_> {
                 Some("UntilEOT") => Duration::EndOfTurn,
                 Some(d) => return Err(r.bad("AddsKeywordsUntil", d)),
             };
-            spec.keywords = Some((valid, self.plain_keywords(text)?, duration));
+            let granted = self.granted(text)?;
+            if granted.hidden != KwSet::EMPTY || granted.switches > 0 {
+                return Err(format!("value Mana AddsKeywords$ {text}"));
+            }
+            let change = crate::rules::AbilityChange { gain: granted.gain, ..Default::default() };
+            spec.keywords = Some((valid, Arc::new(change), duration));
         }
         if let Some(name) = r.get("TriggersWhenSpent") {
             let Some(SVar::Trigger(t)) = self.face.svars.get(name) else { return Err(format!("trigger {name}")) };

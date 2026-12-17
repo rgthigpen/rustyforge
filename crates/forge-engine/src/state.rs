@@ -134,6 +134,8 @@ pub struct Card {
     /// Whether it is its owner's commander, and how often it was cast from the command zone.
     pub commander: bool,
     pub commander_casts: i32,
+    /// Whether its owner started with it as a companion.
+    pub companion: bool,
     /// It has changed zones since its owner was last asked about the command zone.
     pub just_moved: bool,
     /// How much more intense it has become. That stays wherever it goes.
@@ -258,6 +260,8 @@ pub struct Card {
     pub paid_when_cast: Vec<(Paid, Arc<Snap>)>,
     /// The spell or ability that made the effect. Java: `getEffectSourceAbility`.
     pub made_by: Option<Arc<StackItem>>,
+    /// Two of its loyalty abilities were activated this turn because something allows two.
+    pub loyal_twice: bool,
     /// What ends such an effect.
     pub until: Vec<Until>,
     /// What was resolving when such an effect was made.
@@ -1018,6 +1022,8 @@ pub struct Game {
     pub night: Option<bool>,
     /// Who cast each spell this turn, and whose turn the last one was.
     pub casts: Vec<PlayerId>,
+    /// What is entering the battlefield at the moment.
+    pub entering: Vec<CardId>,
     /// What has transformed, and something still has to happen as it does.
     pub transformed: Vec<Obj>,
     /// Who cast each spell in the turn before.
@@ -1189,6 +1195,7 @@ impl Game {
             casts: Vec::new(),
             last_casts: Vec::new(),
             transformed: Vec::new(),
+            entering: Vec::new(),
             last_active: None,
             waiting: Vec::new(),
             lost_triggers: Vec::new(),
@@ -1339,6 +1346,7 @@ impl Game {
             timestamp: 0,
             commander: false,
             commander_casts: 0,
+            companion: false,
             just_moved: false,
             intensity: 0,
             world_since: None,
@@ -1405,6 +1413,7 @@ impl Game {
             graveyards_when_cast: Arc::default(),
             paid_when_cast: Vec::new(),
             made_by: None,
+            loyal_twice: false,
             until: Vec::new(),
             made_during: None,
             batch: None,

@@ -1,0 +1,17 @@
+# Recorded games that once showed a fault of ours, here or in the replayer. They are always replayed.
+# The name of the game, and what it was. tools/pack.sh and `forge fewest` take the first word.
+12123 two triggers that only differ in their player
+34339 a creature that has to block, left out by Forge's AI
+34466 a block that takes two creatures, left out by Forge's AI
+47548 Forge's AI tramples past two blockers while damage is doubled, once hidden as a game that was over
+50393 riot and modular on a token that enters
+70393 riot and modular on a token that enters
+88167 a block without the company it needs
+88292 blocks that need another creature, which is busy
+90000 a ninja that becomes a creature of its own dropped out of combat
+90001 a ninja that becomes a creature of its own dropped out of combat
+90002 what was paid for a trigger, taken for the spell that it casts
+91379 +1/-1 on a card that had been sacrificed meanwhile and came back
+92041 where a card really is (inRealZone)
+92694 where a card really is (inRealZone)
+93326 where a card really is (inRealZone)

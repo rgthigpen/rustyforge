@@ -141,7 +141,7 @@ impl Act for Fate {
                 g.destroy(io, &all, true, Some(ctx.you))?;
             }
             Self::Move(to) => {
-                let all: Vec<_> = there.collect();
+                let all: Vec<_> = there.filter(|id| *to != Zone::Exile || !g.cant_exile(*id)).collect();
                 g.move_cards(io, &all, *to)?;
             }
             Self::Shuffle => {

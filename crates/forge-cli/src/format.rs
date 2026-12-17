@@ -40,10 +40,10 @@ impl Format {
         Some(format)
     }
 
-    /// `aim` is the place of the card in the focus that the deck is about.
+    /// `aim` counts through the cards in the focus. The deck is about the one that it comes to.
     pub fn random_cards(self, pool: &Pool, aim: Option<usize>, rng: &mut JavaRandom) -> Cards {
         if self.commander {
-            commander_deck(pool, rng)
+            commander_deck(pool, aim, rng)
         } else {
             let main = random_deck(pool, aim, rng);
             Cards { commanders: Deck::new(), sideboard: sideboard(&main, &pool.all, rng), main }
@@ -77,24 +77,33 @@ fn can_lead_together(a: &CardRules, b: &CardRules) -> bool {
             || one("Doctor's companion", is_doctor))
 }
 
-/// A hundred different cards, with one or two commanders that decide the colours.
-fn commander_deck(pool: &Pool, rng: &mut JavaRandom) -> Cards {
+/// A hundred different cards, with one or two commanders that decide the colours. Those in the focus get a deck one
+/// after the other, as `aim` counts.
+fn commander_deck(pool: &Pool, aim: Option<usize>, rng: &mut JavaRandom) -> Cards {
     let one = |from: &Deck, rng: &mut JavaRandom, fits: &dyn Fn(&CardRules) -> bool| {
         let fit: Vec<_> = from.iter().filter(|c| fits(c)).collect();
         (!fit.is_empty()).then(|| Arc::clone(fit[rng.below(fit.len())]))
     };
-    let new = if rng.below(4) > 0 { one(&pool.focus, rng, &can_lead) } else { None };
+    let leaders: Deck = pool.focus.iter().filter(|c| can_lead(c)).cloned().collect();
+    let new = aim.and_then(|i| leaders.get(i % leaders.len().max(1))).cloned();
     let Some(first) = new.or_else(|| one(&pool.all, rng, &can_lead)) else { return Cards::default() };
     let mut commanders = vec![Arc::clone(&first)];
-    if let Some(second) = one(&pool.all, rng, &|c| (can_lead(c) || is_background(c)) && can_lead_together(&first, c)) {
-        commanders.push(second);
-    }
+    let with_it = |c: &CardRules| (can_lead(c) || is_background(c)) && can_lead_together(&first, c);
+    let second = one(&pool.focus, rng, &with_it).or_else(|| one(&pool.all, rng, &with_it));
+    commanders.extend(second);
     let mut allowed = commanders.iter().fold(Colors::NONE, |all, c| all.union(identity(c)));
     // Forge does not check the deck, and with only one colour few cards fit
     while allowed.count() < 2 {
         allowed = allowed.union(Colors(1 << rng.below(5)));
     }
     let outside = Colors(!allowed.0);
+    // one in four has a companion, if there is one of its colours
+    let companion = (rng.below(4) == 0).then(|| {
+        let fits: Vec<_> = pool.companions.iter().filter(|(c, _)| !identity(c).intersects(outside)).collect();
+        (!fits.is_empty()).then(|| fits[rng.below(fits.len())])
+    });
+    let companion = companion.flatten();
+    let may_have = |c: &CardRules| companion.is_none_or(|(_, names)| names.contains(&c.name));
     let mut main = Deck::new();
     let mut lands = 0;
     let focus: Deck = pool.focus.iter().filter(|c| !identity(c).intersects(outside)).cloned().collect();
@@ -103,7 +112,7 @@ fn commander_deck(pool: &Pool, rng: &mut JavaRandom) -> Cards {
         let card = &from[rng.below(from.len())];
         let land = card.is(CoreType::Land);
         let known = |c: &Arc<CardRules>| c.name == card.name;
-        let fits = (land || card.mana_cost.is_some()) && !identity(card).intersects(outside);
+        let fits = (land || card.mana_cost.is_some()) && !identity(card).intersects(outside) && may_have(card);
         let room = if land { lands < 8 } else { main.len() - lands < 62 };
         if fits && room && !main.iter().chain(&commanders).chain(&pool.basics).any(known) {
             lands += usize::from(land);
@@ -117,5 +126,7 @@ fn commander_deck(pool: &Pool, rng: &mut JavaRandom) -> Cards {
     let basics = 100 - commanders.len() - main.len();
     main.extend((0..basics).map(|i| Arc::clone(&pool.basics[colors[i % colors.len()]])));
     add_own_decks(&mut main, &pool.all, &pool.focus, rng);
-    Cards { commanders, sideboard: sideboard(&main, &pool.all, rng), main }
+    let mut outside = sideboard(&main, &pool.all, rng);
+    outside.extend(companion.map(|(c, _)| Arc::clone(c)));
+    Cards { commanders, sideboard: outside, main }
 }

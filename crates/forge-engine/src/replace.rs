@@ -67,6 +67,8 @@ pub enum Occasion {
     /// `cause` is the spell or ability that does it.
     Countered {
         card: Option<Filter>,
+        /// Abilities as well, and not only spells.
+        abilities: bool,
         cause: Option<crate::watched::SpellFilter>,
     },
     Damaged {
@@ -769,8 +771,9 @@ impl Game {
                 };
                 card(f) && own_step.as_ref().is_none_or(theirs)
             }
-            (Occasion::Countered { card: f, cause }, What::Counter) => {
-                card(f)
+            (Occasion::Countered { card: f, cause, abilities }, What::Counter) => {
+                (*abilities || !matches!(event.affected, Target::Ability(_)))
+                    && card(f)
                     && cause.as_ref().is_none_or(|f| self.cause_now().is_some_and(|by| self.spell_matches(f, &by, ctx)))
             }
             (Occasion::Does { what, who, number, to }, What::Do { what: doing, n, to: at, .. }) => {
@@ -1066,7 +1069,11 @@ impl Lower<'_> {
             }
             T::Counter => {
                 let cause = r.get("ValidCause").map(|f| cx.spell_filter(f)).transpose()?;
-                Occasion::Countered { card: both(filter("ValidCard")?, spell_filter(cx, r.get("ValidSA"))?)?, cause }
+                Occasion::Countered {
+                    card: both(filter("ValidCard")?, spell_filter(cx, r.get("ValidSA"))?)?,
+                    abilities: r.get("ValidSA") == Some("Spell,Activated,Triggered"),
+                    cause,
+                }
             }
             T::DamageDone => Occasion::Damaged {
                 source: filter("ValidSource")?,
@@ -1284,7 +1291,7 @@ fn both(a: Option<Filter>, b: Option<Filter>) -> Lowered<Option<Filter>> {
 fn spell_filter(l: Lower<'_>, text: Option<&str>) -> Lowered<Option<Filter>> {
     match text {
         // everything that can be countered is a spell so far
-        None | Some("Spell") => Ok(None),
+        None | Some("Spell" | "Spell,Activated,Triggered") => Ok(None),
         Some(text) if text.split(',').all(|f| f.starts_with("Spell.")) => Ok(Some(l.filter(text)?)),
         Some(text) => Err(format!("value Counter ValidSA$ {text}")),
     }

@@ -1,9 +1,10 @@
 #!/bin/sh
 # Everything that has to pass before a change is done. Set FORGE_RES if Forge is not at ../forge.
 #
-# Usage: tools/check.sh [RECORDINGS]
+# Usage: tools/check.sh [RECORDINGS [full]]
 #
-# RECORDINGS is a folder of games from tools/lockstep.sh that matched before; they still have to.
+# RECORDINGS is a folder of games from tools/lockstep.sh that matched before; they still have to. With
+# "full" so do those that tools/pack.sh has put into RECORDINGS/packed. Nothing is pushed without that.
 # With FORGE_JAR, and FORGE_CLASSES if tools/lockstep.sh was told where to put Forge's classes, this
 # also compiles the recorder.
 set -eu
@@ -16,7 +17,26 @@ cargo build --profile checked --quiet
 target/checked/forge stress 20000 "$(date +%s)" > target/stress.txt || { tail -n 20 target/stress.txt; exit 1; }
 tail -n 1 target/stress.txt
 grep -q ' 0 broke' target/stress.txt
+case ${2:-} in '' | full) ;; *) echo "the second argument can only be full" >&2 && exit 2 ;; esac
 [ -z "${1:-}" ] || target/release/forge lockstep "$1"
+if [ "${2:-}" = full ]; then
+    bad=0 packs=0 games=
+    trap '[ -z "$games" ] || rm -r "$games"' EXIT
+    for pack in "$1"/packed/*.tar.zst; do
+        [ -e "$pack" ] || { echo "there is nothing in $1/packed" >&2; exit 1; }
+        games=$(mktemp -d "$PWD/target/unpacked.XXXXXX")
+        zstd -dcq --long=27 "$pack" | tar xf - -C "$games"
+        # a pack that was cut off has fewer games than its name says
+        [ "$(ls "$games" | wc -l | tr -d ' ')" = "$(basename "$pack" .tar.zst | sed 's/.*-//')" ] ||
+            { echo "$pack is not complete" >&2; exit 1; }
+        echo "$(basename "$pack"):"
+        target/release/forge lockstep "$games" || bad=$((bad + 1))
+        rm -r "$games"
+        games= packs=$((packs + 1))
+    done
+    echo "$packs packs, $bad with differences"
+    [ "$bad" = 0 ]
+fi
 # the recorder is only compiled where Forge is, so that a change that breaks it is noticed there
 classes=${FORGE_CLASSES:-target/lockstep/classes}
 if [ -e "$classes/compiled" ] && [ -n "${FORGE_JAR:-}" ]; then

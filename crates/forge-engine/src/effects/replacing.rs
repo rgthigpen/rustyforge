@@ -15,6 +15,7 @@ use crate::turn::Stop;
 /// Java: `ReplaceEffect`. How much of something happens, or to whom.
 #[derive(Debug)]
 enum Change {
+    Nothing,
     Amount(Amount),
     Affected(Defined),
     /// How many of the lowest dice do not count.
@@ -73,6 +74,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>) -> Lowered<Optio
     let event = l.replacing;
     let tokens = || -> Lowered<Vec<_>> { r.need("TokenScript")?.split(',').map(|t| (l.tokens)(t)).collect() };
     let act: Arc<dyn Act> = match (api, event) {
+        // changes nothing but that it still happens
+        (ApiType::ReplaceEffect, Some(T::Moved)) if r.get("VarName").is_none() => Arc::new(Change::Nothing),
         (ApiType::ReplaceEffect, Some(event)) => {
             let (name, value) = (r.need("VarName")?, r.need("VarValue")?);
             let fits = matches!(
@@ -145,6 +148,7 @@ impl Act for Change {
                     r.chosen.extend(who.into_iter().map(|p| (p, n)));
                 }
             }
+            Self::Nothing => {}
             Self::Affected(to) => {
                 let to = g.defined(to, ctx, steps).first().copied();
                 if let (Some(to), Some(event)) = (to, &mut ctx.attempt) {

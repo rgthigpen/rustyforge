@@ -460,7 +460,7 @@ impl Game {
             Look::Devoured => !self.card(card.obj.id).marks.devoured.is_empty(),
             Look::Exploited => self.card(ctx.source.obj.id).marks.exploited.contains(&card.obj.id),
             Look::CanBeSacrificed => {
-                card.zone == Zone::Battlefield && self.is_current(card.obj) && !self.cant_sacrifice(card.obj.id)
+                card.zone == Zone::Battlefield && self.is_current(card.obj) && !self.cant_sacrifice(card.obj.id, None)
             }
             Look::MakesSameMana => self.mana_made_by(card.obj.id) & self.mana_made_by(ctx.source.obj.id) != 0,
             Look::LikeCommander => {

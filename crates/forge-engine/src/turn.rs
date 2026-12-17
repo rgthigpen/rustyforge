@@ -73,6 +73,7 @@ pub const MOST_PERMANENTS: usize = 1000;
 impl Game {
     /// Plays until someone wins or `max_turns` have passed.
     pub fn play(&mut self, io: Io<'_, '_>, max_turns: u32) -> Result<Outcome, Stop> {
+        self.choose_companions(io)?;
         self.begin(io)?;
         self.resume(io, max_turns)
     }
@@ -262,6 +263,7 @@ impl Game {
             card.detained.retain(|by| *by != p);
             card.must_attack = None;
             card.uses.clear();
+            card.loyal_twice = false;
             card.targeted_by.clear();
             card.got_counters.clear();
             card.damaged_by.clear();
@@ -570,7 +572,7 @@ impl Game {
         self.is_saga(id)
             && self.snap(id).counters(&CounterKind::Lore) >= self.card(id).rules.chapters
             // otherwise it would be tried for ever
-            && !self.cant_sacrifice(id)
+            && !self.cant_sacrifice(id, None)
             && !self.stack.iter().any(|s| of(&s.ctx, s.trigger.as_ref().and_then(|t| t.chapter)))
             && !self.pending.iter().any(|t| of(&t.ctx, t.trigger.chapter))
             && !self.is_waiting(|t| of(&t.ctx, t.trigger.chapter))
@@ -602,7 +604,11 @@ impl Game {
             _ => {}
         }
         self.phase_event(phase);
-        self.priority(io)
+        self.priority(io)?;
+        if phase == Phase::Upkeep {
+            self.end_of_upkeep(active);
+        }
+        Ok(())
     }
 
     /// CR 514: discard down to seven, then damage and "until end of turn" end together.
@@ -818,7 +824,7 @@ impl Game {
             if c.rules.is(CoreType::Creature) {
                 if c.now.toughness <= 0 {
                     dying.push(id);
-                } else if (self.marked_damage(id) > 0 && self.marked_damage(id) >= c.now.toughness || c.deathtouched)
+                } else if (self.marked_damage(id) > 0 && self.marked_damage(id) >= self.lethal(id) || c.deathtouched)
                     && !self.has(id, Kw::Indestructible)
                 {
                     destroyed.push(id);

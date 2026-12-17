@@ -1487,6 +1487,7 @@ impl<'a> Lower<'a> {
             "enchanted" => return yes(Prop::Enchanted),
             "equipped" => return yes(Prop::Equipped),
             "ThisTurnEntered" => return yes(Prop::EnteredThisTurn),
+            "NotDefinedReplacedSimultaneousETB" => return no(Prop::EntersNow),
             "IsCommander" => return yes(Prop::Commander),
             "HasCounters" => return yes(Prop::HasCounters),
             "nonChosenCard" => return no(Prop::ChosenCard(false)),
@@ -3561,6 +3562,17 @@ impl<'a> Lower<'a> {
         let [mode] = s.modes[..] else { return Err("static with several modes".to_owned()) };
         let out = match mode {
             StaticMode::Continuous if r.get("MayPlay").is_some_and(|v| v == "True") => {
+                // it can also give the card something
+                if r.peek("AddKeyword").is_some() {
+                    let mut params = s.params.clone();
+                    params.remove("MayPlay");
+                    let rest = StaticAbility { params, ..s.clone() };
+                    r.get("AddKeyword");
+                    let mut both = self.static_ability(&rest)?;
+                    both.push(crate::ways::may_play(self, &r, conditions)?);
+                    r.finish()?;
+                    return Ok(both);
+                }
                 crate::ways::may_play(self, &r, conditions)?
             }
             StaticMode::Continuous if r.get("MayLookAt").is_some() => crate::ways::may_look(self, &r, conditions)?,
@@ -3890,7 +3902,7 @@ impl<'a> Lower<'a> {
             }
             "This spell can't be countered." | "CARDNAME can't be countered." => {
                 let itself = Some(self.filter("Card.Self")?);
-                let on = Occasion::Countered { card: itself, cause: None };
+                let on = Occasion::Countered { card: itself, abilities: false, cause: None };
                 rules.replacements.push(Arc::new(Replacement::never(on, raw.to_owned())));
             }
             // about building a deck, which is over when a game starts. Java: `DeckFormat`

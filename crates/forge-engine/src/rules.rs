@@ -97,6 +97,7 @@ evergreen! {
     ReturnsAsItUntaps = "is returned to its owner's hand as your permanents untap",
     NotRedirected = "damage to it can't be redirected",
     BuysCounters = "lets more mana be paid for creature spells, for a +1/+1 counter each",
+    DiesByPower = "dies to as much damage as its power",
     // these are for players
     AssignsDamageOfAttackers = "assigns the combat damage of creatures attacking them",
     PaysLifeForBlack = "may pay 2 life instead of {B}",
@@ -300,6 +301,8 @@ pub enum Prop {
     /// The source, and it has not been anywhere else since.
     Strictly,
     Other,
+    /// It is about to enter the battlefield together with the source.
+    EntersNow,
     /// The source haunts it.
     Haunted,
     /// It has cycling or typecycling.
@@ -1251,6 +1254,9 @@ pub enum Duration {
     YourNextUpkeep,
     YourNextEndStep,
     EndOfYourNextUntap,
+    EndOfYourNextUpkeep,
+    /// Until it is turned face down.
+    FaceUp,
     EndOfYourNextTurn,
     /// Phasing out does not end these.
     HostLeaves,
@@ -1349,7 +1355,7 @@ pub struct ManaSpec {
     /// The same as an effect about the card, for when it is spent on an ability of that card.
     pub counters_later: Option<Arc<Effect>>,
     /// What a matching spell it is spent on gains.
-    pub keywords: Option<(SaFilter, KwSet, Duration)>,
+    pub keywords: Option<(SaFilter, Arc<AbilityChange>, Duration)>,
     /// Triggers on the spell it is spent on being cast.
     pub trigger: Option<Arc<Trigger>>,
     /// A matching spell it is spent on cannot be countered.
@@ -1436,11 +1442,13 @@ pub struct SpendAs {
     also: [u8; 6],
     /// The only thing that it can count as.
     only: [u8; 6],
+    /// Snow mana counts as every color, whatever kind it is. Java: `ManaConversionMatrix.snowForColor`.
+    snow: bool,
 }
 
 impl Default for SpendAs {
     fn default() -> Self {
-        Self { also: std::array::from_fn(|kind| 1 << kind), only: [63; 6] }
+        Self { also: std::array::from_fn(|kind| 1 << kind), only: [63; 6], snow: false }
     }
 }
 
@@ -1470,7 +1478,18 @@ impl SpendAs {
         Self {
             also: std::array::from_fn(|kind| self.also[kind] | other.also[kind]),
             only: std::array::from_fn(|kind| self.only[kind] & other.only[kind]),
+            snow: self.snow | other.snow,
         }
+    }
+
+    /// The same, and snow mana as mana of any color.
+    pub fn snow_as_any(self) -> Self {
+        Self { snow: true, ..self }
+    }
+
+    /// The kinds of snow mana that can pay for a symbol that asks for one of these.
+    pub fn paying_snow(&self, wanted: u8) -> u8 {
+        if self.snow && wanted & ANY_COLOR != 0 { 63 } else { self.paying(wanted) }
     }
 
     /// The kinds that can pay for a symbol that asks for one of these.
@@ -2623,6 +2642,8 @@ pub enum Special {
     UnlockRight,
     /// The controller of an enchanted creature pays to ignore what the Aura does this turn.
     Ignore,
+    /// Put a companion into the hand.
+    Companion,
 }
 
 /// How the cost of an [`AltCast`] combines with what the spell costs anyway.
@@ -2818,11 +2839,15 @@ pub struct CardRules {
     pub ways: Vec<Arc<AltCast>>,
     /// Cast from the graveyard instead of the hand, and then exiled.
     pub aftermath: bool,
+    /// A token that came out of embalm.
+    pub embalmed: bool,
     /// More about activated abilities that it has from other cards.
     pub borrowed: Vec<Borrowed>,
     /// What it costs to turn it face up, and whether it then gets a +1/+1 counter.
     pub turn_up: Option<(Cost, bool)>,
     pub foretell: bool,
+    /// What a deck has to be like to start with this outside the game.
+    pub companion: Option<crate::companion::Companion>,
     pub plot: Option<Cost>,
     pub madness: Option<Cost>,
     /// One for each time it has miracle.

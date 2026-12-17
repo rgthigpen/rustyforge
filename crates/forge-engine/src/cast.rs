@@ -634,7 +634,7 @@ impl Game {
         let mut cards = self.battlefield.clone();
         cards.retain(|id| {
             let c = self.card(*id);
-            let able = if emerges { !self.cant_sacrifice(*id) } else { !c.tapped && c.now.power >= 0 };
+            let able = if emerges { !self.cant_sacrifice(*id, None) } else { !c.tapped && c.now.power >= 0 };
             c.controller == p && able && self.matches(with, &self.snap(*id), ctx)
         });
         let with = cards.into_iter().map(|id| {
@@ -1036,6 +1036,10 @@ impl Game {
         let riders = ctx.paid.iter().filter(|(how, _)| *how == Paid::Tapped).map(|(_, c)| Arc::clone(c));
         let riders: Vec<_> = riders.collect();
         self.count_use(id, used);
+        // Java: `Card.addPlaneswalkerAbilityActivated`
+        if ability.loyalty && self.used_loyalty(id) == 2 && self.twice_loyal(id) {
+            self.card_mut(id).loyal_twice = true;
+        }
         if ability.immediate {
             self.say(|g| format!("{}: {}", g.player(p).name, ability.text));
             self.run_steps(io, &mut ctx, &steps, 0, &ability.text)?;
@@ -1124,10 +1128,18 @@ impl Game {
             if spec.no_counter.as_ref().is_some_and(|f| self.matches(f, &card, &ctx)) {
                 self.card_mut(id).cant_be_countered = true;
             }
-            if let Some((f, kws, duration)) = &spec.keywords
+            if let Some((f, gain, duration)) = &spec.keywords
                 && self.sa_matches(f, bill, &ctx)
             {
-                self.card_mut(id).gains.push((*kws, *duration == Duration::EndOfTurn));
+                let for_now = *duration == Duration::EndOfTurn;
+                let kws = gain.gain.kws;
+                if **gain == crate::rules::AbilityChange::keywords(kws) {
+                    self.card_mut(id).gains.push((kws, for_now));
+                } else {
+                    let until = if for_now { vec![crate::lasting::Until::EndOfTurn] } else { Vec::new() };
+                    let spell = self.obj(id);
+                    self.alter(vec![spell], vec![crate::layers::What::Abilities(Arc::clone(gain))], until);
+                }
             }
         }
     }

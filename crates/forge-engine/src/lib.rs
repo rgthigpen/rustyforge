@@ -11,6 +11,7 @@ mod cast;
 mod chars;
 mod combat;
 pub mod commander;
+pub mod companion;
 mod company;
 mod continuous;
 mod cost;
