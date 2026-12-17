@@ -182,6 +182,7 @@ What is not yet as in Java, and what it would take to see it.
 | "With the same name as the targeted creature" is about the name it had when it left, also if it was a copy only for as long as something was attached to it: Eradicate on a creature with Dinosaur Headdress (seed 3111000, game 60) | What is attached comes off as the creature leaves, which ends the copy, and then the name counts that is printed on it |
 | Every player is asked for the two colors of each Cryptic Spires before the game (`Game::mark_colors`), unless `Card::marked` is set already. That is something a deck can carry, so a user interface has to ask for it as the deck is built or before the game | Only computer players are asked (`GameAction.runPreOpeningHandActions`). A person's deck has the colors with the card (`PaperCard.getMarkedColors`), and without them the land makes colorless mana |
 | A static triggered ability of a spell belongs to whoever cast it, even if the spell has left the stack before the ability runs: Approach of the Second Sun, cast with Talent of the Telepath and put into the graveyard with the other revealed cards (seed 3110000, game 168) | `TriggerHandler.runWaitingTrigger` asks who controls the card by then, and in a graveyard that is its owner |
+| Thoughtsteal Sprites offers "Vendilion Clique" from its spellbook | Its script says "Vendillion Clique", which no card has. `DraftEffect` then throws a NullPointerException one time in five and the game stops. The user decided on 2026-12-17 not to copy a crash |
 
 Night Shift of the Living Dead and Xenosquirrels, which change a die after it was rolled, are played as their text
 says, and not as `RollDiceEffect.rollDiceForPlayer` does it. Two things there are different, both from reading only:
@@ -210,7 +211,6 @@ card here asks for. None of them is impossible.
 | Wall of Shadows | Asks for the words in `ValidTgts$`, which are gone once they are read |
 | Gutmorn, Pactbound Servant | A trigger whose controller is named by `TriggerController$` and that has conditions as well |
 | Backdraft | The damage that a spell, kept as a copy, dealt this turn |
-| Thoughtsteal Sprites | Only Vendillion Clique, which is in its spellbook |
 | Discord, Lord of Disharmony | An ability in an effect that casts a card by its chosen name (`CopyFromChosenName` without a list, `CouldCastTiming`, `NamedSpell`), where any nonland card there is can come up, also one that cannot be played here yet. Forge keeps it out of its AI's decks |
 | Illusionary Mask | `CanPayManaCost`, which compares a mana cost with the mana that was spent on the ability, and an effect that turns the creature up before it assigns or deals damage (`AssignDealDamage`, which Java asks about at four places), is dealt damage or becomes tapped |
 
@@ -241,7 +241,6 @@ enough: one entry that came from reading alone turned out to be wrong.
 | A card that asks for one of several additional costs is cast without any of them if it is face down in exile. Disruption Protocol then costs only its mana | `PlaySpellAbility.playSpellAbility` turns the card up after `GameActionUtil.getAdditionalCostSpell` has asked it for its keywords | Seed 7400000, game 187: cast from exile with Gonti, Night Minister, with {U}{U} paid and nothing tapped |
 | Tempt with Mayhem copies nothing if every opponent declines, although it says that you copy the spell once anyway | `AbilityUtils.playerXCount` returns 0 if there are no players, before the `/Plus.1` of the script | Seed 7400000, game 56: the opponent says no, and the stack has only the first spell |
 | Lupine Harbingers gets a +1/+1 counter for every turn that its controller has begun, and not only for those since it was foretold | `BookkeepingEffect` notes the number under `Card.getName()`, which is empty by then because the card is face down in exile. `NotedNumber` asks for Lupine Harbingers and finds 0 | Seed 7420000, games 48, 72, 91 and 162 |
-| Thoughtsteal Sprites crashes the game with a NullPointerException one time in five: its spellbook says "Vendillion Clique" and the card is "Vendilion Clique" | `DraftEffect.resolve` shuffles the spellbook, and `getUniqueByName` returns null for the misspelled name before `pc.isUnRebalanced()` | Read in Java: no script in `cardsfolder` has that name. Refused here for it (`token card:Vendillion Clique`), until the user decides whether a game may end like that |
 
 ## Refused for a reason
 
@@ -260,8 +259,8 @@ Sly Spy, Vedalken Squirrel-Whacker). The reasons for most of them are below. Eve
   command zone); Illusionary Mask needs `CanPayManaCost`, a `Play` that casts face down, and an effect card with
   three replacements for the creature (`PlayEffect.addIllusionaryMaskReplace`); Urza, Academy Headmaster needs
   `GenericChoice` with `AtRandom$ Urza`, which chooses targets for the sub-ability as the ability resolves
-  (`choose_steps` on the chosen effect, and a recorder line for what the AI targets); Thoughtsteal Sprites: see
-  "Suspected bugs in Java".
+  (`choose_steps` on the chosen effect, and a recorder line for what the AI targets).
+
 - Pin Collection and Clandestine Chameleon have the abilities of stickers on other cards
   (`GainsStickerAbilitiesOf`). From reading the source,
   `GameAction.checkStaticAbilities` makes new `Trigger` objects for those each time

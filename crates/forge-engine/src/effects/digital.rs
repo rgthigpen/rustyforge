@@ -52,7 +52,9 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         ApiType::Draft => {
             // nothing looks at that here
             r.get("TriggerZones");
-            let names = r.need("Spellbook")?.split(',').map(|n| n.replace(';', ","));
+            // Thoughtsteal Sprites spells Vendilion Clique with two l, and Java crashes on it. Decided on 2026-12-17: the card
+            // that is meant is offered.
+            let names = r.need("Spellbook")?.split(',').map(|n| n.replace(';', ",").replace("Vendillion", "Vendilion"));
             let spellbook = names.map(|n| l.balanced_card(&n)).collect::<Lowered<Vec<_>>>()?;
             if spellbook.len() < OFFERED {
                 return Err("value Draft Spellbook$ of less than three cards".to_owned());

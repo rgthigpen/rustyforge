@@ -154,6 +154,9 @@ const UNREAD: &[(&str, &str)] = &[
     ("ChangeZone", "NumCards"),
     ("ChangeZoneAll", "ChangeNum"),
     ("ChangeZoneAll", "Random"),
+    // only an ability that is activated has loyalty to pay. Urza, Academy Headmaster has it on a part of one
+    ("ChangeZoneAll", "Planeswalker"),
+    ("ChangeZoneAll", "Ultimate"),
     ("DealDamage", "CombatDamage"),
     ("DelayedTrigger", "Stackable"),
     ("DestroyAll", "Hidden"),
