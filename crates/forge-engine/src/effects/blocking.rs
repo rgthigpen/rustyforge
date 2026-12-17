@@ -6,8 +6,9 @@ use forge_cards::{ApiType, CoreType};
 
 use super::{Act, Io};
 use crate::lower::{Aim, Lower, Lowered, Reader};
+use crate::replace::What;
 use crate::rules::{Defined, Op};
-use crate::state::{Attack, CardId, Ctx, Game, Obj, Step};
+use crate::state::{Attack, CardId, Ctx, Game, Obj, Step, Target};
 use crate::turn::Stop;
 
 /// Java: `BlockEffect`.
@@ -28,7 +29,23 @@ struct SwitchBlock {
     again: bool,
 }
 
+/// Java: `CamouflageEffect`, which replaces the declaration of blockers. The player who would declare them divides
+/// creatures into piles, one for each attacker, and the piles go to the attackers at random.
+#[derive(Debug)]
+struct Camouflage;
+
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
+    if api == ApiType::Camouflage {
+        // the player who would declare blockers and the one whose they are, which is all that the effect knows of
+        match (r.get("Defined"), r.get("Defender")) {
+            (Some("ReplacedPlayer"), Some("ReplacedDefendingPlayer")) => {}
+            (d, e) => return Err(format!("param Camouflage Defined$ {d:?} Defender$ {e:?}")),
+        }
+        if l.replacing != Some(forge_cards::ReplacementType::DeclareBlocker) {
+            return Err("param Camouflage outside a replacement".to_owned());
+        }
+        return Ok(Some(Op::Act(Arc::new(Camouflage))));
+    }
     if !matches!(api, ApiType::Block | ApiType::SwitchBlock) {
         return Ok(None);
     }
@@ -191,6 +208,77 @@ impl Act for SwitchBlock {
         for (blocker, attacker) in after {
             self.block(g, blocker, attacker);
         }
+        Ok(())
+    }
+}
+
+impl Act for Camouflage {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let Some(event) = ctx.attempt.as_deref() else { return Ok(()) };
+        let (Target::Player(defender), What::DeclareBlockers { declarer }) = (event.affected, &event.what) else {
+            return Ok(());
+        };
+        let declarer = *declarer;
+        let Some(mut combat) = g.combat.clone() else { return Ok(()) };
+        let n = combat.attacks.len();
+        let mut piles: Vec<Vec<Obj>> = Vec::new();
+        if io[g.who_decides(declarer)].makes_piles(g, declarer) {
+            let own = |id: &&CardId| g.card(**id).controller == defender && g.card(**id).rules.is(CoreType::Creature);
+            let mut pool: Vec<CardId> = g.battlefield.iter().filter(own).copied().collect();
+            pool.retain(|id| g.blocks_at_all(&g.snap(*id)));
+            let mut so_far = vec![0; pool.len()];
+            for _ in 0..n {
+                let from: Vec<Target> = pool.iter().map(|id| Target::Card(g.obj(*id))).collect();
+                let picked = g.choose_objects(io, declarer, ctx.source.obj.id, &from, (0, from.len()))?;
+                let pile: Vec<Obj> =
+                    picked.iter().filter_map(|t| if let Target::Card(o) = t { Some(*o) } else { None }).collect();
+                // what can block no more is not offered for the next pile
+                for b in &pile {
+                    let Some(at) = pool.iter().position(|id| *id == b.id) else { continue };
+                    so_far[at] += 1;
+                    if so_far[at] >= g.most_blocks(b.id) {
+                        pool.remove(at);
+                        so_far.remove(at);
+                    }
+                }
+                piles.push(pile);
+            }
+        } else {
+            // Forge's AI declares blockers as usual, and they are taken back as the piles
+            g.ask_for_blocks(io, defender, declarer, &mut combat)?;
+            for i in 0..n {
+                let pile = combat.attacks[i].blockers.clone();
+                for a in &mut combat.attacks {
+                    a.blockers.retain(|b| !pile.contains(b));
+                }
+                piles.push(pile);
+            }
+        }
+        // Java: `CardLists.shuffle` of the attackers
+        let mut order: Vec<usize> = (0..n).collect();
+        for i in (2..=n).rev() {
+            order.swap(i - 1, g.roll("CamouflageEffect", i));
+        }
+        for (pile, at) in piles.into_iter().zip(order) {
+            let attacker = combat.attacks[at].attacker.id;
+            let mut pile: Vec<Obj> = pile.into_iter().filter(|b| g.may_block_now(defender, &combat, b.id, at)).collect();
+            let (min, max) = g.blocker_limits_for(attacker, Some(defender));
+            if pile.len() < min {
+                continue;
+            }
+            if max < pile.len() {
+                let from: Vec<Target> = pile.iter().map(|o| Target::Card(*o)).collect();
+                let picked = g.choose_objects(io, declarer, ctx.source.obj.id, &from, (1, 1))?;
+                pile = picked.iter().filter_map(|t| if let Target::Card(o) = t { Some(*o) } else { None }).collect();
+            }
+            let band = combat.attacks[at].band;
+            for b in pile {
+                for a in combat.attacks.iter_mut().filter(|a| a.band == band && !a.blockers.contains(&b)) {
+                    a.blockers.push(b);
+                }
+            }
+        }
+        g.combat = Some(combat);
         Ok(())
     }
 }

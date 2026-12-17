@@ -40,6 +40,8 @@ struct Landing {
     control: Option<Defined>,
     counters: Vec<CounterKind>,
     counter_amount: Amount,
+    /// Who puts them on, if not the controller of the card.
+    counters_by: Option<Defined>,
     /// With the counters that its source has noted.
     noted_counters: bool,
     /// Whether the cards come from a zone that nobody can simply point at.
@@ -288,6 +290,10 @@ impl Landing {
                 Some(kinds) => kinds.split(',').map(counter_kind).collect::<Lowered<_>>()?,
             },
             counter_amount: l.amount(r.get("WithCountersAmount").unwrap_or("1"))?,
+            counters_by: {
+                let targets = r.peek("ValidTgts").is_some();
+                r.get("WithCountersPlacer").map(|d| l.defined_with(d, targets)).transpose()?
+            },
             noted_counters: r.get("WithNotedCounters").is_some(),
             hidden: false,
             attach_to: Host::lower(l, r)?,
@@ -431,6 +437,7 @@ impl Landing {
             } else {
                 self.counters.iter().map(|k| (k.clone(), amount)).collect()
             },
+            counters_by: self.counters_by.as_ref().and_then(|d| g.defined_players(d, ctx, steps).first().copied()),
             exiled_with: if self.with_effect_source {
                 g.card(ctx.source.obj.id).effect_of.as_ref().and_then(|s| g.exiling_with(s.obj, to))
             } else {
@@ -455,6 +462,9 @@ impl Landing {
         let before: Vec<_> = ids.iter().map(|id| (g.obj(*id), g.card(*id).zone)).collect();
         for id in ids {
             if g.card(*id).zone == Zone::Stack && self.ends_spell {
+                let gone = g.stack.iter().filter(|s| s.spell == Some(*id)).cloned().map(Arc::new);
+                let gone: Vec<_> = gone.collect();
+                g.taken_off_stack.extend(gone);
                 g.stack.retain(|s| s.spell != Some(*id));
                 // Java: `ChangeZoneEffect.removeFromStack`
                 g.offer_exits(*id, true);

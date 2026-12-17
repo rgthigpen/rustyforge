@@ -185,6 +185,10 @@ pub enum Occasion {
     TurnsUp {
         card: Option<Filter>,
     },
+    /// A defending player is about to declare blockers. Java: `ReplaceDeclareBlocker`.
+    DeclaresBlockers {
+        player: Option<Filter>,
+    },
 }
 
 /// Something that a player or a permanent is about to do, with a number for how much of it.
@@ -401,6 +405,10 @@ pub enum What {
     },
     /// So many copies of it.
     CopySpell(i32, Arc<crate::watched::Spell>),
+    /// The player who declares the blocks of the affected one, who may be somebody else.
+    DeclareBlockers {
+        declarer: PlayerId,
+    },
 }
 
 /// An event that has not happened yet.
@@ -905,6 +913,7 @@ impl Game {
                     && amount.as_ref().is_none_or(|(cmp, to)| cmp.test(n, self.amount(to, ctx, &[])))
             }
             (Occasion::ManaLost { player: f }, What::LoseMana) => player(f),
+            (Occasion::DeclaresBlockers { player: f }, What::DeclareBlockers { .. }) => player(f),
             _ => false,
         }
     }
@@ -989,6 +998,7 @@ impl Occasion {
                 | (Self::ManaMade { .. }, What::Mana { .. })
                 | (Self::ManaLost { .. }, What::LoseMana)
                 | (Self::LosesCounters { .. }, What::LoseCounters { .. })
+                | (Self::DeclaresBlockers { .. }, What::DeclareBlockers { .. })
         ) || matches!((self, what), (Self::Does { what: a, .. }, What::Do { what: b, .. }) if a == b)
     }
 }
@@ -1162,6 +1172,7 @@ impl Lower<'_> {
                 amount: compare("ManaAmount")?,
             },
             T::LoseMana => Occasion::ManaLost { player: filter("ValidPlayer")? },
+            T::DeclareBlocker => Occasion::DeclaresBlockers { player: filter("ValidPlayer")? },
             T::TurnFaceUp => Occasion::TurnsUp { card: filter("ValidCard")? },
             T::Transform => Occasion::Transforms { card: filter("ValidCard")? },
             T::RollDice => Occasion::Rolls {

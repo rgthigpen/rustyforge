@@ -378,6 +378,21 @@ impl Game {
         Blocks { g: self, p, combat, limit: self.block_limit(p) }
     }
 
+    /// Whether this creature of `p` could block the attacker of this attack as things are now. Java:
+    /// `CombatUtil.canBlock(Card, Card, Combat)`.
+    pub(crate) fn may_block_now(&self, p: PlayerId, combat: &Combat, blocker: CardId, attack: usize) -> bool {
+        self.at_rest(|g| g.blocks(p, combat).may_block(blocker, &combat.attacks[attack]))
+    }
+
+    /// Whether any creature of `p` could block any attacker. Java: `CombatUtil.canBlock(Player, Combat)`.
+    pub(crate) fn can_block_any(&self, p: PlayerId, combat: &Combat) -> bool {
+        let own = |id: &&CardId| self.card(**id).controller == p && self.card(**id).rules.is(CoreType::Creature);
+        let creatures: Vec<CardId> = self.battlefield.iter().filter(own).copied().collect();
+        let on = |i: &usize| self.on_battlefield(combat.attacks[*i].attacker);
+        let attacks: Vec<usize> = (0..combat.attacks.len()).filter(on).collect();
+        creatures.iter().any(|b| attacks.iter().any(|i| self.may_block_now(p, combat, *b, *i)))
+    }
+
     /// Why a person could not declare these blocks. Java: `CombatUtil.validateBlocks`.
     pub(crate) fn refuse_blocks(&self, p: PlayerId, combat: &Combat) -> Option<Refusal> {
         self.at_rest(|g| g.blocks(p, combat).refuse())

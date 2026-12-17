@@ -4178,6 +4178,10 @@ impl Agent for Seat {
         self.0.borrow().is_random(p)
     }
 
+    fn makes_piles(&self, _: &Game, p: PlayerId) -> bool {
+        self.0.borrow().is_random(p)
+    }
+
     fn zone_order(&mut self, g: &Game, p: PlayerId, cards: &[CardId], to: Zone) -> Option<Vec<CardId>> {
         let mut f = self.0.borrow_mut();
         // what cannot be destroyed, for example, may be part of what they put in order

@@ -31,6 +31,8 @@ struct Copy {
     others: Option<Others>,
     /// How the copies of the card differ from it.
     except: Option<Except>,
+    /// The card itself goes back onto the stack as the copy. Java: `UseOriginalHost$`.
+    original_host: bool,
 }
 
 /// Copies that target something else each.
@@ -52,6 +54,9 @@ enum What {
     Spells(Defined),
     /// Whatever is like this on the stack.
     Valid(SpellFilter),
+    /// What the source remembers: spells as they were on the stack, and for each card the spell it has where it is
+    /// now, without targets. Java: `AbilityUtils.getDefinedSpellAbilities` with `Remembered`.
+    Remembered,
 }
 
 /// Java: `CounterEffect`, for what the plain one does not know.
@@ -84,6 +89,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 Some("Parent") => What::Itself,
                 Some("EffectSource") if r.flag("Epic")? => What::Epic,
                 Some(d) if d.starts_with("ValidStack ") => What::Valid(l.spell_filter(&d["ValidStack ".len()..])?),
+                Some("Remembered") => What::Remembered,
                 Some(
                     d @ ("TriggeredSpellAbility" | "TriggeredSourceSA" | "Targeted" | "Spawner>TriggeredSpellAbility"),
                 ) => {
@@ -95,7 +101,12 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 None => return Err("param CopySpellAbility without Defined".to_owned()),
             };
             let differs = ["NonLegendary", "SetPower", "SetToughness", "AddTypes", "SetColor", "SetLoyalty"];
+            let original_host = r.flag("UseOriginalHost")?;
+            if original_host && !matches!(what, What::Remembered) {
+                return Err("param CopySpellAbility UseOriginalHost".to_owned());
+            }
             Arc::new(Copy {
+                original_host,
                 what,
                 except: differs.iter().any(|key| r.get(key).is_some()).then(|| Except::lower(l, r)).transpose()?,
                 who: l.defined_with(r.get("Controller").unwrap_or("You"), aim.targets)?,
@@ -215,6 +226,16 @@ impl Game {
                 };
                 return made_by.map(without).collect();
             }
+            What::Remembered => {
+                let mut out: Vec<StackItem> =
+                    self.card(ctx.source.obj.id).kept_spells.iter().map(|i| StackItem::clone(i)).collect();
+                let cards = self.defined(&Defined::Remembered, ctx, steps).into_iter().filter_map(|t| match t {
+                    Target::Card(o) => Some(o.id),
+                    Target::Player(_) | Target::Ability(_) => None,
+                });
+                out.extend(cards.filter_map(|id| self.fresh_spell(id)));
+                return out;
+            }
             What::Spells(d) => d,
             What::Valid(f) => {
                 let fits = |i: &&StackItem| {
@@ -295,6 +316,52 @@ impl Game {
             })
         };
         self.spells(&What::Spells(d.clone()), ctx, steps).into_iter().filter_map(place).collect()
+    }
+
+    /// The spell of a card as it is now, as if it had never been cast: no targets, no X. Java copies the spell abilities
+    /// of the card (`game.getCardState(card).getSpellAbilities()`); recordings show only one, also of cards with
+    /// flashback (seed 98200).
+    fn fresh_spell(&self, id: CardId) -> Option<StackItem> {
+        let card = self.card(id);
+        let effect = card.rules.spell.clone()?;
+        let mut steps = Vec::new();
+        let mut next = Some(&effect);
+        while let Some(e) = next {
+            let (targets, controllers, shares) = (Vec::new(), Vec::new(), Vec::new());
+            steps.push(Step { effect: Arc::clone(e), targets, controllers, shares, chooser: None });
+            next = e.next.as_ref();
+        }
+        Some(StackItem {
+            spell: Some(id),
+            lost_card: false,
+            ctx: Ctx { you: card.controller, x: 0, ..self.ctx(id) },
+            steps,
+            trigger: None,
+            loyalty: false,
+            tag: crate::rules::Tag::Plain,
+            exhaust: false,
+            power_up: false,
+            bare: false,
+            text: card.rules.name.clone(),
+        })
+    }
+
+    /// Puts the card of a spell back onto the stack as a copy of that spell, as it was there. Java:
+    /// `CardFactory.copySpellAbilityAndPossiblyHost` with `UseOriginalHost$`, after which
+    /// `orderAndPlaySimultaneousSa` moves the card to the stack.
+    fn restack(&mut self, io: Io<'_, '_>, item: &StackItem, you: PlayerId) -> Result<(), Stop> {
+        let Some(id) = item.spell else { return Ok(()) };
+        if self.card(id).zone != Zone::Stack {
+            self.move_cards(io, &[id], Zone::Stack)?;
+        }
+        if self.card(id).zone != Zone::Stack {
+            return Ok(());
+        }
+        let card = self.card_mut(id);
+        (card.x_paid, card.extras, card.controller) = (item.ctx.x, item.ctx.extras, you);
+        card.cast = item.ctx.source.cast.map(|c| Cast { copied: true, ..c });
+        let ctx = Ctx { source: self.snap(id), you, ..item.ctx.clone() };
+        self.stack_copy(io, item, Some(id), ctx, false)
     }
 
     /// Puts a copy of a spell on the stack. Java: `CardFactory.copySpellAbilityAndPossiblyHost`.
@@ -458,6 +525,10 @@ impl Act for Copy {
                         Some(except) => Arc::new(except.copy(&rules, amount)),
                         None => rules,
                     };
+                    if self.original_host {
+                        g.restack(io, &item, p)?;
+                        continue;
+                    }
                     let copy = g.copy_spell(io, &item, p, new_targets, &change)?;
                     if self.remember {
                         let copy = copy.map(|id| Target::Card(g.obj(id)));

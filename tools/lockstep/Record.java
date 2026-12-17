@@ -347,6 +347,12 @@ public final class Record {
                 }
                 return caller.startsWith("forge.game.ability.effects.") ? "Count" : null;
             }
+            // Camouflage shuffles the attackers with `CardLists.shuffle`, which the other effects that do so are not
+            // asked for yet
+            if (first.equals("forge.game.card.CardLists") && names.hasNext()) {
+                String caller = names.next();
+                return caller.equals("forge.game.ability.effects.CamouflageEffect") ? "CamouflageEffect" : null;
+            }
             return first.startsWith("forge.game.ability.effects.") ? first.substring(first.lastIndexOf('.') + 1) : null;
         }
 

@@ -379,6 +379,12 @@ pub trait Agent {
         true
     }
 
+    /// Whether this player divides creatures into piles for Camouflage, as Java has a person do it. Forge's AI declares
+    /// blockers as usual instead, which are then made into piles (`CamouflageEffect` asks `Player.isAI`).
+    fn makes_piles(&self, _game: &Game, _p: PlayerId) -> bool {
+        true
+    }
+
     /// In which order these creatures were declared as blockers, which is the order in which their costs are paid.
     /// `None` is the order in which they came to the battlefield.
     fn blockers_declared(&self, _game: &Game, _blockers: &[CardId]) -> Option<Vec<CardId>> {

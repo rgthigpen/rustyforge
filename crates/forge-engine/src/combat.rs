@@ -8,6 +8,7 @@ use forge_cards::mana::Colors;
 
 use crate::decide::{Agent, Choice, Question, Refusal, Then};
 use crate::quirks::Quirk;
+use crate::replace::{self, Attempt};
 use crate::rules::{CounterKind, Kw, Static, Zone};
 use crate::state::{Attack, CardId, Combat, Game, Obj, PendingTrigger, PlayerId, Snap, Target};
 use crate::turn::Stop;
@@ -482,6 +483,15 @@ impl Game {
             let before = combat.clone();
             // Java: `PhaseHandler.declareBlockersFor`
             let declares = self.player(p).blocks_by.unwrap_or(p);
+            // Java: `CombatUtil.canBlock(Player, Combat)`, then the replacement effects of Camouflage
+            if self.can_block_any(p, &combat) {
+                self.combat = Some(combat.clone());
+                let mut event = Attempt::about_player(p, replace::What::DeclareBlockers { declarer: declares });
+                if self.replace(io, &mut event)?.is_some() {
+                    combat = self.combat.clone().unwrap_or(combat);
+                    continue;
+                }
+            }
             for refused in 0..=MOST_REFUSALS {
                 self.ask_for_blocks(io, p, declares, &mut combat)?;
                 let declared = combat.clone();
@@ -595,7 +605,7 @@ impl Game {
     }
 
     /// What to block with each of this player's creatures, one after the other, as `declares` wants it.
-    fn ask_for_blocks(
+    pub(crate) fn ask_for_blocks(
         &mut self,
         io: Io<'_, '_>,
         p: PlayerId,

@@ -421,9 +421,11 @@ impl Game {
             self.abilities_resolved.push((item.ctx.source.obj, id, item.ctx.you));
         }
         self.resolving_item = Some(Arc::new(item.clone()));
+        self.taken_off_stack.clear();
         self.run_steps(io, &mut item.ctx, &item.steps, 0, &item.text)?;
         self.settle_attached(io)?;
         self.resolving_item = None;
+        self.taken_off_stack.clear();
         let source = self.known(item.ctx.source.obj).unwrap_or_else(|| Arc::clone(&item.ctx.source));
         let cause = Cause { player: Some(item.ctx.you), ..Cause::default() }
             .with(Key::SpellAbility, [Thing::Spell(Arc::new(Spell::of(item, Arc::clone(&source))))])

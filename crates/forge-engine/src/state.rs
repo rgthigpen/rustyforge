@@ -260,6 +260,8 @@ pub struct Card {
     pub paid_when_cast: Vec<(Paid, Arc<Snap>)>,
     /// The spell or ability that made the effect. Java: `getEffectSourceAbility`.
     pub made_by: Option<Arc<StackItem>>,
+    /// Spells that an effect remembers as they were on the stack. Java: `RememberSpell$` of `EffectEffect`.
+    pub kept_spells: Vec<Arc<StackItem>>,
     /// Two of its loyalty abilities were activated this turn because something allows two.
     pub loyal_twice: bool,
     /// What ends such an effect.
@@ -998,6 +1000,8 @@ pub struct Game {
     pub first_seat: PlayerId,
     /// What is resolving right now.
     pub resolving_item: Option<Arc<StackItem>>,
+    /// Spells that what is resolving has taken off the stack, as they were there.
+    pub taken_off_stack: Vec<Arc<StackItem>>,
     /// Piles that were chosen, and guesses, in this turn. Java: `Game.getNumPiledGuessedSA`.
     pub piles_this_turn: i32,
     /// How often each ability that nobody can stop has triggered since the stack was empty. Java:
@@ -1188,6 +1192,7 @@ impl Game {
             twisted: false,
             first_seat: PlayerId(0),
             resolving_item: None,
+            taken_off_stack: Vec::new(),
             countered: Vec::new(),
             piles_this_turn: 0,
             repeats: std::collections::BTreeMap::new(),
@@ -1430,6 +1435,7 @@ impl Game {
             graveyards_when_cast: Arc::default(),
             paid_when_cast: Vec::new(),
             made_by: None,
+            kept_spells: Vec::new(),
             loyal_twice: false,
             until: Vec::new(),
             made_during: None,

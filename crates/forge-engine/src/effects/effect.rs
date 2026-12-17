@@ -10,7 +10,7 @@ use super::{Act, Io};
 use crate::at_end::{self, AtEnd};
 use crate::lower::{Aim, Lower, Lowered, Reader, any_zones, counter_kind, simple};
 use crate::rules::{Amount, CardRules, CounterKind, Defined, Duration, Event, Op, Static, Trigger, Zone};
-use crate::state::{Ctx, Game, Step, Target};
+use crate::state::{Ctx, Game, StackItem, Step, Target};
 use crate::triggers::{Delayed, Starts};
 use crate::turn::Stop;
 
@@ -35,6 +35,8 @@ struct MakeEffect {
     note_counters: Option<Defined>,
     /// The source keeps it in mind as well.
     on_host: bool,
+    /// Spells it remembers as they are on the stack, or were before they left it.
+    keep_spells: Option<Defined>,
     /// What happens later to the card that made it.
     at_end: Option<AtEnd>,
 }
@@ -122,6 +124,11 @@ fn make_effect(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<MakeEffec
             Arc::make_mut(a).zone = Zone::Command;
         }
     }
+    let keep_spells = match r.get("RememberSpell") {
+        None => None,
+        Some(d @ "Targeted") => Some(l.defined_with(d, targets)?),
+        Some(d) => return Err(r.bad("RememberSpell", d)),
+    };
     let phased_in = r.get("ForgetOnPhasedIn").is_some();
     let needs_counter = r.get("ForgetCounter").map(counter_kind).transpose()?;
     // what belongs to a player who has lost is gone anyway
@@ -168,6 +175,7 @@ fn make_effect(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<MakeEffec
         unique: r.get("Unique").is_some(),
         number: r.get("SetChosenNumber").map(|n| l.amount(n)).transpose()?,
         on_host: r.get("ImprintOnHost").is_some(),
+        keep_spells,
         note_counters: r.get("NoteCounterDefined").map(|d| l.defined_with(d, targets)).transpose()?,
         imprint: r.get("ImprintCards").map(|d| l.defined_with(d, targets)).transpose()?,
         at_end: at_end::lower(l, r)?,
@@ -293,6 +301,14 @@ impl Act for MakeEffect {
             }
         }
         let source = g.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
+        // the spells themselves, also if they have left the stack. Java: `AbilityUtils.getDefinedSpellAbilities`
+        let mut kept: Vec<Arc<StackItem>> = Vec::new();
+        for t in self.keep_spells.iter().flat_map(|d| g.defined(d, ctx, steps)) {
+            let Target::Card(o) = t else { continue };
+            let on_stack = g.stack.iter().find(|s| s.spell == Some(o.id) && g.is_current(o)).cloned().map(Arc::new);
+            let gone = || g.taken_off_stack.iter().rev().find(|s| s.spell == Some(o.id)).cloned();
+            kept.extend(on_stack.or_else(gone));
+        }
         for p in g.defined_players(&self.owner, ctx, steps) {
             if self.unique && g.player(p).command.iter().any(|id| g.name(*id) == self.rules.name) {
                 continue;
@@ -308,6 +324,7 @@ impl Act for MakeEffect {
             card.chosen.number = number.or(card.chosen.number);
             card.chosen.noted_counters.clone_from(&noted);
             card.imprinted = imprinted.iter().copied().map(Target::Card).collect();
+            card.kept_spells.clone_from(&kept);
             if self.on_host {
                 let effect = g.obj(id);
                 g.imprint(ctx, [effect]);

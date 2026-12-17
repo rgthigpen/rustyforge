@@ -33,6 +33,8 @@ pub struct Arrival {
     pub position: i32,
     /// Counters it enters with.
     pub counters: Vec<(CounterKind, i32)>,
+    /// Who puts them on it, if not whoever controls it then. Java: `WithCountersPlacer$`.
+    pub counters_by: Option<PlayerId>,
     pub chosen: Box<Chosen>,
     pub how: Option<Moved>,
     /// What moves it, where something asks for that: playing a land, a spell that was cast, or an effect
@@ -333,7 +335,7 @@ pub struct Batch {
     /// What was resolving when each of them did, as in [`Game::resolving`].
     by: Vec<Option<u64>>,
     /// The counters that something entered with.
-    pub(crate) entered_with: Vec<(Obj, Vec<(CounterKind, i32)>)>,
+    pub(crate) entered_with: Vec<(Obj, Vec<(CounterKind, i32)>, Option<PlayerId>)>,
 }
 
 /// Cards that moved because of one effect, for abilities that only look at it as a whole. Java:
@@ -441,8 +443,8 @@ impl Game {
         for (old, new, to) in batch.moved.iter().filter(|(old, _, to)| old.zone != *to) {
             self.table.moves.push((old.zone, *to, Arc::clone(old), *new));
         }
-        for (new, counters) in batch.entered_with {
-            let by = self.card(new.id).controller;
+        for (new, counters, placer) in batch.entered_with {
+            let by = placer.unwrap_or(self.card(new.id).controller);
             let counters: crate::counters::Puts =
                 counters.into_iter().map(|(kind, n)| (Target::Card(new), kind, n)).collect();
             for (t, kind, n) in &counters {
@@ -812,6 +814,7 @@ impl Game {
                 }
             }
         }
+        let placer = how.counters_by;
         let mut counters = how.counters;
         counters.retain(|(kind, n)| *n > 0 && !self.cant_put_counter(&self.snap(id), kind));
         for (kind, n) in &counters {
@@ -831,7 +834,7 @@ impl Game {
         }
         if let Some(batch) = &mut self.open_batch {
             batch.moved.push((Arc::clone(old), new, to));
-            batch.entered_with.push((new, counters));
+            batch.entered_with.push((new, counters, placer));
             batch.by.push(self.resolving);
         }
         if prepared {
