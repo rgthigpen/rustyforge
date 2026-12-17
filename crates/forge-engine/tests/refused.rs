@@ -320,3 +320,45 @@ fn camouflage_has_the_defender_divide_creatures_into_piles() {
     assert!(p.log().contains("Giant Spider blocks Serra Angel"), "{}", p.log());
     assert!(!p.log().contains("Grizzly Bears blocks"), "{}", p.log());
 }
+
+/// Java: `ReplaceProduceMana` with `ValidSA$ SpellAbility.YouCtrl` changes mana that any spell or ability of its
+/// player makes, and white mana can then be spent as any color.
+#[test]
+fn false_dawn_turns_all_mana_white_and_white_into_any_color() {
+    let mut p = Position::new();
+    p.field(ME, &["Plains", "Forest", "Forest", "Forest", "Llanowar Elves"]);
+    p.hand(ME, &["False Dawn", "Savannah Lions", "Grizzly Bears"]);
+    p.moves(ME, &["cast False Dawn", "cast Savannah Lions", "cast Grizzly Bears"]);
+    p.run(1);
+    // the elves make white mana as well, which pays for green
+    assert!(p.board(ME).contains(&"Savannah Lions"), "{}", p.log());
+    assert!(p.board(ME).contains(&"Grizzly Bears"), "{}", p.log());
+}
+
+/// Java: `PlayEffect` with `ControlledByPlayer$`, and `ManaAbilityCantPaidFor`: the opponent casts the chosen card,
+/// as its caster decides, with mana from lands only.
+#[test]
+fn word_of_command_has_the_opponent_cast_the_card_with_lands_only() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp", "Swamp"]);
+    p.hand(ME, &["Word of Command"]);
+    p.field(YOU, &["Forest", "Sol Ring", "Forest"]);
+    let bears = p.hand(YOU, &["Grizzly Bears", "Shock"])[0];
+    p.moves(ME, &["cast Word of Command", "Grizzly Bears", "then cast Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.zone(bears), Zone::Battlefield, "{}", p.log());
+    assert_eq!(p.game.card(bears).controller, YOU, "{}", p.log());
+    // Sol Ring could have paid the generic mana, but only lands may
+    let ring = p.game.battlefield.iter().copied().find(|id| p.game.name(*id) == "Sol Ring");
+    assert!(ring.is_some_and(|id| !p.game.card(id).tapped), "{}", p.log());
+
+    // with one land it cannot be paid for
+    let mut p = Position::new();
+    p.field(ME, &["Swamp", "Swamp"]);
+    p.hand(ME, &["Word of Command"]);
+    p.field(YOU, &["Forest", "Sol Ring"]);
+    let bears = p.hand(YOU, &["Grizzly Bears", "Shock"])[0];
+    p.moves(ME, &["cast Word of Command", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.zone(bears), Zone::Hand, "{}", p.log());
+}
