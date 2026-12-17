@@ -900,6 +900,7 @@ impl Act for Name {
             if let Some(i) = picked.first() {
                 g.say(|g| format!("{} names {}", g.player(p).name, names[*i]));
                 g.chosen_mut(ctx).names.push(names[*i].clone());
+                g.player_mut(p).named.clone_from(&names[*i]);
             }
         }
         Ok(())

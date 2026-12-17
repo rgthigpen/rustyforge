@@ -34,6 +34,8 @@ struct Deal {
     relative: bool,
     /// The damage cannot be dealt to something else instead.
     stays: bool,
+    /// Who divides it among the cards, when it resolves.
+    divider: Option<Defined>,
 }
 
 #[derive(Debug)]
@@ -83,6 +85,7 @@ const MORE: &[&str] = &[
     "DivideEvenly",
     "RelativeTarget",
     "NoRedirection",
+    "DividerOnResolution",
 ];
 
 /// `ExcessSVar$`
@@ -161,6 +164,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 evenly,
                 relative,
                 stays: r.flag("NoRedirection")?,
+                divider: with("DividerOnResolution")?,
             })
         }
         ApiType::EachDamage => {
@@ -267,6 +271,15 @@ impl Act for Deal {
             && let Some(&p) = g.defined_players(decider, ctx, steps).first()
             && !g.ask_yes(io, p, Question::May(format!("Deal {n} damage")), Some(source))?
         {
+            return Ok(());
+        }
+        if let Some(divider) = &self.divider {
+            // Java: the first of what deals it divides the damage, and nothing else is done
+            let Some(&assigner) = g.defined_players(divider, ctx, steps).first() else { return Ok(()) };
+            let cards: Vec<_> =
+                targets.iter().filter_map(|t| if let Target::Card(o) = t { Some(*o) } else { None }).collect();
+            let hits = g.divide_damage_as(io, &dealers[0], &cards, None, &[], (n, Some(assigner)))?;
+            g.deal(io, ctx, hits)?;
             return Ok(());
         }
         if self.hold && ctx.gathered.is_none() {

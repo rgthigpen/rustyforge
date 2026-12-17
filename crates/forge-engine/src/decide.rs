@@ -189,6 +189,8 @@ pub enum Paying {
     Untap,
     Exile,
     Return,
+    /// Which to take control of.
+    GainControl,
     Reveal,
     /// It loses counters.
     Counters,

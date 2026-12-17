@@ -145,6 +145,8 @@ pub enum Stat {
     Magnitude(String),
     /// Damage this turn beyond what it took to destroy it.
     Excess,
+    /// Damage that it has dealt this turn.
+    Dealt,
 }
 
 /// How the values of several players become one.
@@ -308,6 +310,7 @@ impl Lower<'_> {
             "ParentTargeted" => cards(of("ParentTarget")?, body),
             "Remembered" => cards(Group::Of(Defined::Remembered), body),
             "RememberedLKI" => cards(Group::Of(Defined::RememberedLki), body),
+            "ImprintedLKI" => cards(Group::Of(Defined::ImprintedLki), body),
             "ChosenCard" => cards(Group::Chosen, body),
             "Convoked" => cards(Group::Of(Defined::Convoked), body),
             "Enchanted" | "Equipped" => cards(of("Enchanted")?, body),
@@ -413,6 +416,7 @@ impl Lower<'_> {
             "CardNumColors" => Stat::Colors,
             "CardCounters.ALL" => Stat::AllCounters,
             "ExcessDamageReceivedThisTurn" => Stat::Excess,
+            "TotalDamageDoneByThisTurn" => Stat::Dealt,
             _ if stat.starts_with("TotalValue ") => Stat::Magnitude(stat["TotalValue ".len()..].to_owned()),
             "CardBasePower" => Stat::BasePower,
             _ => match stat.strip_prefix("CardCounters.").map(counter_kind) {
@@ -852,6 +856,7 @@ impl Game {
 fn stat_of(g: &Game, c: &Arc<Snap>, stat: &Stat) -> i32 {
     match stat {
         Stat::Magnitude(keyword) => g.magnitude(c, keyword),
+        Stat::Dealt => g.damage_this_turn.iter().filter(|(by, ..)| *by == c.obj).map(|(.., n)| n).sum(),
         Stat::Excess => g.excess_this_turn.iter().filter(|(o, _)| *o == c.obj).map(|(_, n)| n).sum(),
         Stat::BasePower => c.now.own_size.0,
         Stat::Power => c.now.power,

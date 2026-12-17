@@ -15,7 +15,8 @@ use crate::decide::Question;
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader, activated, simple};
 use crate::rules::{
-    AbilityChange, Activated, Amount, ColorChange, Cost, Defined, Duration, KwSet, Losing, Op, Tag, Zone,
+    AbilityChange, Activated, Alternative, Amount, Base, ColorChange, Cost, Defined, Duration, Filter, KwSet, Losing,
+    Op, Prop, Tag, Zone,
 };
 use crate::state::{Ctx, Game, Paid, Root, Step, Target};
 use crate::turn::Stop;
@@ -50,6 +51,8 @@ struct Animate {
     remembers: Vec<Defined>,
     imprints: Option<Defined>,
     at_end: Option<AtEnd>,
+    /// Only the player who made it gain the abilities may use them. Java: `TransferActivator`.
+    transfer_activator: bool,
 }
 
 /// Java: `AnimateEffect`, `AnimateAllEffect` and `AnimateEffectBase`.
@@ -159,6 +162,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         },
         imprints: r.get("ImprintCards").map(|d| l.defined_with(d, aim.targets)).transpose()?,
         at_end: if api == ApiType::Animate { at_end::lower(l, r)? } else { None },
+        transfer_activator: r.flag("TransferActivator")?,
     }))))
 }
 
@@ -227,6 +231,18 @@ impl Act for Animate {
                     .gain
                     .activated
                     .push(Arc::new(Activated { immediate: true, ..activated(cost.clone(), end, text) }));
+            }
+            what.push(What::Abilities(Arc::new(change)));
+        } else if let (true, Some(change)) = (self.transfer_activator, &self.abilities) {
+            // Java: `sSA.getRestrictions().setActivator("Player.PlayerUID_...")`
+            let only = Filter(vec![Alternative {
+                negated: false,
+                base: Base::Player,
+                props: vec![(false, Prop::Seat(ctx.you.0))],
+            }]);
+            let mut change = AbilityChange::clone(change);
+            for a in &mut change.gain.activated {
+                Arc::make_mut(a).activator = Some(only.clone());
             }
             what.push(What::Abilities(Arc::new(change)));
         } else {

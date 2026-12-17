@@ -523,7 +523,8 @@ impl Game {
                     marks.devoured.extend(gone.iter().map(|s| s.obj));
                     // Java counts whom a token was made for as well
                     let known = self.card(id).remembered.len();
-                    counters(CounterKind::P1P1, (gone.len() + known) as i32 * n);
+                    let size = (gone.len() + known) as i32;
+                    counters(CounterKind::P1P1, size * n.unwrap_or(size));
                 }
             }
         }

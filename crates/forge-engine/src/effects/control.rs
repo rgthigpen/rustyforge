@@ -63,6 +63,8 @@ enum Typed {
 struct Together {
     moves: bool,
     damage: bool,
+    /// Java: `LoseLifeMap`, which makes what is paid one event at the end.
+    life: bool,
 }
 
 /// Java: `AssignGroupEffect`.
@@ -276,7 +278,7 @@ pub(crate) fn either(who: Defined, choices: Vec<(Arc<Effect>, String)>, fallback
 }
 
 fn together(r: &Reader<'_>) -> Lowered<Together> {
-    Ok(Together { moves: r.flag("ChangeZoneTable")?, damage: r.flag("DamageMap")? })
+    Ok(Together { moves: r.flag("ChangeZoneTable")?, damage: r.flag("DamageMap")?, life: r.flag("LoseLifeMap")? })
 }
 
 impl Game {
@@ -290,8 +292,15 @@ impl Game {
     ) -> Result<(), Stop> {
         self.holding_moves += u32::from(how.moves);
         let outer = if how.damage { ctx.gathered.replace(Vec::new()) } else { None };
+        let outer_loss = if how.life { Some(self.loss_map.replace(Vec::new())) } else { None };
         let out = what(self, io, ctx);
         self.holding_moves -= u32::from(how.moves);
+        if let Some(outer) = outer_loss {
+            let lost = std::mem::replace(&mut self.loss_map, outer).unwrap_or_default();
+            for (p, n) in lost {
+                self.deed_event(crate::rules::Deed::LoseLife, p, Vec::new(), n);
+            }
+        }
         if how.damage {
             let hits = std::mem::replace(&mut ctx.gathered, outer).unwrap_or_default();
             self.deal(io, ctx, hits)?;

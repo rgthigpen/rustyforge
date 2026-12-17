@@ -95,6 +95,8 @@ pub enum Look {
     Nameless,
     /// Has the name of another permanent that you control.
     NamedLikeYours,
+    /// It has the name that each player the source remembers has chosen.
+    NamedByRemembered,
     Worthy,
     /// The front or back of a card that another card is cast as.
     Prepared,
@@ -308,6 +310,7 @@ impl Lower<'_> {
             "warped" => Look::Warped,
             "wasDealtDamageByThisGame" => Look::HurtBySource,
             "sharesNameWith ThisTurnCast" => Look::NamedLikeCast,
+            "NamedByRememberedPlayer" => Look::NamedByRemembered,
             // nobody has noted anything in a draft
             "NotedGuessPhantasm" => Look::Never,
             _ if name.starts_with("NotedFor") => Look::Never,
@@ -458,6 +461,11 @@ impl Game {
                 last.is_some_and(|last| last.rules.colors.0 & card.rules.colors.0 != 0)
             }
             Look::HurtBySource => self.annals.ever_hurt.contains(&(ctx.source.obj, card.obj)),
+            // Java: `CardProperty`, which asks every player that the source remembers
+            Look::NamedByRemembered => self.memory(ctx).iter().all(|t| match t {
+                Target::Player(p) => card.rules.is_called(&self.player(*p).named),
+                _ => true,
+            }),
             Look::NamedLikeCast => {
                 let own = self.cast_this_turn.iter().filter(|s| s.controller == ctx.you);
                 let mut names = own.map(|s| &s.rules.name);

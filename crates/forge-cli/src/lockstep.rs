@@ -2068,6 +2068,7 @@ impl Follower {
                     .or_else(|| self.shown(d))
                     .or_else(|| Some((0..d.min).collect())),
                 Paying::Exert => self.paid_with(d, "Exerted"),
+                Paying::GainControl => self.paid_with(d, "ControlGainedCards"),
                 Paying::Forage => {
                     let for_mana = self.paid_with.iter().find(|(card, _)| Some(*card) == d.source);
                     let text = match for_mana {

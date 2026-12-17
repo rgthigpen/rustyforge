@@ -1391,6 +1391,7 @@ impl Game {
             }
             TargetLimit::Kind(f) => self.matches(f, &card, ctx),
             TargetLimit::NoneOf(d) => !self.defined_cards(d, ctx, steps).contains(&o),
+            TargetLimit::Written(_) => true,
         })
     }
 
@@ -1434,7 +1435,7 @@ impl Game {
                     && !protected
                     && !self.player_guarded_from(p, &ctx.source, ctx.source.controller)
                     && self.player_matches(&spec.filter, p, ctx)
-                    && !self.cant_target(t, None, ctx)
+                    && !self.cant_target(t, None, ctx, spec, steps)
             }
             Target::Card(o) => {
                 if !self.is_current(o)
@@ -1459,7 +1460,7 @@ impl Game {
                     && !(card.zone == Zone::Battlefield && self.guarded_from_targets(o.id, ctx))
                     && fits
                     && self.matches(&spec.filter, &card, ctx)
-                    && !self.cant_target(t, Some(&card), ctx)
+                    && !self.cant_target(t, Some(&card), ctx, spec, steps)
             }
             // Java: `SpellAbility.canTargetSpellAbility`
             Target::Ability(a) => {
