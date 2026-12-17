@@ -146,6 +146,8 @@ pub enum Occasion {
         /// Who used the ability.
         by: Option<Filter>,
         amount: Option<(Cmp, Amount)>,
+        /// Also mana that a spell or another ability makes, and not only a mana ability with {T} in its cost.
+        any_ability: bool,
     },
     /// Mana that nobody spent is about to be lost.
     ManaLost {
@@ -388,6 +390,8 @@ pub enum What {
         player: PlayerId,
         by: PlayerId,
         planned: Option<usize>,
+        /// It is a mana ability with {T} in its cost that makes it.
+        tapped: bool,
     },
     LoseMana,
     Do {
@@ -904,10 +908,14 @@ impl Game {
             }
             (Occasion::TurnsUp { card: f }, What::TurnUp) => card(f),
             (Occasion::Transforms { card: f }, What::Transform) => card(f),
-            (Occasion::ManaMade { card: f, player: to, by: who, amount }, What::Mana { made, player: p, by, .. }) => {
+            (
+                Occasion::ManaMade { card: f, player: to, by: who, amount, any_ability },
+                What::Mana { made, player: p, by, tapped, .. },
+            ) => {
                 let fits = |f: &Option<Filter>, p| f.as_ref().is_none_or(|f| self.player_matches(f, p, ctx));
                 let n = made.len() as i32;
-                card(f)
+                (*tapped || *any_ability)
+                    && card(f)
                     && fits(to, *p)
                     && fits(who, *by)
                     && amount.as_ref().is_none_or(|(cmp, to)| cmp.test(n, self.amount(to, ctx, &[])))
@@ -1164,13 +1172,22 @@ impl Lower<'_> {
                 Occasion::PhaseBegins { player: filter("ValidPlayer")?, phases }
             }
             T::BeginTurn => Occasion::TurnBegins { player: filter("ValidPlayer")?, extra: only("ExtraTurn") },
-            // which abilities are meant is always left to what `ValidSA` is by default
-            T::ProduceMana => Occasion::ManaMade {
-                card: filter("ValidCard")?,
-                player: filter("ValidPlayer")?,
-                by: filter("ValidActivator")?,
-                amount: compare("ManaAmount")?,
-            },
+            // `ValidSA` is mana abilities with {T} in their cost by default
+            T::ProduceMana => {
+                let any_ability = match r.get("ValidSA") {
+                    None => false,
+                    // a spell or an ability that its controller controls
+                    Some("SpellAbility.YouCtrl") if r.peek("ValidActivator").is_none() => true,
+                    Some(sa) => return Err(r.bad("ValidSA", sa)),
+                };
+                Occasion::ManaMade {
+                    card: filter("ValidCard")?,
+                    player: filter("ValidPlayer")?,
+                    by: if any_ability { Some(cx.filter("You")?) } else { filter("ValidActivator")? },
+                    amount: compare("ManaAmount")?,
+                    any_ability,
+                }
+            }
             T::LoseMana => Occasion::ManaLost { player: filter("ValidPlayer")? },
             T::DeclareBlocker => Occasion::DeclaresBlockers { player: filter("ValidPlayer")? },
             T::TurnFaceUp => Occasion::TurnsUp { card: filter("ValidCard")? },

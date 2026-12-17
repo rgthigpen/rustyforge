@@ -536,7 +536,7 @@ impl Game {
             // an ability that begins with choosing a color can make something else for each
             let picks = a.effect.chain().find_map(|e| if let Op::Act(act) = &e.op { act.colors() } else { None });
             let taps = a.cost.has(&Pay::Tap);
-            let replaced = taps && self.mana_is_replaced(id);
+            let replaced = self.mana_is_replaced(id, taps);
             let made = a.effect.chain().filter(|e| self.all_hold(&e.conditions, &ctx)).filter_map(|e| match &e.op {
                 Op::Mana(m) => Some(m),
                 _ => None,
@@ -564,7 +564,7 @@ impl Game {
                     let mut more = self.outputs(m, &ctx);
                     if replaced {
                         let players = (bill.payer, bill.payer);
-                        more = more.iter().flat_map(|o| self.replaced_mana(id, o, players)).collect();
+                        more = more.iter().flat_map(|o| self.replaced_mana(id, o, players, taps)).collect();
                         different = false;
                     }
                     if more.is_empty() {
@@ -712,13 +712,14 @@ impl Game {
                                 Kinds::Chosen { or: 0, .. } if picks.is_some() => picks.unwrap_or(0),
                                 _ => self.outputs(&one, &ctx).iter().flatten().fold(0, |s, k| s | k),
                             };
-                            if !a.cost.has(&Pay::Tap) || !self.mana_is_replaced(id) {
+                            let taps = a.cost.has(&Pay::Tap);
+                            if !self.mana_is_replaced(id, taps) {
                                 set |= kinds;
                                 continue;
                             }
                             let p = self.card(id).controller;
                             for kind in (0..6).map(|k| 1 << k).filter(|k| kinds & k != 0) {
-                                let made = self.replaced_mana(id, &vec![kind; n], (p, p));
+                                let made = self.replaced_mana(id, &vec![kind; n], (p, p), taps);
                                 set |= made.iter().flatten().fold(0, |s, k| s | k);
                             }
                         }
@@ -865,9 +866,10 @@ impl Game {
                 }
             }
         }
-        if ctx.tapped_for_mana && self.mana_is_replaced(id) {
+        if self.mana_is_replaced(id, ctx.tapped_for_mana) {
             // what was planned is what there is in the end
-            kinds = self.replace_mana(io, id, kinds, (p, ctx.you), planned.first().copied())?;
+            let how = (planned.first().copied(), ctx.tapped_for_mana);
+            kinds = self.replace_mana(io, id, kinds, (p, ctx.you), how)?;
             ctx.choose = planned.get(kinds.len()..).unwrap_or_default().to_vec();
         }
         let source = self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
@@ -895,7 +897,7 @@ impl Game {
                 return Ok(Some(kind));
             }
             // it will become that
-            if ctx.tapped_for_mana && set != 0 && self.mana_is_replaced(source) {
+            if set != 0 && self.mana_is_replaced(source, ctx.tapped_for_mana) {
                 return Ok(Some(set.trailing_zeros() as usize));
             }
         }

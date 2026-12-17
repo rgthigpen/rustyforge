@@ -124,9 +124,9 @@ impl Game {
         (colors.count() > 0).then(|| colors.0.trailing_zeros() as usize)
     }
 
-    fn making_mana(&self, card: CardId, made: Vec<usize>, player: PlayerId, by: PlayerId) -> Attempt {
+    fn making_mana(&self, card: CardId, made: Vec<usize>, (player, by): (PlayerId, PlayerId), tapped: bool) -> Attempt {
         Attempt {
-            what: What::Mana { made, player, by, planned: None },
+            what: What::Mana { made, player, by, planned: None, tapped },
             affected: Target::Card(self.obj(card)),
             card: Some(self.snap(card)),
             outcome: None,
@@ -134,16 +134,17 @@ impl Game {
         }
     }
 
-    /// Mana that tapping a permanent makes for a player, after replacement effects.
+    /// Mana that something makes for a player, after replacement effects. `tapped` is for a mana ability with {T}
+    /// in its cost.
     pub(crate) fn replace_mana(
         &mut self,
         io: Io<'_, '_>,
         card: CardId,
         made: Vec<usize>,
-        (player, by): (PlayerId, PlayerId),
-        next: Option<usize>,
+        players: (PlayerId, PlayerId),
+        (next, tapped): (Option<usize>, bool),
     ) -> Result<Vec<usize>, Stop> {
-        let mut event = self.making_mana(card, made, player, by);
+        let mut event = self.making_mana(card, made, players, tapped);
         if let What::Mana { planned, .. } = &mut event.what {
             *planned = next;
         }
@@ -152,14 +153,29 @@ impl Game {
         Ok(if outcome.is_none_or(|o| o == Outcome::Updated) { made } else { Vec::new() })
     }
 
-    /// Whether any replacement effect is about making mana.
-    pub(crate) fn mana_is_replaced(&self, card: CardId) -> bool {
+    /// Whether any replacement effect is about making mana, by a mana ability with {T} in its cost or by
+    /// something else.
+    pub(crate) fn mana_is_replaced(&self, card: CardId, tapped: bool) -> bool {
         let p = self.card(card).controller;
-        self.could_be_replaced(&self.making_mana(card, Vec::new(), p, p).what)
+        let what = self.making_mana(card, Vec::new(), (p, p), tapped).what;
+        // most replacements are only about mana abilities with {T}
+        let any = |c: &crate::state::Card| {
+            c.rules
+                .replacements
+                .iter()
+                .any(|r| matches!(r.on, crate::replace::Occasion::ManaMade { any_ability: true, .. }))
+        };
+        (tapped || self.cards.iter().any(any)) && self.could_be_replaced(&what)
     }
 
     /// What [`Game::replace_mana`] could make of this. Each entry is the kinds that one mana can be.
-    pub(crate) fn replaced_mana(&self, card: CardId, output: &[u8], players: (PlayerId, PlayerId)) -> Vec<Vec<u8>> {
+    pub(crate) fn replaced_mana(
+        &self,
+        card: CardId,
+        output: &[u8],
+        players: (PlayerId, PlayerId),
+        tapped: bool,
+    ) -> Vec<Vec<u8>> {
         let mut each: Vec<Vec<usize>> = vec![Vec::new()];
         for set in output {
             let kinds = (0..6).filter(|k| set & (1 << k) != 0);
@@ -168,7 +184,7 @@ impl Game {
         }
         let mut out: Vec<Vec<u8>> = Vec::new();
         for made in each {
-            for made in self.after_changes(card, made, players, &mut Vec::new()) {
+            for made in self.after_changes(card, made, (players, tapped), &mut Vec::new()) {
                 let made: Vec<u8> = made.into_iter().map(|k| 1 << k).collect();
                 if !out.contains(&made) {
                     out.push(made);
@@ -182,10 +198,10 @@ impl Game {
         &self,
         card: CardId,
         made: Vec<usize>,
-        players: (PlayerId, PlayerId),
+        (players, tapped): ((PlayerId, PlayerId), bool),
         used: &mut Vec<Arc<Replacement>>,
     ) -> Vec<Vec<usize>> {
-        let event = self.making_mana(card, made.clone(), players.0, players.1);
+        let event = self.making_mana(card, made.clone(), players, tapped);
         let found = self.replacers(&event, Layer::Other).into_iter();
         let next = found.filter(|(_, r)| !used.iter().any(|u| Arc::ptr_eq(u, r))).find_map(|(host, r)| {
             let Op::Act(act) = &r.effect.as_ref()?.op else { return None };
@@ -198,7 +214,8 @@ impl Game {
             _ => vec![None],
         };
         used.push(r);
-        let out = colors.into_iter().flat_map(|c| self.after_changes(card, change.apply(&made, c), players, used));
+        let next = |c| self.after_changes(card, change.apply(&made, c), (players, tapped), used);
+        let out = colors.into_iter().flat_map(next);
         let out = out.collect();
         used.pop();
         out
