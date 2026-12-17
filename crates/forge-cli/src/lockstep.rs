@@ -2910,7 +2910,9 @@ impl Follower {
             .flat_map(|l| l.strip_prefix("Sacrificed=").or_else(|| l.strip_prefix("Exiled=")))
             .flat_map(list)
             .collect();
-        self.records[act..paid]
+        // the other parts of the cost come before the mana, and are paid with what they pay with
+        let start = paying.unwrap_or(act);
+        self.records[start..paid]
             .iter()
             .any(|r| r.kind() == "move" && matches!(r.get(3), "Graveyard" | "Exile") && lists.contains(&r.id(1)))
     }
