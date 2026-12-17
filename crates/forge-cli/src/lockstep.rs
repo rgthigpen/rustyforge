@@ -1401,7 +1401,8 @@ impl Follower {
     }
 
     fn answer(&mut self, g: &Game, d: &Decision) -> Option<Vec<usize>> {
-        self.acting = Some(d.player);
+        // whoever decides for them: Forge's AI or a random player of the other side (`createMindSlaveController`)
+        self.acting = Some(PlayerId(u8::try_from(g.who_decides(d.player)).unwrap_or(d.player.0)));
         self.match_new_tokens(g);
         self.match_entering_token(g, d);
         self.match_cast_copy(g, d);
@@ -4095,6 +4096,7 @@ impl Agent for Seat {
     /// Java may well have asked, so that choice is done with.
     fn settled(&mut self, g: &Game, d: &Decision, answer: &[usize]) {
         let mut f = self.0.borrow_mut();
+        f.acting = Some(PlayerId(u8::try_from(g.who_decides(d.player)).unwrap_or(d.player.0)));
         if let (Question::Enlist(_), Some(source)) = (&d.question, d.source) {
             let java = f.java(source);
             if let Some(i) = f.find("attackcost", |r| Some(r.id(2)) == java) {

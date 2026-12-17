@@ -198,7 +198,7 @@ card here asks for. None of them is impossible.
 
 | Cards | What it would take |
 |---|---|
-| Raging River, Camouflage | Piles of blockers. Raging River keeps them as imprinted cards on effects it finds by name, Camouflage replaces the declaration of blocks (`DeclareBlocker`) and deals blockers out at random |
+| Raging River | Piles of blockers, which it keeps as imprinted cards on effects it finds by name |
 | Urza, Academy Headmaster | `GenericChoice` whose sixty choices have targets of their own, and one of them at random |
 | Master of the Wild Hunt | `DividerOnResolution$`: damage that another player divides as if it were combat damage |
 | Herald of Leshrac | A cost that is paid by gaining control (`CostGainControl`) |
@@ -211,8 +211,8 @@ card here asks for. None of them is impossible.
 | Wall of Shadows | Asks for the words in `ValidTgts$`, which are gone once they are read |
 | Gutmorn, Pactbound Servant | A trigger whose controller is named by `TriggerController$` and that has conditions as well |
 | Backdraft | The damage that a spell, kept as a copy, dealt this turn |
-| Discord, Lord of Disharmony | An ability in an effect that casts a card by its chosen name (`CopyFromChosenName` without a list, `CouldCastTiming`, `NamedSpell`), where any nonland card there is can come up, also one that cannot be played here yet. Forge keeps it out of its AI's decks |
-| Illusionary Mask | `CanPayManaCost`, which compares a mana cost with the mana that was spent on the ability, and an effect that turns the creature up before it assigns or deals damage (`AssignDealDamage`, which Java asks about at four places), is dealt damage or becomes tapped |
+| Discord, Lord of Disharmony | Its effect has an ability whose immediate trigger runs the ability that made the effect again ("copy this ability": `MaybeRepeat` executes `ChooseName`, which makes the effect with `DiscordCast`, whose sub-abilities end in `MaybeRepeat`). Java reads that script as the trigger happens; `lower.rs` writes out everything in advance and overflows its stack. It needs a part of a script that is only translated when it runs, or an effect that runs the ability that made its effect card again. The rest is small: `CopyFromChosenName` of any card, and `CouldCastTiming` with `NamedSpell` as `ValidSA$`, took some thirty lines in `play.rs` when it was tried |
+| Illusionary Mask | `CanPayManaCost`, which compares a mana cost with the mana that was spent on the ability; `Play` with `CastFaceDown$` and `ReplaceIlluMask$`; and an effect with three replacements that turn the creature up before it assigns or deals damage (`AssignDealDamage`, which Java asks about at four places: both kinds of combatants in `Combat`, `FightEffect` and `DamageDealEffect`), is dealt damage (`DealtDamage`, in `Card.addDamageAfterPrevention`) or becomes tapped (`ReplaceTap`, in `Card.tap`), none of which is an event here yet. Seed 98100 has 24 games in which Java casts a creature this way |
 
 ## Suspected bugs in Java
 
@@ -254,13 +254,10 @@ game within the game; and the Un-cards that open boosters, use stickers of other
 (Booster Tutor, Ersta, Friend to All, Clandestine Chameleon, Pin Collection, Everythingamajig, Garbage Elemental,
 Sly Spy, Vedalken Squirrel-Whacker). The reasons for most of them are below. Every other card is to be played.
 
-- Left for what they would take (the 20-card pass of 2026-12-17): Camouflage needs a replacement of the declaration of
-  blockers (`ReplaceDeclareBlocker`, `CamouflageEffect`), where Java lets the AI declare blockers and then shuffles
-  the attackers; Discord needs `Play` with `CopyFromChosenName` (a copy of a spell of a random card name, cast from the
-  command zone); Illusionary Mask needs `CanPayManaCost`, a `Play` that casts face down, and an effect card with
-  three replacements for the creature (`PlayEffect.addIllusionaryMaskReplace`); Urza, Academy Headmaster needs
-  `GenericChoice` with `AtRandom$ Urza`, which chooses targets for the sub-ability as the ability resolves
-  (`choose_steps` on the chosen effect, and a recorder line for what the AI targets).
+- Discord, Lord of Disharmony and Illusionary Mask: see "Cards that wait". Recordings of what Java does with them
+  are in seed 98100 (200 games, decks of stand-ins of eight refused cards). In 325 end steps with Discord nobody cast a
+  spell with its ability. Its random name is drawn over every face of every card, one number each
+  (`StreamUtil.random`), so the name is only known in a replay if the copy is cast.
 
 - Pin Collection and Clandestine Chameleon have the abilities of stickers on other cards
   (`GainsStickerAbilitiesOf`). From reading the source,
@@ -278,25 +275,17 @@ Sly Spy, Vedalken Squirrel-Whacker). The reasons for most of them are below. Eve
 - Booster Tutor opens a booster of any edition (`MakeCardEffect` with `Booster`), and Ersta, Friend to All can make a
   Booster Tutor. `BoosterGenerator` needs the rarities, print sheets and slots of every edition, and draws by its own
   rules.
-- False Dawn changes what mana every ability makes, also while somebody looks whether something can be paid for
-  (`ReplaceMana` with `ValidSA`). The planner in `mana.rs` would have to know that for each source.
 - North Star asks whether mana may be spent as if it were of any type each time Java looks whether something can be
   paid, not once (`StaticAbilityManaConvert`, which calls `confirmStaticApplication`). How often that is depends on how
-  Java looks for payments, and the planner here looks in another way.
+  Java looks for payments, and the planner here looks in another way. Seed 98100 shows what that means: 53,023 such
+  questions in 200 games, each answered at random by a random player. Each one first makes the effect forget its card
+  and then, with yes, remember the card of the spell it was asked about (`ForgetOnCast$ Card.IsRemembered` ends the
+  effect when that card is cast). So which spell uses it up is whichever Java looked at last before the cast. To copy
+  that, every place where Java checks whether a spell can be paid would have to ask here too, in the same order.
 - Piracy lets a player tap the lands of others for spells (`GameActionUtil.getAlternativeCosts`), and Shaman's Trance
   lets one play cards from all graveyards as if they were the player's own (`SpellAbilityRestriction`, and two places in
   `StaticAbilityContinuous`). Whose land or card it is counts in many places here: the planner in `mana.rs`,
   `Game::ways`, and every permission to play something from a graveyard. That is much work for one card each.
-- Psychic Rebuttal and Ertai's Meddling copy a spell that is no longer on the stack (`CopySpellAbility` with
-  `Defined$ Remembered`). From reading `AbilityUtils.getDefinedSpellAbilities`: for a remembered card, as with Psychic
-  Rebuttal, Java takes every spell ability that the card has, not the one that was countered, so its targets and X
-  are gone and a card with two ways to be cast is copied twice. Ertai's Meddling keeps the ability itself and puts
-  the exiled card back onto the stack as the copy (`UseOriginalHost$`), which nothing else does. What comes of either
-  has to be seen in a recording with players that choose at random, before it is worth to build it.
-- Word of Command lets a player play a card while another one decides, and only that way to pay is open which uses
-  mana from lands for this card (`SpellAbilityProperty` with `ManaAbilityCantPaidFor`). That is asked of the cost that
-  is being paid, in the middle of paying it. Here a payment is planned as a whole before anything is tapped, so it
-  would need a second way to pay, for one card.
 
 ## Done
 
