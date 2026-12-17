@@ -326,9 +326,15 @@ impl Play {
             let mut ways = self.ways(g, ctx, p, id);
             ways.retain(|way| most.is_none_or(|most| value(g, id, way) <= most));
             if ways.is_empty() {
+                // Java: `PlayEffect` turns a card up to look at what can be cast, and only turns it down again if
+                // it is declined or nothing is picked. If there is nothing to cast it stays face up
+                if g.card(id).face.is_down() && g.show_face(id, Face::Original) {
+                    g.refresh();
+                }
                 continue;
             }
             let before = g.clone();
+            let was_down = g.card(id).face.is_down();
             let id = if self.copy {
                 let copy = g.create(Arc::clone(&g.card(id).whole), p, g.card(id).zone, true);
                 g.card_mut(copy).entered_turn = g.card(id).entered_turn;
@@ -353,6 +359,11 @@ impl Play {
             }
             let Some(i) = picked else {
                 *g = before;
+                // Java: `PlayEffect` turns it up before it looks for what can be cast, and nothing turns it down if
+                // there is nothing (`getSpellsFromPlayEffect` leaves nothing)
+                if was_down && !self.copy && g.show_face(id, Face::Original) {
+                    g.refresh();
+                }
                 continue;
             };
             left -= 1;
@@ -376,6 +387,10 @@ impl Play {
                 played.push(id);
             } else {
                 *g = before;
+                // Java: `PlayEffect` turned it up to cast it, and nothing turns it down if that fails
+                if was_down && !self.copy && g.show_face(id, Face::Original) {
+                    g.refresh();
+                }
                 failed = true;
             }
         }

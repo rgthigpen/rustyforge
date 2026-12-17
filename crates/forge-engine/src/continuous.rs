@@ -696,7 +696,16 @@ pub(crate) fn colors(text: &str, separator: &str) -> Lowered<Colors> {
 
 fn zone_list(text: &str) -> Lowered<Vec<Zone>> {
     if text == "All" {
-        return Ok(vec![Zone::Battlefield, Zone::Hand, Zone::Library, Zone::Graveyard, Zone::Exile, Zone::Stack]);
+        // Java: `ZoneType.listValueOf`
+        return Ok(vec![
+            Zone::Battlefield,
+            Zone::Hand,
+            Zone::Library,
+            Zone::Graveyard,
+            Zone::Exile,
+            Zone::Stack,
+            Zone::Command,
+        ]);
     }
     text.split(',').map(zone).collect()
 }

@@ -130,7 +130,10 @@ impl Follower {
             let c = g.card(id);
             // Java writes nothing about these zones
             let nowhere = matches!(c.zone, Zone::Nowhere | Zone::Library | Zone::Sideboard);
-            if nowhere || c.effect_of.is_some() || lies_with_loser(g, id) {
+            // Java: the Initiative and the like are immutable (`Card.isImmutable`), and nothing is written about those
+            let immutable =
+                c.zone == Zone::Command && c.rules.types.core.is_empty() && c.rules.types.subtypes.is_empty();
+            if nowhere || immutable || c.effect_of.is_some() || lies_with_loser(g, id) {
                 continue;
             }
             // Java: `Game.onPlayerLost` turns everything up if only two players were left
