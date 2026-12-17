@@ -550,6 +550,7 @@ impl Game {
             picked.first().copied().unwrap_or(0)
         };
         let (host, r) = possible.remove(chosen);
+        let at = self.applying.len();
         self.applying.push((host.obj.id, Arc::clone(&r)));
         let chosen = |event: &Attempt| match &event.what {
             What::Move { to: Zone::Battlefield, how, .. } => (how.chosen.types.clone(), how.chosen.colors),
@@ -576,7 +577,10 @@ impl Game {
                 other => outcome = other,
             }
         }
-        if let Some(i) = self.applying.iter().rposition(|(id, a)| *id == host.obj.id && Arc::ptr_eq(a, &r)) {
+        // by where it was put, as what it is known by can have changed
+        if self.applying.get(at).is_some_and(|(id, _)| *id == host.obj.id) {
+            self.applying.remove(at);
+        } else if let Some(i) = self.applying.iter().rposition(|(id, a)| *id == host.obj.id && Arc::ptr_eq(a, &r)) {
             self.applying.remove(i);
         }
         Ok(outcome)
@@ -584,9 +588,19 @@ impl Game {
 
     /// What was chosen for a card can make it something that other effects are about. Java looks at a copy
     /// of it on the battlefield every time: `ReplacementHandler.getReplacementList`.
-    fn enters_as_chosen(&self, event: &mut Attempt) {
+    fn enters_as_chosen(&mut self, event: &mut Attempt) {
         let (What::Move { how, .. }, Some(card)) = (&event.what, &mut event.card) else { return };
         let rules = self.rules_as_it_arrives(card.obj.id, card.controller, &card.rules, Some(&how.chosen));
+        // Words that the choice changes (Swirl the Mists) make its replacements anew, and Java still knows them as
+        // the ones that have run: `ReplacementEffect.equals` goes by their id
+        let (old, new) = (&card.rules.replacements, &rules.replacements);
+        if old.len() == new.len() {
+            for (_, a) in self.applying.iter_mut().filter(|(id, _)| *id == card.obj.id) {
+                if let Some(i) = old.iter().position(|r| Arc::ptr_eq(r, a)) {
+                    *a = Arc::clone(&new[i]);
+                }
+            }
+        }
         let card = Arc::make_mut(card);
         (card.now, card.rules) = (Chars::of(&rules), rules);
     }

@@ -506,11 +506,14 @@ impl Landing {
                 // it becomes an Aura as it enters. Java: `GameAction.attachAuraOnIndirectETB`
                 let you = Ctx { you: control.unwrap_or(there.owner), ..g.ctx(*id) };
                 let hosts = g.find(Zone::Battlefield, enchant, &you);
-                if !hosts.is_empty() {
-                    let choices = hosts.into_iter().map(Choice::Card).collect();
-                    let host = g.ask_cards(io, you.you, Question::AttachTo, Some(*id), choices, 1, 1)?;
-                    how.hosts.extend(host.first().map(|h| (*id, *h)));
+                // with nothing to be attached to, it stays where it is: `GameAction.changeZone`, "Aura entering
+                // indirectly" (Bronzehide Lion with no creature: recordings `rec-unused1`, game 51)
+                if hosts.is_empty() {
+                    continue;
                 }
+                let choices = hosts.into_iter().map(Choice::Card).collect();
+                let host = g.ask_cards(io, you.you, Question::AttachTo, Some(*id), choices, 1, 1)?;
+                how.hosts.extend(host.first().map(|h| (*id, *h)));
             }
             entering.push(*id);
         }
