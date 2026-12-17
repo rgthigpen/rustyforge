@@ -194,6 +194,28 @@ For the AI this means:
 - Measure it on boards with 50, 200 and 500 tokens before calling it done, and let it think longer on such boards
   rather than worse.
 
+## Yes, then no: one answer per question
+
+Not a broken rule either, but a habit the Rust AI must not have.
+
+When an effect lets a player cast a card from exile, Java first asks "do you want to cast it?" and only then how
+(`PlayEffect`, `PlayerControllerAi.playSaFromPlayEffect`). Forge's AI can say yes to the first question and then
+decline in the second (`canPlayFromEffectAI`). Nothing is cast, and a face-down card that the effect turned up stays
+face up, for everybody to see. Seen with Dragon-Kami's Egg and Voice of Many (seed 94400, game 106). A player who says
+yes and then changes their mind has shown a hidden card for nothing.
+
+Our rules engine asks this as one question (`PlayAs`): cast it in one of these ways, or not at all. So it cannot do
+what Forge's AI does there, and the replayer only excuses that difference
+(`crates/forge-cli/src/lockstep/details.rs`) instead of playing it.
+
+For the AI this means:
+
+- Decide once, with everything known, and answer each question the engine asks with that decision. Never agree to
+  something it has not checked it can and wants to do.
+- Keep the engine's single question. Splitting it to copy Java would only make room for the same mistake.
+
+Traced from the recorded game, with the Java methods named; not read a second time.
+
 ## Adding to this list
 
 Whoever adds an `AI_ODDITY` to the replayer adds a line here in the same commit: what the AI does, with
