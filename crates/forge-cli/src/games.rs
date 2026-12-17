@@ -446,6 +446,13 @@ pub fn random_deck(Pool { all: pool, focus, basics, .. }: &Pool, aim: Option<usi
         .collect();
     deck.extend(basic);
     add_own_decks(&mut deck, pool, all_focus, rng);
+    // a deck that is about a sticker sheet has that one among its three, which are otherwise picked at random
+    if let Some(card) = aimed.filter(|c| c.own_deck() == Some(Zone::StickerSheets))
+        && !deck.iter().any(|c| c.name == card.name)
+        && let Some(first) = deck.iter().position(|c| c.own_deck() == Some(Zone::StickerSheets))
+    {
+        deck[first] = Arc::clone(card);
+    }
     if let Some(card) = aimed.filter(|c| c.own_deck().is_some() && c.own_deck() != Some(Zone::StickerSheets)) {
         deck.extend((0..COPIES).map(|_| Arc::clone(card)));
     }
