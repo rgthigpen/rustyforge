@@ -2904,9 +2904,11 @@ impl Follower {
     fn dying_blocker(&self, g: &Game, p: PlayerId, act: &Record) -> bool {
         let Some(card) = self.ids.get(&act.id(3)).copied() else { return false };
         let hand = g.player(p).hand.len() as i32;
-        let no_cards = |a: &Activated| {
+        // too few cards, or none of the kind (Borborygmos Enraged with no land: recordings `rec-unused3`, game 95)
+        let no_cards = |i: usize, a: &Activated| {
             let of = |p: &forge_engine::rules::Part| matches!(p.pay, Pay::Discard(What::Cards(_)));
             a.cost.parts.iter().any(|p| of(p) && matches!(p.amount, Amount::Fixed(n) if n > hand))
+                || a.cost.parts.iter().any(of) && !g.can_activate(p, card, i, a)
         };
         let blocking = g.combat.iter().flat_map(|c| &c.attacks).flat_map(|a| &a.blockers).any(|b| b.id == card);
         act.get(2) == "use"
@@ -2917,7 +2919,7 @@ impl Follower {
                 .activated
                 .iter()
                 .enumerate()
-                .any(|(i, a)| same_text(g, card, &a.text, act.get(4)) && (!g.usable_now(p, card, i, a) || no_cards(a)))
+                .any(|(i, a)| same_text(g, card, &a.text, act.get(4)) && (!g.usable_now(p, card, i, a) || no_cards(i, a)))
     }
 
     /// Whether something is tapped for mana after it was sacrificed for other mana.

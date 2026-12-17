@@ -524,7 +524,8 @@ impl Game {
         false
     }
 
-    fn can_activate(&self, p: PlayerId, id: CardId, index: usize, a: &Activated) -> bool {
+    /// Whether the ability can be activated now and paid for.
+    pub fn can_activate(&self, p: PlayerId, id: CardId, index: usize, a: &Activated) -> bool {
         self.usable_now(p, id, index, a)
             && (self.full_cost(id, &a.cost).is_some_and(|cost| self.can_start_for(p, id, a, &cost))
                 || self.other_costs(p, id, a).iter().any(|cost| self.can_start_for(p, id, a, cost)))
