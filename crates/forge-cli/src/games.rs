@@ -25,7 +25,7 @@ pub type Deck = Vec<Arc<CardRules>>;
 type Named = (String, Deck, Deck);
 
 /// A game with these decks.
-fn new_game(library: &Library, decks: Vec<Named>, seed: i64, keep_log: bool) -> Game {
+pub fn new_game(library: &Library, decks: Vec<Named>, seed: i64, keep_log: bool) -> Game {
     let outside: Vec<_> = decks.iter().map(|(_, _, outside)| outside.clone()).collect();
     let decks = decks.into_iter().map(|(name, deck, _)| (name, deck)).collect();
     let mut game = Game::new(library.clone(), decks, seed, keep_log);
@@ -122,14 +122,14 @@ pub fn simulate(res: &Path, a: &str, b: &str, n: i64, seed: i64) -> io::Result<E
 }
 
 /// Every card the engine can play, and the basic lands.
-fn playable(library: &Library) -> (Deck, Deck) {
+pub fn playable(library: &Library) -> (Deck, Deck) {
     let pool = library.cards.entries.iter().filter_map(|e| library.rules(e).ok()).map(Arc::new).collect();
     let basics = ["Plains", "Island", "Swamp", "Mountain", "Forest"];
     (pool, basics.iter().filter_map(|b| library.find(b).ok()).collect())
 }
 
 /// What each companion lets a deck have.
-fn companions(library: &Library, all: &Deck) -> Vec<(Arc<CardRules>, HashSet<String>)> {
+pub fn companions(library: &Library, all: &Deck) -> Vec<(Arc<CardRules>, HashSet<String>)> {
     let nobody = (0..2).map(|i| (format!("p{i}"), Vec::new())).collect();
     let mut game = Game::new(library.clone(), nobody, 0, false);
     let new = |game: &mut Game, c: &Arc<CardRules>| game.create(Arc::clone(c), PlayerId(0), Zone::Library, false);
@@ -271,15 +271,15 @@ pub fn stress(res: &Path, n: i64, seed: i64, format: Format, verbose: bool) -> i
 }
 
 /// A game that takes longer than this is ended.
-const TOO_LONG: Duration = Duration::from_secs(60);
+pub const TOO_LONG: Duration = Duration::from_secs(60);
 
 /// What ends a game that takes too long.
-struct TooSlow;
+pub struct TooSlow;
 
 /// A player of a game that has to be over by some time.
 ///
 /// Whoever has priority is told so even if passing is all they can do, so a game does not get past this.
-struct Timed(Box<dyn Agent>, Instant);
+pub struct Timed(pub Box<dyn Agent>, pub Instant);
 
 impl Timed {
     fn look_at_the_clock(&self) {

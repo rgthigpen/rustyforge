@@ -812,6 +812,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
+name = "forge-ai"
+version = "0.1.0"
+dependencies = [
+ "forge-cards",
+ "forge-engine",
+]
+
+[[package]]
 name = "forge-app"
 version = "0.1.0"
 dependencies = [
@@ -834,6 +842,7 @@ version = "0.1.0"
 name = "forge-cli"
 version = "0.1.0"
 dependencies = [
+ "forge-ai",
  "forge-cards",
  "forge-engine",
 ]

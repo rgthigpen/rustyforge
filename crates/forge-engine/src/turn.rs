@@ -787,6 +787,23 @@ impl Game {
         Ok(done)
     }
 
+    /// Lets everybody pass until the stack is empty, as happens when nobody responds: what is on it resolves, top
+    /// first, and what that triggers goes on it. Stops after `most` resolutions. For looking ahead on a copy of the
+    /// game; nobody is asked anything but what the spells and abilities ask.
+    pub fn resolve_stack(&mut self, io: Io<'_, '_>, most: usize) -> Result<(), Stop> {
+        for _ in 0..most {
+            self.settle(io)?;
+            if self.stack.is_empty() || self.winner.is_some() {
+                return Ok(());
+            }
+            self.resolve_top(io)?;
+            if self.turn_over || self.combat_over {
+                break;
+            }
+        }
+        self.settle(io)
+    }
+
     /// Applies state-based actions and stacks triggers until nothing changes.
     fn settle(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
         loop {

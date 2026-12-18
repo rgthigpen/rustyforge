@@ -1,8 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/forge-cards", "crates/forge-engine", "crates/forge-cli", "crates/forge-app"]
+members = ["crates/forge-cards", "crates/forge-engine", "crates/forge-ai", "crates/forge-cli", "crates/forge-app"]
 # the app needs a system web view to build; checks and tests run without it
-default-members = ["crates/forge-cards", "crates/forge-engine", "crates/forge-cli"]
+default-members = ["crates/forge-cards", "crates/forge-engine", "crates/forge-ai", "crates/forge-cli"]
 
 [workspace.package]
 version = "0.1.0"
