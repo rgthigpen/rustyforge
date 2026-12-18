@@ -2,3 +2,4 @@
 /parity-out/
 .DS_Store
 /.claude/
+/crates/forge-app/gen/
