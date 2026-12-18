@@ -8,7 +8,7 @@ rm -rf crates/forge-ai-base/src
 cp -R crates/forge-ai/src crates/forge-ai-base/src
 sed -e 's/^name = "forge-ai"/name = "forge-ai-base"/' \
     -e 's/^description = .*/description = "The last accepted computer player: the frozen copy that forge bench plays the candidate against"/' \
-    crates/forge-ai/Cargo.toml > crates/forge-ai-base/Cargo.toml
+    crates/forge-ai/Cargo.toml | awk '/^\[dev-dependencies\]/ { skip = 1; next } /^\[/ { skip = 0 } !skip' > crates/forge-ai-base/Cargo.toml
 # a crate cannot name itself in its docs and paths by the old name
 if grep -rn "forge_ai::" crates/forge-ai-base/src; then
     grep -rl "forge_ai::" crates/forge-ai-base/src | xargs sed -i.bak 's/forge_ai::/forge_ai_base::/g'
