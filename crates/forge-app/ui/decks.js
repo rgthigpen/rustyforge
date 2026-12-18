@@ -57,7 +57,7 @@ window.Decks = (() => {
   function open(h, id) {
     host = h;
     s.busy = true;
-    s.status = "";
+    s.status = ""; s.wrote = "";
     window.Menus.state.screen = "decks";
     host.draw();
     if (!s.lists.sets.length) host.invoke("builder_lists").then((l) => { s.lists = l; }).catch(() => {});
@@ -539,6 +539,8 @@ window.Decks = (() => {
     const bx = cmd ? 1184 : 1174, bw = cmd ? 252 : 264;
     if (dirty()) L.append(billet(v?.readOnly ? "Save a copy" : "Save", bx, cmd ? 712 : 706, bw, v?.readOnly ? 36 : 60, save));
     else L.append(el("div", "dk-saved", { left: px(bx - 6), top: px(cmd ? 736 : 730), width: px(bw + 6) }, "Saved"));
+    L.append(button("Save as…", bx - 6, cmd ? 756 : 770, "underlined dk-saveas", saveAs, { width: px(bw + 6), textAlign: "center" }));
+    if (s.wrote) L.append(el("div", "dk-wrote", { left: px(bx - 6), top: px(cmd ? 796 : 800), width: px(bw + 6) }, `Saved to ${s.wrote}`));
     L.append(button("Try it", bx - 6, 836, "underlined dk-try", tryIt, { width: px(bw + 6), textAlign: "center" }));
     if (cmd) commandZone(L);
     piles(L);
@@ -743,6 +745,15 @@ window.Decks = (() => {
       paintDeck();
       return r.id;
     }).catch((e) => { s.status = String(e); paintPanel(); throw e; });
+  }
+
+  // a .dck anywhere the player says, in a native window; the deck in the builder stays as it is
+  function saveAs() {
+    host.invoke("deck_save_as", { draft: s.draft }).then((p) => {
+      if (!p) return;
+      s.wrote = p;
+      paintDeck();
+    }).catch((e) => { s.status = String(e); paintPanel(); });
   }
 
   function tryIt() {
@@ -1065,16 +1076,9 @@ window.Decks = (() => {
         head.append(el("span", "dk-kind", null, r.styleName), el("span", "dk-source", null, imp.source));
         layer.append(head);
       }
-      const file = el("input", null, { display: "none" });
-      file.type = "file";
-      file.accept = ".dck,.dek,.txt,.dec,.csv,text/plain";
-      file.onchange = () => {
-        const fl = file.files?.[0];
-        if (!fl) return;
-        fl.text().then((t) => readText(t, "from " + fl.name));
-      };
-      layer.append(file);
-      layer.append(button("Open a file", 520, 74, "underlined dk-open", () => file.click()));
+      layer.append(button("Open a file", 520, 74, "underlined dk-open", () => {
+        host.invoke("deck_open_file").then((f) => { if (f) readText(f.text, "from " + f.name); }).catch((e) => { imp.note = String(e); host.draw(); });
+      }));
       if (r) layer.append(button("Paste again", 380, 74, "underlined dk-open", () => { imp.read = null; imp.text = ""; host.draw(); }));
       if (!r) {
         const t = el("textarea", "dk-paste", { left: "40px", top: "128px", width: "620px", height: "660px" });
@@ -1171,7 +1175,7 @@ window.Decks = (() => {
         copyText(imp.out).then(() => { imp.note = "Copied."; host.draw(); });
       }));
       layer.append(button("Save as file", 1168, 836, "underlined", () => {
-        host.invoke("deck_export_file", { draft: s.draft, style: imp.style }).then((p) => { imp.note = `Saved as ${p}`; host.draw(); }).catch((e) => { imp.note = String(e); host.draw(); });
+        host.invoke("deck_export_file", { draft: s.draft, style: imp.style }).then((p) => { if (p) { imp.note = `Saved to ${p}`; host.draw(); } }).catch((e) => { imp.note = String(e); host.draw(); });
       }, { width: "268px", textAlign: "center" }));
     }
     layer.append(button("Back", 24, 838, "corner", () => { s.imp = null; host.draw(); paintResults(); }));

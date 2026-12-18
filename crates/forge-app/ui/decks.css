@@ -61,6 +61,8 @@
 .dk-fault { font-size: 17px; line-height: 1.15; white-space: normal; }
 .dk-saved { text-align: center; font-size: 62px; line-height: 1; }
 .dk-try { height: 46px; }
+.dk-saveas { height: 34px; font-size: 20px; }
+.dk-wrote { position: absolute; text-align: center; font-size: 13px; line-height: 1.2; overflow-wrap: anywhere; max-height: 34px; overflow: hidden; }
 .dk-slot { border-radius: 6px; font-size: 54px; line-height: 1; text-align: center !important; }
 .dk-slot-word { text-align: center; font-size: 16px; white-space: nowrap; }
 .dk-bracket-n { margin-top: -4px; font-size: 60px; line-height: .95; }

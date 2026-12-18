@@ -9,6 +9,7 @@ pub mod decks;
 pub mod formats;
 pub mod pics;
 pub mod printings;
+pub mod savefile;
 pub mod search;
 pub mod setup;
 pub mod trial;

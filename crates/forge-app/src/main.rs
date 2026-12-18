@@ -16,6 +16,7 @@ use forge_app::deckio;
 use forge_app::decks::Deck;
 use forge_app::formats::Kind;
 use forge_app::pics::{self, Pics, Want};
+use forge_app::savefile;
 use forge_app::setup::{self, Settings, Setup};
 use forge_app::view;
 use forge_app::world::World;
@@ -111,7 +112,9 @@ fn save_setup(setup: Setup) -> Result<(), String> {
 #[tauri::command]
 fn save_settings(table: State<'_, Table>, settings: Settings) -> Result<(), String> {
     table.pics.set_downloads(settings.pictures);
-    setup::save(&setup::settings_file(), &settings)
+    // the page does not know the folder of the save window; it stays as it was
+    let old: Settings = setup::load(&setup::settings_file());
+    setup::save(&setup::settings_file(), &Settings { folder: old.folder, ..settings })
 }
 
 /// Starts a match as the setup table says: the decks are read or made, checked as Forge checks them, and the first
@@ -377,24 +380,69 @@ fn deck_export(table: State<'_, Table>, draft: Draft, style: String) -> Result<S
     Ok(deckio::export(&draft.deck(), style, world.index()))
 }
 
-/// Writes the deck as text into the Downloads folder; where it went.
-#[tauri::command(async)]
-fn deck_export_file(table: State<'_, Table>, draft: Draft, style: String) -> Result<String, String> {
-    let text = deck_export(table, draft.clone(), style.clone())?;
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    let dir = home.join("Downloads");
-    let dir = if dir.is_dir() { dir } else { home };
-    let ext = if style == "dck" { "dck" } else { "txt" };
-    let base: String = draft.name.chars().filter(|c| c.is_alphanumeric() || " -_'()".contains(*c)).collect();
-    let base = if base.trim().is_empty() { "Deck".to_owned() } else { base.trim().to_owned() };
-    let mut file = dir.join(format!("{base}.{ext}"));
-    let mut n = 2;
-    while file.exists() {
-        file = dir.join(format!("{base} ({n}).{ext}"));
-        n += 1;
+/// Asks where to save a file in a native window, starting in the last folder used and with `name` filled in; the
+/// folder is remembered. None when the player cancels.
+fn ask_where(app: &AppHandle, name: &str, ext: &str) -> Option<PathBuf> {
+    use tauri_plugin_dialog::DialogExt;
+    let settings: Settings = setup::load(&setup::settings_file());
+    let start = savefile::start_folder(&settings.folder, &savefile::home());
+    let chosen = app
+        .dialog()
+        .file()
+        .set_directory(start)
+        .set_file_name(name)
+        .add_filter("Deck", &[ext])
+        .blocking_save_file()?;
+    let mut path = chosen.into_path().ok()?;
+    if path.extension().is_none() {
+        path.set_extension(ext);
     }
-    std::fs::write(&file, text).map_err(|e| format!("{}: {e}", file.display()))?;
-    Ok(file.display().to_string())
+    Some(path)
+}
+
+fn write_file(path: &std::path::Path, text: &str) -> Result<String, String> {
+    std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+    // not being able to remember the folder must not fail a deck that is saved
+    let _ = savefile::remember(&setup::settings_file(), path);
+    Ok(path.display().to_string())
+}
+
+/// The deck as text, written where the player says in a native save window; where it went, or None if they cancel.
+#[tauri::command(async)]
+fn deck_export_file(
+    app: AppHandle,
+    table: State<'_, Table>,
+    draft: Draft,
+    style: String,
+) -> Result<Option<String>, String> {
+    let kind = deckio::Style::from_key(&style).ok_or("No such style")?;
+    let text = deck_export(table, draft.clone(), style)?;
+    let ext = savefile::extension(kind);
+    let Some(path) = ask_where(&app, &savefile::file_name(&draft.name, ext), ext) else { return Ok(None) };
+    write_file(&path, &text).map(Some)
+}
+
+/// "Save as…": the deck as a Forge .dck file wherever the player says.
+#[tauri::command(async)]
+fn deck_save_as(app: AppHandle, table: State<'_, Table>, draft: Draft) -> Result<Option<String>, String> {
+    deck_export_file(app, table, draft, "dck".into())
+}
+
+/// A deck file chosen in a native open window: its name and text. None if the player cancels.
+#[tauri::command(async)]
+fn deck_open_file(app: AppHandle) -> Result<Option<Value>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let settings: Settings = setup::load(&setup::settings_file());
+    let start = savefile::start_folder(&settings.folder, &savefile::home());
+    let chosen = app
+        .dialog()
+        .file()
+        .set_directory(start)
+        .add_filter("Deck files", &["dck", "dek", "txt", "csv"])
+        .blocking_pick_file();
+    let Some(path) = chosen.and_then(|c| c.into_path().ok()) else { return Ok(None) };
+    let _ = savefile::remember(&setup::settings_file(), &path);
+    read_deck_file(path.display().to_string()).map(Some)
 }
 
 /// A deck file dropped on the window: its name and text. Only small text files.
@@ -448,6 +496,7 @@ fn main() {
     }
     let served = Arc::clone(&pics);
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .register_asynchronous_uri_scheme_protocol("card", move |_ctx, request, responder| {
             let pics = Arc::clone(&served);
             let path = request.uri().path().to_owned();
@@ -495,6 +544,8 @@ fn main() {
             deck_import,
             deck_export,
             deck_export_file,
+            deck_save_as,
+            deck_open_file,
             read_deck_file
         ])
         .run(tauri::generate_context!())

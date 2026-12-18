@@ -88,11 +88,13 @@ pub struct Settings {
     pub name: String,
     /// Card pictures are downloaded from Scryfall when they are first shown.
     pub pictures: bool,
+    /// The folder the save and open windows were last used in.
+    pub folder: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { name: "You".into(), pictures: true }
+        Self { name: "You".into(), pictures: true, folder: String::new() }
     }
 }
 

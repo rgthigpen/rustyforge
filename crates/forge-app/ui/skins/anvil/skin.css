@@ -273,6 +273,7 @@ select.plain option { background: #1b1d20; color: var(--ink); }
 .dk-count-of { color: var(--ink-dim); font-weight: 600; text-shadow: 0 2px 3px #000; }
 .dk-from { color: var(--ink-dim); font-weight: 600; }
 .dk-fault { color: var(--ember); font-weight: 600; text-shadow: var(--shadow); }
+.dk-wrote { color: var(--ink-faint); font-family: var(--gothic); text-shadow: 0 -1px 1px #050506, 0 1px 1px rgba(255, 255, 255, .15); }
 .dk-saved { color: var(--ink-faint); font-family: var(--gothic); font-weight: 700; text-shadow: 0 -2px 2px #050506, 0 2px 1px rgba(255, 255, 255, .2); }
 .dk-slot.on { color: var(--gold); box-shadow: var(--look-target); }
 .dk-slot-word { color: var(--ink-faint); font-weight: 600; text-shadow: var(--shadow); }
