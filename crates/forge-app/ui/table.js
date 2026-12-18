@@ -1,0 +1,614 @@
+// The table: where everything lies, drawn from the board as one player sees it (src/view.rs). How it looks is the
+// skin's (skins/<name>/skin.css and skin.js); this file only places things and says what they are.
+"use strict";
+
+window.Table = (() => {
+  const W = 1440, H = 900;
+  const px = (n) => Math.round(n) + "px";
+
+  // the Mana font's glyphs: colours, colourless, snow, X, Phyrexian, energy, tap, the commander, adventure, flashback
+  const GLYPH = { W: "\ue600", U: "\ue601", B: "\ue602", R: "\ue603", G: "\ue604", C: "\ue904", S: "\ue619", X: "\ue615",
+    Y: "\ue616", Z: "\ue617", P: "\ue618", E: "\ue907", T: "\ue61a", Q: "\ue61b", CMD: "\ue9c6", ADV: "\ue948", FB: "\ue629" };
+  const NUMBER = (n) => n >= 0 && n <= 15 ? String.fromCharCode(0xe605 + n) : n >= 16 && n <= 20 ? String.fromCharCode(0xe62a + n - 16) : null;
+  const STEPS = ["Upkeep", "Draw", "Main 1", "Attack", "Block", "Damage", "Main 2", "End"];
+
+  function el(tag, cls, style, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (style) Object.assign(e.style, style);
+    if (text != null) e.textContent = text;
+    return e;
+  }
+
+  // ---- mana symbols -------------------------------------------------------------------------------------------
+
+  // "{2}{W/U}{G}" as its symbols
+  const symbols = (cost) => (cost || "").match(/\{[^}]+\}/g)?.map((s) => s.slice(1, -1)) ?? [];
+
+  // one symbol as a round pip; hybrid ones are split between their colours
+  function pip(sym, d, cls = "") {
+    const parts = sym.split("/");
+    const color = (s) => `var(--pip-${"WUBRG".includes(s) ? s : "C"})`;
+    const e = el("span", "pipglyph " + cls, { width: px(d), height: px(d), fontSize: px(d * 0.64) });
+    const colours = parts.filter((p) => "WUBRG".includes(p));
+    e.style.background = colours.length > 1 ? `linear-gradient(135deg, ${color(colours[0])} 50%, ${color(colours[1])} 50%)` : color(colours[0] ?? "C");
+    const n = Number(parts[0]);
+    if (parts.includes("P")) e.textContent = GLYPH.P;
+    else if (!Number.isNaN(n) && NUMBER(n)) e.textContent = NUMBER(n);
+    else if (GLYPH[parts[0]]) e.textContent = GLYPH[parts[0]];
+    else { e.classList.add("digit"); e.textContent = parts[0]; }
+    return e;
+  }
+
+  // text with {…} symbols drawn as pips
+  function rich(text, d = 18) {
+    const span = el("span");
+    for (const bit of String(text).split(/(\{[^}]+\})/)) {
+      if (/^\{[^}]+\}$/.test(bit)) {
+        const p = pip(bit.slice(1, -1), d);
+        p.style.margin = "0 1px";
+        p.style.verticalAlign = "-2px";
+        span.append(p);
+      } else if (bit) span.append(document.createTextNode(bit));
+    }
+    return span;
+  }
+
+  // ---- cards ------------------------------------------------------------------------------------------------
+
+  const failed = new Set();
+
+  function frameColor(c) {
+    const colors = c.colors || "";
+    if (colors.length > 1) return "var(--frame-M)";
+    if (colors.length === 1) return `var(--frame-${colors})`;
+    if ((c.types || "").includes("Land")) return "var(--frame-L)";
+    return "var(--frame-A)";
+  }
+
+  // a card drawn without its picture, the way the boards draw one
+  function frame(c, size) {
+    const f = el("div", "frame", { borderWidth: px(Math.max(3, size * 0.035)), padding: px(Math.max(1, size * 0.02)), gap: px(Math.max(1, size * 0.02)) });
+    f.style.setProperty("--frame", frameColor(c));
+    const big = size >= 120;
+    const title = el("div", "title", { fontSize: px(Math.max(8, size * (big ? 0.075 : 0.105))), lineHeight: big ? "1.45" : "1.15" });
+    title.append(el("span", null, null, c.name ?? ""));
+    if (big && c.cost) {
+      const cost = el("span", "cost");
+      for (const s of symbols(c.cost)) cost.append(pip(s, size * 0.085));
+      title.append(cost);
+    }
+    f.append(title, el("div", "art"));
+    if (big) f.append(el("div", "type", { fontSize: px(size * 0.068) }, c.types ?? ""));
+    else f.append(el("div", null, { height: px(size * 0.12) }));
+    return f;
+  }
+
+  // the picture of a card, or its frame while there is none
+  function face(c, size, picture) {
+    const box = el("div", "face");
+    if (c.hidden && !c.name) {
+      box.classList.add("back");
+      return box;
+    }
+    // the frame is drawn under the picture, so it shows while the picture comes and if it never does
+    box.append(frame(c, size));
+    const url = c.img && picture ? picture(c.img) : null;
+    if (url && !failed.has(url)) {
+      const img = el("img", "picture");
+      img.alt = c.name ?? "";
+      img.draggable = false;
+      img.onerror = () => { failed.add(url); img.remove(); };
+      img.src = url;
+      box.append(img);
+    }
+    return box;
+  }
+
+  const SHORT = { P1P1: null, M1M1: null, LOYALTY: null, DEFENSE: null };
+
+  // what is notable about a permanent, on the card itself
+  function marks(e, c, size) {
+    const now = c.now ?? c.pt;
+    const loyalty = (c.counters ?? []).find((k) => k.kind === "LOYALTY")?.n;
+    const defense = (c.counters ?? []).find((k) => k.kind === "DEFENSE")?.n;
+    const badge = now ? now.join("/") : loyalty != null ? String(loyalty) : defense != null ? String(defense) : null;
+    if (badge) {
+      const pt = el("span", "pt", { fontSize: px(Math.max(11, size * 0.15)), minWidth: px(size * 0.36), padding: "0 3px", lineHeight: px(Math.max(14, size * 0.2)) }, badge);
+      const base = c.base ?? c.pt;
+      if (now && base) {
+        if (now[0] > base[0] || now[1] > base[1]) pt.classList.add("up");
+        else if (now[0] < base[0] || now[1] < base[1]) pt.classList.add("down");
+      }
+      e.append(pt);
+    }
+    const chips = (c.counters ?? []).filter((k) => !(k.kind in SHORT) || k.kind === "P1P1" || k.kind === "M1M1");
+    if (chips.length) {
+      const list = el("div", "counters", { fontSize: px(Math.max(10, size * 0.12)) });
+      for (const k of chips) {
+        const text = k.kind === "P1P1" ? `+${k.n}` : k.kind === "M1M1" ? `−${k.n}` : `${k.kind.slice(0, 1)}${k.kind.slice(1, 4).toLowerCase()} ${k.n}`;
+        list.append(el("span", "counter", null, text));
+      }
+      e.append(list);
+    }
+    if (c.damage) e.append(el("span", "damage", { fontSize: px(Math.max(14, size * 0.24)) }, String(c.damage)));
+  }
+
+  // a card at a place: `o` has x, y (top left before turning), turn (degrees), look, and more
+  function card(c, size, o, ctx) {
+    const h = Math.round(size * 1.4);
+    const e = el("div", "card", { left: px(o.x), top: px(o.y), width: px(size), height: px(h), zIndex: o.z ?? "" });
+    e.style.transform = `rotate(${(c.tapped && !o.upright ? 90 : 0) + (o.turn ?? 0)}deg)`;
+    if (c.id != null) e.dataset.id = c.id;
+    // a face-down card that this player may look at is drawn dark, with the eye on it
+    const look = o.look ?? ctx.lit.get(c.id) ?? (c.attacking ? "attack" : c.blocking ? "block" : c.face_down && c.seen ? "dim" : undefined);
+    if (look) e.classList.add("look-" + look);
+    if (c.sick) e.classList.add("sick");
+    e.append(face(c, size, ctx.picture));
+    if (!o.bare) marks(e, c, size);
+    if (o.eye || c.seen) e.insertAdjacentHTML("beforeend", window.Skin.eye);
+    if (c.hidden && !c.name) e.setAttribute("aria-label", "a hidden card");
+    else e.setAttribute("aria-label", c.name ?? "");
+    e.title = c.name ?? "";
+    if (o.onclick) e.onclick = o.onclick;
+    ctx.layer.append(e);
+    if (c.id != null && !ctx.at.has(c.id)) ctx.at.set(c.id, [o.x + size / 2, o.y + h / 2]);
+    return e;
+  }
+
+  // ---- the shape of the table -------------------------------------------------------------------------------
+
+  const JAG = [-5, 9, -7, 6, -10, 8, -4, 10, -8, 5];
+  const DRIFT = [0, 14, -10, 2, -24, -12, -38, -30];
+
+  function geometry(board) {
+    const n = board.players.length;
+    const order = board.players.map((_, i) => board.players[(board.me + i) % n]);
+    const me = order[0], foes = order.slice(1);
+    const multi = foes.length > 1;
+    const c0 = multi ? 418 : 412, slope = multi ? 0.07 : 0.101;
+    const crackY = (x) => c0 - x * slope;
+    const crack = [];
+    for (let x = -20; x <= W + 20; x += 90) {
+      const k = Math.round(x / 90);
+      crack.push([x, crackY(x) + (x % 90 === 0 ? JAG[((k % 10) + 10) % 10] : 0)]);
+    }
+    crack.push([W + 20, crackY(W + 20)]);
+    // the plates of the opponents, parted by forks of the crack
+    const bounds = [0];
+    for (let k = 1; k < foes.length; k++) bounds.push(Math.round((W * k) / foes.length) + (k % 2 ? -42 : 22));
+    bounds.push(W);
+    const forks = bounds.slice(1, -1).map((x0, k) => {
+      const y0 = crackY(x0);
+      const pts = DRIFT.map((dx, i) => [x0 + dx * (k % 2 ? -1 : 1), i === DRIFT.length - 1 ? -24 : y0 - ((y0 + 24) * i) / (DRIFT.length - 1)]);
+      const active = foes[k]?.active || foes[k + 1]?.active;
+      return { x: x0, pts, active };
+    });
+    const along = (a, b) => [[a, crackY(a)], ...crack.filter((q) => q[0] > a && q[0] < b), [b, crackY(b)]];
+    const plates = foes.map((p, k) => {
+      // up the left side, down the right one, back along the crack
+      const left = k === 0 ? [[-20, crackY(-20)], [-20, -24]] : forks[k - 1].pts;
+      const right = k === foes.length - 1 ? [[W + 20, -24], [W + 20, crackY(W + 20)]] : forks[k].pts.slice().reverse();
+      const x0 = k === 0 ? -20 : forks[k - 1].x, x1 = k === foes.length - 1 ? W + 20 : forks[k].x;
+      return { pts: [...left, ...right, ...along(x0, x1).reverse()], active: multi && p.active };
+    });
+    const now = board.step ?? 0;
+    // each step name as wide as it is written, the one the turn is in big
+    const starts = [];
+    let sx = 42;
+    STEPS.forEach((name, i) => {
+      starts.push(sx);
+      sx += name.length * (i === now ? 21 : 11.5) + (multi ? 34 : 44);
+    });
+    const hot = now < 7 ? starts[now + 1] - 26 : starts[7] + 120, warm = starts[now] - 14;
+    return { W, H, me, foes, multi, crackY, crack, forks, plates: multi ? plates : [], bounds, starts, now, hot, warm, slope };
+  }
+
+  // ---- what lies on the battlefield ---------------------------------------------------------------------------
+
+  const isCreature = (c) => (c.types ?? "").includes("Creature");
+  const isLand = (c) => (c.types ?? "").includes("Land") && !isCreature(c);
+  const isFront = (c) => isCreature(c) || /Planeswalker|Battle/.test(c.types ?? "");
+
+  // identical permanents are one pile, split only by what they are doing
+  function piles(list) {
+    const attached = new Map();
+    for (const c of list) if (c.attached_to != null) {
+      if (!attached.has(c.attached_to)) attached.set(c.attached_to, []);
+      attached.get(c.attached_to).push(c);
+    }
+    const hosts = new Set(list.map((c) => c.id));
+    const out = [], byKey = new Map();
+    for (const c of list) {
+      if (c.attached_to != null && hosts.has(c.attached_to)) continue;
+      const on = attached.get(c.id) ?? [];
+      const key = on.length ? "#" + c.id : JSON.stringify([c.name, c.img, c.hidden, c.tapped, c.now, c.counters, c.damage, c.sick, c.attacking, c.blocking, c.face_down, c.token]);
+      if (byKey.has(key)) byKey.get(key).cards.push(c);
+      else { const p = { cards: [c], on }; byKey.set(key, p); out.push(p); }
+    }
+    return out;
+  }
+
+  // a row of piles from x0 to x1, each as wide as it needs; if they do not fit they overlap, the leftmost on top, so
+  // every power and toughness stays in view
+  function row(list, x0, x1, top, size, ctx) {
+    if (!list.length) return;
+    const h = size * 1.4;
+    const ps = piles(list);
+    const deepOf = (n) => Math.min(n, 2 + Math.floor(Math.log2(n)));
+    const width = (p) => (p.cards[0].tapped ? h : size) + (deepOf(p.cards.length) - 1) * 4 + p.on.length * 12;
+    const widths = ps.map(width);
+    const gap = 14;
+    const total = widths.reduce((a, b) => a + b, 0) + gap * (ps.length - 1);
+    const squeeze = ps.length > 1 && total > x1 - x0 ? (total - (x1 - x0)) / (ps.length - 1) : 0;
+    let x = x0;
+    ps.forEach((p, i) => {
+      const w = widths[i];
+      const c = p.cards[0];
+      const slot = x + p.on.length * 12;
+      const cx = slot + ((c.tapped ? h : size) / 2);
+      const y = top(cx);
+      const z = 100 + (ps.length - i) * 10;
+      // what is attached peeks out from under it
+      p.on.forEach((a, j) => card(a, size, { x: cx - size / 2 - (j + 1) * 12, y: y - (j + 1) * 16, turn: lean(ctx), z: z - 5 - j }, ctx));
+      const n = p.cards.length, deep = deepOf(n);
+      for (let k = 0; k < deep; k++) {
+        const one = k === deep - 1 ? c : p.cards[deep - 1 - k] ?? c;
+        card(one, size, { x: cx - size / 2 + (deep - 1 - k) * 4, y: y - (deep - 1 - k) * 3, turn: lean(ctx), z: z + k, bare: k < deep - 1 }, ctx);
+      }
+      for (const other of p.cards) if (!ctx.at.has(other.id)) ctx.at.set(other.id, [cx, y + h / 2]);
+      if (n > 1) {
+        if (isFront(c)) {
+          const fig = size * (n > 99 ? 0.52 : 0.7);
+          const e = el("div", "count", { left: px(cx - size / 2 - 30), top: px(y + h / 2 - fig / 2), width: px(size + 60), fontSize: px(fig), zIndex: z + 9 }, String(n));
+          ctx.layer.append(e);
+        } else {
+          const e = el("div", "word", { left: px(cx + (c.tapped ? h : size) / 2 - 4), top: px(y + (c.tapped ? (h - size) / 2 : 0) - 10), fontFamily: "var(--gothic)", fontSize: px(Math.max(22, size * 0.42)), fontWeight: 600, color: "var(--ink)", zIndex: z + 9 }, "×" + n);
+          ctx.layer.append(e);
+        }
+      }
+      x += w + gap - squeeze;
+    });
+  }
+
+  // nobody lays cards down perfectly straight
+  const LEAN = [-1.4, 0.8, 1.9, -0.6, 1.2, -2, 0.4];
+  const lean = (ctx) => LEAN[ctx.laid++ % LEAN.length];
+
+  function sortField(list) {
+    const lands = list.filter(isLand).sort((a, b) => (a.name ?? "").localeCompare(b.name ?? "") || (a.tapped - b.tapped));
+    const front = list.filter(isFront);
+    const rest = list.filter((c) => !isLand(c) && !isFront(c));
+    return { lands, front, rest };
+  }
+
+  // ---- players ----------------------------------------------------------------------------------------------
+
+  function word(ctx, text, x, y, o = {}) {
+    const e = el(o.button ? "button" : "div", "word" + (o.cls ? " " + o.cls : ""), {
+      left: px(x), top: px(y), fontSize: px(o.size ?? 19), fontWeight: o.weight ?? 500, color: o.fg ?? "var(--ink-soft)",
+      fontFamily: o.big ? "var(--gothic)" : "var(--face)", zIndex: o.z ?? 400,
+    }, text);
+    if (o.onclick) e.onclick = o.onclick;
+    if (o.label) e.setAttribute("aria-label", o.label);
+    ctx.layer.append(e);
+    return e;
+  }
+
+  function glyph(ctx, key, x, y, size, fg) {
+    const e = word(ctx, GLYPH[key], x, y, { size, fg, z: 400 });
+    e.style.fontFamily = "Mana";
+    return e;
+  }
+
+  const COUNTER = { ENERGY: ["E", "var(--energy)"], POISON: ["P", "var(--poison)"] };
+
+  // counters on a player, one under the other
+  function playerCounters(ctx, p, x, y, size) {
+    p.counters.forEach((k, i) => {
+      const at = y + i * size * 1.5;
+      const [g, fg] = COUNTER[k.kind] ?? [];
+      if (g) glyph(ctx, g, x, at + 4, size, fg);
+      else word(ctx, k.kind.slice(0, 1) + k.kind.slice(1, 3).toLowerCase(), x - 4, at + 6, { size: size * 0.72, weight: 600, fg: "#c9c3b9" });
+      word(ctx, String(k.n), x + size * 1.2, at, { size: size * 1.13, weight: 700, big: true, fg: "var(--ink)" });
+    });
+  }
+
+  function library(ctx, p, x, y, w, turn) {
+    const e = el("button", "library", { left: px(x), top: px(y), width: px(w), height: px(w * 1.4), fontSize: px(w * 0.52), transform: `rotate(${turn}deg)`, zIndex: 50 }, String(p.library));
+    e.setAttribute("aria-label", `${p.me ? "Your" : p.name + "'s"} library, ${p.library} cards`);
+    ctx.layer.append(e);
+  }
+
+  // the top of a library, when this player may look at it: lifted off the pile if only they see it, flat if all do
+  function top(ctx, p, x, y, size) {
+    if (!p.top) return;
+    const mine = p.top.to === "you";
+    card(p.top, size, { x: x - (mine ? 10 : 0), y: y - (mine ? 38 : 4), turn: mine ? -9 : 1.5, z: 60, eye: mine }, ctx);
+  }
+
+  // a pile in a zone: its top card, if any, and how many there are
+  function zonePile(ctx, cards, x, y, size, label, open) {
+    // what may be cast from there lies on top, else the newest
+    const last = cards.find((c) => ctx.lit.get(c.id) === "usable") ?? cards[cards.length - 1];
+    if (last) {
+      const e = card(last, size, { x, y, turn: (cards.length * 7) % 9 - 4, z: 55, onclick: open }, ctx);
+      e.classList.add("zone-top");
+    }
+    if (cards.length || label.startsWith("Graveyard")) {
+      word(ctx, `${label} ${cards.length}`, x - 14, y + size * 1.4 + 8, { size: 19, button: true, onclick: open, label: label });
+    }
+  }
+
+  function commandZone(ctx, p, x, y, size) {
+    let at = x;
+    // commanders first; what else lies there overlaps
+    const list = [...p.command].sort((a, b) => !!b.commander - !!a.commander);
+    const step = list.length > 1 ? Math.min(size * 0.5, 72 / (list.length - 1)) : 0;
+    for (const [i, c] of list.entries()) {
+      card(c, size, { x: at, y, turn: -1, z: 70 - i }, ctx);
+      if (c.commander) {
+        // the commander's tax: two more for each time it was cast from the command zone
+        const d = Math.max(22, size * 0.42);
+        const pipEl = el("div", "pip cold", { left: px(at + size - d / 2), top: px(y - d / 2), width: px(d), height: px(d), background: "var(--pip-C)", zIndex: 80, fontWeight: 700, fontFamily: "var(--face)", fontSize: px(d * 0.66) }, String(c.tax ?? 0));
+        pipEl.title = `${c.casts ?? 0} times cast from the command zone`;
+        ctx.layer.append(pipEl);
+      }
+      at += step;
+    }
+  }
+
+  function backs(ctx, n, x, y, w, spread, tilt) {
+    const shown = Math.min(n, 9);
+    const mid = (shown - 1) / 2;
+    for (let i = 0; i < shown; i++) {
+      ctx.layer.append(el("div", "back", { left: px(x + i * spread), top: px(y + Math.abs(i - mid) * 3), width: px(w), height: px(w * 1.4), transform: `rotate(${(mid - i) * tilt}deg)`, zIndex: 40 + i }));
+    }
+    return x + shown * spread;
+  }
+
+  function opponent(ctx, g, p, k) {
+    const x0 = g.bounds[k], x1 = g.bounds[k + 1];
+    const open = () => ctx.openZone(p.id);
+    const field = sortField(p.battlefield);
+    const fg = p.lost ? "#6f6a63" : p.active ? "var(--gold)" : "#cfc9c0";
+    if (!g.multi) {
+      library(ctx, p, 34, 30, 78, 2);
+      top(ctx, p, 34, 30, 78);
+      zonePile(ctx, p.graveyard, 150, 52, 72, "Graveyard", open);
+      if (p.exile.length) zonePile(ctx, p.exile, 150, 236, 60, "Exile", open);
+      commandZone(ctx, p, 250, 30, 60);
+      const after = backs(ctx, p.hand, 560, -52, 62, 34, 7);
+      p.shown.forEach((c, i) => card(c, 72, { x: after + 10 + i * 64, y: -20, turn: -3 + i * 2.5, z: 48, eye: true }, ctx));
+      const life = el("div", "life", { left: px(936), top: px(-14), width: px(190), textAlign: "right", fontSize: "150px", fontWeight: 700, color: p.lost ? "#6f6a63" : "var(--ink-dim)", zIndex: 30 }, String(p.life));
+      ctx.layer.append(life);
+      ctx.lives.set(p.id, [1080, 80]);
+      word(ctx, p.name, 936, 148, { size: 25, weight: 600, fg }).style.width = "190px";
+      ctx.layer.lastChild.style.textAlign = "right";
+      playerCounters(ctx, p, 1140, 40, 26);
+      const left = p.command.length ? 330 + p.command.length * 72 : 300;
+      row([...field.lands, ...field.rest], Math.max(left, 290), 900, () => 36, 72, ctx);
+      row(field.front, 300, 1200, (x) => g.crackY(x + 48) - 150, 92, ctx);
+      return;
+    }
+    // a plate of its own: the library and who it is on the left, their cards to the right
+    library(ctx, p, x0 + 30, 26, 54, 1.5 - k);
+    top(ctx, p, x0 + 30, 26, 54);
+    word(ctx, `Graveyard ${p.graveyard.length}`, x0 + 26, 112, { button: true, onclick: open, label: `${p.name}'s graveyard` });
+    if (p.exile.length) word(ctx, `Exile ${p.exile.length}`, x0 + 26, 136, { button: true, onclick: open, label: `${p.name}'s exile` });
+    const after = backs(ctx, p.hand, x0 + 150, -34, 44, 20, 4);
+    p.shown.forEach((c, i) => card(c, 58, { x: after + 8 + i * 52, y: -10, turn: -3 + i * 2.5, z: 48, eye: true }, ctx));
+    const ny = g.crackY(x0 + 30) - 196;
+    const who = el("button", null, { position: "absolute", left: px(x0 + 26), top: px(ny), color: fg, zIndex: 300 });
+    who.append(el("span", "word", { position: "static", display: "block", font: "600 25px/1 var(--face)" }, p.name));
+    who.append(el("span", "life", { position: "static", display: "block", marginTop: "-10px", fontSize: "96px", fontWeight: 700, letterSpacing: "-2px" }, String(p.life)));
+    who.setAttribute("aria-label", `${p.name}, ${p.life} life`);
+    ctx.layer.append(who);
+    ctx.lives.set(p.id, [x0 + 70, ny + 70]);
+    playerCounters(ctx, p, x0 + 118, ny + 34, 22);
+    if (p.monarch) word(ctx, "Monarch", x0 + 26, ny + 120, { size: 17, fg: "var(--gold)" });
+    commandZone(ctx, p, x1 - 74, 130, 50);
+    const right = x1 - (p.command.length ? 90 : 16);
+    row(field.lands, x0 + 150, right, () => 40, 52, ctx);
+    row(field.rest, x0 + 150, right, () => 124, 48, ctx);
+    row(field.front, x0 + 150, x1 - 16, (x) => g.crackY(x + 40) - 120, 72, ctx);
+  }
+
+  function mine(ctx, g, p, board) {
+    const open = () => ctx.openZone(p.id);
+    const multi = g.multi;
+    const life = el("div", "life", { left: px(22), top: px(multi ? 474 : 452), fontSize: px(multi ? 200 : 232), fontWeight: 800, letterSpacing: "-5px", color: p.lost ? "#6f6a63" : "#f4efe6", zIndex: 30 }, String(p.life));
+    ctx.layer.append(life);
+    ctx.lives.set(p.id, [110, multi ? 570 : 560]);
+    playerCounters(ctx, p, 206, multi ? 498 : 476, 30);
+    // commander damage dealt to you, by commander
+    p.commander_damage.forEach((d, i) => word(ctx, `${d.name} ${d.n} of 21`, 28, 664 + i * 24, { size: 21 }));
+    if (p.monarch) word(ctx, "Monarch", 28, 640, { size: 19, fg: "var(--gold)" });
+    // mana in the pool, by colour
+    p.pool.forEach((m, i) => {
+      const d = 36;
+      const e = el("div", "pip", { left: px(30 + i * 74), top: px(704), width: px(d), height: px(d), background: `var(--pip-${m.c})`, fontFamily: "Mana", fontSize: px(d * 0.62), zIndex: 420 }, GLYPH[m.c]);
+      ctx.layer.append(e);
+      word(ctx, "×" + m.n, 70 + i * 74, 704, { size: 30, weight: 600, big: true, fg: "var(--gold)", z: 420 });
+    });
+    const field = sortField(p.battlefield);
+    row([...field.front, ...field.rest], 300, 850, (x) => g.crackY(x + 48) + 58, 96, ctx);
+    row(field.lands, 270, 850, () => (multi ? 592 : 572), 72, ctx);
+    commandZone(ctx, p, 866, 596, 72);
+    if (p.command.some((c) => c.commander)) {
+      // how often it was cast from the command zone
+      const casts = p.command.filter((c) => c.commander).map((c) => c.casts ?? 0).join(" ");
+      glyph(ctx, "CMD", 868, 700, 24, "var(--ink)");
+      word(ctx, casts + "×", 898, 696, { size: 26, weight: 600, big: true });
+    }
+    zonePile(ctx, p.graveyard, 976, 580, 72, "Graveyard", open);
+    library(ctx, p, 1078, 590, 72, -2);
+    top(ctx, p, 1078, 590, 72);
+    if (p.exile.length) zonePile(ctx, p.exile, 1176, 592, 72, "Exile", open);
+    hand(ctx, p, board);
+  }
+
+  // the hand, fanned along the bottom edge
+  function hand(ctx, p, board) {
+    const cards = p.hand_cards;
+    const n = cards.length;
+    if (!n) return;
+    const size = n > 8 ? 132 : 152;
+    const spread = Math.min(140, n > 1 ? 640 / (n - 1) : 0);
+    const mid = (n - 1) / 2, center = 600;
+    const choosing = ctx.ask?.priority;
+    cards.forEach((c, i) => {
+      const lit = ctx.lit.get(c.id);
+      const look = lit ?? (choosing ? "dim" : undefined);
+      const y = (lit === "usable" ? 690 : 712) + (i - mid) * (i - mid) * (n > 6 ? 3 : 6);
+      card(c, size, { x: center - size / 2 + (i - mid) * spread, y, turn: (i - mid) * (n > 6 ? 2.5 : 4.5), look, z: 600 + i }, ctx);
+    });
+    void board;
+  }
+
+  // ---- the stack and the turn ---------------------------------------------------------------------------------
+
+  function stack(ctx, g, board) {
+    const items = board.stack;
+    if (!items.length) return;
+    const name = (pid) => (pid === board.me ? "You" : board.players[pid]?.name ?? "");
+    const first = g.multi ? 348 : 196;
+    const step = Math.min(35, items.length > 1 ? 300 / (items.length - 1) : 35);
+    items.forEach((it, i) => {
+      const y = first + i * step;
+      const isTop = i === items.length - 1;
+      card(it.card, 150, { x: 1246, y, turn: [1.2, -0.8, 0.6, -1.2, 0.8][i % 5], look: isTop ? "target" : it.trigger ? "trigger" : undefined, z: 700 + i, upright: true }, ctx);
+      const aims = it.targets.map((t) => (t.player != null ? name(t.player) : t.item != null ? (board.stack[t.item]?.card?.name ?? "a spell") : t.name ?? "a hidden card"));
+      const what = aims.length ? "at " + aims.join(", ") : it.spell ? "" : it.trigger ? "trigger" : "ability";
+      const label = el("div", "word", { right: px(208), left: "auto", top: px(y + 3), height: "30px", display: "flex", gap: "9px", fontSize: "21px", fontWeight: 600, zIndex: 760 });
+      label.append(el("span", null, { color: "var(--ink-dim)" }, name(it.who)), el("span", null, { color: "var(--gold)" }, what));
+      ctx.layer.append(label);
+      if (isTop) {
+        for (const t of it.targets) {
+          const to = t.player != null ? ctx.lives.get(t.player) : t.card != null ? ctx.at.get(t.card) : null;
+          if (to) ctx.arrows.push([[1250, y + 60], to, 11, "hot"]);
+        }
+      }
+    });
+  }
+
+  function turn(ctx, g, board) {
+    const rot = (Math.atan(-g.slope) * 180) / Math.PI;
+    const active = board.players[board.active];
+    const whose = active.id === board.me ? "Your turn" : `${active.name}'s turn`;
+    const w = el("div", "whose", { left: "24px", top: px(g.crackY(24) - 68), fontSize: "30px", fontWeight: 700, transform: `rotate(${rot}deg)`, zIndex: 20 }, whose);
+    ctx.layer.append(w);
+    STEPS.forEach((name, i) => {
+      const x = g.starts[i];
+      const now = i === g.now;
+      const fg = i < g.now ? "var(--done-step)" : now ? "var(--now-step)" : "var(--later-step)";
+      const e = el("div", "step", { left: px(x), top: px(g.crackY(x) + 6), color: fg, fontSize: now ? "44px" : "25px", fontWeight: now ? 700 : 500, transform: `rotate(${rot}deg)`, zIndex: now ? 460 : 20 }, name);
+      ctx.layer.append(e);
+    });
+  }
+
+  // attacks with hot arrows, blocks with steel ones
+  function combat(ctx, board) {
+    for (const p of board.players) for (const c of p.battlefield) {
+      const from = ctx.at.get(c.id);
+      if (!from) continue;
+      if (c.attacking) {
+        const t = c.attacking;
+        const to = t.player != null ? ctx.lives.get(t.player) : ctx.at.get(t.card);
+        if (to) ctx.arrows.push([from, to, 15, "hot"]);
+      }
+      for (const a of c.blocking ?? []) {
+        const to = ctx.at.get(a);
+        if (to) ctx.arrows.push([from, to, 13, "steel"]);
+      }
+    }
+  }
+
+  function arrows(ctx) {
+    if (!ctx.arrows.length) return;
+    const parts = ctx.arrows.map(([from, to, w, metal]) => {
+      const mx = (from[0] + to[0]) / 2, my = (from[1] + to[1]) / 2;
+      const dx = to[0] - from[0], dy = to[1] - from[1];
+      const bend = [mx - dy * 0.18, my + dx * 0.18];
+      return window.Skin.arrow(from, bend, to, w, metal);
+    });
+    const svg = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true" style="position:absolute;left:0;top:0;pointer-events:none;z-index:900">${parts.join("")}</svg>`;
+    ctx.layer.insertAdjacentHTML("beforeend", svg);
+  }
+
+  // which cards the question is about, to light them
+  function lights(ask) {
+    const lit = new Map();
+    if (!ask) return lit;
+    for (const c of ask.choices) {
+      if (c.card == null) continue;
+      if (ask.priority) {
+        if (["play", "cast", "activate", "special"].includes(c.kind)) lit.set(c.card, "usable");
+      } else lit.set(c.card, "pay");
+    }
+    return lit;
+  }
+
+  // ---- looking through a zone -----------------------------------------------------------------------------------
+
+  function zoneViewer(ctx, board, pid, close) {
+    const p = board.players[pid];
+    const veil = el("div", "overlay veil", { zIndex: 2000 });
+    const inner = el("div", "inner");
+    veil.append(inner);
+    const sub = { ...ctx, layer: inner, at: new Map() };
+    const whose = p.id === board.me ? "Your" : `${p.name}'s`;
+    const size = 116, step = 146, per = 9;
+    let y = 96;
+    const section = (title, cards) => {
+      const head = el("div", "panel-title", { position: "absolute", left: "64px", top: px(y), fontSize: "40px", fontWeight: 600 });
+      head.append(document.createTextNode(title + " "), el("span", null, { color: "var(--gold)" }, String(cards.length)));
+      inner.append(head);
+      y += 58;
+      cards.forEach((c, i) => {
+        const at = { x: 64 + (i % per) * step, y: y + Math.floor(i / per) * (size * 1.4 + 26) };
+        card({ ...c, tapped: false }, size, { x: at.x, y: at.y, turn: 0, z: 10 + i }, sub);
+      });
+      y += Math.max(1, Math.ceil(cards.length / per)) * (size * 1.4 + 26) + 30;
+    };
+    section(`${whose} graveyard`, p.graveyard);
+    section(`${whose} exile`, p.exile);
+    const lit = [...p.graveyard, ...p.exile].some((c) => ctx.lit.get(c.id) === "usable");
+    if (lit) {
+      const note = el("div", "word", { position: "absolute", left: "64px", top: px(y), fontSize: "22px", color: "#ffcf8a" }, "lit: yours to cast or use from here");
+      inner.append(note);
+    }
+    const shut = el("button", "close second", { position: "absolute", right: "40px", top: "24px", left: "auto", bottom: "auto", width: "auto" }, "Close");
+    shut.onclick = close;
+    inner.append(shut);
+    veil.onclick = (e) => { if (e.target === veil || e.target === inner) close(); };
+    return veil;
+  }
+
+  // ---- all of it ------------------------------------------------------------------------------------------------
+
+  // draws `board` into `stage`; `ui` has the question, what is open, and what to do when something is clicked
+  function draw(stage, ui) {
+    stage.replaceChildren();
+    const board = ui.board;
+    const blank = { players: [{ id: 0, name: "You", me: true, active: true, battlefield: [] }, { id: 1, battlefield: [] }], me: 0, step: 2, active: 0 };
+    const g = geometry(board ?? blank);
+    stage.insertAdjacentHTML("beforeend", window.Skin.table(g));
+    stage.lastChild.classList.add("svg-layer");
+    const layer = el("div", "layer");
+    stage.append(layer);
+    const ctx = { layer, at: new Map(), lives: new Map(), arrows: [], laid: 0, ask: ui.ask, lit: lights(ui.ask), picture: ui.picture, openZone: ui.openZone };
+    if (board) {
+      g.foes.forEach((p, k) => opponent(ctx, g, p, k));
+      mine(ctx, g, g.me, board);
+      turn(ctx, g, board);
+      stack(ctx, g, board);
+      combat(ctx, board);
+      arrows(ctx);
+      if (ui.zone != null && board.players[ui.zone]) stage.append(zoneViewer(ctx, board, ui.zone, ui.closeZone));
+    }
+    return ctx;
+  }
+
+  return { draw, rich, pip, GLYPH, el, px };
+})();

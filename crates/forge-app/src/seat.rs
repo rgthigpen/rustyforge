@@ -9,7 +9,7 @@ use forge_engine::{Agent, Decision, Game, Question};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter};
 
-use crate::view;
+use forge_app::view;
 
 /// What the window sends back.
 pub enum Reply {
@@ -26,6 +26,9 @@ pub struct Seat {
     refusal: Option<String>,
     /// Pass without asking until this turn is over, unless something is on the stack.
     pass_turn: Option<u32>,
+    /// With `RUSTYFORGE_DUMP=dir`, every question is also written there, for the page to be looked at without the
+    /// app (`dev/dev.html`), and how many were.
+    dump: Option<(std::path::PathBuf, usize)>,
 }
 
 /// An answer that is never allowed: the engine ends the game with it.
@@ -40,7 +43,8 @@ impl Seat {
         stop: Arc<AtomicBool>,
         asked: Arc<Mutex<Option<Value>>>,
     ) -> Self {
-        Self { app, answers, stop, asked, refusal: None, pass_turn: None }
+        let dump = std::env::var_os("RUSTYFORGE_DUMP").map(|dir| (dir.into(), 0));
+        Self { app, answers, stop, asked, refusal: None, pass_turn: None, dump }
     }
 
     /// Whether priority is passed without asking: nobody wants to be asked in every upkeep.
@@ -77,6 +81,14 @@ impl Agent for Seat {
         let ask = view::ask(game, d, self.refusal.take());
         if let Ok(mut asked) = self.asked.lock() {
             *asked = Some(ask.clone());
+        }
+        if let Some((dir, n)) = &mut self.dump {
+            *n += 1;
+            let written = std::fs::create_dir_all(&*dir)
+                .and_then(|()| std::fs::write(dir.join(format!("ask-{n:04}.json")), ask.to_string()));
+            if let Err(e) = written {
+                eprintln!("{}: {e}", dir.display());
+            }
         }
         let _ = self.app.emit("ask", ask);
         loop {

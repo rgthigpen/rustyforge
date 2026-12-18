@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>RustyForge page, without the app</title>
+<!-- The app's page with boards written by `fixtures` (or by the app with RUSTYFORGE_DUMP=dir) instead of a game.
+     Serve crates/forge-app and open /dev/dev.html?f=<fixture>. Card pictures come from the app only, so cards are drawn. -->
+<link rel="stylesheet" href="../ui/table.css">
+<link rel="stylesheet" href="../ui/skins/anvil/skin.css">
+<style>
+  #fixtures { position: fixed; right: 4px; top: 4px; z-index: 99999; font: 12px system-ui; opacity: .35; }
+  #fixtures:hover { opacity: 1; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<select id="fixtures"></select>
+<script>
+"use strict";
+// what the app would answer, from a fixture
+const params = new URLSearchParams(location.search);
+const shot = fetch("fixtures/index.json").then((r) => r.json()).then(async (names) => {
+  const picker = document.getElementById("fixtures");
+  for (const n of names) picker.append(new Option(n, n));
+  const name = params.get("f") ?? names[0];
+  picker.value = name;
+  picker.onchange = () => { params.set("f", picker.value); location.search = params.toString(); };
+  const a = await fetch(`fixtures/${name}.json`).then((r) => r.json());
+  return a;
+});
+window.__TAURI__ = {
+  core: {
+    convertFileSrc: (key, protocol) => `${protocol}-missing/${encodeURIComponent(key)}`,
+    invoke: async (cmd, args) => {
+      console.log("invoke", cmd, args);
+      if (cmd === "decks") return ["Elves", "Burn"];
+      if (cmd === "current") {
+        const a = await shot;
+        return "question" in a ? a : { ...a, question: "", priority: false, choices: [], min: 0, max: 0 };
+      }
+      return null;
+    },
+  },
+  event: { listen: () => Promise.resolve(() => {}) },
+};
+</script>
+<script src="../ui/skins/anvil/skin.js"></script>
+<script src="../ui/table.js"></script>
+<script src="../ui/app.js"></script>
+</body>
+</html>

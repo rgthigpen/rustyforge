@@ -1,0 +1,23 @@
+[
+  "two-001-t0-mulligan",
+  "two-002-t2-priority",
+  "two-003-t4-priority",
+  "two-004-t6-priority",
+  "two-005-t6-attack",
+  "two-006-t8-priority",
+  "two-007-t8-priority",
+  "two-008-t8-attack",
+  "two-009-t9-block",
+  "two-010-t10-priority",
+  "two-011-t10-priority",
+  "two-012-t10-target",
+  "two-013-t10-attack",
+  "two-end",
+  "four-001-t0-mulligan",
+  "four-002-t3-priority",
+  "four-003-t7-priority",
+  "four-004-t11-priority",
+  "four-005-t11-attack",
+  "four-end",
+  "info-four"
+]

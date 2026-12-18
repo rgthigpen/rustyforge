@@ -1,0 +1,14 @@
+RustyForge desktop app: works by others that it ships or uses
+
+Fonts, in ui/fonts/, each under the SIL Open Font License 1.1 (the licence texts are beside them):
+- Grenze, copyright 2019 The Grenze Project Authors (https://github.com/Omnibus-Type/Grenze): Grenze.ttf, Grenze-OFL.txt
+- Grenze Gotisch, copyright 2020 The Grenze Gotisch Project Authors (https://github.com/Omnibus-Type/Grenze-Gotisch):
+  GrenzeGotisch.ttf, GrenzeGotisch-OFL.txt
+- Mana 1.18.0, by Andrew Gioia (https://github.com/andrewgioia/mana): mana.woff2, Mana-OFL.txt. The mana, tap and
+  card type symbols it draws are copyright Wizards of the Coast. Its MPlantin font is not shipped.
+
+Card pictures are not shipped. The app gets each one from Scryfall (https://scryfall.com) the first time it is shown,
+as Forge does, and keeps it in the user's cache folder.
+
+Magic: The Gathering and its card names, text and pictures are copyright Wizards of the Coast. RustyForge is not made
+or endorsed by Wizards of the Coast.

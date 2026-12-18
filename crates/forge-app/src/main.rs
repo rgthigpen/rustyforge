@@ -1,20 +1,23 @@
 //! RustyForge as a desktop app: the engine plays in the program itself, and the window draws what one player may
-//! see and asks that player's questions. Nothing runs anywhere else.
+//! see and asks that player's questions. Nothing runs anywhere else, except that card pictures come from Scryfall
+//! the first time they are shown.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod seat;
-mod view;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
+use forge_app::pics::{self, Pics, Want};
+use forge_app::view;
 use forge_engine::agents::Simple;
 use forge_engine::rules::CardRules;
 use forge_engine::{Agent, Game, Library, Outcome, PlayerId};
 use serde_json::{Value, json};
+use tauri::http::Response;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::seat::{Reply, Seat};
@@ -26,6 +29,7 @@ struct Table {
     game: Mutex<Option<Running>>,
     /// The last question, for a window that was reloaded.
     asked: Arc<Mutex<Option<Value>>>,
+    pics: Arc<Pics>,
 }
 
 /// A game being played: where answers go, and the flag that ends it.
@@ -65,25 +69,39 @@ fn library(table: &Table) -> Result<Library, String> {
 
 type Deck = Vec<Arc<CardRules>>;
 
-/// A deck from Forge's ready-made ones, with its cards outside the game.
-fn deck(library: &Library, res: &Path, name: &str) -> Result<(String, Deck, Deck), String> {
+/// A deck from Forge's ready-made ones, with its cards outside the game. Its printings are noted for the pictures.
+fn deck(library: &Library, res: &Path, pics: &Pics, name: &str) -> Result<(String, Deck, Deck), String> {
     let file = res.join("geneticaidecks").join(format!("{name}.dck"));
     let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
     let cards = library
         .deck(&text)
         .map_err(|errors| format!("{name}: {}", errors.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; ")))?;
     let (outside, _) = library.sideboard(&text);
+    pics.note_deck(&text);
     Ok((name.to_owned(), cards, outside))
 }
 
-/// Starts a game of the first deck, played in the window, against the second, played by the simple automatic player.
+/// Starts a game of the first deck, played in the window, against the second, played by the simple automatic player
+/// for each of `opponents` (one to three).
 #[tauri::command]
-fn start(app: AppHandle, table: State<'_, Table>, mine: String, theirs: String, seed: i64) -> Result<(), String> {
+fn start(
+    app: AppHandle,
+    table: State<'_, Table>,
+    mine: String,
+    theirs: String,
+    opponents: Option<usize>,
+    seed: i64,
+) -> Result<(), String> {
     leave(table.clone());
     let library = library(&table)?;
-    let mut decks = vec![deck(&library, &table.res, &mine)?, deck(&library, &table.res, &theirs)?];
+    let opponents = opponents.unwrap_or(1).clamp(1, 3);
+    let mut decks = vec![deck(&library, &table.res, &table.pics, &mine)?];
     decks[0].0 = "You".to_owned();
-    decks[1].0 = format!("Opponent ({})", decks[1].0);
+    for i in 0..opponents {
+        let mut d = deck(&library, &table.res, &table.pics, &theirs)?;
+        d.0 = if opponents == 1 { "Opponent".to_owned() } else { format!("Opponent {}", i + 1) };
+        decks.push(d);
+    }
     let (tx, rx) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
     *table.game.lock().map_err(error)? = Some(Running { answers: tx, stop: Arc::clone(&stop) });
@@ -99,7 +117,8 @@ fn start(app: AppHandle, table: State<'_, Table>, mine: String, theirs: String, 
                 game.add_sideboard(p, cards);
             }
             let seat = Seat::new(app.clone(), rx, Arc::clone(&stop), asked);
-            let mut agents: [Box<dyn Agent>; 2] = [Box::new(seat), Box::new(Simple::default())];
+            let mut agents: Vec<Box<dyn Agent>> = vec![Box::new(seat)];
+            agents.extend((0..opponents).map(|_| Box::new(Simple::default()) as Box<dyn Agent>));
             let result = game.play(&mut agents, u32::MAX);
             let text = match result {
                 _ if stop.load(Ordering::SeqCst) => "You left the game.".to_owned(),
@@ -107,7 +126,7 @@ fn start(app: AppHandle, table: State<'_, Table>, mine: String, theirs: String, 
                 Ok(_) => "The game is a draw.".to_owned(),
                 Err(e) => format!("The game cannot go on: {e:?}"),
             };
-            let _ = app.emit("over", json!({ "text": text, "view": view::board(&game, PlayerId(0)) }));
+            let _ = app.emit("over", json!({ "text": text, "view": view::board(&game, PlayerId(0), None) }));
         })
         .map_err(error)?;
     Ok(())
@@ -148,14 +167,48 @@ fn current(table: State<'_, Table>) -> Option<Value> {
     table.asked.lock().ok()?.clone()
 }
 
+/// A card picture for `card://localhost/<key>`, where the key is what the board names it by. Not found when there is
+/// none, or not yet: the window then draws the card itself.
+fn picture(pics: &Pics, path: &str) -> Response<Vec<u8>> {
+    let key = pics::decode(path.trim_start_matches('/'));
+    let found = Want::parse(&key).and_then(|want| pics.get(&want));
+    let response = match found {
+        Some(bytes) => {
+            let png = bytes.starts_with(b"\x89PNG");
+            Response::builder()
+                .status(200)
+                .header("Content-Type", if png { "image/png" } else { "image/jpeg" })
+                .header("Cache-Control", "max-age=31536000, immutable")
+                .body(bytes)
+        }
+        None => Response::builder().status(404).body(Vec::new()),
+    };
+    response.unwrap_or_else(|_| Response::new(Vec::new()))
+}
+
 fn main() {
+    let res = res();
+    let pics = Arc::new(Pics::new(res.clone(), pics::cache_dir()));
+    let served = Arc::clone(&pics);
     tauri::Builder::default()
-        .setup(|app| {
+        .register_asynchronous_uri_scheme_protocol("card", move |_ctx, request, responder| {
+            let pics = Arc::clone(&served);
+            let path = request.uri().path().to_owned();
+            // a download waits for its turn with Scryfall, and the window must not
+            let spawned = thread::Builder::new().name("picture".into()).spawn(move || {
+                responder.respond(picture(&pics, &path));
+            });
+            if let Err(e) = spawned {
+                eprintln!("No thread for a picture: {e}");
+            }
+        })
+        .setup(move |app| {
             app.manage(Table {
-                res: res(),
+                res,
                 library: Mutex::new(None),
                 game: Mutex::new(None),
                 asked: Arc::new(Mutex::new(None)),
+                pics,
             });
             Ok(())
         })

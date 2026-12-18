@@ -3,115 +3,14 @@
 <head>
 <meta charset="utf-8">
 <title>RustyForge</title>
-<!-- Step 1: a plain page that plays a whole game. The real table replaces it. -->
-<style>
-  body { font: 14px/1.4 system-ui, sans-serif; margin: 0; background: #1d1f22; color: #ddd; }
-  header { display: flex; gap: 8px; align-items: center; padding: 8px 12px; background: #111; }
-  select { max-width: 340px; }
-  main { display: grid; grid-template-columns: 1fr 340px; gap: 12px; padding: 12px; }
-  section { margin-bottom: 12px; }
-  h2 { font-size: 13px; text-transform: uppercase; color: #999; margin: 0 0 4px; }
-  .player { border-left: 3px solid #444; padding-left: 8px; margin-bottom: 12px; }
-  .player.active { border-color: #e8762a; }
-  .perm { display: inline-block; margin: 2px; padding: 2px 6px; background: #2c2f34; }
-  .perm.tapped { opacity: .55; font-style: italic; }
-  #ask { background: #2a2420; padding: 8px; }
-  #choices button { display: block; width: 100%; text-align: left; margin: 2px 0; }
-  #choices label { display: block; }
-  #refusal { color: #f88; }
-  #log { font-size: 12px; color: #aaa; white-space: pre-wrap; max-height: 300px; overflow: auto; }
-  #over { font-size: 18px; color: #e8762a; }
-</style>
+<!-- The table in the Anvil look. Where things lie is table.css and table.js; how they look is the skin. -->
+<link rel="stylesheet" href="table.css">
+<link rel="stylesheet" href="skins/anvil/skin.css">
 </head>
 <body>
-<header>
-  <label>You <select id="mine"></select></label>
-  <label>Opponent <select id="theirs"></select></label>
-  <button id="start">Start</button>
-  <button id="leave">Leave the game</button>
-  <span id="status"></span>
-</header>
-<main>
-  <div>
-    <div id="over"></div>
-    <div id="players"></div>
-    <section><h2>Your hand</h2><div id="hand"></div></section>
-  </div>
-  <div>
-    <section><h2>Stack</h2><div id="stack"></div></section>
-    <section id="ask" hidden>
-      <div id="refusal"></div>
-      <div id="question"></div>
-      <div id="choices"></div>
-      <div id="buttons"></div>
-    </section>
-    <section><h2>Log</h2><div id="log"></div></section>
-  </div>
-</main>
-<script>
-const { invoke } = window.__TAURI__.core;
-const { listen } = window.__TAURI__.event;
-const $ = id => document.getElementById(id);
-const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
-
-function showBoard(b) {
-  const players = $("players"); players.replaceChildren();
-  for (const p of b.players) {
-    const d = el("div", null, "player" + (p.active ? " active" : ""));
-    d.append(el("div", `${p.name}: ${p.life} life, ${p.hand} in hand, ${p.library} in library` + (p.active ? ` (turn ${b.turn}, ${b.phase})` : "")));
-    const field = el("div");
-    for (const c of p.battlefield) field.append(el("span", c.text, "perm" + (c.tapped ? " tapped" : "")));
-    d.append(field);
-    if (p.graveyard.length) d.append(el("div", "Graveyard: " + p.graveyard.join(", ")));
-    if (p.exile.length) d.append(el("div", "Exile: " + p.exile.join(", ")));
-    players.append(d);
-  }
-  $("hand").replaceChildren(...b.hand.map(c => el("span", c.text, "perm")));
-  $("stack").replaceChildren(...b.stack.map(t => el("div", t)));
-  $("log").textContent = b.log.join("\n");
-  $("log").scrollTop = $("log").scrollHeight;
-}
-
-function showAsk(a) {
-  showBoard(a.board);
-  $("ask").hidden = false;
-  $("refusal").textContent = a.refusal || "";
-  $("question").textContent = a.question;
-  const choices = $("choices"), buttons = $("buttons");
-  choices.replaceChildren(); buttons.replaceChildren();
-  const reply = picks => { $("ask").hidden = true; invoke("answer", { picks }).catch(e => $("status").textContent = e); };
-  if (a.max === 1) {
-    for (const c of a.choices) { const b = el("button", c.text); b.onclick = () => reply([c.i]); choices.append(b); }
-    if (a.min === 0 && !a.priority) { const b = el("button", "None"); b.onclick = () => reply([]); buttons.append(b); }
-  } else {
-    // several at once, in the order they are ticked
-    const order = [];
-    for (const c of a.choices) {
-      const box = el("input"); box.type = "checkbox";
-      box.onchange = () => { const k = order.indexOf(c.i); if (box.checked) order.push(c.i); else if (k >= 0) order.splice(k, 1); };
-      const label = el("label"); label.append(box, " " + c.text); choices.append(label);
-    }
-    const ok = el("button", a.min === a.max ? `Choose ${a.min}` : `Choose ${a.min} to ${Math.min(a.max, a.choices.length)}`);
-    ok.onclick = () => reply(order); buttons.append(ok);
-  }
-  if (a.priority) { const b = el("button", "Pass until next turn"); b.onclick = () => { $("ask").hidden = true; invoke("pass_turn"); }; buttons.append(b); }
-}
-
-listen("ask", e => showAsk(e.payload));
-listen("over", e => { $("ask").hidden = true; showBoard(e.payload.view); $("over").textContent = e.payload.text; });
-
-$("start").onclick = () => {
-  $("over").textContent = ""; $("status").textContent = "Loading the cards…";
-  invoke("start", { mine: $("mine").value, theirs: $("theirs").value, seed: Date.now() % 1000000 })
-    .then(() => $("status").textContent = "").catch(e => $("status").textContent = e);
-};
-$("leave").onclick = () => invoke("leave");
-
-invoke("decks").then(names => {
-  for (const id of ["mine", "theirs"]) $(id).replaceChildren(...names.map(n => { const o = el("option", n); o.value = n; return o; }));
-  $("theirs").selectedIndex = Math.min(1, names.length - 1);
-}).catch(e => $("status").textContent = e);
-invoke("current").then(a => a && showAsk(a));
-</script>
+<div id="stage"></div>
+<script src="skins/anvil/skin.js"></script>
+<script src="table.js"></script>
+<script src="app.js"></script>
 </body>
 </html>

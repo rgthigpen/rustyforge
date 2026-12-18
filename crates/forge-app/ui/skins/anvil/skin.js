@@ -1,0 +1,80 @@
+// Anvil: how the table, the turn line, arrows and the main button are drawn. The layout (table.js) says where the
+// crack runs and where everything lies; this only draws it. Another skin replaces this file and skin.css.
+"use strict";
+
+window.Skin = (() => {
+  const line = (pts) => "M" + pts.map((q) => Math.round(q[0]) + " " + Math.round(q[1])).join("L");
+  const path = (d, stroke, w, o = 1) =>
+    `<path d="${d}" stroke="${stroke}" stroke-width="${w}" opacity="${o}"></path>`;
+
+  // the slab: hammered steel, scratched, darker towards the edges; plates for the opponents; the crack, molten up to
+  // the step the turn is in
+  function table(g) {
+    const W = g.W, H = g.H;
+    const defs = `<defs>
+<filter id="hammered" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB"><feTurbulence type="turbulence" baseFrequency="0.011 0.013" numOctaves="1" seed="23" result="n"/><feGaussianBlur in="n" stdDeviation="2.5" result="b"/><feColorMatrix in="b" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  1.6 0 0 0 0" result="h"/><feSpecularLighting in="h" surfaceScale="17" specularConstant="0.85" specularExponent="11" lighting-color="#c9cdd0" result="l"><feDistantLight azimuth="240" elevation="52"/></feSpecularLighting><feGaussianBlur in="l" stdDeviation="3.2"/></filter>
+<filter id="scratched" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="0.9 0.006" numOctaves="2" seed="4"/><feColorMatrix type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.9 -0.48"/></filter>
+<filter id="rough" filterUnits="userSpaceOnUse" x="-40" y="-40" width="${W + 80}" height="${H + 80}"><feTurbulence type="fractalNoise" baseFrequency="0.035 0.05" numOctaves="3" seed="3" result="r"/><feDisplacementMap in="SourceGraphic" in2="r" scale="20" xChannelSelector="R" yChannelSelector="G"/></filter>
+<filter id="soft" filterUnits="userSpaceOnUse" x="-40" y="-40" width="${W + 80}" height="${H + 80}"><feGaussianBlur stdDeviation="20"/></filter>
+<linearGradient id="dusk" x1="0" y1="0" x2="0.25" y2="1"><stop offset="0" stop-color="#08090a" stop-opacity="0.6"/><stop offset="0.42" stop-color="#101213" stop-opacity="0.35"/><stop offset="1" stop-color="#0a0b0c" stop-opacity="0.6"/></linearGradient>
+</defs>`;
+    const tints = [0.26, 0.1, 0.34, 0.18];
+    const plates = g.plates.map((p, i) =>
+      `<path d="${line(p.pts)}Z" fill="${p.active ? "#ff7a2a" : "#000000"}" opacity="${p.active ? 0.07 : tints[i % tints.length]}"></path>`).join("");
+    const main = line(g.crack);
+    const upTo = (x) => g.crack.filter((q) => q[0] <= x).concat([[x, g.crackY(x)]]);
+    const from = (a, b) => [[a, g.crackY(a)], ...g.crack.filter((q) => q[0] > a && q[0] < b), [b, g.crackY(b)]];
+    const glows = [path(line(upTo(g.hot)), "#ff5a14", 40, 0.6)];
+    const strokes = [];
+    for (const f of g.forks) strokes.push(path(line(f.pts), "#040405", 18));
+    strokes.push(path(main, "#040405", 18));
+    strokes.push(path(line(g.crack.map(([x, y]) => [x, y + 7])), "#6c747d", 2, 0.5));
+    for (const f of g.forks.filter((f) => f.active)) {
+      glows.push(path(line(f.pts), "#ff5a14", 26, 0.5));
+      strokes.push(path(line(f.pts), "#c2340c", 11), path(line(f.pts), "#ff7d1c", 5));
+    }
+    strokes.push(path(line(upTo(g.warm)), "#c2340c", 12));
+    strokes.push(path(line(from(Math.max(-20, g.warm - 90), g.hot)), "#ff7d1c", 13));
+    strokes.push(path(line(from(g.warm, g.hot - 6)), "#ffe3a0", 6));
+    return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true">${defs}
+<rect width="${W}" height="${H}" fill="#25282a"></rect>
+<rect width="${W}" height="${H}" filter="url(#hammered)" opacity="0.42"></rect>
+<rect width="${W}" height="${H}" filter="url(#scratched)" opacity="0.13"></rect>
+<rect width="${W}" height="${H}" fill="url(#dusk)"></rect>
+${plates}
+<g fill="none" stroke-linecap="round" stroke-linejoin="round" filter="url(#soft)">${glows.join("")}</g>
+<g fill="none" stroke-linecap="round" stroke-linejoin="round" filter="url(#rough)">${strokes.join("")}</g>
+</svg>`;
+  }
+
+  // a forged arrow: a blade that widens towards a barbed head, one face in the light and one in the shade
+  function arrow(from, bend, to, width, metal) {
+    const at = (t) => [0, 1].map((k) => (1 - t) * (1 - t) * from[k] + 2 * t * (1 - t) * bend[k] + t * t * to[k]);
+    const far = Math.hypot(to[0] - from[0], to[1] - from[1]) + 1, head = Math.min(width * 3.1, far * 0.55), neck = 1 - head / far;
+    const unit = (a, b) => { const x = b[0] - a[0], y = b[1] - a[1], n = Math.hypot(x, y) || 1; return [x / n, y / n]; };
+    const off = (q, u, s, w) => [q[0] - u[1] * s * w, q[1] + u[0] * s * w];
+    const poly = (pts) => "M" + pts.map((q) => q[0].toFixed(1) + " " + q[1].toFixed(1)).join("L") + "Z";
+    const spine = Array.from({ length: 15 }, (_, i) => at((neck * i) / 14));
+    const side = (s) => spine.map((q, i) => off(q, unit(at(Math.max(0, (neck * i) / 14 - 0.02)), at((neck * i) / 14 + 0.02)), s, width * (0.2 + 0.3 * (i / 14))));
+    const end = spine[14], u = unit(end, to);
+    const barb = (s) => { const q = off(end, u, s, width * 1.25); return [q[0] - u[0] * width * 0.7, q[1] - u[1] * width * 0.7]; };
+    const face = (s) => poly([...spine, to, barb(s), ...side(s).reverse()]);
+    const tones = { hot: ["#ffc56a", "#f0641a", "#fff1cf"], steel: ["#eaf1f4", "#7f97a5", "#ffffff"] }[metal];
+    const all = poly([...side(-1), barb(-1), to, barb(1), ...side(1).reverse()]);
+    return `<g style="filter: drop-shadow(0 5px 5px rgba(0,0,0,.75))"><path d="${all}" fill="#0b0c0e" stroke="#0b0c0e" stroke-width="7" stroke-linejoin="round"></path><path d="${face(-1)}" fill="${tones[0]}"></path><path d="${face(1)}" fill="${tones[1]}"></path><circle cx="${from[0]}" cy="${from[1]}" r="${width * 0.62}" fill="${tones[1]}" stroke="#0b0c0e" stroke-width="3"></circle><circle cx="${from[0]}" cy="${from[1]}" r="${width * 0.24}" fill="${tones[2]}"></circle></g>`;
+  }
+
+  // the main button: a billet just out of the forge
+  function billet() {
+    return `<svg width="268" height="136" viewBox="0 0 268 136" aria-hidden="true" style="position:absolute;left:0;top:-6px;overflow:visible">
+<defs><linearGradient id="billet" x1="0" y1="0" x2="1" y2="0.35"><stop offset="0" stop-color="#ffdf8e"></stop><stop offset="0.45" stop-color="#ff9d33"></stop><stop offset="1" stop-color="#e2500f"></stop></linearGradient>
+<filter id="billet-soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="14"/></filter>
+<filter id="billet-rough" x="-10%" y="-10%" width="120%" height="120%"><feTurbulence type="fractalNoise" baseFrequency="0.035 0.05" numOctaves="3" seed="3" result="r"/><feDisplacementMap in="SourceGraphic" in2="r" scale="20" xChannelSelector="R" yChannelSelector="G"/></filter></defs>
+<path d="M26 22L118 10 214 24 256 44 246 104 168 124 70 116 14 98Z" fill="#ff5a14" opacity="0.65" filter="url(#billet-soft)"></path>
+<path d="M22 26L112 12 206 22 258 40 244 106 160 122 72 114 10 100Z" fill="url(#billet)" filter="url(#billet-rough)"></path></svg>`;
+  }
+
+  const eye = `<svg width="30" height="20" viewBox="0 0 30 20" class="eye"><path d="M2 10C7 3 23 3 28 10C23 17 7 17 2 10Z" stroke-width="2.4" stroke-linejoin="round"></path><circle cx="15" cy="10" r="4.2"></circle></svg>`;
+
+  return { name: "anvil", table, arrow, billet, eye };
+})();

@@ -1,0 +1,90 @@
+/* Anvil: a hammered steel slab, cracked by the turn line, with molten metal for what is live.
+   A skin is this file and skin.js beside it: colours, fonts and the drawn table. Where things are and what they do
+   is in table.js and does not change with the skin. */
+
+@font-face { font-family: Grenze; src: url(../../fonts/Grenze.ttf) format("truetype"); font-weight: 100 900; }
+@font-face { font-family: "Grenze Gotisch"; src: url(../../fonts/GrenzeGotisch.ttf) format("truetype"); font-weight: 100 900; }
+@font-face { font-family: Mana; src: url(../../fonts/mana.woff2) format("woff2"); }
+
+:root {
+  --room: #0d0e10;
+  --ink: #efe9df;
+  --ink-soft: #d9d2c6;
+  --ink-dim: #b9b4ac;
+  --ink-faint: #8d8478;
+  --gold: #ffe3a0;
+  --ember: #ff9d4d;
+  --done-step: #f0a17a;
+  --now-step: #fff0c4;
+  --later-step: #c9c3b9;
+  --shadow: 0 2px 3px #000;
+  --engraved: 0 -3px 2px #050506, 0 2px 1px rgba(255, 255, 255, .28);
+  --face: Grenze, Georgia, serif;
+  --gothic: "Grenze Gotisch", Grenze, Georgia, serif;
+  --black: #0b0c0e;
+  --back: #24282d;
+  --back-rim: #4b5056;
+  /* the looks of a card: what it is lit with */
+  --look-usable: 0 0 0 3px #ffb12b, 0 0 20px 5px rgba(255, 140, 26, .55);
+  --look-target: 0 0 0 4px #fff3d6, 0 0 20px 5px rgba(255, 74, 24, .95);
+  --look-attack: 0 0 0 3px #ff7a1f, 0 -4px 10px rgba(0, 0, 0, .6);
+  --look-block: 0 0 0 3px #b9cbd4, 0 -4px 10px rgba(0, 0, 0, .6);
+  --look-trigger: 0 0 0 4px #b78bd0, 0 0 20px 5px rgba(150, 96, 180, .55);
+  --look-pay: 0 0 0 3px #d9b25f, 0 -4px 10px rgba(0, 0, 0, .6);
+  --look-normal: 0 2px 3px rgba(0, 0, 0, .9), 3px 12px 18px rgba(0, 0, 0, .75);
+  /* the frame of a card drawn without its picture, by colour */
+  --frame-W: #e9e0c6; --frame-U: #7fb2d8; --frame-B: #8d8694; --frame-R: #d98a72; --frame-G: #8ab88f;
+  --frame-M: #d8c07a; --frame-A: #b4bcc4; --frame-L: #c2b79f;
+  --pip-W: #f8f6d8; --pip-U: #c1d7e9; --pip-B: #bab1ab; --pip-R: #e49977; --pip-G: #a3c095; --pip-C: #cac5c0;
+  --pt-paper: #f6f1e4; --pt-up: #1f6b3a; --pt-down: #8a2a1c;
+  /* mana that floats burns like the turn line: it is live and leaves at the end of the step */
+  --pool-glow: 0 0 0 2.5px #0b0c0e, 0 0 10px 3px rgba(255, 110, 30, .75), 0 3px 4px rgba(0, 0, 0, .8);
+  --cold-glow: 0 0 0 2.5px #0b0c0e, 0 3px 4px rgba(0, 0, 0, .8);
+  --veil: rgba(6, 7, 8, .82);
+  --energy: #ffe3a0; --poison: #b9e08a; --cast-mark: #ffb12b;
+}
+
+body { background: var(--room); color: var(--ink); font-family: var(--face); }
+
+.life { font-family: var(--gothic); text-shadow: var(--engraved); }
+.word { text-shadow: var(--shadow); }
+.count { font-family: var(--gothic); color: #fff6e4; -webkit-text-stroke: 9px var(--black); paint-order: stroke fill; }
+
+.card { border-radius: 6%/4.3%; background: var(--black); box-shadow: var(--look-normal); }
+.card.look-usable { box-shadow: var(--look-usable); }
+.card.look-target { box-shadow: var(--look-target); }
+.card.look-attack { box-shadow: var(--look-attack); }
+.card.look-block { box-shadow: var(--look-block); }
+.card.look-trigger { box-shadow: var(--look-trigger); }
+.card.look-pay { box-shadow: var(--look-pay); }
+.card.look-dim { filter: brightness(.62); }
+.card .frame { color: #14120d; }
+.card .art { background: linear-gradient(160deg, rgba(255,255,255,.35), rgba(0,0,0,.35)), var(--frame); }
+.card .rules { background: #f6f1e4; color: #1b1811; }
+.card .pt { background: var(--pt-paper); color: #14120d; border: 1.5px solid var(--black); border-radius: 1px; }
+.card .pt.up { background: var(--pt-up); color: #fff; }
+.card .pt.down { background: var(--pt-down); color: #fff; }
+.card .damage { color: #ff6a3d; -webkit-text-stroke: 5px var(--black); paint-order: stroke fill; font-family: var(--gothic); }
+.card .counter { background: var(--black); color: var(--gold); border: 1.5px solid #6c5a33; }
+.back { border-radius: 4px; background: var(--back); box-shadow: inset 0 0 0 3px var(--black), 0 4px 8px rgba(0, 0, 0, .7); }
+.library { border-radius: 4px; background: var(--back); color: var(--ink); font-family: var(--gothic);
+  box-shadow: inset 0 0 0 4px var(--black), 2px 3px 0 var(--back-rim), 3px 5px 0 var(--black), 5px 8px 0 var(--back-rim), 8px 14px 14px rgba(0,0,0,.8); }
+
+.step { font-family: var(--gothic); text-shadow: var(--shadow); }
+.whose { font-family: var(--gothic); color: var(--gold); text-shadow: 0 2px 4px #000; }
+.pip { color: #14120d; box-shadow: var(--pool-glow); }
+.pip.cold { box-shadow: var(--cold-glow); }
+.eye path { fill: var(--black); stroke: var(--gold); }
+.eye circle { fill: var(--gold); }
+
+.act { color: #1c0a00; font-family: var(--gothic); }
+.second, .choice, .plain { color: var(--ink); text-shadow: var(--shadow); }
+.second { text-decoration: underline; text-decoration-color: var(--ink-faint); text-decoration-thickness: 2px; text-underline-offset: 6px; }
+.choice.on { color: var(--gold); text-decoration: underline; text-decoration-color: var(--cast-mark); text-underline-offset: 5px; }
+.choice:hover, .second:hover, .plain:hover { color: var(--gold); }
+.question { color: var(--ink-soft); text-shadow: var(--shadow); }
+.refusal { color: var(--ember); text-shadow: var(--shadow); }
+.veil { background: var(--veil); }
+.panel-title { font-family: var(--gothic); color: var(--ink); text-shadow: var(--shadow); }
+select.plain { background: transparent; color: var(--ink); font-family: var(--face); border: 0; border-bottom: 2px solid var(--ink-faint); }
+select.plain option { background: #1b1d20; color: var(--ink); }
