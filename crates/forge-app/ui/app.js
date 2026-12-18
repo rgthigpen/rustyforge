@@ -169,6 +169,11 @@
       hover(b, c.card);
       return b;
     };
+    // the table is how to act: a choice that is a card or a player drawn there gets no word of its own
+    const ACTS = ["play", "cast", "activate", "special", "mana"];
+    const clickable = (c) =>
+      c.player != null ||
+      (c.card != null && (a.priority ? ACTS.includes(c.kind) : c.kind === "card") && !!stage.querySelector(`.card[data-id="${c.card}"]`));
     if (t?.confirm) {
       // what it is, and do it or not: what it taps and triggers is marked on the table
       const said = (t.preview.text ?? "").replace(/\{[^}]*\}/g, "").trim();
@@ -178,7 +183,7 @@
       panel.append(act(word, confirm), second("Not yet", cancel));
     } else if (a.priority) {
       const pass = a.choices.find((c) => c.kind === "pass");
-      const rest = a.choices.filter((c) => c.kind !== "pass" && !c.same);
+      const rest = a.choices.filter((c) => c.kind !== "pass" && !c.same && !clickable(c));
       // what makes mana for later comes last
       rest.sort((x, y) => (x.kind === "mana") - (y.kind === "mana"));
       for (const c of rest) words.append(choice(c, () => reply([c.i])));
@@ -191,18 +196,19 @@
       const [doIt, none] = NAMES[a.asks] ?? ["Done", "None"];
       // while something is tried, it can be taken back instead
       const back = () => panel.append(second("Not yet", cancel));
-      if (!t && a.max === 1 && a.min === 1 && a.choices.length <= 2 && a.choices.every((c) => c.text.length <= 12)) {
+      const worded = a.choices.filter((c) => !clickable(c));
+      if (!t && a.max === 1 && a.min === 1 && a.choices.length <= 2 && !a.choices.some(clickable) && a.choices.every((c) => c.text.length <= 12)) {
         panel.append(act(a.choices[0].text, () => reply([a.choices[0].i])));
         if (a.choices[1]) panel.append(second(a.choices[1].text, () => reply([a.choices[1].i])));
       } else if (a.max === 1) {
-        for (const c of a.choices) words.append(choice(c, () => reply([c.i])));
+        for (const c of worded) words.append(choice(c, () => reply([c.i])));
         if (a.min === 0 && t) words.append(choice({ text: none }, () => reply([])));
         if (t) back();
         else if (a.min === 0) panel.append(second(none, () => reply([])));
       } else {
         // several, in the order they are picked: on the table or here
         const ok = () => ui.picks.length >= a.min && ui.picks.length <= a.max;
-        for (const c of a.choices) {
+        for (const c of worded) {
           const b = choice(c, () => {
             const k = ui.picks.indexOf(c.i);
             if (k >= 0) ui.picks.splice(k, 1); else ui.picks.push(c.i);
