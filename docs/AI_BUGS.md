@@ -259,6 +259,12 @@ futures is the best one (Monte Carlo search over sampled hidden information; For
   no special rule.
 - Cost: a time budget per decision; decisions with one sensible option skip the search; planning in the background
   becomes useful because play-outs can run while people think.
+- No peeking, ever (the user's rule): in every play-out all hidden information is randomized anew. Cards in any
+  hand and the order of every library are never copied from the real game. What may be used is what a person could
+  know: each player's decklist (public, or can be), so the hidden cards are drawn from what is left of that deck after
+  the public zones; and the cards this AI has actually seen (a revealed hand, the top it looked at), kept where they
+  are until a shuffle. The AI's own library order is random too, except what it has looked at. The other players in a
+  play-out decide under the same rule: they don't see the AI's hand either.
 - Play-outs stop after a few turns. There an estimate of who is winning takes over. That estimate is a formula, but
   its weights are fitted to who actually went on to win in many thousands of games played on the PC, never set by
   hand. It is only a stand-in where play-outs stop, never the definition of best.
