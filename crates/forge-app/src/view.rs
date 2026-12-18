@@ -210,6 +210,15 @@ impl<'a> Eyes<'a> {
         } else {
             player.hand.iter().filter(|id| self.shown(**id)).map(|id| self.face(*id)).collect()
         };
+        // cards of another hand that this player saw (revealed, or looked at) and that are still there
+        let seen: Vec<Value> = if mine {
+            Vec::new()
+        } else {
+            let known = |id: &&CardId| {
+                !self.shown(**id) && game.card(**id).zone == Zone::Hand && game.knows_card(self.me, **id)
+            };
+            player.hand.iter().filter(known).map(|id| self.face(*id)).collect()
+        };
         let top = player.library.first().filter(|id| self.shown(**id)).map(|id| {
             let mut card = self.face(*id);
             let to = if self.shown_to_all.contains(id) { "all" } else { "you" };
@@ -270,8 +279,8 @@ impl<'a> Eyes<'a> {
             "hand": player.hand.len(),
             "hand_cards": hand,
             "shown": shown,
-            // cards this player saw in that hand and remembers: the engine does not keep them yet
-            "seen": [],
+            // cards this player saw in that hand and still knows; they are part of the "hand" count
+            "seen": seen,
             "library": player.library.len(),
             "top": top,
             "graveyard": graveyard,

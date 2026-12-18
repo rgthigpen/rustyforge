@@ -1070,6 +1070,7 @@ impl Game {
                     cards = self.pick_alike(io, bill, question, cards, n, Shared::Color)?;
                 }
                 note(self, Paid::Revealed, &cards);
+                self.reveal_cards(&cards);
                 for id in &cards {
                     self.say(|g| format!("{} reveals {}", g.player(p).name, g.name(*id)));
                 }

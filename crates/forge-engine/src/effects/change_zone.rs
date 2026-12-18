@@ -46,6 +46,8 @@ struct Landing {
     noted_counters: bool,
     /// Whether the cards come from a zone that nobody can simply point at.
     hidden: bool,
+    /// What is found is shown to everyone.
+    reveals: bool,
     attach_to: Option<Host>,
     /// The attacker they enter blocking.
     blocking: Option<Defined>,
@@ -296,6 +298,7 @@ impl Landing {
             },
             noted_counters: r.get("WithNotedCounters").is_some(),
             hidden: false,
+            reveals: r.peek("Reveal").is_some_and(|v| v.eq_ignore_ascii_case("True")),
             attach_to: Host::lower(l, r)?,
             attacking: attacking(l, r)?,
             attach_after: r.get("AttachAfter").map(|f| l.filter(f)).transpose()?,
@@ -1061,6 +1064,7 @@ impl Act for Search {
         if self.nowhere {
             for id in found.iter().flat_map(|f| &f.ids) {
                 g.say(|g| format!("{} is revealed", g.name(*id)));
+                g.reveal_cards(&[*id]);
                 let o = g.obj(*id);
                 self.landing.memory.note(g, ctx, o, o);
             }
@@ -1221,6 +1225,13 @@ impl Search {
         } else {
             self.choose(g, io, ctx, steps, (p, decider), open, n, mandatory)?
         };
+        if looks && top.is_some() {
+            if self.landing.reveals {
+                g.reveal_cards(&ids);
+            } else {
+                g.look_at(decider, &ids);
+            }
+        }
         let ids = if self.shuffled { g.in_random_order(io, decider, ids) } else { ids };
         let place = self.landing.place(g, io, ctx, steps, decider)?;
         // shuffled before anything goes on top

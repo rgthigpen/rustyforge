@@ -237,6 +237,7 @@ impl Act for Clash {
         for (p, id) in tops {
             let Some(id) = id else { continue };
             g.say(|g| format!("{} reveals {}", g.player(p).name, g.name(id)));
+            g.reveal_cards(&[id]);
             let choices = vec![Choice::Text("top".to_owned()), Choice::Text("bottom".to_owned())];
             let bottom = g.ask(io, p, Question::Choose(Wanted::Either), Some(id), choices, 1, 1)? == [1];
             if bottom {

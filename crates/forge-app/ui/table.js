@@ -438,8 +438,8 @@ window.Table = (() => {
       zonePile(ctx, p.graveyard, 150, 52, 72, "Graveyard", open);
       if (p.exile.length) zonePile(ctx, p.exile, 150, 236, 60, "Exile", open);
       commandZone(ctx, p, 250, 30, 60);
-      const after = backs(ctx, p.hand, 560, -52, 62, 34, 7);
-      p.shown.forEach((c, i) => card(c, 72, { x: after + 10 + i * 64, y: -20, turn: -3 + i * 2.5, z: 48, eye: true }, ctx));
+      const after = backs(ctx, p.hand - (p.seen?.length ?? 0), 560, -52, 62, 34, 7);
+      [...(p.seen ?? []), ...p.shown].forEach((c, i) => card(c, 72, { x: after + 10 + i * 64, y: -20, turn: -3 + i * 2.5, z: 48, eye: true }, ctx));
       const life = el("div", "life", { left: px(936), top: px(-14), width: px(190), textAlign: "right", fontSize: "150px", fontWeight: 700, color: p.lost ? "#6f6a63" : "var(--ink-dim)", zIndex: 30 }, String(p.life));
       ctx.layer.append(lifeTotal(ctx, life, p.id));
       ctx.lives.set(p.id, [1080, 80]);
@@ -458,8 +458,8 @@ window.Table = (() => {
     top(ctx, p, x0 + 30, 26, 54);
     word(ctx, `Graveyard ${p.graveyard.length}`, x0 + 26, 112, { button: true, onclick: open, label: `${p.name}'s graveyard` });
     if (p.exile.length) word(ctx, `Exile ${p.exile.length}`, x0 + 26, 136, { button: true, onclick: open, label: `${p.name}'s exile` });
-    const after = backs(ctx, p.hand, x0 + 150, -34, 44, 20, 4);
-    p.shown.forEach((c, i) => card(c, 58, { x: after + 8 + i * 52, y: -10, turn: -3 + i * 2.5, z: 48, eye: true }, ctx));
+    const after = backs(ctx, p.hand - (p.seen?.length ?? 0), x0 + 150, -34, 44, 20, 4);
+    [...(p.seen ?? []), ...p.shown].forEach((c, i) => card(c, 58, { x: after + 8 + i * 52, y: -10, turn: -3 + i * 2.5, z: 48, eye: true }, ctx));
     // the name and life stand as high as the library and graveyard allow, to leave room under them for the stops
     const ny0 = g.crackY(x0 + 30) - 196;
     const ny = ny0 - Math.max(0, Math.min(48, ny0 - 172));

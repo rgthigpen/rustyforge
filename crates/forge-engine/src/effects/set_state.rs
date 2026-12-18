@@ -109,6 +109,7 @@ impl Act for SetState {
             }
             if let Some(only) = &self.shown {
                 let shown = g.as_face(o.id, Face::Original);
+                g.reveal_cards(&[o.id]);
                 g.say(|g| format!("{} reveals {}", g.player(ctx.you).name, shown.rules.name));
                 if only.as_ref().is_some_and(|f| !g.matches(f, &shown, ctx)) {
                     continue;

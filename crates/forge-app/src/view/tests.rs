@@ -11,6 +11,7 @@ use forge_engine::library::Library;
 use forge_engine::rules::{CardRules, Face, Zone};
 use forge_engine::state::CardId;
 use forge_engine::{Game, PlayerId};
+use serde_json::json;
 
 use forge_engine::decide::Choice;
 use forge_engine::state::{Attack, Combat, Target};
@@ -415,4 +416,33 @@ fn the_log_keeps_what_was_played_although_a_card_of_that_name_is_hidden() {
     game.log = Some(vec!["Them plays Beast In My Library".to_owned()]);
     let log = board(&game, ME, None)["log"].clone();
     assert_eq!(log, serde_json::json!(["Them plays Beast In My Library"]));
+}
+
+#[test]
+fn cards_seen_in_a_hand_only_for_those_who_saw_them() {
+    let mut game = game();
+    // nobody has seen anything yet
+    assert_eq!(board(&game, ME, None)["players"][1]["seen"], json!([]));
+    let theirs = game.player(THEM).hand.clone();
+    let mine = game.player(ME).hand[0];
+    // I looked at one of their cards, they looked at mine, and they looked at the other one of theirs as well
+    game.card_mut(theirs[0]).known = 1;
+    game.card_mut(mine).known = 2;
+    let view = board(&game, ME, None);
+    let seen = view["players"][1]["seen"].as_array().expect("a list");
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0]["name"], "Beast In Their Hand");
+    assert_eq!(seen[0]["id"], theirs[0].0);
+    // the count of the hand stays the same, and my own hand is not "seen"
+    assert_eq!(view["players"][1]["hand"], 2);
+    assert_eq!(view["players"][0]["seen"], json!([]));
+    let view = board(&game, THEM, None);
+    let seen = view["players"][0]["seen"].as_array().expect("a list");
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0]["name"], "Bear In My Hand");
+    assert_eq!(view["players"][1]["seen"], json!([]));
+    // it shows nothing of a library
+    let top = game.player(THEM).library[0];
+    game.card_mut(top).known = 1;
+    assert!(!board(&game, ME, None).to_string().contains("Beast In Their Library"));
 }

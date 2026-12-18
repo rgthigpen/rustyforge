@@ -507,6 +507,7 @@ impl Game {
                     let most = hand.len();
                     let choices = hand.into_iter().map(Choice::Card).collect();
                     let shown = self.ask_cards(io, you, Question::Reveal, Some(id), choices, 0, most)?;
+                    self.reveal_cards(&shown);
                     for c in &shown {
                         self.say(|g| format!("{} reveals {}", g.player(you).name, g.name(*c)));
                     }

@@ -170,3 +170,74 @@ fn what_it_decides_does_not_depend_on_what_it_may_not_know() {
     };
     assert_eq!(decide(false), decide(true));
 }
+
+/// Every arrangement that `hide` makes for these seeds.
+fn hidden_by_seed(g: &Game, seeds: std::ops::Range<i64>) -> Vec<Game> {
+    seeds
+        .map(|seed| {
+            let mut copy = g.clone();
+            hidden::hide(&mut copy, ME, seed);
+            copy
+        })
+        .collect()
+}
+
+#[test]
+fn it_keeps_the_cards_that_were_revealed_to_it() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp"]);
+    let hand = p.hand(YOU, &["Grizzly Bears", "Shock", "Murder", "Hill Giant"]);
+    p.hand(ME, &["Duress"]);
+    p.moves(ME, &["cast Duress", "Murder"]);
+    p.run(1);
+    assert_eq!(p.zone(hand[2]), Zone::Graveyard, "{}", p.log());
+    // the three left were shown, the library was not
+    for copy in hidden_by_seed(&p.game, 0..8) {
+        let mut held = copy.player(YOU).hand.clone();
+        held.sort_unstable();
+        let mut shown = vec![hand[0], hand[1], hand[3]];
+        shown.sort_unstable();
+        assert_eq!(held, shown);
+    }
+    let libraries: Vec<_> = hidden_by_seed(&p.game, 0..8).iter().map(|g| g.player(YOU).library.clone()).collect();
+    assert!(libraries.iter().any(|l| *l != libraries[0]), "the library is still hidden");
+}
+
+#[test]
+fn it_does_not_keep_what_was_shuffled_away_after_it_saw_it() {
+    let make = |shuffled: bool| {
+        let mut p = Position::new();
+        p.field(YOU, &["Forest", "Forest"]);
+        p.hand(YOU, &["Rampant Growth"]);
+        // it looked at their library
+        for id in p.game.player(YOU).library.clone() {
+            p.game.card_mut(id).known = 1;
+        }
+        if shuffled {
+            p.moves(YOU, &["cast Rampant Growth", "Forest"]);
+            p.run(2);
+        }
+        p.game
+    };
+    let (fixed, shuffled) = (make(false), make(true));
+    let layouts =
+        |g: &Game| -> Vec<_> { hidden_by_seed(g, 0..8).iter().map(|c| c.player(YOU).library.clone()).collect() };
+    // what it saw stays put, whatever the seed
+    let kept = layouts(&fixed);
+    assert!(kept.iter().all(|l| *l == fixed.player(YOU).library), "a known library is kept in order");
+    // after the shuffle it knows nothing of the order
+    let after = layouts(&shuffled);
+    assert!(after.iter().any(|l| *l != after[0]), "{after:?}");
+}
+
+#[test]
+fn it_keeps_only_the_known_places_of_its_own_library() {
+    let mut p = Position::new();
+    let library = p.game.player(ME).library.clone();
+    p.game.card_mut(library[0]).known = 1;
+    for copy in hidden_by_seed(&p.game, 0..8) {
+        assert_eq!(copy.player(ME).library[0], library[0]);
+    }
+    let tails: Vec<_> = hidden_by_seed(&p.game, 0..8).iter().map(|g| g.player(ME).library.clone()).collect();
+    assert!(tails.iter().any(|l| *l != tails[0]));
+}

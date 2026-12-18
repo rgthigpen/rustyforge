@@ -290,6 +290,7 @@ impl Act for Dig {
             if top.is_empty() {
                 continue;
             }
+            g.look_at(ctx.you, &top);
             let revealed =
                 !self.reveal_optional || g.ask_yes(io, p, Question::May("reveal the cards".to_owned()), source)?;
             if revealed && self.remember_revealed {
@@ -304,6 +305,7 @@ impl Act for Dig {
                 if self.choose_chooser {
                     g.chosen_mut(ctx).player = Some(chooser);
                 }
+                g.look_at(chooser, &top);
             }
             let mut left = self.total_mana_value.as_ref().map(|n| g.amount(n, ctx, steps));
             let mut open = top.clone();
@@ -568,6 +570,7 @@ impl DigUntil {
                 }
             }
         }
+        g.reveal_cards(&revealed);
         let shuffle = self.shuffle && (!self.shuffle_if_none || found.is_empty());
         let same_place = self.rest_to.map(|(z, _)| z) == self.found_to.map(|(z, _)| z);
         // Forge moves everything one by one if it all ends up in the same zone

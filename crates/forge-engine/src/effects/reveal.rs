@@ -61,6 +61,8 @@ struct RevealHand {
     remember: bool,
     imprint: bool,
     remember_player: bool,
+    /// Only the player who does this looks at it.
+    look: bool,
 }
 
 /// Java: `RearrangeTopOfLibraryEffect`.
@@ -119,7 +121,6 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             }))
         }
         ApiType::RevealHand => {
-            r.get("Look");
             let kind = match r.get("RevealType") {
                 None => None,
                 Some(name) => match CoreType::ALL.iter().find(|t| t.name() == name) {
@@ -134,6 +135,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 remember: r.flag("RememberRevealed")?,
                 imprint: r.flag("ImprintRevealed")?,
                 remember_player: r.flag("RememberRevealedPlayer")?,
+                look: r.flag("Look")?,
             }))
         }
         ApiType::LookAt => {
@@ -164,6 +166,7 @@ impl Act for Peek {
         for p in g.defined_players(&self.who, ctx, steps) {
             let mut cards = g.cards_of_player(p, self.from);
             cards.truncate(n);
+            g.look_at(ctx.you, &cards);
             cards.retain(|id| g.matches(&self.filter, &g.snap(*id), ctx));
             let mut reveals = self.reveals && !cards.is_empty();
             if reveals && self.optional {
@@ -171,6 +174,7 @@ impl Act for Peek {
                 reveals = g.ask_yes(io, ctx.you, Question::May(text), Some(ctx.source.obj.id))?;
             }
             if reveals {
+                g.reveal_cards(&cards);
                 for id in &cards {
                     g.say(|g| format!("{} reveals {}", g.player(p).name, g.name(*id)));
                 }
@@ -228,6 +232,7 @@ impl Act for Reveal {
                     g.ask_cards(io, p, Question::Reveal, Some(ctx.source.obj.id), choices, min, n)?
                 }
             };
+            g.reveal_cards(&cards);
             for id in &cards {
                 g.say(|g| format!("{} reveals {}", g.player(p).name, g.name(*id)));
             }
@@ -247,6 +252,11 @@ impl Act for RevealHand {
             let question = Question::May("reveal your hand".to_owned());
             if self.optional && !g.ask_yes(io, p, question, Some(ctx.source.obj.id))? {
                 continue;
+            }
+            if self.look {
+                g.look_at(ctx.you, &hand);
+            } else {
+                g.reveal_cards(&hand);
             }
             g.say(|g| format!("{} reveals their hand", g.player(p).name));
             if self.remember {
@@ -277,6 +287,7 @@ impl Act for Rearrange {
                 },
             };
             let top: Vec<_> = g.player(p).library.iter().take(n).copied().collect();
+            g.look_at(by, &top);
             // each goes on top of the one before
             let order = g.in_order_of(io, by, top, source)?;
             g.move_cards_with(io, &order, Zone::Library, &Arrival::default())?;
