@@ -45,9 +45,11 @@ html, body { margin: 0; height: 100%; overflow: hidden; }
 .aim { position: absolute; left: 0; top: 0; pointer-events: none; }
 .whose { position: absolute; white-space: nowrap; transform-origin: left center; }
 
-#ask { position: absolute; right: 4px; bottom: 0; width: 520px; height: 900px; pointer-events: none; }
+/* the panel: the molten button and the underlined one in the corner, under the piles; the words, when there are any,
+   between your creatures, the stack and your piles, where nothing else ever lies */
+#ask { position: absolute; right: 4px; bottom: 0; width: 600px; height: 900px; pointer-events: none; }
 #ask > * { pointer-events: auto; position: absolute; }
-#ask .words { right: 16px; bottom: 214px; width: 500px; max-height: 300px; overflow-y: auto; display: flex;
+#ask .words { right: 200px; bottom: 328px; width: 360px; max-height: 210px; overflow-y: auto; display: flex;
   flex-direction: column; align-items: flex-end; gap: 2px; }
 #ask .question { font-size: 22px; font-weight: 500; text-align: right; }
 #ask .refusal { font-size: 20px; text-align: right; }
@@ -70,8 +72,32 @@ html, body { margin: 0; height: 100%; overflow: hidden; }
 .log { position: absolute; left: 40px; top: 90px; width: 900px; font-size: 19px; line-height: 1.35; white-space: pre-wrap; }
 .banner { position: absolute; left: 0; width: 1440px; top: 330px; text-align: center; font-size: 72px; }
 .note { position: absolute; width: 320px; text-align: center; white-space: normal; pointer-events: none; }
-#ask .many { right: 4px; bottom: 330px; width: 500px; display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
+#ask .many { right: 200px; bottom: 328px; width: 380px; display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
 #ask .words:has(+ .many) { bottom: 436px; }
 .many .step-button { width: 70px; height: 92px; text-align: center !important; }
 .many .many-n { width: 150px; height: 96px; border: 0; padding: 0; background: transparent; text-align: center; }
 .many .every { position: static; width: auto; height: 48px; padding: 0 12px !important; }
+.many .many-pip { width: 120px; height: 96px; display: flex; align-items: center; justify-content: center; }
+
+/* colours as mana symbols, dice as dice */
+#ask .colors, #ask .dice { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; padding: 8px 4px; }
+.color { width: 60px; height: 60px; display: flex; align-items: center; justify-content: center; border-radius: 50%; }
+.die { width: 64px; height: 64px; display: flex; align-items: center; justify-content: center; font-size: 36px; }
+
+/* cards spread over the darkened table */
+.spread .inner > * { position: absolute; }
+.spread-title { left: 64px; top: 34px; font-size: 40px; max-width: 1040px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.spread-where { left: 66px; top: 86px; font-size: 26px; }
+.spread-peek { left: 1176px !important; top: 40px !important; right: auto !important; bottom: auto !important; width: auto !important; }
+.peek { left: 560px !important; top: 12px !important; right: auto !important; bottom: auto !important; width: 320px !important; }
+.place { font-size: 36px; }
+.spread-name { font-size: 34px; text-align: center !important; }
+.spread-layer { left: 0; top: 0; width: 1440px; height: 900px; pointer-events: none; }
+.spread-layer > * { pointer-events: auto; }
+.order-number { position: absolute; left: -14px; top: -20px; line-height: 1; pointer-events: none; }
+.under { position: absolute; text-align: center; white-space: normal; line-height: 1.15; pointer-events: none; }
+.lines { display: flex; flex-direction: column; gap: 10px; }
+.lines.many-lines { display: block; columns: 3; column-gap: 28px; }
+.lines.many-lines .line { display: block; margin-bottom: 6px; }
+.line { font-size: 27px; font-weight: 600; text-align: left; white-space: normal; padding: 2px 6px !important; }
+.find { width: 520px; height: 60px; border: 0; padding: 0 4px; background: transparent; font-size: 36px; outline: none; }

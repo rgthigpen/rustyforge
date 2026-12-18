@@ -527,7 +527,15 @@ window.Table = (() => {
       const y = first + i * step;
       const isTop = i === items.length - 1;
       ctx.stackAt[i] = [1320, y + 60];
-      card(it.card, 150, { x: 1246, y, turn: [1.2, -0.8, 0.6, -1.2, 0.8][i % 5], look: isTop && !ghost ? "target" : it.trigger ? "trigger" : undefined, z: 700 + i, upright: true }, ctx);
+      // an ability on the stack that a question offers is picked here: one of several of a card is told by where it is
+      const lit = ctx.litItems?.get(i);
+      const look = lit ?? (isTop && !ghost ? "target" : it.trigger ? "trigger" : undefined);
+      const e = card(it.card, 150, { x: 1246, y, turn: [1.2, -0.8, 0.6, -1.2, 0.8][i % 5], look, z: 700 + i, upright: true }, ctx);
+      const act = ctx.onItem?.(i);
+      if (act) {
+        e.classList.add("can");
+        e.onclick = (ev) => { ev.stopPropagation(); act(i, ev); };
+      }
       const aims = it.targets.map(aimName);
       label(y, name(it.who), aims.length ? "at " + aims.join(", ") : it.spell ? "" : it.trigger ? "trigger" : "ability");
       if (isTop && !ghost) {
@@ -726,7 +734,7 @@ window.Table = (() => {
     const ctx = {
       layer, at: new Map(), boxes: new Map(), lives: new Map(), stackAt: [], arrows: [], laid: 0, ask: ui.ask, picture: ui.picture, openZone: ui.openZone,
       lit: play.lit ?? lights(ui.ask), marks: play.marks, litPlayers: play.litPlayers, onCard: play.onCard, onPlayer: play.onPlayer, ghost: play.ghost, tips: play.tips,
-      extraArrows: play.arrows, byId: cardsOf(board),
+      extraArrows: play.arrows, byId: cardsOf(board), onItem: play.onItem, litItems: play.litItems,
     };
     if (board) {
       g.foes.forEach((p, k) => opponent(ctx, g, p, k));
@@ -741,5 +749,5 @@ window.Table = (() => {
     return ctx;
   }
 
-  return { draw, rich, pip, GLYPH, el, px, pileKey, cardsOf };
+  return { draw, rich, pip, card, symbols, GLYPH, el, px, pileKey, cardsOf };
 })();

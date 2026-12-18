@@ -115,6 +115,7 @@ fn start(
     let stop = Arc::new(AtomicBool::new(false));
     *table.game.lock().map_err(error)? = Some(Running { answers: tx, stop: Arc::clone(&stop) });
     let asked = Arc::clone(&table.asked);
+    let asked_after = Arc::clone(&table.asked);
     thread::Builder::new()
         .name("game".into())
         .stack_size(64 << 20)
@@ -135,7 +136,14 @@ fn start(
                 Ok(_) => "The game is a draw.".to_owned(),
                 Err(e) => format!("The game cannot go on: {e:?}"),
             };
-            let _ = app.emit("over", json!({ "text": text, "view": view::board(&game, PlayerId(0), None) }));
+            let board = view::board(&game, PlayerId(0), None);
+            // kept for a window that is reloaded, as a question is; unless the game was left on purpose
+            if !stop.load(Ordering::SeqCst)
+                && let Ok(mut asked) = asked_after.lock()
+            {
+                *asked = Some(json!({ "over": text, "board": board }));
+            }
+            let _ = app.emit("over", json!({ "text": text, "view": board }));
         })
         .map_err(error)?;
     Ok(())

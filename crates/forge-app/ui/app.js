@@ -19,6 +19,9 @@
     sel: null,
     many: null,
     n: null,
+    // what is typed to find a name or a type among many; the table looked at instead of the cards spread over it
+    query: "",
+    peek: false,
     // why the last attack or blocks were not allowed, shown by the card until then
     noteUntil: 0,
     flash: 0,
@@ -51,6 +54,7 @@
     ui.many = null;
     ui.ways = null;
     ui.zone = null;
+    ui.peek = false;
     draw();
     invoke(command, args).catch((e) => { ui.status = String(e); draw(); });
   }
@@ -61,10 +65,71 @@
   const cancel = () => sent("cancel");
 
   const NAMES = { Attack: ["Attack", "No attack"], Block: ["Block", "No blocks"], Enlist: ["Enlist", "Don't enlist"], Band: ["Band", "No band"] };
-  // the buttons of a question that is yes or no, about a creature in combat
-  const YES = { Exert: () => ["Exert", "Don't exert"], PayAttack: (a) => [a.cost ? `Pay ${a.cost}` : "Pay", "Don't pay"] };
+  // the buttons of a question that is yes or no: the molten one is the first choice, the underlined one the second
+  const YES = {
+    Exert: () => ["Exert", "Don't exert"],
+    PayAttack: (a) => [a.cost ? `Pay ${a.cost}` : "Pay", "Don't pay"],
+    May: () => ["Yes", "No"],
+    PayUnless: () => ["Pay", "Don't pay"],
+    PayTrigger: () => ["Pay", "Don't pay"],
+    Miracle: () => ["Reveal", "Don't"],
+    Untap: () => ["Untap", "Leave it"],
+    KeepTargets: () => ["Keep", "New targets"],
+    DiscardInstead: () => ["Just one", "No"],
+    Extra: (a) => [a.extra ?? "Pay", "Without"],
+  };
   // the molten button's word for doing what is tried
   const DO = { cast: "Cast", play: "Play", activate: "Use", special: "Do" };
+  // what picking cards does, for the molten button; and doing none of it, for the underlined one
+  const VERB = { Discard: "Discard", Sacrifice: "Sacrifice", Reveal: "Reveal", Bottom: "Bottom", Splice: "Splice", Find: "Take",
+    KeepLegend: "Keep", UntapSome: "Untap", OpeningHand: "Use", Draft: "Draft", CardName: "Make", Target: "Target", AttachTo: "Attach" };
+  const NONE = { Gift: "No gift", Assist: "No help", Splice: "No splice", OpeningHand: "None", Find: "None", UntapSome: "None", PlayAs: "Leave it" };
+  // the kinds of mana and the colours as the engine names them
+  const COLOR = { white: "W", blue: "U", black: "B", red: "R", green: "G", colorless: "C" };
+  // questions about the order of all their choices; those about the stack are asked first to last on it, and are shown
+  // as what resolves first
+  const ORDERED = ["OrderTriggers", "OrderCopies", "ScryTop", "Arrange"];
+  const REVERSED = ["OrderTriggers", "OrderCopies"];
+  // cards picked in the hand in an order that matters
+  const IN_ORDER = ["Bottom", "OpeningHand"];
+
+  // the cards drawn on the table, where a choice of one can be clicked: permanents, my hand, the stack
+  function drawnIds(board) {
+    const ids = new Set();
+    for (const p of board?.players ?? []) {
+      for (const c of p.battlefield ?? []) ids.add(c.id);
+      if (p.me) for (const c of p.hand_cards ?? []) ids.add(c.id);
+    }
+    for (const it of board?.stack ?? []) if (it.card?.id != null) ids.add(it.card.id);
+    return ids;
+  }
+
+  // what kind of answer a question wants, which says how it is answered on the table
+  function shape(a) {
+    if (!a) return null;
+    if (a.priority) return "priority";
+    if (a.asks === "Attack") return "attack";
+    if (a.asks === "Block" && a.blocks) return "block";
+    const cs = a.choices, n = cs.length;
+    if (!n) return "none";
+    const yesNo = n === 2 && cs[0].text === "Yes" && cs[1].text === "No";
+    if (a.asks === "Mulligan" && yesNo) return "mulligan";
+    if (YES[a.asks] && yesNo) return "yesno";
+    if (a.wanted === "Either" && n === 2) return cs.every((c) => c.pile) ? "piles" : "either";
+    if (a.asks === "RollAgain" || a.asks === "ChangeRoll") return "dice";
+    if (cs.every((c) => typeof c.n === "number") && a.min === 1 && a.max === 1) return "number";
+    const words = cs.every((c) => c.card == null && c.player == null && c.item == null);
+    if (words && (a.asks === "ManaColor" || a.wanted === "Colors" || (a.asks === "Protection" && cs.every((c) => c.text in COLOR)))) return "colors";
+    if (words && (a.asks === "Draft" || a.asks === "CardName" || a.wanted === "Name")) return "names";
+    if (words) return n > 12 ? "search" : "lines";
+    if (a.asks === "PlayAs") return "lines";
+    if (a.asks === "Surveil" || a.asks === "ScryBottom") return "scry";
+    if (ORDERED.includes(a.asks) && a.min === n && n > 1) return "order";
+    const drawn = drawnIds(ui.board);
+    const away = (c) => c.kind === "trigger" || (c.card != null && !drawn.has(c.card));
+    if (cs.some(away)) return "spread";
+    return "table";
+  }
 
   // what the question lets be done by clicking the table, and how the table is lit for it
   function play() {
@@ -80,7 +145,8 @@
       const byId = window.Table.cardsOf(out.board);
       for (const d of a.declared) if (byId.has(d.card)) byId.get(d.card).attacking = d.at;
     }
-    if (a.source?.id != null && ["Exert", "PayAttack", "Enlist"].includes(a.asks)) out.lit.set(a.source.id, "target");
+    // the card that asks is lit, wherever it is on the table
+    if (a.source?.id != null && !a.priority && !a.trying) out.lit.set(a.source.id, "target");
     if (a.from != null) out.lit.set(a.from, "target");
     if (a.asks === "CombatDamage") {
       out.lit.set(a.to, "pay");
@@ -128,24 +194,6 @@
       }
       return out;
     }
-    // any other question: the cards and players it offers can be clicked
-    const byCard = new Map(), byPlayer = new Map();
-    for (const c of a.choices) {
-      if (c.card != null && c.kind === "card") byCard.set(c.card, c);
-      else if (c.card != null) out.lit.set(c.card, "pay");
-      if (c.player != null) byPlayer.set(c.player, c);
-    }
-    const pick = (c) => {
-      if (a.max === 1) return reply([c.i]);
-      const k = ui.picks.indexOf(c.i);
-      if (k >= 0) ui.picks.splice(k, 1);
-      else if (ui.picks.length < a.max) ui.picks.push(c.i);
-      draw();
-    };
-    for (const [id, c] of byCard) out.lit.set(id, ui.picks.includes(c.i) ? "target" : "usable");
-    for (const [pid, c] of byPlayer) out.litPlayers.set(pid, ui.picks.includes(c.i) ? "target" : "usable");
-    out.onCard = (id) => (byCard.has(id) ? () => pick(byCard.get(id)) : null);
-    out.onPlayer = (pid) => (byPlayer.has(pid) ? () => pick(byPlayer.get(pid)) : null);
     // a spell that an effect casts chooses its targets too, with no way back
     if (!t && a.asks === "Target" && a.source?.name) out.ghost = { card: a.source, targets: [] };
     if (t) {
@@ -155,6 +203,32 @@
         if (aim.card != null) out.lit.set(aim.card, "target");
       }
     }
+    // the cards and players a question offers can be clicked on the table, unless they are spread out over it
+    if (shape(a) !== "table") return out;
+    const byCard = new Map(), byPlayer = new Map(), byItem = new Map();
+    for (const c of a.choices) {
+      if (c.item != null) byItem.set(c.item, c);
+      else if (c.card != null && c.kind === "card") byCard.set(c.card, c);
+      else if (c.card != null) out.lit.set(c.card, "pay");
+      if (c.player != null) byPlayer.set(c.player, c);
+    }
+    const pick = (c) => {
+      if (a.max === 1 && !IN_ORDER.includes(a.asks)) return reply([c.i]);
+      const k = ui.picks.indexOf(c.i);
+      if (k >= 0) ui.picks.splice(k, 1);
+      else if (a.max === 1) ui.picks = [c.i];
+      else if (ui.picks.length < a.max) ui.picks.push(c.i);
+      draw();
+    };
+    const look = (c) => (ui.picks.includes(c.i) ? "target" : "usable");
+    for (const [id, c] of byCard) out.lit.set(id, look(c));
+    for (const [pid, c] of byPlayer) out.litPlayers.set(pid, look(c));
+    out.litItems = new Map([...byItem].map(([i, c]) => [i, look(c)]));
+    // the order they are picked in, where it matters
+    if (IN_ORDER.includes(a.asks)) ui.picks.forEach((i, k) => { const c = a.choices[i]; if (c.card != null) out.marks.set(c.card, String(k + 1)); });
+    out.onCard = (id) => (byCard.has(id) ? () => pick(byCard.get(id)) : null);
+    out.onPlayer = (pid) => (byPlayer.has(pid) ? () => pick(byPlayer.get(pid)) : null);
+    out.onItem = (i) => (byItem.has(i) ? () => pick(byItem.get(i)) : null);
     return out;
   }
 
@@ -363,20 +437,27 @@
     return out;
   }
 
-  // the stepper for a number: fewer, the number, more, and all of them
-  function stepper(panel, text, least, most, n, set, all) {
+  // the stepper for a number: fewer, the number, more, and all of them. A number of mana is a mana symbol.
+  function stepper(panel, text, least, most, n, set, all, mana) {
     const words = el("div", "words");
-    words.append(el("div", "question", null, text));
+    words.append(questionLine(text));
     const box = el("div", "many");
+    if (mana === "X") box.append(window.Table.pip("X", 58));
     const fewer = el("button", "step-button", null, "−");
     fewer.onclick = () => set(Math.max(least, n - 1));
-    const input = el("input", "many-n");
-    input.value = String(n);
-    input.setAttribute("aria-label", text);
-    input.onchange = () => { const v = parseInt(input.value, 10); set(Number.isNaN(v) ? n : Math.max(least, Math.min(most, v))); };
     const more = el("button", "step-button", null, "+");
     more.onclick = () => set(Math.min(most, n + 1));
-    box.append(fewer, input, more);
+    let middle;
+    if (mana === "generic") {
+      middle = el("div", "many-pip");
+      middle.append(window.Table.pip(String(n), 88));
+    } else {
+      middle = el("input", "many-n");
+      middle.value = String(n);
+      middle.setAttribute("aria-label", text);
+      middle.onchange = () => { const v = parseInt(middle.value, 10); set(Number.isNaN(v) ? n : Math.max(least, Math.min(most, v))); };
+    }
+    box.append(fewer, middle, more);
     if (all) {
       const every = el("button", "second every", null, all);
       every.onclick = () => set(most);
@@ -410,11 +491,301 @@
     e.onmouseleave = () => find().forEach((c) => c.classList.remove("look-target"));
   }
 
+  // what is asked, in a line or two, with mana as its symbols
+  function questionLine(text) {
+    const s = String(text ?? "").replace(/:( \(|$)/, "$1");
+    const line = el("div", "question");
+    line.append(rich(s.length > 120 ? s.slice(0, 118).trimEnd() + "…" : s, 20));
+    return line;
+  }
+
+  // a choice picked, or taken back; one only replaces another
+  function togglePick(a, c) {
+    const k = ui.picks.indexOf(c.i);
+    if (k >= 0) ui.picks.splice(k, 1);
+    else if (a.max === 1) ui.picks = [c.i];
+    else if (ui.picks.length < a.max) ui.picks.push(c.i);
+    draw();
+  }
+
+  const picksOk = (a) => ui.picks.length >= a.min && ui.picks.length <= a.max;
+
+  // ---- cards spread over the table ------------------------------------------------------------------------------
+
+  const LEAN = [-1.4, 0.8, 1.9, -0.6, 1.2, -2, 0.4];
+  const SPREAD = ["spread", "order", "scry", "lines", "search", "names", "piles"];
+
+  // a card by its name only, as a card that is named, drafted or made is
+  const named = (name) => ({ name, img: `c|${name}|` });
+
+  // a choice as a card to draw: its face from the question, else the permanent or the spell as the board has it
+  function faceOf(c) {
+    if (c.face) return c.face;
+    if (c.card == null) return null;
+    for (const p of ui.board?.players ?? []) {
+      const f = p.battlefield.find((x) => x.id === c.card) ?? (p.me ? p.hand_cards.find((x) => x.id === c.card) : null);
+      if (f) return f;
+    }
+    return (ui.board?.stack ?? []).find((it) => it.card?.id === c.card)?.card ?? null;
+  }
+
+  // where n cards lie in rows between `left` and `right` from `top`: as big as they can be while they fit in `high`,
+  // the rows as even as they can be; past what fits they go on, and the spread scrolls
+  function lay(n, top, left = 64, right = 1130, most = 168, high = 700) {
+    const count = Math.max(n, 1);
+    const fit = (size) => {
+      const gap = Math.round(size * 0.16);
+      const most = Math.max(1, Math.floor((right - left + gap) / (size + gap)));
+      const rows = Math.ceil(count / most);
+      return { size, gap, rows, per: Math.ceil(count / rows), rowH: size * 1.4 + gap + 30 };
+    };
+    const sizes = [168, 150, 132, 116, 104, 92, 80].filter((s) => s <= most);
+    const L = sizes.map(fit).find((f) => f.rows * f.rowH <= high) ?? fit(sizes[sizes.length - 1]);
+    const across = Math.min(count, L.per);
+    const x0 = left + (right - left - (across * (L.size + L.gap) - L.gap)) / 2;
+    return { size: L.size, rowH: L.rowH, rows: L.rows, at: (i) => [x0 + (i % L.per) * (L.size + L.gap), top + Math.floor(i / L.per) * L.rowH] };
+  }
+
+  // one choice in the spread: a card, lifted and lit when picked, with its number in an order and what it does under it;
+  // a player by name
+  function item(c, x, y, size, ctx, o = {}) {
+    const face = c.player != null ? null : o.face ?? faceOf(c);
+    let e;
+    if (face) {
+      e = window.Table.card({ ...face, tapped: false }, size, { x, y: y - (o.picked ? 22 : 0), turn: LEAN[c.i % LEAN.length], z: 10 + c.i, look: o.picked ? "target" : o.look, upright: true }, ctx);
+    } else {
+      const who = ui.board.players[c.player];
+      e = el("button", "spread-name", { left: px(x), top: px(y + size * 0.45), width: px(size) }, who ? (who.me ? "You" : who.name) : c.text);
+      if (o.picked) e.classList.add("on");
+      ctx.layer.append(e);
+    }
+    if (o.onclick) {
+      e.classList.add("can");
+      e.onclick = (ev) => { ev.stopPropagation(); o.onclick(); };
+    }
+    if (o.number != null) e.append(el("span", "order-number", { fontSize: px(Math.max(34, size * 0.4)) }, String(o.number)));
+    if (c.what) ctx.layer.append(el("div", "under", { left: px(x - 8), top: px(y + size * 1.4 + 4), width: px(size + 16), fontSize: px(size < 120 ? 14 : 16) }, c.what));
+    return e;
+  }
+
+  // what the spread is, and where its cards are when they are all in one place: "Your library", "Ada's graveyard"
+  function spreadTitle(a) {
+    const zones = new Set(a.choices.map((c) => (c.zone && c.zone !== "Battlefield" ? c.zone + ":" + c.owner : "")));
+    let where = "";
+    if (zones.size === 1 && [...zones][0]) {
+      const [zone, owner] = [...zones][0].split(":");
+      const p = ui.board.players[Number(owner)];
+      where = `${p?.me ? "Your" : (p?.name ?? "Their") + "'s"} ${zone.toLowerCase()}`;
+    }
+    // scry and surveil say only that: the two places say the rest
+    const from = a.source?.name ? ` (${a.source.name})` : "";
+    const HOW_MANY = ["", "one", "two", "three", "four", "five"];
+    // the order of the stack is shown as what resolves first, which is how it is picked
+    if (REVERSED.includes(a.asks)) return { text: "Which resolves first" + from, where: "" };
+    if (shape(a) === "piles") return { text: "Choose a pile" + from, where };
+    if (a.asks === "Mode") return { text: (a.min === a.max ? `Choose ${HOW_MANY[a.max] ?? a.max}` : `Choose up to ${HOW_MANY[a.max] ?? a.max}`) + from, where };
+    const text = a.asks === "ScryBottom" ? "Scry" + from : a.asks === "Surveil" ? "Surveil" + from : a.question.replace(/:( \(|$)/, "$1");
+    return { text, where };
+  }
+
+  // PICKING: any number of the cards, which are lifted; the molten button takes them
+  function pickCards(a, inner, ctx) {
+    const L = lay(a.choices.length, 150);
+    a.choices.forEach((c, k) => {
+      const [x, y] = L.at(k);
+      item(c, x, y, L.size, ctx, { picked: ui.picks.includes(c.i), onclick: () => togglePick(a, c) });
+    });
+    inner.style.minHeight = px(Math.max(900, 150 + L.rows * L.rowH + 40));
+  }
+
+  // ORDERING: clicked one after the other, each gets its number; the last one needs no click
+  function orderCards(a, inner, ctx) {
+    const n = a.choices.length;
+    const L = lay(n, 150);
+    a.choices.forEach((c, k) => {
+      const [x, y] = L.at(k);
+      const at = ui.picks.indexOf(c.i);
+      item(c, x, y, L.size, ctx, { picked: at >= 0, number: at >= 0 ? at + 1 : null, onclick: () => {
+        if (at >= 0) ui.picks.splice(at, 1);
+        else {
+          ui.picks.push(c.i);
+          if (ui.picks.length === n - 1) ui.picks.push(a.choices.find((o) => !ui.picks.includes(o.i)).i);
+        }
+        draw();
+      } });
+    });
+    inner.style.minHeight = px(Math.max(900, 150 + L.rows * L.rowH + 40));
+  }
+
+  // SCRY and SURVEIL: two places, the top of the library and the bottom or the graveyard; a card clicked goes over
+  function twoPlaces(a, inner, ctx) {
+    const away = a.away === "graveyard" ? "Graveyard" : "Bottom";
+    const top = a.choices.filter((c) => !ui.picks.includes(c.i));
+    const gone = a.choices.filter((c) => ui.picks.includes(c.i));
+    const place = (label, list, y) => {
+      inner.append(el("div", "panel-title place", { left: "64px", top: px(y) }, label));
+      const L = lay(list.length, y + 54, 64, 1130, 160, 300);
+      list.forEach((c, k) => {
+        const [x, yy] = L.at(k);
+        item(c, x, yy, L.size, ctx, { onclick: () => togglePick(a, c) });
+      });
+    };
+    place("On top", top, 150);
+    place(away, gone, 520);
+  }
+
+  // what is typed, to find among many: the box, which keeps what was typed and where the cursor is
+  function finder(inner, onInput) {
+    const input = el("input", "find");
+    input.value = ui.query;
+    input.setAttribute("aria-label", "Find");
+    input.spellcheck = false;
+    input.oninput = () => { ui.query = input.value; onInput(); };
+    inner.append(input);
+    requestAnimationFrame(() => { input.focus(); input.setSelectionRange(input.value.length, input.value.length); });
+    return input;
+  }
+
+  // the choices that fit what is typed, those that start with it first
+  function found(list, text) {
+    const q = ui.query.trim().toLowerCase();
+    if (!q) return list;
+    const starts = [], has = [];
+    for (const c of list) {
+      const t = text(c).toLowerCase();
+      if (t.startsWith(q)) starts.push(c);
+      else if (t.includes(q)) has.push(c);
+    }
+    return [...starts, ...has];
+  }
+
+  // MODES and other words: the card that asks, big, and the choices as lines struck beside it; a long list is searched
+  function lineUp(a, inner, ctx, s) {
+    const src = a.source && (a.source.name || a.source.hidden) ? a.source : null;
+    let x = 90;
+    if (src) {
+      window.Table.card({ ...src, tapped: false }, 250, { x: 90, y: 160, turn: -1.5, z: 5, upright: true }, ctx);
+      x = 400;
+    }
+    const box = el("div", "lines" + (s === "search" ? " many-lines" : ""), { left: px(x), top: s === "search" ? "230px" : "170px", width: px(1130 - x) });
+    const fill = () => {
+      box.replaceChildren();
+      const list = s === "search" ? found(a.choices, (c) => c.text).slice(0, 36) : a.choices;
+      for (const c of list) {
+        const b = el("button", "line" + (ui.picks.includes(c.i) ? " on" : ""));
+        b.append(rich(c.way ?? c.text, 24));
+        b.onclick = () => (a.max === 1 ? reply([c.i]) : togglePick(a, c));
+        box.append(b);
+      }
+      box.dataset.n = String(list.length);
+    };
+    if (s === "search") {
+      const input = finder(inner, fill);
+      Object.assign(input.style, { left: px(x), top: "150px" });
+      input.onkeydown = (e) => {
+        if (e.key !== "Enter") return;
+        const first = found(a.choices, (c) => c.text)[0];
+        if (first && ui.query.trim()) reply([first.i]);
+      };
+    }
+    fill();
+    inner.append(box);
+  }
+
+  // NAMES: cards by name, to draft, make or name; many of them are searched
+  function nameCards(a, inner, ctx) {
+    const many = a.choices.length > 12;
+    const layer = el("div", "spread-layer");
+    inner.append(layer);
+    const sub = { ...ctx, layer };
+    const fill = () => {
+      layer.replaceChildren();
+      const list = many ? found(a.choices, (c) => c.text).slice(0, 24) : a.choices;
+      if (many && !ui.query.trim()) return;
+      const L = lay(list.length, many ? 240 : 160, 64, 1130, 150, many ? 620 : 700);
+      list.forEach((c, k) => {
+        const [x, y] = L.at(k);
+        item(c, x, y, L.size, sub, { face: named(c.text), picked: ui.picks.includes(c.i), onclick: () => togglePick(a, c) });
+      });
+    };
+    if (many) {
+      const input = finder(inner, fill);
+      Object.assign(input.style, { left: "64px", top: "150px" });
+      input.onkeydown = (e) => {
+        if (e.key !== "Enter") return;
+        const list = found(a.choices, (c) => c.text);
+        if (list.length && ui.query.trim()) { ui.picks = [list[0].i]; draw(); }
+      };
+    }
+    fill();
+  }
+
+  // PILES: two piles, each a fan of its cards; the one clicked is taken
+  function twoPiles(a, inner, ctx) {
+    a.choices.forEach((c, k) => {
+      const x0 = k === 0 ? 70 : 610;
+      const picked = ui.picks.includes(c.i);
+      const names = c.pile ?? [];
+      const head = el("div", "panel-title place", { left: px(x0), top: "130px" });
+      head.append(document.createTextNode(names.length === 1 ? "1 card" : `${names.length} cards`));
+      inner.append(head);
+      const step = names.length > 1 ? Math.min(110, 330 / (names.length - 1)) : 0;
+      names.forEach((name, j) => {
+        const e = window.Table.card(name ? named(name) : { hidden: true }, 160, { x: x0 + j * step, y: 200 - (picked ? 22 : 0), turn: LEAN[(j + k) % LEAN.length], z: 10 + j, look: picked ? "target" : undefined, upright: true }, ctx);
+        e.classList.add("can");
+        e.onclick = () => togglePick(a, c);
+      });
+      if (!names.length) {
+        const nothing = el("button", "spread-name", { left: px(x0), top: "290px", width: "220px" }, "Nothing");
+        nothing.onclick = () => togglePick(a, c);
+        if (picked) nothing.classList.add("on");
+        inner.append(nothing);
+      }
+    });
+  }
+
+  // the cards of a question spread over the darkened table; the table can be looked at for a moment
+  function spreadView() {
+    const a = ui.ask;
+    const s = shape(a);
+    if (!SPREAD.includes(s)) return null;
+    if (ui.peek) {
+      const back = el("button", "second peek", { zIndex: 1300 }, "Back to the choice");
+      back.onclick = () => { ui.peek = false; draw(); };
+      return back;
+    }
+    const veil = el("div", "overlay veil spread", { zIndex: 1300 });
+    const inner = el("div", "inner");
+    veil.append(inner);
+    const ctx = { layer: inner, at: new Map(), lit: new Map(), marks: new Map(), tips: new Map(), picture: ui.picture, onCard: null };
+    const { text, where } = spreadTitle(a);
+    const title = el("div", "panel-title spread-title");
+    title.append(rich(text.length > 90 ? text.slice(0, 88) + "…" : text, 30));
+    inner.append(title);
+    if (where) inner.append(el("div", "spread-where", null, where));
+    const peek = el("button", "second spread-peek", null, "Table");
+    peek.onclick = () => { ui.peek = true; draw(); };
+    inner.append(peek);
+    if (s === "spread") pickCards(a, inner, ctx);
+    else if (s === "order") orderCards(a, inner, ctx);
+    else if (s === "scry") twoPlaces(a, inner, ctx);
+    else if (s === "names") nameCards(a, inner, ctx);
+    else if (s === "piles") twoPiles(a, inner, ctx);
+    else lineUp(a, inner, ctx, s);
+    return veil;
+  }
+
+  // ---- the panel: the molten button, the underlined one, and words only for what has nothing to click ----------
+
   function askPanel() {
     const a = ui.ask;
     const panel = el("div", null, { zIndex: 1500 });
     panel.id = "ask";
-    if (!a) return panel;
+    if (!a) {
+      // the game is over: back to the menu
+      if (ui.over && !ui.menu) panel.append(act("Menu", () => { ui.menu = true; draw(); }));
+      return panel;
+    }
     // how many of a pile: the number, then send them or not
     if (ui.many) {
       const m = ui.many;
@@ -422,42 +793,105 @@
       panel.append(act(`${a.asks === "Block" ? "Block" : "Send"} ${m.n}`, () => m.go(m.n)), second("Cancel", () => { ui.many = null; draw(); }));
       return panel;
     }
-    if (a.asks === "Attack") {
-      panel.append(act("Attack", () => ui.picks.length && reply(ui.picks.slice()), ui.picks.length > 0), second("No attack", () => reply([])));
-      return panel;
-    }
-    if (a.asks === "Block" && a.blocks) {
-      panel.append(act("Block", () => ui.plan.length && sent("block", { pairs: ui.plan.slice() }), ui.plan.length > 0), second("No blocks", () => sent("block", { pairs: [] })));
-      return panel;
-    }
-    if (YES[a.asks] && a.choices.length === 2) {
-      const [yes, no] = YES[a.asks](a);
-      const w = el("div", "words");
-      w.append(el("div", "question", null, a.question));
-      panel.append(w, act(yes, () => reply([0])), second(no, () => reply([1])));
-      return panel;
-    }
-    // a number, such as the damage an attacker deals to one of its blockers: the first is what is usual
-    const numbers = a.choices.map((c) => c.n);
-    if (!a.priority && a.max === 1 && a.min === 1 && a.choices.length > 2 && numbers.every((n) => typeof n === "number")) {
-      const least = Math.min(...numbers), most = Math.max(...numbers);
-      if (ui.n == null || !numbers.includes(ui.n)) ui.n = numbers[0];
-      stepper(panel, a.question, least, most, ui.n, (v) => {
-        // only what may be chosen
-        const up = v > ui.n;
-        let k = v;
-        while (!numbers.includes(k) && k >= least && k <= most) k += up ? 1 : -1;
-        if (numbers.includes(k)) ui.n = k;
-        draw();
-      }, null);
-      const pick = () => reply([a.choices.find((c) => c.n === ui.n).i]);
-      panel.append(act(a.asks === "CombatDamage" ? `Deal ${ui.n}` : String(ui.n), pick));
-      return panel;
-    }
-    if (!a.choices.length) return panel;
+    const s = shape(a);
     const t = a.trying;
+    const cs = a.choices;
     const words = el("div", "words");
     if (a.refusal) words.append(el("div", "refusal", null, a.refusal));
+    // while something is tried, it can be taken back: underlined if that place is free, else as a word
+    const back = (free) => { if (t) (free ? panel.append(second("Not yet", cancel)) : words.append(wordChoice("Not yet", cancel))); };
+    const done = () => { panel.prepend(words); return panel; };
+    switch (s) {
+      case "attack":
+        panel.append(act("Attack", () => ui.picks.length && reply(ui.picks.slice()), ui.picks.length > 0), second("No attack", () => reply([])));
+        return panel;
+      case "block":
+        panel.append(act("Block", () => ui.plan.length && sent("block", { pairs: ui.plan.slice() }), ui.plan.length > 0), second("No blocks", () => sent("block", { pairs: [] })));
+        return panel;
+      case "mulligan":
+        // Yes is to take a mulligan
+        panel.append(act("Keep", () => reply([1])), second("Mulligan", () => reply([0])));
+        return done();
+      case "yesno": {
+        const [yes, no] = YES[a.asks](a);
+        words.append(questionLine(a.question));
+        panel.append(act(yes, () => reply([0])), second(no, () => reply([1])));
+        back(false);
+        return done();
+      }
+      case "either":
+        words.append(questionLine(a.question));
+        panel.append(act(cs[0].text, () => reply([0])), second(cs[1].text, () => reply([1])));
+        back(false);
+        return done();
+      case "number":
+        numberPanel(a, panel);
+        back(true);
+        return panel;
+      case "colors": {
+        words.append(questionLine(a.question));
+        const box = el("div", "colors");
+        for (const c of cs) {
+          const b = el("button", "color" + (ui.picks.includes(c.i) ? " on" : ""));
+          b.append(window.Table.pip(COLOR[c.text] ?? "C", 56));
+          b.title = c.text;
+          b.setAttribute("aria-label", c.text);
+          b.onclick = () => (a.max === 1 ? reply([c.i]) : togglePick(a, c));
+          box.append(b);
+        }
+        words.append(box);
+        if (a.max > 1) panel.append(act("Done", () => picksOk(a) && reply(ui.picks.slice()), picksOk(a)));
+        back(a.max > 1 || a.min === 1);
+        return done();
+      }
+      case "dice": {
+        words.append(questionLine(a.question));
+        const box = el("div", "dice");
+        for (const c of cs) {
+          const b = el("button", "die" + (ui.picks.includes(c.i) ? " on" : ""), null, String(c.n));
+          b.onclick = () => (a.asks === "ChangeRoll" ? reply([c.i]) : togglePick(a, c));
+          box.append(b);
+        }
+        words.append(box);
+        if (a.asks === "RollAgain") {
+          const k = ui.picks.length;
+          panel.append(act(k ? `Reroll ${k}` : "Reroll", () => k && reply(ui.picks.slice()), k > 0), second("Keep them", () => reply([])));
+        } else panel.append(second("No change", () => reply([])));
+        return done();
+      }
+      case "order": {
+        const all = ui.picks.length === cs.length;
+        const order = () => (REVERSED.includes(a.asks) ? ui.picks.slice().reverse() : ui.picks.slice());
+        panel.append(act("Done", () => all && reply(order()), all));
+        if (ui.picks.length) panel.append(second("Again", () => { ui.picks = []; draw(); }));
+        else back(true);
+        return panel;
+      }
+      case "scry":
+        panel.append(act("Done", () => reply(ui.picks.slice())));
+        back(true);
+        return panel;
+      case "spread": case "names": case "piles": {
+        const k = ui.picks.length;
+        const verb = s === "piles" ? "Take" : VERB[a.asks] ?? (a.wanted === "Name" ? "Name it" : "Choose");
+        const label = a.max > 1 && k ? `${verb} ${k}` : verb;
+        panel.append(act(label, () => picksOk(a) && k > 0 && reply(ui.picks.slice()), picksOk(a) && k > 0));
+        if (a.min === 0) panel.append(second(t ? "Not yet" : NONE[a.asks] ?? "None", t ? cancel : () => reply([])));
+        else back(true);
+        return panel;
+      }
+      case "lines": case "search":
+        if (a.max > 1) {
+          const k = ui.picks.length;
+          panel.append(act(k ? `Done ${k}` : "Done", () => picksOk(a) && reply(ui.picks.slice()), picksOk(a)));
+        }
+        if (a.min === 0) panel.append(second(t ? "Not yet" : NONE[a.asks] ?? "None", t ? cancel : () => reply([])));
+        else back(true);
+        return panel;
+      default:
+        break;
+    }
+    if (!cs.length) return panel;
     const choice = (c, onclick) => {
       const b = el("button", "choice");
       b.append(rich(c.text, 20));
@@ -468,18 +902,18 @@
     // the table is how to act: a choice that is a card or a player drawn there gets no word of its own
     const ACTS = ["play", "cast", "activate", "special", "mana"];
     const clickable = (c) =>
-      c.player != null ||
+      c.player != null || c.item != null ||
       (c.card != null && (a.priority ? ACTS.includes(c.kind) : c.kind === "card") && !!stage.querySelector(`.card[data-id="${c.card}"]`));
     if (t?.confirm) {
       // what it is, and do it or not: what it taps and triggers is marked on the table
       const said = (t.preview.text ?? "").replace(/\{[^}]*\}/g, "").trim();
       if (said && said.length <= 34) words.append(el("div", "question", null, said));
-      const way = a.choices.find((c) => c.i === t.choice)?.way;
+      const way = cs.find((c) => c.i === t.choice)?.way;
       const word = t.preview.kind === "special" && way && way.length <= 9 ? way : DO[t.preview.kind] ?? "Do it";
       panel.append(act(word, confirm), second("Not yet", cancel));
     } else if (a.priority) {
-      const pass = a.choices.find((c) => c.kind === "pass");
-      const rest = a.choices.filter((c) => c.kind !== "pass" && !c.same && !clickable(c));
+      const pass = cs.find((c) => c.kind === "pass");
+      const rest = cs.filter((c) => c.kind !== "pass" && !c.same && !clickable(c));
       // what makes mana for later comes last
       rest.sort((x, y) => (x.kind === "mana") - (y.kind === "mana"));
       for (const c of rest) words.append(choice(c, () => reply([c.i])));
@@ -488,39 +922,58 @@
       const mine = ui.board?.active === ui.board?.me;
       panel.append(second(mine ? "Pass the turn" : "Pass until my turn", () => sent("pass_turn")));
     } else {
-      words.append(el("div", "question", null, a.question));
-      const [doIt, none] = NAMES[a.asks] ?? ["Done", "None"];
-      // while something is tried, it can be taken back instead
-      const back = () => panel.append(second("Not yet", cancel));
-      const worded = a.choices.filter((c) => !clickable(c));
-      if (!t && a.max === 1 && a.min === 1 && a.choices.length <= 2 && !a.choices.some(clickable) && a.choices.every((c) => c.text.length <= 12)) {
-        panel.append(act(a.choices[0].text, () => reply([a.choices[0].i])));
-        if (a.choices[1]) panel.append(second(a.choices[1].text, () => reply([a.choices[1].i])));
-      } else if (a.max === 1) {
+      words.append(questionLine(a.question));
+      const [doIt, none] = NAMES[a.asks] ?? [VERB[a.asks] ?? "Done", NONE[a.asks] ?? "None"];
+      const worded = cs.filter((c) => !clickable(c));
+      if (a.max === 1 && !IN_ORDER.includes(a.asks)) {
         for (const c of worded) words.append(choice(c, () => reply([c.i])));
         if (a.min === 0 && t) words.append(choice({ text: none }, () => reply([])));
-        if (t) back();
+        if (t) panel.append(second("Not yet", cancel));
         else if (a.min === 0) panel.append(second(none, () => reply([])));
       } else {
         // several, in the order they are picked: on the table or here
-        const ok = () => ui.picks.length >= a.min && ui.picks.length <= a.max;
         for (const c of worded) {
-          const b = choice(c, () => {
-            const k = ui.picks.indexOf(c.i);
-            if (k >= 0) ui.picks.splice(k, 1); else ui.picks.push(c.i);
-            draw();
-          });
+          const b = choice(c, () => togglePick(a, c));
           if (ui.picks.includes(c.i)) b.classList.add("on");
           words.append(b);
         }
-        panel.append(act(doIt, () => ok() && reply(ui.picks.slice()), ok()));
-        if (t) back();
+        const k = ui.picks.length;
+        panel.append(act(a.max > 1 && k ? `${doIt} ${k}` : doIt, () => picksOk(a) && reply(ui.picks.slice()), picksOk(a)));
+        if (t) panel.append(second("Not yet", cancel));
         else if (a.min === 0) panel.append(second(none, () => reply([])));
       }
     }
-    panel.prepend(words);
-    return panel;
+    return done();
   }
+
+  // a word to click in the panel, for what has nothing to click on the table
+  function wordChoice(text, onclick) {
+    const b = el("button", "choice", null, text);
+    b.onclick = onclick;
+    return b;
+  }
+
+  // a number: the stepper, from the usual one, to what may be chosen only. X, more mana and help are mana.
+  function numberPanel(a, panel) {
+    const numbers = a.choices.map((c) => c.n);
+    const least = Math.min(...numbers), most = Math.max(...numbers);
+    // X and how many to draw start from the most, which is what is wanted most often; the rest from the first
+    const start = ["X", "DrawUpTo"].includes(a.asks) ? most : numbers[0];
+    if (ui.n == null || !numbers.includes(ui.n)) ui.n = start;
+    const mana = a.asks === "X" ? "X" : ["MoreMana", "Help"].includes(a.asks) ? "generic" : null;
+    stepper(panel, a.question, least, most, ui.n, (v) => {
+      // only what may be chosen
+      const up = v > ui.n;
+      let k = v;
+      while (!numbers.includes(k) && k >= least && k <= most) k += up ? 1 : -1;
+      if (numbers.includes(k)) ui.n = k;
+      draw();
+    }, null, mana);
+    const n = ui.n;
+    const LABEL = { X: `X ${n}`, MoreMana: `+${n}`, Times: `${n}×`, Help: `Pay ${n}`, DrawUpTo: `Draw ${n}`, CombatDamage: `Deal ${n}` };
+    panel.append(act(LABEL[a.asks] ?? String(n), () => reply([a.choices.find((c) => c.n === ui.n).i])));
+  }
+
 
   // the ways a card can be played or used, next to it
   function waysOf(ctx) {
@@ -633,9 +1086,12 @@
     ui.play = play();
     drawn = window.Table.draw(stage, ui);
     aim.replaceChildren();
-    stage.append(aim, askPanel(), ...waysOf(drawn), ...corner());
+    const spread = spreadView();
+    stage.append(aim, ...(spread ? [spread] : []), askPanel(), ...waysOf(drawn), ...corner());
     if (ui.over) {
-      stage.append(el("div", "banner whose", { zIndex: 1700, fontSize: "72px" }, ui.over));
+      // who won, struck across the table
+      const won = /^You won/.test(ui.over);
+      stage.append(el("div", "banner whose" + (won ? " won" : ""), { zIndex: 1700 }, ui.over.replace(/\.$/, "")));
     }
     if (ui.log) stage.append(logPanel());
     if (ui.menu) stage.append(menuPanel());
@@ -650,6 +1106,8 @@
     ui.many = null;
     ui.n = null;
     ui.ways = null;
+    ui.query = "";
+    ui.peek = false;
     if (a.asks !== "Attack") ui.at = null;
     // the first attacker that can be blocked is picked, as Java does
     const blocked = new Set(ui.plan.map(([, at]) => at));
@@ -692,11 +1150,14 @@
   // Space or Enter is the molten button; Escape takes back what is tried, or closes what is open
   window.addEventListener("keydown", (e) => {
     if (ui.menu || e.target?.tagName === "SELECT") return;
+    // what is typed to find a name goes there, except that Escape still closes what is open
+    if (e.target?.tagName === "INPUT" && e.key !== "Escape") return;
     if (e.key === " " || e.key === "Enter") {
       const button = stage.querySelector("#ask .act:not([disabled])");
       if (button) { e.preventDefault(); button.click(); }
     } else if (e.key === "Escape") {
       if (ui.many) { ui.many = null; draw(); }
+      else if (ui.peek) { ui.peek = false; draw(); }
       else if (ui.ways != null) { ui.ways = null; draw(); }
       else if (ui.zone != null) ui.closeZone();
       else if (ui.log) { ui.log = false; draw(); }
@@ -709,6 +1170,12 @@
   draw();
   invoke("decks").then((names) => { ui.decks = names; draw(); }).catch((e) => { ui.status = String(e); draw(); });
   invoke("current").then((a) => {
-    if (a) { asked(a); ui.menu = false; draw(); }
+    if (a?.over) {
+      // the game was over before the window was reloaded
+      ui.over = a.over;
+      ui.board = a.board;
+      ui.menu = false;
+      draw();
+    } else if (a) { asked(a); ui.menu = false; draw(); }
   });
 })();

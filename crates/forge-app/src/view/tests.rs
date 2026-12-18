@@ -289,3 +289,115 @@ fn blocks_name_no_face_down_attacker() {
     assert_eq!(attacker["blocked_by"], serde_json::json!([blocker.0]));
     assert!(!view.to_string().contains("Beast Face Down On Their Side"));
 }
+
+/// A question that offers cards of a library: the scry of my top cards, as `ME` would be asked.
+fn offering(game: &Game, player: PlayerId, question: Question, cards: &[CardId]) -> serde_json::Value {
+    let choices = cards.iter().map(|id| Choice::Card(*id)).collect();
+    let d = Decision { player, question, source: None, choices, min: 0, max: cards.len() };
+    ask(game, &d, None)
+}
+
+#[test]
+fn scry_shows_the_top_cards_only_to_the_scrying_player() {
+    let game = game();
+    let top: Vec<CardId> = game.player(ME).library.iter().take(2).copied().collect();
+    let asked = offering(&game, ME, Question::ScryBottom, &top);
+    // the scrying player sees what the cards are, as Java shows them while they choose
+    for (i, id) in top.iter().enumerate() {
+        assert_eq!(asked["choices"][i]["face"]["name"], "Beast In My Library");
+        assert_eq!(asked["choices"][i]["face"]["id"], id.0);
+        assert_eq!(asked["choices"][i]["zone"], "Library");
+    }
+    assert_eq!(asked["away"], "bottom");
+    // nobody else does, nor does the board of the scrying player outside the question
+    assert!(!board(&game, THEM, None).to_string().contains("Beast In My Library"));
+    assert!(!board(&game, ME, None).to_string().contains("Beast In My Library"));
+}
+
+#[test]
+fn a_search_shows_the_library_only_to_the_searcher() {
+    let game = game();
+    let theirs: Vec<CardId> = game.player(THEM).library.clone();
+    let asked = offering(&game, THEM, Question::Find("cards to put into Hand".into()), &theirs);
+    let text = asked.to_string();
+    assert!(text.contains("Beast In Their Library"), "{text}");
+    // the question goes to the searcher only; what I see of the game has none of it
+    let mine = board(&game, ME, None).to_string();
+    assert!(!mine.contains("Beast In Their Library"), "{mine}");
+    // and nothing of my own library is in their question
+    assert!(!text.contains("Beast In My Library"), "{text}");
+}
+
+#[test]
+fn an_offered_card_face_down_stays_down() {
+    let game = game();
+    let exiled = game.player(THEM).exile.clone();
+    // I may not look at "Beast Only They Saw", which is face down in exile
+    let asked = offering(&game, ME, Question::Choose(forge_engine::decide::Wanted::Objects), &exiled);
+    let text = asked.to_string();
+    assert!(!text.contains("Beast Only They Saw"), "{text}");
+    assert!(text.contains("Beast Exiled Face Up"), "{text}");
+    // the one we both saw is shown to me
+    assert!(text.contains("Beast We Both Saw"), "{text}");
+}
+
+#[test]
+fn the_cards_of_their_hand_offered_to_them_only() {
+    let game = game();
+    let hand = game.player(THEM).hand.clone();
+    let theirs = offering(&game, THEM, Question::Discard, &hand).to_string();
+    assert!(theirs.contains("Beast In Their Hand"), "{theirs}");
+    assert!(!board(&game, ME, None).to_string().contains("Beast In Their Hand"));
+}
+
+#[test]
+fn the_log_speaks_to_you() {
+    let library = library();
+    let deck = vec![rules(&library, "Beast In My Library"); 3];
+    let mut game = Game::new(library, vec![("You".into(), deck.clone()), ("Them".into(), deck)], 7, false);
+    game.log = Some(vec![
+        "You plays Island".to_owned(),
+        "You casts Lightning Bolt".to_owned(),
+        "Lightning Bolt deals 3 damage to You".to_owned(),
+        "You loses 3 life".to_owned(),
+        "You has no cards in hand; You's library is empty".to_owned(),
+        "You searches; You copies it".to_owned(),
+        "Young Pyromancer attacks".to_owned(),
+        "Them plays Island".to_owned(),
+    ]);
+    let log = board(&game, ME, None)["log"].clone();
+    let lines: Vec<&str> = log.as_array().map(|l| l.iter().filter_map(|v| v.as_str()).collect()).unwrap_or_default();
+    assert_eq!(
+        lines,
+        [
+            "You play Island",
+            "You cast Lightning Bolt",
+            "Lightning Bolt deals 3 damage to You",
+            "You lose 3 life",
+            "You have no cards in hand; Your library is empty",
+            "You search; You copy it",
+            "Young Pyromancer attacks",
+            "Them plays Island",
+        ]
+    );
+    // the other player reads it as it is written
+    let theirs = board(&game, THEM, None)["log"].clone();
+    assert_eq!(theirs[0], "You plays Island");
+}
+
+#[test]
+fn piles_are_named_card_by_card() {
+    let game = game();
+    let choices = vec![Choice::Text("[Beast In Their Hand, Bear In My Hand]".into()), Choice::Text("[]".into())];
+    let d = Decision {
+        player: ME,
+        question: Question::Choose(forge_engine::decide::Wanted::Either),
+        source: None,
+        choices,
+        min: 1,
+        max: 1,
+    };
+    let asked = ask(&game, &d, None);
+    assert_eq!(asked["choices"][0]["pile"], serde_json::json!(["Beast In Their Hand", "Bear In My Hand"]));
+    assert_eq!(asked["choices"][1]["pile"], serde_json::json!([]));
+}

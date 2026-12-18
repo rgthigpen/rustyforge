@@ -4,7 +4,7 @@
 
 use forge_cards::CoreType;
 use forge_cards::mana::Colors;
-use forge_engine::decide::Choice;
+use forge_engine::decide::{Choice, Wanted};
 use forge_engine::describe::{choice, question};
 use forge_engine::rules::{CounterKind, Face, Kw, Phase, Special, Way, Zone};
 use forge_engine::state::{CardId, StackItem, Target};
@@ -71,6 +71,16 @@ impl<'a> Eyes<'a> {
     /// A card as this player sees it: its face, or only that it is a card.
     fn any(&self, id: CardId) -> Value {
         self.card(id).unwrap_or_else(|| self.back(id))
+    }
+
+    /// A card that a question offers this player to choose. Java shows the player each card offered from a library or
+    /// a hand while they choose (`PlayerControllerHuman.tempShowCards`): the cards of a search, of a scry, of a hand
+    /// that was revealed. A face-down card stays down unless this player may look at it anyway.
+    fn offered(&self, id: CardId) -> Value {
+        let c = self.game.card(id);
+        let down = c.face.is_down() || c.rules.name.is_empty();
+        let shown = matches!(c.zone, Zone::Library | Zone::Hand) && !down;
+        if self.knows(id) || shown { self.face(id) } else { self.back(id) }
     }
 
     /// What everybody may know of a card whose face is hidden.
@@ -331,8 +341,73 @@ impl<'a> Eyes<'a> {
         hidden.dedup();
         let fine = log.iter().filter(|line| !hidden.iter().any(|n| line.contains(n)));
         let lines: Vec<&String> = fine.collect();
-        lines[lines.len().saturating_sub(LOG_LINES)..].iter().map(|l| (*l).clone()).collect()
+        let you = game.player(self.me).name == "You";
+        lines[lines.len().saturating_sub(LOG_LINES)..]
+            .iter()
+            .map(|l| if you { second_person(l) } else { (*l).clone() })
+            .collect()
     }
+}
+
+/// A line of the log about a player called "You", as people say it: "You play Island", not "You plays Island". The
+/// engine writes every line about a player in the third person.
+fn second_person(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(at) = rest.find("You") {
+        let (before, after) = rest.split_at(at);
+        out.push_str(before);
+        let after = &after[3..];
+        // only the word "You" itself, as the subject or the owner of something
+        let alone = before.chars().last().is_none_or(|c| !c.is_alphanumeric());
+        if !alone {
+            out.push_str("You");
+            rest = after;
+            continue;
+        }
+        if let Some(more) = after.strip_prefix("'s") {
+            out.push_str("Your");
+            rest = more;
+            continue;
+        }
+        out.push_str("You");
+        let Some(words) = after.strip_prefix(' ') else {
+            rest = after;
+            continue;
+        };
+        let end = words.find(|c: char| !c.is_ascii_lowercase()).unwrap_or(words.len());
+        let (verb, tail) = words.split_at(end);
+        out.push(' ');
+        out.push_str(&verb_for_you(verb));
+        rest = tail;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// "plays" as "play", "is" as "are"; any other word stays.
+fn verb_for_you(word: &str) -> String {
+    match word {
+        "is" => return "are".to_owned(),
+        "has" => return "have".to_owned(),
+        "does" => return "do".to_owned(),
+        "goes" => return "go".to_owned(),
+        "dies" => return "die".to_owned(),
+        "was" => return "were".to_owned(),
+        _ => {}
+    }
+    if word.len() < 3 || !word.ends_with('s') || word.ends_with("ss") {
+        return word.to_owned();
+    }
+    for ending in ["sses", "shes", "ches", "xes"] {
+        if word.ends_with(ending) {
+            return word[..word.len() - 2].to_owned();
+        }
+    }
+    if let Some(stem) = word.strip_suffix("ies") {
+        return format!("{stem}y");
+    }
+    word[..word.len() - 1].to_owned()
 }
 
 /// How much mana of each kind is in a pool: W, U, B, R, G and colourless.
@@ -501,7 +576,7 @@ fn words(name: &str) -> String {
 pub fn ask(game: &Game, d: &Decision, refusal: Option<String>) -> Value {
     let eyes = Eyes::new(game, d.player);
     let mut seen: Vec<String> = Vec::new();
-    let choices: Vec<Value> = d
+    let mut choices: Vec<Value> = d
         .choices
         .iter()
         .enumerate()
@@ -533,6 +608,31 @@ pub fn ask(game: &Game, d: &Decision, refusal: Option<String>) -> Value {
                 // whom it attacks, to click
                 Choice::Attack(_, t) => out["at"] = eyes.target(*t),
                 Choice::Number(n) => out["n"] = json!(n),
+                // where a card is, and what it is if it is not on the table: to be spread out and picked
+                Choice::Card(id) => {
+                    let card = game.card(*id);
+                    out["zone"] = json!(format!("{:?}", card.zone));
+                    out["owner"] = json!(card.owner.0);
+                    if card.zone != Zone::Battlefield {
+                        out["face"] = eyes.offered(*id);
+                    }
+                }
+                // a triggered ability, a replacement effect or an ability on the stack: the card it comes from, as
+                // this player may see it, and what it does if they may know
+                Choice::Trigger { source, text, .. } | Choice::Replacement { source, text } => {
+                    out["card"] = json!(source.0);
+                    out["kind"] = json!(if matches!(c, Choice::Trigger { .. }) { "trigger" } else { "card" });
+                    out["face"] = eyes.any(*source);
+                    out["what"] = json!(eyes.knows(*source).then(|| short(text, 90)));
+                    if !eyes.knows(*source) {
+                        out["text"] = json!("");
+                    }
+                }
+                Choice::Ability { source, below, text } => {
+                    out["item"] = json!(below);
+                    out["face"] = eyes.any(*source);
+                    out["what"] = json!(eyes.knows(*source).then(|| short(text, 90)));
+                }
                 _ => {}
             }
             out
@@ -541,6 +641,33 @@ pub fn ask(game: &Game, d: &Decision, refusal: Option<String>) -> Value {
     // what kind of question, such as `Attack`, for the window to name its buttons
     let kind: String = format!("{:?}", d.question).chars().take_while(char::is_ascii_alphanumeric).collect();
     let mut extra = Map::new();
+    match &d.question {
+        // what kind of thing an effect asks for
+        Question::Choose(wanted) => {
+            extra.insert("wanted".into(), json!(format!("{wanted:?}")));
+        }
+        // whether the ones on top go to the bottom of the library or into the graveyard
+        Question::Surveil | Question::ScryBottom => {
+            extra.insert("away".into(), json!(if d.question == Question::Surveil { "graveyard" } else { "bottom" }));
+        }
+        Question::Extra(e) | Question::Times(e) => {
+            extra.insert("extra".into(), json!(words(&format!("{e:?}"))));
+        }
+        Question::MoreMana { usual } => {
+            extra.insert("usual".into(), json!(usual));
+        }
+        _ => {}
+    }
+    // two piles to choose between, Fact or Fiction style: the names of the cards of each, to draw them
+    if d.question == Question::Choose(Wanted::Either) {
+        for (c, out) in d.choices.iter().zip(choices.iter_mut()) {
+            if let Choice::Text(text) = c
+                && let Some(names) = pile(game, text)
+            {
+                out["pile"] = json!(names);
+            }
+        }
+    }
     match d.question {
         // all blocks are declared at once on the table: what each creature could block, and how many
         Question::Block(id) => {
@@ -568,7 +695,7 @@ pub fn ask(game: &Game, d: &Decision, refusal: Option<String>) -> Value {
         _ => {}
     }
     let mut out = json!({
-        "question": question(game, d),
+        "question": words_of(game, d),
         "asks": kind,
         "priority": d.question == Question::Priority,
         "min": d.min,
@@ -583,6 +710,54 @@ pub fn ask(game: &Game, d: &Decision, refusal: Option<String>) -> Value {
         m.extend(extra);
     }
     out
+}
+
+/// The names of the cards of a pile that a question words as `[A, B, C]`, each of them a card that is in the game: the
+/// longest name that fits first, as a name can have a comma of its own. What is no card's name, such as a card that is
+/// face down, is an empty name, for a card whose face is not shown.
+fn pile(game: &Game, text: &str) -> Option<Vec<String>> {
+    let inside = text.strip_prefix('[')?.strip_suffix(']')?;
+    let mut names: Vec<&str> = game.cards.iter().map(|c| c.rules.name.as_str()).filter(|n| !n.is_empty()).collect();
+    names.sort_unstable();
+    names.dedup();
+    names.sort_by_key(|n| std::cmp::Reverse(n.len()));
+    let mut out = Vec::new();
+    let mut rest = inside;
+    while !rest.is_empty() {
+        let known = names.iter().find(|n| rest.strip_prefix(**n).is_some_and(|r| r.is_empty() || r.starts_with(", ")));
+        let (name, after) = match known {
+            Some(n) => (n.to_string(), &rest[n.len()..]),
+            None => {
+                let end = rest.find(", ").unwrap_or(rest.len());
+                (String::new(), &rest[end..])
+            }
+        };
+        out.push(name);
+        rest = after.strip_prefix(", ").unwrap_or(after);
+    }
+    Some(out)
+}
+
+/// What a question asks, in words. An effect's "choose" says what kind of thing.
+fn words_of(game: &Game, d: &Decision) -> String {
+    let Question::Choose(wanted) = &d.question else { return question(game, d) };
+    let what = match wanted {
+        Wanted::Objects => "Choose",
+        Wanted::Number => "Choose a number",
+        Wanted::Type => "Choose a type",
+        Wanted::Counter => "Choose a kind of counter",
+        Wanted::Name => "Name a card",
+        Wanted::Colors if d.max > 1 => "Choose colors",
+        Wanted::Colors => "Choose a color",
+        Wanted::Ability | Wanted::Either => "Choose one",
+        Wanted::Vote => "Vote",
+        Wanted::Sticker => "Choose a sticker",
+        Wanted::Sector => "Choose a sector",
+    };
+    match d.source {
+        Some(id) => format!("{what} ({})", game.name(id)),
+        None => what.to_owned(),
+    }
 }
 
 /// The mana that attacking or blocking with this creature costs, as it is in combat now.

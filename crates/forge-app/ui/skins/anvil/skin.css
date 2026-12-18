@@ -111,3 +111,31 @@ select.plain option { background: #1b1d20; color: var(--ink); }
 .many .step-button { color: var(--ink); font: 700 84px/1 var(--gothic); text-shadow: var(--shadow); }
 .many .step-button:hover { color: var(--gold); }
 .many .many-n { color: #fff6e4; font: 800 96px/1 var(--gothic); border-bottom: 5px solid #ff8a2a !important; text-shadow: 0 3px 4px #000; outline: none; }
+
+/* a choice spread over the table: its title, where the cards are, the order they are picked in, what they do */
+.spread-title { color: var(--ink); text-shadow: var(--shadow); }
+.spread-where { font-family: var(--gothic); color: var(--gold); text-shadow: var(--shadow); }
+.place { font-family: var(--gothic); color: var(--ink-soft); text-shadow: var(--engraved); }
+.order-number { font-family: var(--gothic); font-weight: 800; color: var(--gold); -webkit-text-stroke: 8px var(--black); paint-order: stroke fill; }
+.under { font-family: var(--face); color: var(--ink-soft); text-shadow: 0 1px 2px #000, 0 0 4px #000; }
+.spread-name { font-family: var(--gothic); color: var(--ink-soft); text-shadow: var(--engraved); }
+.spread-name:hover, .spread-name.on { color: var(--gold); }
+/* the words of a mode, struck into the steel beside its card */
+.line { font-family: var(--face); color: var(--ink); text-shadow: var(--shadow); }
+.line:hover { color: var(--gold); }
+.line.on { color: var(--gold); text-decoration: underline; text-decoration-color: var(--cast-mark); text-decoration-thickness: 3px; text-underline-offset: 6px; }
+.find { color: #fff6e4; font-family: var(--gothic); border-bottom: 4px solid #ff8a2a !important; text-shadow: 0 3px 4px #000; }
+/* a colour that can be picked is a pip in the steel; picked, it glows */
+.color .pipglyph { box-shadow: 0 0 0 3px var(--black), 0 4px 6px rgba(0, 0, 0, .8); }
+.color:hover .pipglyph { box-shadow: var(--look-usable); }
+.color.on .pipglyph { box-shadow: var(--look-target); }
+/* a die: a forged cube, its number struck into it */
+.die { font-family: var(--gothic); font-weight: 800; color: #fff6e4; border-radius: 9px; background: linear-gradient(145deg, #5b6168, #2c3035 60%, #1c1f22);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, .25), inset 0 -3px 0 rgba(0, 0, 0, .5), 0 0 0 3px var(--black), 0 6px 8px rgba(0, 0, 0, .8); text-shadow: 0 2px 2px #000; }
+.die:hover { box-shadow: inset 0 2px 0 rgba(255, 255, 255, .25), var(--look-usable); }
+.die.on { color: var(--gold); box-shadow: inset 0 2px 0 rgba(255, 255, 255, .25), var(--look-target); transform: translateY(-6px); }
+/* the end of a game */
+.banner { color: var(--ink); -webkit-text-stroke: 10px var(--black); paint-order: stroke fill; font-size: 96px; font-weight: 800; }
+.banner.won { color: var(--gold); text-shadow: 0 0 30px rgba(255, 120, 30, .8); }
+/* the table under a choice spread over it stays in the dark */
+.spread.veil { background: rgba(6, 7, 8, .9); }

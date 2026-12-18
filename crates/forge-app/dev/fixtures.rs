@@ -10,7 +10,9 @@
 //! which cards are played by clicking (`play-*`): a card with several ways to play it, a spell that is choosing its
 //! target, and what spells and abilities will tap and trigger before they are done. And positions for combat
 //! (`fight-*`): a crowd that attacks a player and a planeswalker, four players, blocking a crowd, a refusal, exerting,
-//! and dividing damage among blockers.
+//! and dividing damage among blockers. And one of each kind of question that is answered on the table (`ask-*`): a
+//! mulligan, cards from a library, a graveyard or a hand, scry and surveil, orders, modes, numbers, colors, types,
+//! names, piles, dice, yes or no, and the end of a game.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -20,7 +22,7 @@ use forge_app::{trial, view};
 use forge_cards::{CoreType, Supertype};
 use forge_engine::agents::Simple;
 use forge_engine::decide::Choice;
-use forge_engine::decide::{Refusal, Then};
+use forge_engine::decide::{Refusal, Then, Wanted};
 use forge_engine::rules::{CardRules, CounterKind, Phase, Zone};
 use forge_engine::state::Target;
 use forge_engine::{Agent, Decision, Game, Library, PlayerId, Question};
@@ -166,6 +168,10 @@ fn main() {
         let _ = std::fs::remove_file(out.join(format!("{old}.json")));
     }
     index.extend(fighting(&library, &out));
+    for old in listed(&out, "ask") {
+        let _ = std::fs::remove_file(out.join(format!("{old}.json")));
+    }
+    index.extend(choosing(&library, &out));
 
     // boards made by hand, such as `info-four`, which shows every kind of thing a player may know, stay listed
     let mut kept: Vec<String> = std::fs::read_dir(&out)
@@ -601,4 +607,182 @@ impl Agent for Plain {
     fn decide(&mut self, _: &Game, d: &Decision) -> Vec<usize> {
         fight(d)
     }
+}
+
+/// One question of each kind that is answered on the table, asked in a position made by hand: my first main phase,
+/// with a library, a graveyard and a hand of known cards on both sides.
+fn choosing(library: &Library, out: &Path) -> Vec<String> {
+    let me = PlayerId(0);
+    let them = PlayerId(1);
+    let find = |name: &str| library.find(name).map_err(|e| eprintln!("{name}: {e:?}")).ok();
+    let mine: Vec<Arc<CardRules>> = [
+        "Island",
+        "Mountain",
+        "Thought-Knot Seer",
+        "Forest",
+        "Reality Smasher",
+        "Plains",
+        "Kozilek's Command",
+        "Swamp",
+        "Eldrazi Temple",
+        "Prismatic Vista",
+        "Island",
+        "Nulldrifter",
+        "Mountain",
+        "Island",
+    ]
+    .iter()
+    .filter_map(|n| find(n))
+    .collect();
+    let theirs: Vec<Arc<CardRules>> = ["Mountain", "Lightning Bolt", "Goblin Guide", "Mountain", "Lava Spike"]
+        .iter()
+        .filter_map(|n| find(n))
+        .collect();
+    let mut game = Game::new(library.clone(), vec![("You".into(), mine), ("Opponent".into(), theirs)], 3, true);
+    (game.turn, game.phase, game.active) = (5, Phase::Main1, me);
+    let put = |game: &mut Game, who: PlayerId, name: &str, zone: Zone| find(name).map(|r| game.place(r, who, zone));
+    for name in ["Island", "Island", "Mountain", "Eldrazi Temple", "Thought-Knot Seer"] {
+        put(&mut game, me, name, Zone::Battlefield);
+    }
+    for name in
+        ["Kozilek's Command", "Fabled Passage", "Reality Smasher", "Preordain", "Island", "Cavern of Souls", "Mountain"]
+    {
+        put(&mut game, me, name, Zone::Hand);
+    }
+    for name in ["Lightning Bolt", "Thought-Knot Seer", "Fabled Passage", "Counterspell", "Grizzly Bears", "Opt"] {
+        put(&mut game, me, name, Zone::Graveyard);
+    }
+    for name in ["Mountain", "Mountain", "Goblin Guide", "Monastery Swiftspear"] {
+        put(&mut game, them, name, Zone::Battlefield);
+    }
+    for name in ["Lightning Bolt", "Searing Blaze", "Mountain", "Skewer the Critics"] {
+        put(&mut game, them, name, Zone::Hand);
+    }
+    game.log = Some(vec![
+        "You plays Island".to_owned(),
+        "You casts Thought-Knot Seer".to_owned(),
+        "Opponent plays Mountain".to_owned(),
+        "You draws a card".to_owned(),
+    ]);
+    let named = |game: &Game, zone: Zone, who: PlayerId, name: &str| -> Option<forge_engine::state::CardId> {
+        let p = game.player(who);
+        let list = match zone {
+            Zone::Hand => &p.hand,
+            Zone::Graveyard => &p.graveyard,
+            _ => &game.battlefield,
+        };
+        list.iter().copied().find(|id| game.card(*id).rules.name == name && game.card(*id).controller == who)
+    };
+    let hand = |game: &Game, who: PlayerId| game.player(who).hand.clone();
+    let cards = |ids: &[forge_engine::state::CardId]| ids.iter().map(|id| Choice::Card(*id)).collect::<Vec<_>>();
+    let texts = |list: &[&str]| list.iter().map(|t| Choice::Text((*t).to_owned())).collect::<Vec<_>>();
+    let mut written = Vec::new();
+    let mut write = |name: &str, ask: Value| {
+        if std::fs::write(out.join(format!("{name}.json")), ask.to_string()).is_ok() {
+            written.push(name.to_owned());
+        }
+    };
+    let ask =
+        |game: &Game,
+         question: Question,
+         source: Option<forge_engine::state::CardId>,
+         choices: Vec<Choice>,
+         min: usize,
+         max: usize| { view::ask(game, &Decision { player: me, question, source, choices, min, max }, None) };
+    let command = named(&game, Zone::Hand, me, "Kozilek's Command");
+    let passage = named(&game, Zone::Hand, me, "Fabled Passage");
+    let preordain = named(&game, Zone::Hand, me, "Preordain");
+    let seer = named(&game, Zone::Battlefield, me, "Thought-Knot Seer");
+    let cavern = named(&game, Zone::Hand, me, "Cavern of Souls");
+
+    // the mulligan, and the cards to put on the bottom after one
+    let mut opening = game.clone();
+    (opening.turn, opening.phase) = (0, Phase::Upkeep);
+    write("ask-01-mulligan", ask(&opening, Question::Mulligan, None, vec![Choice::Yes, Choice::No], 1, 1));
+    let h = hand(&opening, me);
+    write("ask-02-bottom", ask(&opening, Question::Bottom, None, cards(&h), 2, 2));
+    // a search of my library for a basic land
+    let lands: Vec<_> = game
+        .player(me)
+        .library
+        .iter()
+        .copied()
+        .filter(|id| game.card(*id).rules.types.supertypes.contains(&Supertype::Basic))
+        .collect();
+    write("ask-03-search", ask(&game, Question::Find("cards to put into Hand".into()), passage, cards(&lands), 0, 1));
+    // scry 2, then the order of what stays; surveil 3
+    let top: Vec<_> = game.player(me).library.iter().take(3).copied().collect();
+    write("ask-04-scry", ask(&game, Question::ScryBottom, preordain, cards(&top[..2]), 0, 2));
+    write("ask-05-scry-top", ask(&game, Question::ScryTop, preordain, cards(&top), 3, 3));
+    write("ask-06-surveil", ask(&game, Question::Surveil, None, cards(&top), 0, 3));
+    // modes, X and the cards of a graveyard
+    let modes = [
+        "Target player creates a 0/1 colorless Eldrazi Spawn creature token with \"Sacrifice this creature: Add {C}.\"",
+        "Target player scries X, then draws a card.",
+        "Exile target creature with mana value X or less.",
+        "Exile up to X target cards from graveyards.",
+    ];
+    let mode = modes.iter().map(|t| Choice::Mode((*t).to_owned())).collect();
+    write("ask-07-mode", ask(&game, Question::Mode, command, mode, 2, 2));
+    write("ask-08-x", ask(&game, Question::X, command, (0..=5).map(Choice::Number).collect(), 1, 1));
+    let grave = game.player(me).graveyard.clone();
+    write("ask-09-graveyard", ask(&game, Question::Find("cards to put into Hand".into()), None, cards(&grave), 0, 2));
+    // a card from their hand, which Thought-Knot Seer shows
+    let theirs = hand(&game, them);
+    write("ask-10-their-hand", ask(&game, Question::Find("a card to exile".into()), seer, cards(&theirs), 1, 1));
+    // colors, a creature type among all of them, and a card to name among all
+    let colors = texts(&["white", "blue", "black", "red", "green"]);
+    write("ask-11-color", ask(&game, Question::Choose(Wanted::Colors), cavern, colors, 1, 1));
+    let types = std::cell::RefCell::new(std::collections::BTreeSet::new());
+    library.names(|f| {
+        if f.types.core.contains(&CoreType::Creature) {
+            types.borrow_mut().extend(f.types.subtypes.iter().cloned());
+        }
+        false
+    });
+    let types: Vec<String> = types.into_inner().into_iter().collect();
+    let type_choices = types.iter().map(|t| Choice::Text(t.clone())).collect();
+    write("ask-12-type", ask(&game, Question::Choose(Wanted::Type), cavern, type_choices, 1, 1));
+    let mut names: Vec<&str> = library.fronts(|_| true);
+    names.sort_unstable();
+    names.dedup();
+    // a tenth of them, which is still thousands, to keep the fixture small
+    let name_choices = names.iter().step_by(10).map(|n| Choice::Text((*n).to_owned())).collect();
+    write("ask-13-name", ask(&game, Question::Choose(Wanted::Name), None, name_choices, 1, 1));
+    // yes or no, and paying unless
+    write("ask-14-may", ask(&game, Question::May("Draw a card.".into()), seer, vec![Choice::Yes, Choice::No], 1, 1));
+    let unless = Question::PayUnless { text: "Counter it unless its controller pays {3}.".into(), paid: false };
+    write("ask-15-pay-unless", ask(&game, unless, None, vec![Choice::Yes, Choice::No], 1, 1));
+    // the order of triggers, which shows what resolves first
+    let field: Vec<_> = game.battlefield.iter().copied().filter(|id| game.card(*id).controller == me).collect();
+    let trigger = |source: forge_engine::state::CardId, text: &str| Choice::Trigger {
+        source,
+        about: Vec::new(),
+        amount: 0,
+        text: text.to_owned(),
+    };
+    let triggers = vec![
+        trigger(field[4], "When Thought-Knot Seer leaves the battlefield, target opponent draws a card."),
+        trigger(field[3], "Add {C}{C}."),
+        trigger(field[0], "Whenever you play a land, scry 1."),
+    ];
+    write("ask-16-triggers", ask(&game, Question::OrderTriggers, None, triggers, 3, 3));
+    // two piles, Fact or Fiction style, and dice
+    let piles = texts(&["[Lightning Bolt, Thought-Knot Seer]", "[Counterspell, Grizzly Bears, Opt]"]);
+    write("ask-17-piles", ask(&game, Question::Choose(Wanted::Either), command, piles, 1, 1));
+    write("ask-18-dice", ask(&game, Question::RollAgain, seer, [3, 5, 1].map(Choice::Number).to_vec(), 0, 3));
+    // a draft from a spellbook, a keyword, and whom to choose
+    let draft = texts(&["Lightning Bolt", "Counterspell", "Grizzly Bears"]);
+    write("ask-19-draft", ask(&game, Question::Draft, command, draft, 1, 1));
+    let kws = texts(&["Flying", "First strike", "Vigilance", "Trample", "Haste"]);
+    write("ask-20-keyword", ask(&game, Question::Keyword, seer, kws, 1, 1));
+    write("ask-21-who", ask(&game, Question::Who, seer, vec![Choice::Player(me), Choice::Player(them)], 1, 1));
+    // discarding two from the hand, picked on the table
+    let h = hand(&game, me);
+    write("ask-22-discard", ask(&game, Question::Discard, None, cards(&h), 2, 2));
+    // the end of a game, won and lost
+    let board = view::board(&game, me, None);
+    write("ask-23-won", json!({ "over": "You won on turn 9.", "board": board }));
+    write("ask-24-lost", json!({ "over": "Opponent won on turn 7.", "board": board }));
+    written
 }
