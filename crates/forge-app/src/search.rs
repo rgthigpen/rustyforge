@@ -134,6 +134,9 @@ pub struct Item {
     pub kind: &'static str,
     pub legendary: bool,
     pub basic: bool,
+    /// How many a deck may have whatever its format says: any number (basic lands and the like), or a card's own
+    /// limit (`DeckLimit`).
+    pub most: Option<usize>,
 }
 
 /// A format `f:` can name.
@@ -426,12 +429,13 @@ impl Index {
                 kind: kind_of(core),
                 legendary,
                 basic: rules.basic_land(),
+                most: if rules.any_number() { Some(999) } else { rules.deck_limit() },
                 name,
             };
             by_name.insert(item.name.to_lowercase(), items.len());
             items.push(item);
         }
-        items.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        items.sort_by_key(|a| a.name.to_lowercase());
         let by_name = items.iter().enumerate().map(|(i, it)| (it.name.to_lowercase(), i)).collect();
         Self { items, by_name, formats: fmts, printings, last: Mutex::new(None) }
     }
@@ -452,6 +456,18 @@ impl Index {
     /// Every card name, lower case, with its index: for finding the nearest name.
     pub fn names(&self) -> impl Iterator<Item = (usize, &str)> {
         self.items.iter().enumerate().map(|(i, it)| (i, it.names[0].as_str()))
+    }
+
+    /// The newest editions of a kind (`Expansion`, `Core`), released by now: what the panel's set word steps through.
+    pub fn recent_sets(&self, most: usize) -> Vec<String> {
+        let today = crate::printings::today();
+        self.printings
+            .editions
+            .iter()
+            .filter(|e| matches!(e.kind.as_str(), "Expansion" | "Core") && e.date <= today)
+            .take(most)
+            .map(|e| e.code.clone())
+            .collect()
     }
 
     /// How a card stands in a format, by the format's name.
@@ -500,7 +516,7 @@ impl Index {
         };
         let newest = |it: &Item| it.printings.first().map_or(usize::MAX, |p| p.edition);
         let rarest = |it: &Item| u8::BITS - it.rarities.leading_zeros();
-        let by: Box<dyn Fn(&Item, &Item) -> std::cmp::Ordering> = match order {
+        let by: Box<Compare> = match order {
             Order::Name => Box::new(|_, _| std::cmp::Ordering::Equal),
             Order::Cmc => Box::new(|a, b| a.mv.cmp(&b.mv)),
             Order::Color => Box::new(move |a, b| rank_color(a).cmp(&rank_color(b))),
@@ -545,6 +561,7 @@ impl Index {
             "number": number,
             "playable": item.playable,
             "basic": item.basic,
+            "most": item.most,
             "legendary": item.legendary,
         })
     }
@@ -559,6 +576,9 @@ fn rarity_rank(r: char) -> u8 {
         _ => 0,
     }
 }
+
+/// How two cards are sorted.
+type Compare = dyn Fn(&Item, &Item) -> std::cmp::Ordering;
 
 // ---- the query ---------------------------------------------------------------------------------------------------
 

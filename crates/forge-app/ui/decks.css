@@ -1,0 +1,120 @@
+/* Where the deck builder's things are and how big: the same for every skin. Colours, fonts and the drawn steel are in
+   skins/. */
+
+.layer > .dk-part { left: 0; top: 0; width: 1440px; height: 900px; pointer-events: none; z-index: 0; }
+.layer > .dk-over { z-index: 10; }
+.dk-part > svg.dk-slab { left: 0; top: 0; pointer-events: auto; }
+.dk-part > * { position: absolute; pointer-events: auto; }
+.dk-part > .mword, .dk-part > .dk-tag, .dk-part > .dk-badge, .dk-part > .dk-ember, .dk-part > .dk-later, .dk-part > .dk-found,
+.dk-part > .dk-badnote, .dk-part > .dk-dent, .dk-part > .dk-slot-word, .dk-part > .dk-pageno, .dk-part > .dk-print,
+.dk-part > .dk-credit, .dk-part > .dk-saved, .dk-part > .dk-fault, .dk-part > .dk-code.static, .dk-part > .dk-veil,
+.dk-part > .dk-scrim, .dk-part > .dk-plate, .dk-part > .dk-adv-title, .dk-part > .dk-adv-label, .dk-part > .dk-rules { pointer-events: none; }
+.dk-part > .dk-veil, .dk-part > .dk-scrim { left: 0; top: 0; width: 1440px; height: 900px; pointer-events: auto; }
+.dk-plate { left: 14px; top: 8px; width: 1412px; height: 884px; overflow: hidden; border-radius: 6px; }
+.dk-plate > svg { position: absolute; left: -14px; top: -8px; }
+
+/* the search box and the panel */
+.dk-qwell { box-sizing: border-box; border-radius: 4px; pointer-events: none; }
+.dk-glass { position: absolute; pointer-events: none; }
+.dk-query { box-sizing: border-box; resize: none; border: 0; padding: 2px 4px; background: transparent; font-size: 22px; line-height: 27px;
+  outline: none; overflow: hidden; user-select: text; -webkit-user-select: text; }
+.dk-found { font-size: 28px; line-height: 40px; white-space: nowrap; }
+.dk-advanced { height: 34px; padding: 0 4px !important; font-size: 21px; line-height: 34px; white-space: nowrap; }
+.dk-badnote { font-size: 15px; line-height: 1.15; white-space: normal; }
+.dk-tag { font-size: 17px; white-space: nowrap; }
+.dk-tag.static { position: static; }
+.dk-mark { border-radius: 50%; padding: 0 !important; text-align: center !important; font-family: Mana; }
+.dk-opt { height: 34px; padding: 0 3px !important; font-size: 20px; line-height: 34px; white-space: nowrap; }
+.dk-opt.small { font-size: 19px; }
+.dk-opt.cmp { font-size: 28px; }
+.dk-opt.cmp.big { font-size: 30px; height: 36px; }
+
+/* the results */
+.dk-card { cursor: pointer; }
+.dk-badge { border-radius: 50%; text-align: center; z-index: 5; }
+.dk-ember { position: absolute; overflow: visible; z-index: 4; }
+.dk-later { text-align: center; font-size: 13px; white-space: nowrap; }
+.dk-next { width: 44px; height: 70px; padding: 0 !important; font-size: 72px; line-height: 60px; text-align: center !important; }
+.dk-pageno { width: 60px; text-align: center; font-size: 15px; }
+
+/* the deck */
+.dk-name { height: 54px; box-sizing: border-box; border: 0; padding: 0 4px; background: transparent; font-size: 42px; outline: none;
+  user-select: text; -webkit-user-select: text; }
+.dk-name.small { height: 40px; font-size: 27px; }
+.dk-name.big { height: 60px; font-size: 48px; }
+.dk-format { height: 44px; padding: 0 6px !important; font-size: 30px; line-height: 44px; white-space: nowrap; }
+.dk-format.static { height: 40px; line-height: 40px; }
+.dk-shards { display: flex; align-items: center; gap: 16px; }
+.dk-shard { display: flex; align-items: center; gap: 7px; }
+.dk-shard-n { font-size: 30px; line-height: 1; }
+.dk-ways, .dk-styles { display: flex; gap: 14px; }
+.dk-way { height: 40px; padding: 0 4px !important; font-size: 23px; line-height: 40px; white-space: nowrap; }
+.dk-variants { display: flex; align-items: baseline; gap: 16px; height: 50px; white-space: nowrap; }
+.dk-variant { height: 50px; padding: 0 4px !important; font-size: 20px; line-height: 50px; white-space: nowrap; }
+.dk-variant.on { font-size: 33px; }
+.dk-count { display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }
+.dk-count-n { font-size: 96px; line-height: .92; letter-spacing: -3px; }
+.dk-count.small .dk-count-n { font-size: 60px; letter-spacing: -2px; }
+.dk-count-of { font-size: 28px; line-height: 1; }
+.dk-count.small .dk-count-of { font-size: 24px; }
+.dk-from { font-size: 17px; }
+.dk-fault { font-size: 17px; line-height: 1.15; white-space: normal; }
+.dk-saved { text-align: center; font-size: 62px; line-height: 1; }
+.dk-try { height: 46px; }
+.dk-slot { border-radius: 6px; font-size: 54px; line-height: 1; text-align: center !important; }
+.dk-slot-word { text-align: center; font-size: 16px; white-space: nowrap; }
+.dk-bracket-n { margin-top: -4px; font-size: 60px; line-height: .95; }
+.dk-why { margin-top: 4px; font-size: 17px; line-height: 1.12; white-space: normal; }
+.dk-dent { border-radius: 4px; }
+.dk-dent-row { position: absolute; left: 8px; right: 8px; bottom: 5px; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.dk-dent-glyph { flex: none; width: 24px; height: 24px; border-radius: 50%; font-family: Mana; font-size: 15px; line-height: 24px; text-align: center; }
+.dk-dent-n { font-size: 28px; line-height: 1; }
+.dk-dent-word { font-size: 19px; line-height: 1; }
+.dk-code { height: 20px; padding: 0 2px !important; font-size: 13px; line-height: 20px; white-space: nowrap; z-index: 6; }
+.dk-code.static { font-size: 12px; line-height: 18px; }
+.dk-corner { display: flex; gap: 6px; }
+.dk-corner .corner { position: static; }
+
+/* a card looked at closely */
+.dk-credit { font-size: 20px; line-height: 1.25; white-space: normal; }
+.dk-stepper { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+.dk-step-label { width: 118px; font-size: 24px; }
+.dk-step { width: 54px; height: 64px; padding: 0 !important; font-size: 64px; line-height: 1; text-align: center !important; }
+.dk-step[disabled] { opacity: .3; }
+.dk-step-n { width: 92px; text-align: center; line-height: 1; }
+.dk-print { width: 96px; text-align: center; white-space: nowrap; }
+.dk-print-top { font-size: 20px; line-height: 1.1; }
+.dk-print-num { font-size: 16px; }
+.dk-print-year { font-size: 17px; line-height: 1.1; }
+.dk-gem { font-family: Mana; font-size: 15px; }
+.dk-formats { display: flex; flex-wrap: wrap; column-gap: 30px; row-gap: 6px; }
+.dk-legal { font-size: 34px; line-height: 1.3; white-space: nowrap; }
+.dk-rules { font-size: 19px; line-height: 1.3; white-space: pre-wrap; max-height: 130px; overflow: hidden; }
+
+/* advanced search */
+.dk-adv-title { margin: 0; font-size: 50px; line-height: 1; }
+.dk-adv-label { font-size: 21px; white-space: nowrap; }
+.dk-field { box-sizing: border-box; height: 46px; border: 0; border-radius: 4px; padding: 0 12px; font-size: 22px; line-height: 46px; outline: none;
+  user-select: text; -webkit-user-select: text; }
+.dk-field.num { text-align: center; }
+.dk-adv-query { min-height: 40px; padding-bottom: 8px; font-size: 26px; line-height: 34px; white-space: normal; overflow-wrap: anywhere; }
+
+/* import and export */
+.dk-tabs { display: flex; align-items: baseline; gap: 34px; }
+.dk-kind-row { display: flex; align-items: baseline; gap: 16px; white-space: nowrap; }
+.dk-kind { font-size: 27px; }
+.dk-source { font-size: 19px; }
+.dk-open { height: 40px; font-size: 21px; }
+.dk-paste { box-sizing: border-box; resize: none; border: 0; border-radius: 4px; padding: 12px 16px; font-size: 21px; line-height: 1.35; outline: none;
+  user-select: text; -webkit-user-select: text; }
+.dk-lines { display: flex; flex-direction: column; overflow-y: auto; overflow-x: hidden; }
+.dk-line { min-height: 28px; display: flex; align-items: baseline; gap: 12px; white-space: nowrap; font-size: 21px; line-height: 28px; flex: none; }
+.dk-line.l-blank { min-height: 14px; height: 14px; }
+.dk-line.l-header { font-size: 25px; line-height: 32px; min-height: 32px; }
+.dk-line.l-out { font-size: 20px; line-height: 26px; min-height: 26px; user-select: text; -webkit-user-select: text; }
+.dk-line-text { overflow: hidden; text-overflow: ellipsis; }
+.dk-fix { height: 28px; padding: 0 4px !important; font-size: 21px; line-height: 28px; }
+.dk-line-note { font-size: 18px; }
+.dk-types { display: flex; flex-direction: row; gap: 28px; padding: 8px 18px; z-index: 20; }
+.dk-types-col { display: flex; flex-direction: column; }
+.dk-types .format { height: 34px; line-height: 34px; font-size: 22px; }

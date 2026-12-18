@@ -313,6 +313,13 @@ fn search_cards(table: State<'_, Table>, query: String, page: usize, per: usize)
     Ok(json!({ "count": found.cards.len(), "cards": cards, "bad": found.bad, "order": found.order, "page": page, "pages": pages, "ms": ms }))
 }
 
+/// What the search panel steps through: recent sets.
+#[tauri::command(async)]
+fn builder_lists(table: State<'_, Table>) -> Result<Value, String> {
+    let world = world(&table)?;
+    Ok(json!({ "sets": world.index().recent_sets(16) }))
+}
+
 /// A card looked at closely: its text, printings and legality.
 #[tauri::command(async)]
 fn card_detail(table: State<'_, Table>, name: String) -> Result<Value, String> {
@@ -480,6 +487,7 @@ fn main() {
             quit,
             current,
             search_cards,
+            builder_lists,
             card_detail,
             deck_open,
             deck_check,

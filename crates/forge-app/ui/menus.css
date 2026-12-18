@@ -7,10 +7,10 @@
 .mword.wrap { white-space: normal; width: 560px; }
 
 .title { margin: 0; font-size: 156px; line-height: 1; letter-spacing: -2px; white-space: nowrap; }
-.billet { display: block; box-sizing: border-box; padding: 0 0 6px 8px !important; text-align: center !important; }
+.billet { display: block; box-sizing: border-box; padding: 0 !important; text-align: center !important; }
 .billet > span { position: relative; display: block; transform: rotate(-3deg); }
 .item { height: 60px; padding: 0 8px !important; font-size: 54px; line-height: 60px; transform: rotate(-5deg); transform-origin: left center; }
-.item.later { height: 44px; padding: 0 6px !important; font-size: 31px; line-height: 44px; }
+.item.later { height: 44px; padding: 0 6px !important; font-size: 27px; line-height: 44px; }
 .later-word { font-size: 21px; transform: rotate(-5deg); transform-origin: left center; }
 .corner { height: 46px; padding: 0 8px !important; font-size: 23px; font-weight: 600; }
 .underlined { font-size: 25px; font-weight: 600; height: 46px; }
@@ -68,8 +68,11 @@
 .pick-box { overflow-y: auto; overflow-x: hidden; }
 .pick-inner { position: relative; width: 1440px; }
 .pick-inner > * { position: absolute; }
-.pick-label { width: 250px; text-align: center; font-size: 28px; line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
-.pick-fault { width: 250px; text-align: center; font-size: 19px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.pick-formats { display: flex; align-items: baseline; gap: 14px; height: 40px; white-space: nowrap; }
+.pick-formats .format { height: 40px; font-size: 22px; line-height: 40px; }
+.pick-format { width: 220px; text-align: center; font-size: 18px; white-space: nowrap; pointer-events: none; }
+.pick-label { width: 220px; text-align: center; font-size: 28px; line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.pick-fault { width: 220px; text-align: center; font-size: 19px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
 .big-word { font-size: 27px; }
 .chance { width: 354px; text-align: center; }
 .chance-title { font-size: 27px; line-height: 1.1; }

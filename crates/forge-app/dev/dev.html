@@ -8,6 +8,7 @@
      pictures come from the app only, so cards are drawn. -->
 <link rel="stylesheet" href="../ui/table.css">
 <link rel="stylesheet" href="../ui/menus.css">
+<link rel="stylesheet" href="../ui/decks.css">
 <link rel="stylesheet" href="../ui/skins/anvil/skin.css">
 <style>
   #fixtures { position: fixed; right: 4px; top: 4px; z-index: 99999; font: 12px system-ui; opacity: .35; }
@@ -41,6 +42,16 @@ window.__TAURI__ = {
         return fetch(`menus/problems-${args.kind}-${format}.json`).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
       }
       if (cmd === "start") throw "The page without the app starts no games.";
+      // the deck builder, from dev/decks: a few searches, a burn deck and a Commander deck as the app checked them
+      const fx = (n) => fetch(`decks/${n}.json`).then((r) => r.json());
+      if (cmd === "builder_lists") return fx("lists");
+      if (cmd === "search_cards") { const all = await fx("search"); return all[`${args.query}|${args.per}`] ?? Object.values(all).find((v, i) => i === (args.per === 7 ? 3 : 0)); }
+      if (cmd === "card_detail") { const all = await fx("detail"); return all[args.name] ?? all["Lightning Bolt"]; }
+      if (cmd === "deck_open") { const all = await fx("open"); return structuredClone(args.id.includes("commander") ? all.commander : all.duel); }
+      if (cmd === "deck_check") { const all = await fx("check"); return args.draft.kind === "duel" ? all.duel : all.commander; }
+      if (cmd === "deck_import") return fx("import");
+      if (cmd === "deck_export") { const all = await fx("export"); return all[args.style]; }
+      if (cmd === "deck_save") return { id: "own:Boros Burn.dck" };
       if (cmd === "current") {
         // ?menu: the menus, with no game being played
         if (params.has("menu")) return null;
@@ -56,8 +67,16 @@ window.__TAURI__ = {
 <script src="../ui/skins/anvil/skin.js"></script>
 <script src="../ui/table.js"></script>
 <script src="../ui/menus.js"></script>
+<script src="../ui/query.js"></script>
+<script src="../ui/decks.js"></script>
 <script src="../ui/app.js"></script>
 <script>
+// ?decks=duel or ?decks=commander opens the deck builder; &look=<name>, &adv, &import
+if (params.get("decks")) {
+  setTimeout(() => {
+    window.Menus.build(`new:${params.get("decks")}`);
+  }, 300);
+}
 // ?click=<card id> clicks that card once the board is drawn, to see what clicking it shows
 if (params.get("click")) {
   setTimeout(() => document.querySelector(`.card[data-id="${params.get("click")}"]`)?.click(), 700);

@@ -1,0 +1,1297 @@
+// The deck builder: a search panel on its own plate at the left, the cards it finds at the right, the deck under the
+// crack as piles; a card looked at closely; the advanced search; import and export. The search, the deck's rules and
+// the files are the app's (src/search.rs, builder.rs, deckio.rs); this places things and says what they are.
+"use strict";
+
+window.Decks = (() => {
+  const { el, px } = window.Table;
+  const Q = window.Query;
+
+  const G = { W: "\ue600", U: "\ue601", B: "\ue602", R: "\ue603", G: "\ue604", C: "\ue904" };
+  const COLOR = { W: "white", U: "blue", B: "black", R: "red", G: "green", C: "colorless" };
+  const DIGIT = ["\ue605", "\ue606", "\ue607", "\ue608", "\ue609", "\ue60a", "\ue60b", "\ue60c"];
+  const KINDS = [["creature", "\ue61f", "Creatures"], ["planeswalker", "\ue623", "Planeswalkers"], ["battle", "\ue9d1", "Battles"], ["instant", "\ue621", "Instants"],
+    ["sorcery", "\ue624", "Sorceries"], ["artifact", "\ue61e", "Artifacts"], ["enchantment", "\ue620", "Enchantments"], ["land", "\ue622", "Lands"]];
+  const GLYPH = Object.fromEntries(KINDS.map(([k, g]) => [k, g]));
+  const GEM = "\ue96c";
+  const RARE = [["c", "common"], ["u", "uncommon"], ["r", "rare"], ["m", "mythic"]];
+  const RORDER = { c: 0, common: 0, u: 1, uncommon: 1, r: 2, rare: 2, s: 3, special: 3, m: 4, mythic: 4 };
+  // the formats a constructed deck steps through, and the Commander variants along the crack
+  const FORMATS = ["Modern", "Pioneer", "Standard", "Legacy", "Vintage", "Pauper", "Historic", "Any"];
+  const VARIANTS = [["commander", "Commander"], ["brawl", "Brawl"], ["oathbreaker", "Oathbreaker"], ["tiny", "Tiny Leaders"], ["duelcmd", "Duel Commander"]];
+  const FKEY = { Modern: "modern", Pioneer: "pioneer", Standard: "standard", Legacy: "legacy", Vintage: "vintage", Pauper: "pauper", Historic: "historic",
+    commander: "commander", brawl: "brawl", oathbreaker: "oathbreaker", duelcmd: "duel" };
+  const FL = ["modern", "pioneer", "standard", "legacy", "vintage", "pauper", "commander", "brawl", "oathbreaker", "historic"];
+  const FNAME = { standard: "Standard", pioneer: "Pioneer", modern: "Modern", legacy: "Legacy", vintage: "Vintage", pauper: "Pauper", commander: "Commander",
+    edh: "Commander", brawl: "Brawl", oathbreaker: "Oathbreaker", historic: "Historic", duel: "Duel Commander", tlr: "Tiny Leaders" };
+  const KWS = ["flying", "trample", "haste", "vigilance", "deathtouch", "lifelink", "first strike", "double strike", "reach", "flash", "hexproof", "menace",
+    "defender", "indestructible", "ward", "prowess"];
+  const TILT = [-1.2, 0.8, -0.4, 1.4, -0.9, 0.5, 1.1, -1.5, 0.3, -0.6, 1.2, -0.3, 0.7, -1];
+  const JAG = [-5, 9, -7, 6, -10, 8, -4, 10, -8, 5, -6, 7, -9, 4, 8, -5, 6];
+  const crackPts = (y0, rise) => { const pts = []; for (let x = -20, i = 0; x <= 1470; x += 90, i += 1) pts.push([x, y0 - (x * rise) / 1440 + (i ? JAG[i % JAG.length] : 0)]); return pts; };
+
+  const s = {
+    draft: null, saved: "", view: null,
+    q: "", base: "", mode: {}, page: 0, found: null, by: "mv",
+    look: null, adv: null, imp: null, armed: null, lists: { sets: [] },
+    status: "", ask: null, busy: false, types: false,
+  };
+  let host = null;
+  let nodes = {};
+
+  // ---- the deck ------------------------------------------------------------------------------------------------
+
+  const commanderKind = () => s.draft && s.draft.kind !== "duel" && s.draft.kind !== "ffa";
+  const strip = (d) => JSON.stringify({ ...d, id: undefined });
+  const dirty = () => !s.saved || strip(s.draft) !== s.saved;
+  const isOath = () => s.draft?.kind === "oathbreaker";
+
+  function startQuery() {
+    const d = s.draft;
+    if (!commanderKind()) return d.format && d.format !== "Any" ? `f:${FKEY[d.format] ?? d.format.toLowerCase()} ` : "";
+    const f = FKEY[d.kind] ? `f:${FKEY[d.kind]}` : "";
+    const id = s.view?.identity != null && d.commander.length ? ` id:${(s.view.identity || "c").toLowerCase()}` : "";
+    return (f + id).trim() + " ";
+  }
+
+  function open(h, id) {
+    host = h;
+    s.busy = true;
+    s.status = "";
+    window.Menus.state.screen = "decks";
+    host.draw();
+    if (!s.lists.sets.length) host.invoke("builder_lists").then((l) => { s.lists = l; }).catch(() => {});
+    host.invoke("deck_open", { id }).then((draft) => {
+      s.draft = draft;
+      s.saved = id.startsWith("new:") ? "" : strip(draft);
+      s.view = null; s.look = null; s.adv = null; s.imp = null; s.armed = null; s.page = 0; s.mode = {}; s.ask = null; s.types = false;
+      s.by = "mv";
+      s.q = startQuery();
+      s.busy = false;
+      host.draw();
+      check().then(() => {
+        // the commander's colours start the query as its id: term
+        if (commanderKind() && s.draft.commander.length && !Q.termIn(s.q, ["id"])) setQ(startQuery());
+      });
+      search();
+    }).catch((e) => { s.status = String(e); s.busy = false; host.draw(); });
+  }
+
+  let checking = 0;
+  function check() {
+    const n = ++checking;
+    return host.invoke("deck_check", { draft: s.draft }).then((v) => {
+      if (n !== checking) return;
+      s.view = v;
+      paintDeck();
+    }).catch((e) => { s.status = String(e); paintDeck(); });
+  }
+
+  // a change to the deck: drawn again once the app has looked at it
+  function changed() {
+    paintDeck();
+    check();
+  }
+
+  const section = (which) => (which === "side" ? s.draft.side : which === "commander" ? s.draft.commander : s.draft.main);
+  function mostOf(c) {
+    if (c?.most) return c.most;
+    if (c?.basic) return 999;
+    return commanderKind() ? 1 : 4;
+  }
+
+  // one more (or less) of a card in a section; a new line gets the printing given, else the card's default
+  function bump(name, d, which = "main", print = null) {
+    const list = section(which);
+    let line = list.find((l) => l.name === name);
+    const card = cardOf(name);
+    if (d > 0) {
+      const total = [...s.draft.main, ...s.draft.side].filter((l) => l.name === name).reduce((n, l) => n + l.count, 0);
+      if (which !== "commander" && card && total >= mostOf(card)) return;
+      if (!line) {
+        const p = print ?? (card?.set ? { set: card.set, number: card.number } : null);
+        line = { name, count: 0, set: p ? p.set : null, art: p ? `[${p.number}]` : null };
+        list.push(line);
+      }
+      line.count += d;
+    } else if (line) {
+      line.count += d;
+      if (line.count <= 0) list.splice(list.indexOf(line), 1);
+    }
+    changed();
+  }
+
+  // what the app said of a card last: from the deck's view, the results or the close look
+  function cardOf(name) {
+    const v = s.view;
+    const all = [...(v?.main ?? []), ...(v?.side ?? []), ...(v?.commander ?? []), ...(s.found?.cards ?? [])];
+    return all.find((c) => c.name === name) ?? (s.look?.card?.name === name ? s.look.card : null);
+  }
+
+  function choosePrint(name, p) {
+    for (const l of [...s.draft.main, ...s.draft.side, ...s.draft.commander]) {
+      if (l.name === name) { l.set = p.set; l.art = `[${p.number}]`; }
+    }
+    changed();
+  }
+
+  // ---- the search ----------------------------------------------------------------------------------------------
+
+  let searching = 0;
+  let typing = 0;
+  const per = () => (commanderKind() ? 7 : 14);
+  function search() {
+    const n = ++searching;
+    return host.invoke("search_cards", { query: s.q, page: s.page, per: per() }).then((r) => {
+      if (n !== searching) return;
+      s.found = r;
+      s.page = r.page;
+      paintResults();
+      paintPanel();
+    }).catch((e) => { s.status = String(e); paintPanel(); });
+  }
+
+  function setQ(q, now = true) {
+    s.q = q;
+    s.page = 0;
+    if (nodes.query && nodes.query.value !== q) nodes.query.value = q;
+    paintPanel();
+    clearTimeout(typing);
+    if (now) search(); else typing = setTimeout(search, 140);
+  }
+
+  // ---- drawing -------------------------------------------------------------------------------------------------
+
+  function part(layer, cls) {
+    const p = el("div", "dk-part " + (cls ?? ""));
+    layer.append(p);
+    return p;
+  }
+
+  function word(text, x, y, cls, style = {}) {
+    return el("div", "mword " + (cls ?? ""), { left: px(x), top: px(y), ...style }, text);
+  }
+
+  function button(text, x, y, cls, onclick, style = {}) {
+    const b = el("button", "mbutton " + (cls ?? ""), { left: px(x), top: px(y), ...style }, text);
+    if (onclick) b.onclick = onclick;
+    return b;
+  }
+
+  // the molten billet, hugging its word, at the right of the place kept for it
+  function billet(text, x, y, w, size, onclick) {
+    const room = Math.round((w * 136) / 268);
+    const f = window.Skin.fit(text, size);
+    const bw = Math.min(f.w, w), bh = f.h;
+    const b = el("button", "billet", { left: px(x + w - bw), top: px(y + (room - bh) / 2), width: px(bw), height: px(bh), fontSize: px(size), lineHeight: px(bh) });
+    b.insertAdjacentHTML("beforeend", window.Skin.billet(bw, bh));
+    b.append(el("span", null, null, text));
+    b.onclick = onclick;
+    return b;
+  }
+
+  // a mark of the panel: a round pip, a disc, a glyph or a gem; lit or not
+  function mark(layer, o) {
+    const b = el("button", "dk-mark " + (o.cls ?? "") + (o.on ? " on" : ""), { left: px(o.x), top: px(o.y), width: px(o.d), height: px(o.d), lineHeight: px(o.d), fontSize: px(o.fs) }, o.ch);
+    b.setAttribute("aria-label", o.label);
+    b.setAttribute("aria-pressed", o.on ? "true" : "false");
+    if (o.bg) b.style.setProperty("--pip", o.bg);
+    b.onclick = o.click;
+    layer.append(b);
+    return b;
+  }
+
+  function opt(layer, text, x, y, on, click, o = {}) {
+    const b = el("button", "dk-opt " + (o.cls ?? "") + (on ? " on" : ""), { left: px(x), top: px(y) }, text);
+    b.setAttribute("aria-label", o.label ?? text);
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+    b.onclick = click;
+    layer.append(b);
+    return b;
+  }
+
+  function tag(layer, text, x, y) {
+    layer.append(el("div", "dk-tag", { left: px(x), top: px(y) }, text));
+  }
+
+  const ctxOf = (layer) => ({ layer, lit: new Map(), at: new Map(), picture: host.picture });
+
+  // a card from the app, at a place
+  function card(layer, c, size, x, y, turn, o = {}) {
+    const e = window.Table.card({ name: c.name, cost: c.cost, types: c.types, colors: c.colors, img: c.img }, size, { x, y, turn, upright: true, bare: true, look: o.look, z: o.z }, ctxOf(layer));
+    e.classList.add("dk-card");
+    if (o.op != null) e.style.opacity = o.op;
+    if (o.onclick) { e.onclick = o.onclick; e.classList.add("can"); }
+    if (o.look2) e.oncontextmenu = (ev) => { ev.preventDefault(); o.look2(); };
+    if (o.title) e.title = o.title;
+    return e;
+  }
+
+  function badge(layer, n, x, y, d = 26, bad = false) {
+    layer.append(el("div", "dk-badge" + (bad ? " bad" : ""), { left: px(x), top: px(y), width: px(d), height: px(d), lineHeight: px(d), fontSize: px(Math.round(d * 0.72)) }, String(n)));
+  }
+
+  // ember lines across what shows of a card that the game forbids
+  function ember(layer, x, y, w, h) {
+    layer.insertAdjacentHTML("beforeend", `<svg class="dk-ember" viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true" style="left:${px(x)};top:${px(y)};width:${px(w)};height:${px(h)}"><path d="M-3 31L12 24 20 29 36 13 45 19 58 7 69 15 84 4 103 10" fill="none" stroke="#ffc06a" stroke-width="2.4" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path><path d="M36 13l-3 14 5 13M69 15l4 12-6 13" fill="none" stroke="#ff7d1c" stroke-width="1.8" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path></svg>`);
+  }
+
+  function slab(stage, y0) {
+    const V = [];
+    for (let y = -20, i = 0; y <= 930; y += 70, i += 1) V.push([346 + (i ? JAG[i % JAG.length] * 0.7 : 0), y]);
+    const H = [[346, y0 - 2], ...crackPts(y0, 6).filter((p) => p[0] > 380)];
+    const hot = H.slice(0, 4);
+    stage.insertAdjacentHTML("beforeend", window.Skin.slab({
+      crack: H, forks: [V], plates: [{ pts: [[-20, -20], ...V, [-20, 930]], shade: 0.2 }],
+      glows: [{ pts: hot, w: 40, o: 0.55 }], warm: hot, hot: hot.slice(0, -1), white: hot.slice(0, -2),
+    }));
+    stage.lastChild.classList.add("svg-layer");
+  }
+
+  function draw(stage, h) {
+    host = h;
+    stage.replaceChildren();
+    if (!s.draft) {
+      slab(stage, 398);
+      const layer = el("div", "layer menus decks");
+      stage.append(layer);
+      layer.append(word(s.status || "Opening the deck…", 380, 420, s.status ? "ember" : "dim big-word"));
+      layer.append(button("Back", 24, 838, "corner", leave));
+      return;
+    }
+    if (s.imp) { drawImport(stage); return; }
+    const cmd = commanderKind();
+    slab(stage, cmd ? 198 : 398);
+    const layer = el("div", "layer menus decks");
+    stage.append(layer);
+    nodes = { layer };
+    buildSearchBox(layer);
+    nodes.panel = part(layer, "dk-panel");
+    nodes.results = part(layer, "dk-results");
+    nodes.deck = part(layer, "dk-deck");
+    buildHead(layer);
+    const corner = el("div", "dk-corner", { left: "14px", top: "838px" });
+    for (const [text, go] of [["Back", leave], ["Import", () => openImport("import")], ["Export", () => openImport("export")]]) {
+      const b = el("button", "corner", null, text);
+      b.onclick = go;
+      corner.append(b);
+    }
+    layer.append(corner);
+    nodes.over = part(layer, "dk-over");
+    paintPanel();
+    paintResults();
+    paintDeck();
+    if (s.look) paintLook();
+    if (s.adv) paintAdvanced();
+    if (s.ask) paintAsk();
+  }
+
+  // the search box: clearly a box to search in, with a magnifier and a caret
+  function buildSearchBox(layer) {
+    layer.append(el("div", "dk-qwell", { left: "20px", top: "14px", width: "308px", height: "94px" }));
+    layer.insertAdjacentHTML("beforeend", `<svg class="dk-glass" width="26" height="26" viewBox="0 0 34 34" aria-hidden="true" style="left:30px;top:24px"><circle cx="14" cy="14" r="10" fill="none" stroke-width="3.5"></circle><path d="M22 22l9 9" stroke-width="4.5" stroke-linecap="round"></path></svg>`);
+    const q = el("textarea", "dk-query", { left: "62px", top: "18px", width: "260px", height: "84px" });
+    q.setAttribute("aria-label", "Search cards (Scryfall syntax)");
+    q.placeholder = "Search cards";
+    q.spellcheck = false;
+    q.value = s.q;
+    q.oninput = () => setQ(q.value.replace(/\n/g, " "), false);
+    q.onkeydown = (e) => {
+      if (e.key === "Enter") { e.preventDefault(); clearTimeout(typing); s.page = 0; search(); }
+    };
+    layer.append(q);
+    nodes.query = q;
+  }
+
+  // ---- the panel: marks and words that write the query, lit by what it says ---------------------------------------
+
+  function paintPanel() {
+    const L = nodes.panel;
+    if (!L) return;
+    L.replaceChildren();
+    const q = s.q;
+    const f = s.found;
+    const bad = f?.bad ?? [];
+    nodes.layer?.querySelector(".dk-qwell")?.classList.toggle("bad", bad.length > 0);
+    const n = f?.count;
+    L.append(el("div", "dk-found", { left: "24px", top: "112px" }, n == null ? "" : `${n} ${n === 1 ? "card" : "cards"}`));
+    const adv = el("button", "dk-advanced", { left: "172px", top: "116px" }, "Advanced Search");
+    adv.onclick = openAdvanced;
+    L.append(adv);
+    if (bad.length) L.append(el("div", "dk-badnote", { left: "26px", top: "152px", width: "300px" }, `can't read ${bad.join(" ")}, left out`));
+    const dy = 26;
+    const pipsFor = (key, y, defOp) => {
+      const t = Q.termIn(q, [key]);
+      const op = t ? t.op : s.mode[key] ?? defOp;
+      const have = t ? Q.letters(t.v).toUpperCase() : "";
+      ["W", "U", "B", "R", "G", "C"].forEach((k, i) => {
+        const on = k === "C" ? have === "C" : have.includes(k);
+        mark(L, { cls: "m-pip", on, x: 26 + i * 40, y: y + dy, d: 30, fs: 18, ch: G[k], bg: `var(--pip-${k})`, label: (key === "c" ? "colour " : "identity ") + COLOR[k],
+          click: () => {
+            const next = k === "C" ? (have === "C" ? "" : "C") : [..."WUBRG"].filter((x) => (x === k ? !have.includes(x) : have.includes(x))).join("");
+            setQ(Q.rewrite(q, [key], next ? key + op + next.toLowerCase() : null));
+          } });
+      });
+      return t;
+    };
+    tag(L, "colour", 28, 160 + dy);
+    const ct = pipsFor("c", 182, ":");
+    const cur = ct ? (ct.op === ">=" ? ":" : ct.op) : s.mode.c ?? ":";
+    [["=", "exactly"], [":", "including"], ["<=", "at most"]].forEach(([op, w], i) => {
+      opt(L, w, [22, 104, 204][i], 216 + dy, !!ct && cur === op, () => { s.mode.c = op; if (ct) setQ(Q.rewrite(q, ["c"], "c" + op + ct.v)); else paintPanel(); }, { cls: "small" });
+    });
+    tag(L, "commander identity", 28, 258 + dy);
+    pipsFor("id", 280, ":");
+    // mana value: a comparison, and a disc per value
+    tag(L, "mana value", 28, 326 + dy);
+    const mt = Q.termIn(q, ["mv"]);
+    const mop = mt ? mt.op : s.mode.mv ?? "=";
+    const SHOW = { ":": "=", "=": "=", "<=": "≤", ">=": "≥", "<": "<", ">": ">", "!=": "≠" };
+    const CYCLE = ["=", "<=", ">="];
+    opt(L, SHOW[mop] ?? "=", 20, 344 + dy, !!mt, () => {
+      const nx = CYCLE[(CYCLE.indexOf(mop === ":" ? "=" : mop) + 1) % 3];
+      s.mode.mv = nx;
+      if (mt) setQ(Q.rewrite(q, ["mv"], "mv" + nx + mt.v)); else paintPanel();
+    }, { cls: "cmp", label: "comparison: " + mop });
+    for (let v = 0; v <= 7; v += 1) {
+      const on = mt && Number(mt.v) === v;
+      mark(L, { cls: "m-disc", on, x: 58 + v * 34, y: 347 + dy, d: 28, fs: 16, ch: DIGIT[v], label: "mana value " + v,
+        click: () => setQ(Q.rewrite(q, ["mv"], on ? null : "mv" + (mop === ":" ? "=" : mop) + v)) });
+    }
+    tag(L, "type", 28, 392 + dy);
+    KINDS.forEach(([k, g, name], i) => {
+      const on = !!Q.termIn(q, ["t"], (t) => t.v === k);
+      mark(L, { cls: "m-glyph", on, x: 22 + i * 37, y: 410 + dy, d: 34, fs: 22, ch: g, label: name,
+        click: () => setQ(Q.rewrite(q, ["t"], on ? null : "t:" + k, (t) => t.v === k)) });
+    });
+    tag(L, "rarity", 28, 458 + dy);
+    const rt = Q.termIn(q, ["r"]);
+    RARE.forEach(([k, name], i) => {
+      const on = rt && RORDER[rt.v] === RORDER[k];
+      mark(L, { cls: "m-gem g-" + k, on, x: 22 + i * 30, y: 476 + dy, d: 32, fs: 23, ch: GEM, label: name,
+        click: () => setQ(Q.rewrite(q, ["r"], on ? null : "r:" + k)) });
+    });
+    tag(L, "set", 170, 458 + dy);
+    const st = Q.termIn(q, ["s"]);
+    const SETL = s.lists.sets ?? [];
+    const si = st ? SETL.indexOf(st.v.toUpperCase()) : -1;
+    opt(L, st ? st.v.toUpperCase() : "every set", 166, 474 + dy, !!st, () => {
+      const nx = st && si < 0 ? null : SETL[si + 1];
+      setQ(Q.rewrite(q, ["s"], nx ? "s:" + nx.toLowerCase() : null));
+    });
+    // power and toughness: a comparison and a number, each a click to change
+    const pt = (key, name, x) => {
+      tag(L, name, x + 4, 524 + dy);
+      const t = Q.termIn(q, [key]);
+      const op = t ? t.op : s.mode[key] ?? ">=";
+      opt(L, SHOW[op] ?? op, x, 542 + dy, !!t, () => {
+        const nx = CYCLE[(CYCLE.indexOf(op === ":" ? "=" : op) + 1) % 3];
+        s.mode[key] = nx;
+        if (t) setQ(Q.rewrite(q, [key], key + nx + t.v)); else paintPanel();
+      }, { cls: "cmp", label: name + " comparison" });
+      opt(L, t ? t.v : "any", x + 26, 542 + dy, !!t, () => {
+        const nx = t ? Number(t.v) + 1 : 0;
+        setQ(Q.rewrite(q, [key], nx > 8 || Number.isNaN(nx) ? null : key + (op === ":" ? "=" : op) + nx));
+      }, { label: name });
+    };
+    pt("pow", "power", 22);
+    pt("tou", "toughness", 166);
+    tag(L, "keyword", 28, 590 + dy);
+    const kt = Q.termIn(q, ["k"]);
+    const ki = kt ? KWS.indexOf(kt.v) : -1;
+    opt(L, kt ? kt.v : "any", 22, 608 + dy, !!kt, () => {
+      const nx = kt && ki < 0 ? null : KWS[ki + 1];
+      setQ(Q.rewrite(q, ["k"], nx ? "k:" + (nx.includes(" ") ? `"${nx}"` : nx) : null));
+    });
+    tag(L, "legal in", 170, 590 + dy);
+    const ft = Q.termIn(q, ["f"]);
+    const fi = ft ? FL.indexOf(ft.v) : -1;
+    opt(L, ft ? FNAME[ft.v] ?? ft.v : "any format", 166, 608 + dy, !!ft, () => {
+      const nx = ft && fi < 0 ? null : FL[fi + 1];
+      setQ(Q.rewrite(q, ["f"], nx ? "f:" + nx : null));
+    });
+    if (s.status) L.append(el("div", "dk-badnote", { left: "26px", top: "690px", width: "300px" }, s.status));
+  }
+
+  // ---- what the search found -------------------------------------------------------------------------------------
+
+  function paintResults() {
+    const L = nodes.results;
+    if (!L) return;
+    L.replaceChildren();
+    const f = s.found;
+    if (!f) return;
+    const cmd = commanderKind();
+    const inDeck = (name) => [...s.draft.main, ...s.draft.side].filter((l) => l.name === name).reduce((n, l) => n + l.count, 0);
+    const lead = new Set(s.draft.commander.map((l) => l.name));
+    f.cards.forEach((c, i) => {
+      const size = cmd ? 110 : 118;
+      const x = cmd ? 384 + i * 144 : 384 + (i % 7) * 148;
+      const y = cmd ? 24 : 24 + Math.floor(i / 7) * 184;
+      const n = inDeck(c.name);
+      const full = n >= mostOf(c) || lead.has(c.name);
+      const later = !c.playable;
+      card(L, c, size, x, y, TILT[i], {
+        op: full ? 0.42 : 1, look: later ? "dim" : s.armed != null ? "usable" : undefined,
+        title: c.name + (later ? "\ncan't be played yet" : ""),
+        onclick: () => (later ? lookAt(c.name) : pick(c)),
+        look2: () => lookAt(c.name),
+      });
+      if (n) badge(L, n, x - 9, y + Math.round(size * 1.4) - 29);
+      if (later) L.append(el("div", "dk-later", { left: px(x - 10), top: px(y + Math.round(size * 1.4) + 2), width: px(size + 20) }, "can't be played yet"));
+    });
+    if (!f.cards.length) L.append(word("No card is like that", 390, cmd ? 80 : 120, "dim big-word"));
+    if (f.pages > 1) {
+      const next = el("button", "dk-next", { left: "1392px", top: cmd ? "66px" : "160px" }, "›");
+      next.setAttribute("aria-label", "More cards");
+      next.onclick = () => { s.page = (s.page + 1) % f.pages; search(); };
+      L.append(next);
+      L.append(el("div", "dk-pageno", { left: "1384px", top: cmd ? "136px" : "230px" }, `${f.page + 1}/${f.pages}`));
+    }
+  }
+
+  // a card clicked in the results: into the deck, or into the command zone while a place there is open
+  function pick(c) {
+    if (s.armed != null) {
+      const p = c.set ? { set: c.set, number: c.number } : null;
+      s.draft.commander[s.armed] = { name: c.name, count: 1, set: p?.set ?? null, art: p ? `[${p.number}]` : null };
+      s.draft.commander = s.draft.commander.filter(Boolean);
+      disarm();
+      changed();
+      check().then(() => { if (!s.armed) setQ(Q.rewrite(s.q, ["id"], s.view?.identity != null ? "id:" + (s.view.identity || "c").toLowerCase() : null)); });
+      return;
+    }
+    bump(c.name, 1, "main");
+    paintResults();
+  }
+
+  // ---- the deck under the crack ---------------------------------------------------------------------------------
+
+  function buildHead(layer) {
+    const cmd = commanderKind();
+    const name = el("input", "dk-name" + (cmd ? " small" : ""), cmd ? { left: "1196px", top: "200px", width: "240px" } : { left: "376px", top: "414px", width: "300px" });
+    name.setAttribute("aria-label", "Deck name");
+    name.value = s.draft.name;
+    name.oninput = () => { s.draft.name = name.value; paintDeck(); };
+    layer.append(name);
+    nodes.name = name;
+  }
+
+  function paintDeck() {
+    const L = nodes.deck;
+    if (!L) return;
+    L.replaceChildren();
+    const d = s.draft;
+    const v = s.view;
+    const cmd = commanderKind();
+    if (nodes.name && document.activeElement !== nodes.name) nodes.name.value = d.name;
+    // the format, or the Commander variants along the crack
+    if (cmd) {
+      const row = el("div", "dk-variants", { left: "376px", top: "208px" });
+      row.setAttribute("role", "radiogroup");
+      for (const [k, w] of VARIANTS) {
+        const b = el("button", "dk-variant" + (k === d.kind ? " on" : ""), null, w);
+        b.setAttribute("role", "radio");
+        b.setAttribute("aria-checked", k === d.kind ? "true" : "false");
+        // the chosen one opens every kind of deck, constructed formats too
+        b.onclick = () => (k === d.kind ? toggleTypes() : setVariant(k));
+        row.append(b);
+      }
+      L.append(row);
+    } else {
+      const f = el("button", "dk-format", { left: "684px", top: "420px" }, d.format || "Any");
+      f.setAttribute("aria-label", `Format: ${d.format}. Change it`);
+      f.onclick = toggleTypes;
+      L.append(f);
+      const sh = el("div", "dk-shards", { left: "836px", top: "428px" });
+      for (const [k, n] of v?.shards ?? []) {
+        const one = el("span", "dk-shard");
+        const p = window.Table.pip(k, 28, "dk-shard-pip");
+        one.append(p, el("span", "dk-shard-n", null, String(n)));
+        one.setAttribute("aria-label", `${n} ${COLOR[k]} mana symbols`);
+        sh.append(one);
+      }
+      L.append(sh);
+    }
+    const ways = el("div", "dk-ways", cmd ? { left: "930px", top: "216px" } : { left: "990px", top: "424px" });
+    ways.setAttribute("role", "radiogroup");
+    for (const [k, w] of [["mv", "Mana value"], ["type", "Type"]]) {
+      const b = el("button", "dk-way" + (k === s.by ? " on" : ""), null, w);
+      b.setAttribute("role", "radio");
+      b.setAttribute("aria-checked", k === s.by ? "true" : "false");
+      b.onclick = () => { s.by = k; paintDeck(); };
+      ways.append(b);
+    }
+    L.append(ways);
+    // the ways go right of the variants, however long they are
+    if (cmd) { const row = L.querySelector(".dk-variants"); ways.style.left = px(Math.max(930, 376 + (row?.offsetWidth ?? 0) + 30)); }
+    // how many of how many
+    const count = v?.count ?? 0, target = v?.target ?? (cmd ? 100 : 60);
+    const box = el("div", "dk-count" + (cmd ? " small" : ""), cmd ? { left: "1198px", top: "262px" } : { left: "1236px", top: "404px" });
+    box.setAttribute("aria-label", `${count} of ${target} cards`);
+    box.append(el("span", "dk-count-n", null, String(count)), el("span", "dk-count-of", null, `/ ${target}`));
+    L.append(box);
+    if (v?.readOnly) L.append(word("in your Forge folder", cmd ? 1200 : 1240, cmd ? 238 : 508, "dk-from"));
+    // what the embers on the cards and the count do not say already
+    const fault = v?.problem && !/cards|identity|copies|not allowed|nonexisting|sideboard|illegal cards/.test(v.problem[1]) ? v.problem : null;
+    if (fault) L.append(el("div", "dk-fault", cmd ? { left: "1206px", top: "650px", width: "228px" } : { left: "1180px", top: "540px", width: "250px" }, fault[1]));
+    // save, and try it
+    const bx = cmd ? 1184 : 1174, bw = cmd ? 252 : 264;
+    if (dirty()) L.append(billet(v?.readOnly ? "Save a copy" : "Save", bx, cmd ? 712 : 706, bw, v?.readOnly ? 36 : 60, save));
+    else L.append(el("div", "dk-saved", { left: px(bx - 6), top: px(cmd ? 736 : 730), width: px(bw + 6) }, "Saved"));
+    L.append(button("Try it", bx - 6, 836, "underlined dk-try", tryIt, { width: px(bw + 6), textAlign: "center" }));
+    if (cmd) commandZone(L);
+    piles(L);
+    if (s.types) typeList(L, cmd);
+  }
+
+  // every kind of deck: the constructed formats, and the Commander games
+  function toggleTypes() {
+    s.types = !s.types;
+    paintDeck();
+  }
+
+  function typeList(L, cmd) {
+    const list = el("div", "more-list dk-types", cmd ? { left: "376px", top: "258px" } : { left: "684px", top: "466px" });
+    const d = s.draft;
+    const [left, right] = [el("div", "dk-types-col"), el("div", "dk-types-col")];
+    const one = (col, text, on, go) => {
+      const b = el("button", "format" + (on ? " on" : ""), null, text);
+      b.onclick = go;
+      col.append(b);
+    };
+    for (const f of FORMATS) one(left, f, !cmd && d.format === f, () => setType("duel", f));
+    for (const [k, w] of VARIANTS) one(right, w, d.kind === k, () => setType(k, ""));
+    list.append(left, right);
+    L.append(list);
+  }
+
+  // the deck becomes another kind: a Commander deck keeps its cards, its commanders go into the deck if it is not one
+  function setType(kind, format) {
+    const d = s.draft;
+    const was = commanderKind();
+    s.types = false;
+    s.armed = null;
+    if (kind === "duel") {
+      d.kind = "duel";
+      d.format = format;
+      if (was) { d.main = [...d.commander, ...d.main]; d.commander = []; }
+      let q = Q.rewrite(s.q, ["f"], format === "Any" ? null : "f:" + FKEY[format]);
+      q = Q.rewrite(q, ["id"], null);
+      setQ(q);
+    } else {
+      d.kind = kind;
+      d.format = "";
+      if (kind !== "oathbreaker" && d.commander.length > 2) d.commander = d.commander.slice(0, 2);
+      setQ(Q.rewrite(s.q, ["f"], FKEY[kind] ? "f:" + FKEY[kind] : null));
+    }
+    changed();
+    if (was !== commanderKind()) host.draw();
+  }
+
+  // the commander (or oathbreaker and signature spell) in the command zone; an empty place is a hollow
+  function commandZone(L) {
+    const v = s.view;
+    const slots = v?.slots?.length ? v.slots : isOath() ? ["oathbreaker", "signature spell"] : ["commander"];
+    const at = isOath() ? [[1204, 330, 96, -3], [1300, 362, 78, 8]] : [[1212, 330, 100, -2], [1300, 362, 78, 8]];
+    slots.forEach((what, i) => {
+      const [x, y, size, turn] = at[i];
+      const c = v?.commander?.[i];
+      const line = s.draft.commander[i];
+      if (line && c) {
+        card(L, c, size, x, y, turn, {
+          title: `${c.name}${c.bad ? "\n" + c.bad : ""}\nclick to take it out`,
+          onclick: () => { s.draft.commander.splice(i, 1); changed(); },
+          look2: () => lookAt(c.name),
+          look: s.armed === i ? "target" : undefined,
+        });
+        if (c.bad) ember(L, x + 4, y + 4, size - 8, Math.round(size * 1.4) - 8);
+      } else {
+        const hollow = el("button", "hollow dk-slot" + (s.armed === i ? " on" : ""), { left: px(x), top: px(y), width: px(size), height: px(Math.round(size * 1.4)), transform: `rotate(${turn}deg)` }, "+");
+        hollow.setAttribute("aria-label", `Choose the ${what}`);
+        hollow.onclick = () => (s.armed === i ? disarm() : arm(i, what));
+        L.append(hollow);
+        L.append(el("div", "dk-slot-word", { left: px(x - 10), top: px(y + Math.round(size * 1.4) + 4), width: px(size + 20) }, what));
+      }
+    });
+    const ident = v?.identity ?? "";
+    [...ident].forEach((k, i) => {
+      const p = window.Table.pip(k, 26, "mpip");
+      Object.assign(p.style, { position: "absolute", left: px(1216 + i * 34), top: "486px" });
+      L.append(p);
+    });
+    if (v?.bracket) {
+      const sec = el("section", "dk-bracket", { left: "1206px", top: "520px", width: "228px" });
+      sec.setAttribute("aria-label", `Bracket ${v.bracket.n}`);
+      sec.append(el("div", "dk-tag static", null, "bracket"), el("div", "dk-bracket-n", null, String(v.bracket.n)));
+      for (const why of v.bracket.why.slice(0, 4)) sec.append(el("div", "dk-why", null, why));
+      L.append(sec);
+    }
+  }
+
+  // a place in the command zone is open: the next card clicked goes there, and the search looks for such cards
+  function arm(i, what) {
+    s.armed = i;
+    s.qBeforeArm = s.q;
+    const want = what === "signature spell" ? "(t:instant or t:sorcery)" : what === "oathbreaker" ? "is:oathbreaker" : what === "background" ? "t:background" : "is:commander";
+    let q = Q.rewrite(s.q, ["id"], null);
+    if (what === "signature spell" && s.view?.identity != null) q = Q.rewrite(q, ["id"], "id:" + (s.view.identity || "c").toLowerCase());
+    setQ((q.trim() + " " + want).trim());
+    paintDeck();
+  }
+
+  function disarm() {
+    s.armed = null;
+    if (s.qBeforeArm != null) { const q = s.qBeforeArm; s.qBeforeArm = null; setQ(q); }
+    paintDeck();
+  }
+
+  // piles by mana value or by type, the sideboard last; a hollow over each pile as deep as the pile is big
+  function piles(L) {
+    const v = s.view;
+    if (!v) return;
+    const cmd = commanderKind();
+    const keyOf = (c) => (s.by === "type" ? c.kind : c.kind === "land" ? "land" : Math.min(c.mv ?? 0, 6));
+    const order = s.by === "type" ? [...KINDS.map((k) => k[0]), "other"] : [0, 1, 2, 3, 4, 5, 6, "land"];
+    const lines = v.main.map((c, i) => ({ c, i, which: "main" }));
+    const groups = [];
+    for (const k of order) {
+      const es = lines.filter((e) => keyOf(e.c) === k).sort((a, b) => (a.c.mv ?? 0) - (b.c.mv ?? 0) || a.c.name.localeCompare(b.c.name));
+      if (es.length) groups.push({ k, es, total: es.reduce((n, e) => n + e.c.count, 0) });
+    }
+    const side = v.side.map((c, i) => ({ c, i, which: "side" })).sort((a, b) => (a.c.mv ?? 0) - (b.c.mv ?? 0) || a.c.name.localeCompare(b.c.name));
+    if (side.length || !cmd) groups.push({ k: "side", es: side, total: side.reduce((n, e) => n + e.c.count, 0) });
+    const top = cmd ? 330 : 548, foot = cmd ? 322 : 540, bottom = 892, x0 = 384, x1 = cmd ? 1190 : 1180;
+    // the biggest cards that let every pile fit, long piles going on in a next column
+    let size = cmd ? 100 : 118, cols = [];
+    for (; size >= 60; size -= 4) {
+      const strip = Math.round(size * (cmd ? 0.2 : 0.2034)), cardH = Math.round(size * 1.4);
+      const perCol = Math.max(1, Math.floor((bottom - top - cardH) / strip) + 1);
+      cols = [];
+      for (const g of groups) {
+        if (!g.es.length) { cols.push({ g, es: [], first: true }); continue; }
+        for (let a = 0; a < g.es.length; a += perCol) cols.push({ g, es: g.es.slice(a, a + perCol), first: a === 0 });
+      }
+      if (cols.length * (size + (cmd ? 16 : 50)) <= x1 - x0 || size <= 60) break;
+    }
+    const strip = Math.round(size * 0.2), cardH = Math.round(size * 1.4);
+    const step = Math.min(cmd ? 116 : 168, Math.floor((x1 - x0) / Math.max(1, cols.length)));
+    const most = Math.max(1, ...groups.filter((g) => g.k !== "side").map((g) => g.total));
+    cols.forEach((col, ci) => {
+      const x = x0 + ci * step + (col.g.k === "side" && !cmd ? 12 : 0);
+      if (col.first) {
+        const g = col.g;
+        const sideDent = g.k === "side";
+        const h = sideDent ? 40 : Math.max(32, ((cmd ? 52 : 66) * g.total) / most);
+        const dent = el("div", "dk-dent", { left: px(x - (sideDent ? 8 : 0)), top: px(foot - h), width: px(sideDent ? Math.max(size, 150) : size), height: px(h) });
+        const row = el("div", "dk-dent-row");
+        if (!sideDent) {
+          const glyph = s.by === "type" || g.k === "land";
+          row.append(el("span", "dk-dent-glyph" + (glyph ? " typed" : ""), null, glyph ? GLYPH[s.by === "type" ? g.k : "land"] ?? "" : DIGIT[g.k]));
+        }
+        row.append(el("span", "dk-dent-n", null, String(g.total)));
+        if (sideDent) row.append(el("span", "dk-dent-word", null, "sideboard"));
+        else if (!cmd && g.k === 6 && s.by === "mv") row.append(el("span", "dk-dent-word", null, "and up"));
+        else if (cmd && g.k === 6 && s.by === "mv") row.append(el("span", "dk-dent-word", null, "+"));
+        dent.append(row);
+        L.append(dent);
+      }
+      col.es.forEach((e, j) => {
+        const c = e.c;
+        const y = top + j * strip;
+        const last = j === col.es.length - 1;
+        const bad = c.bad;
+        card(L, c, size, x, y, 0, {
+          look: c.playable === false ? "dim" : undefined,
+          title: `${c.name}${c.count > 1 ? " ×" + c.count : ""}${bad ? "\n" + bad : ""}${c.playable === false ? "\ncan't be played yet" : ""}`,
+          onclick: () => bump(c.name, -1, e.which),
+          look2: () => lookAt(c.name),
+        });
+        if (bad) ember(L, x + 4, y + 2, size - 8, last ? cardH - 4 : strip - 2);
+        if (c.count > 1 || bad) badge(L, c.count, x - (cmd ? 15 : 22), y - (cmd ? 2 : 1), cmd ? 23 : 26, !!bad);
+        if (step >= size + 40) {
+          const code = el("button", "dk-code", { left: px(x + size + 2), top: px(y + 2) }, c.set ?? "");
+          code.setAttribute("aria-label", `${c.name}: printing ${c.set}. Choose another`);
+          code.onclick = () => lookAt(c.name);
+          if (c.set) L.append(code);
+        }
+      });
+    });
+  }
+
+  function setVariant(k) {
+    const d = s.draft;
+    if (d.kind === k) return;
+    d.kind = k;
+    if (k !== "oathbreaker" && d.commander.length > 2) d.commander = d.commander.slice(0, 2);
+    s.armed = null;
+    setQ(Q.rewrite(s.q, ["f"], FKEY[k] ? "f:" + FKEY[k] : null));
+    changed();
+    host.draw();
+  }
+
+  // ---- save, try, leave ------------------------------------------------------------------------------------------
+
+  function save() {
+    const was = s.draft.id;
+    return host.invoke("deck_save", { draft: s.draft }).then((r) => {
+      s.draft.id = r.id;
+      s.saved = strip(s.draft);
+      if (r.catalog) window.Menus.state.catalog = { ...window.Menus.state.catalog, decks: r.catalog.decks };
+      s.status = "";
+      if (was !== r.id) check();
+      paintDeck();
+      return r.id;
+    }).catch((e) => { s.status = String(e); paintPanel(); throw e; });
+  }
+
+  function tryIt() {
+    const go = (id) => window.Menus.tryDeck(id, s.draft.kind, s.draft.format);
+    if (dirty() || !s.draft.id) save().then(go).catch(() => {});
+    else go(s.draft.id);
+  }
+
+  function leave() {
+    if (s.draft && dirty() && (s.draft.main.length || s.draft.commander.length)) {
+      s.ask = { text: "Leave without saving?", yes: "Leave", no: "Stay", go: really };
+      paintAsk();
+      return;
+    }
+    really();
+  }
+
+  function really() {
+    s.ask = null;
+    s.draft = null;
+    s.imp = null;
+    window.Menus.state.screen = "main";
+    host.draw();
+  }
+
+  function paintAsk() {
+    const L = nodes.over;
+    if (!L) return;
+    L.replaceChildren();
+    const a = s.ask;
+    L.append(el("div", "mveil", { left: "0px", top: "0px" }));
+    L.append(word(a.text, 420, 330, "ask-line"));
+    L.append(billet(a.yes, 586, 430, 268, 56, () => { s.ask = null; a.go(); }));
+    L.append(button(a.no, 586, 584, "underlined", () => { s.ask = null; L.replaceChildren(); }, { width: "268px", textAlign: "center" }));
+  }
+
+  // ---- a card looked at closely ----------------------------------------------------------------------------------
+
+  function lookAt(name) {
+    host.invoke("card_detail", { name }).then((c) => {
+      const line = [...s.draft.main, ...s.draft.side, ...s.draft.commander].find((l) => l.name === name);
+      const shownSet = line?.set ? { set: line.set, art: line.art } : null;
+      let pick = c.default ?? 0;
+      if (shownSet) {
+        const num = (shownSet.art ?? "").replace(/^\[|\]$/g, "");
+        const at = c.printings.findIndex((p) => p.set.toLowerCase() === shownSet.set.toLowerCase() && (!num || p.number === num));
+        const anyInSet = c.printings.findIndex((p) => p.set.toLowerCase() === shownSet.set.toLowerCase());
+        pick = at >= 0 ? at : anyInSet >= 0 ? anyInSet : pick;
+      }
+      s.look = { card: c, pick, page: Math.floor(pick / 16) };
+      paintLook();
+    }).catch((e) => { s.status = String(e); paintPanel(); });
+  }
+
+  function closeLook() {
+    s.look = null;
+    if (nodes.over) nodes.over.replaceChildren();
+    paintResults();
+  }
+
+  function paintLook() {
+    const L = nodes.over;
+    if (!L || !s.look) return;
+    L.replaceChildren();
+    const { card: c, pick } = s.look;
+    const P = c.printings;
+    const chosen = P[pick] ?? P[0];
+    L.insertAdjacentHTML("beforeend", window.Skin.slab({ crack: [[-20, 2000], [1460, 2000]] }));
+    L.lastChild.classList.add("dk-slab");
+    L.append(el("div", "dk-veil"));
+    const big = { ...c, img: chosen ? chosen.img : c.img };
+    const e = card(L, big, 300, 60, 56, -1.5, { look: c.playable ? undefined : "dim" });
+    e.classList.add("dk-big");
+    L.append(el("div", "dk-credit", { left: "62px", top: "492px", width: "340px" }, [chosen?.artist, chosen ? `${chosen.set} ${chosen.number}` : ""].filter(Boolean).join(" · ")));
+    const count = (which) => section(which).filter((l) => l.name === c.name).reduce((n, l) => n + l.count, 0);
+    const print = chosen ? { set: chosen.set, number: chosen.number } : null;
+    const stepper = (label, which, y, size) => {
+      const row = el("div", "dk-stepper", { left: "50px", top: px(y) });
+      const n = count(which);
+      row.append(el("span", "dk-step-label", null, label));
+      const less = el("button", "dk-step", null, "−");
+      less.setAttribute("aria-label", `One less ${which === "side" ? "in the sideboard" : "in the deck"}`);
+      less.onclick = () => { bump(c.name, -1, which); paintLook(); paintResults(); };
+      const more = el("button", "dk-step", null, "+");
+      more.setAttribute("aria-label", `One more ${which === "side" ? "in the sideboard" : "in the deck"}`);
+      more.disabled = !c.playable;
+      more.onclick = () => { bump(c.name, 1, which, print); paintLook(); paintResults(); };
+      row.append(less, el("div", "dk-step-n" + (n ? " on" : ""), { fontSize: px(size) }, String(n)), more);
+      L.append(row);
+    };
+    stepper("Deck", "main", 548, 84);
+    stepper("Sideboard", "side", 650, 60);
+    if (!c.playable) L.append(el("div", "dk-badnote", { left: "62px", top: "760px", width: "340px" }, "can't be played yet"));
+    L.append(el("div", "dk-tag", { left: "454px", top: "24px" }, "printing"));
+    const PER = 16, pages = Math.max(1, Math.ceil(P.length / PER)), page = s.look.page % pages;
+    const GEMS = { C: "c", U: "u", R: "r", M: "m", S: "s", L: "c", T: "c" };
+    P.slice(page * PER, page * PER + PER).forEach((p, j) => {
+      const i = page * PER + j, x = 452 + (j % 8) * 114, y = 56 + Math.floor(j / 8) * 226, on = i === pick;
+      card(L, { ...c, img: p.img }, 96, x, y, [-1, 0.8, -0.4, 1.2, -0.8, 0.4, 1, -1.2][j % 8], {
+        look: on ? "target" : undefined,
+        title: `${p.setName} (${p.set}) ${p.number}${p.artist ? "\n" + p.artist : ""}`,
+        onclick: () => {
+          s.look.pick = i;
+          const inDeck = [...s.draft.main, ...s.draft.side, ...s.draft.commander].some((l) => l.name === c.name);
+          if (inDeck) choosePrint(c.name, p);
+          paintLook();
+        },
+      });
+      const lab = el("div", "dk-print" + (on ? " on" : ""), { left: px(x), top: px(y + 142) });
+      const top = el("div", "dk-print-top");
+      top.append(el("span", "dk-gem g-" + (GEMS[p.rarity] ?? "c"), null, GEM), document.createTextNode(` ${p.set} `), el("span", "dk-print-num", null, p.number.length > 4 ? "" : p.number));
+      lab.append(top, el("div", "dk-print-year", null, String(p.year)));
+      L.append(lab);
+    });
+    if (pages > 1) {
+      const next = el("button", "dk-next", { left: "1376px", top: "230px" }, "›");
+      next.setAttribute("aria-label", "More printings");
+      next.onclick = () => { s.look.page = (page + 1) % pages; paintLook(); };
+      L.append(next);
+    }
+    L.append(el("div", "dk-tag", { left: "454px", top: "524px" }, "may be played in"));
+    const fm = el("div", "dk-formats", { left: "452px", top: "552px", width: "900px" });
+    for (const f of c.formats) {
+      const w = el("span", "dk-legal " + f.legal.replace(" ", "-"), null, f.name);
+      w.setAttribute("aria-label", `${f.name}: ${f.legal}`);
+      fm.append(w);
+    }
+    L.append(fm);
+    if (c.text) L.append(el("div", "dk-rules", { left: "454px", top: "690px", width: "690px" }, c.text.replace(/\n\/\/\n/g, "\n—\n")));
+    L.append(button("Close", 1168, 836, "underlined", closeLook, { width: "268px", textAlign: "center" }));
+  }
+
+  // ---- advanced search: a window laid out like Scryfall's that writes the query --------------------------------------
+
+  function openAdvanced() {
+    s.adv = { f: { name: "", text: "", type: "", cost: "", sets: "", artist: "" }, cols: "", cmode: ":", ident: "", stats: [["mv", "<=", ""], ["pow", ">=", ""]], legal: ["legal", ""], rar: [], order: "name", partial: true };
+    paintAdvanced();
+  }
+
+  function advQuery() {
+    const a = s.adv, f = a.f;
+    const words = (t) => t.trim().split(/\s+/).filter(Boolean);
+    const quote = (t) => (/[\s:()]/.test(t) ? `"${t}"` : t);
+    const parts = [...words(f.name)];
+    if (f.text.trim()) parts.push("o:" + quote(f.text.trim()));
+    words(f.type).forEach((w) => parts.push(a.partial ? "t:" + w : "t:/\\b" + w + "\\b/"));
+    if (a.cols) parts.push("c" + a.cmode + a.cols.toLowerCase());
+    if (a.ident) parts.push("id:" + a.ident.toLowerCase());
+    if (f.cost.trim()) parts.push("m:" + f.cost.replace(/\s/g, ""));
+    a.stats.forEach(([k, op, val]) => { if (val !== "") parts.push(k + op + val); });
+    if (a.legal[1]) parts.push((a.legal[0] === "legal" ? "f:" : a.legal[0] + ":") + a.legal[1]);
+    const sets = words(f.sets.replace(/,/g, " "));
+    if (sets.length) parts.push(sets.length === 1 ? "s:" + sets[0].toLowerCase() : "(" + sets.map((x) => "s:" + x.toLowerCase()).join(" or ") + ")");
+    if (a.rar.length) parts.push(a.rar.length === 1 ? "r:" + a.rar[0] : "(" + a.rar.map((x) => "r:" + x).join(" or ") + ")");
+    if (f.artist.trim()) parts.push("a:" + quote(f.artist.trim()));
+    if (a.order !== "name") parts.push("order:" + a.order);
+    return parts.join(" ");
+  }
+
+  function paintAdvanced() {
+    const L = nodes.over;
+    if (!L || !s.adv) return;
+    const focused = document.activeElement?.dataset?.field;
+    L.replaceChildren();
+    const a = s.adv;
+    L.append(el("div", "dk-scrim"));
+    const plate = el("div", "dk-plate");
+    plate.insertAdjacentHTML("beforeend", window.Skin.slab({ crack: [[-20, 2000], [1460, 2000]] }));
+    L.append(plate);
+    L.append(el("h2", "dk-adv-title", { left: "54px", top: "20px" }, "Advanced search"));
+    const label = (t, x, y) => L.append(el("div", "dk-adv-label", { left: px(x), top: px(y) }, t));
+    const line = el("div", "dk-adv-query", { left: "56px", top: "694px", width: "1060px" });
+    const refresh = () => { line.textContent = advQuery() || " "; };
+    const field = (key, x, y, w, ph, aria) => {
+      const i = el("input", "dk-field", { left: px(x), top: px(y), width: px(w) });
+      i.placeholder = ph;
+      i.value = a.f[key];
+      i.spellcheck = false;
+      i.dataset.field = key;
+      i.setAttribute("aria-label", aria);
+      i.oninput = () => { a.f[key] = i.value; refresh(); };
+      L.append(i);
+      if (focused === key) setTimeout(() => i.focus(), 0);
+    };
+    const [Lx, C, R, CR] = [56, 236, 800, 960];
+    label("card name", Lx, 112); field("name", C, 102, 460, "Any words in the name, e.g. “bolt”", "Card name");
+    label("rules text", Lx, 176); field("text", C, 166, 460, "Any text, e.g. “draw a card”", "Rules text");
+    label("type line", Lx, 240); field("type", C, 230, 330, "e.g. creature goblin", "Type line");
+    opt(L, "allow partial", 578, 236, a.partial, () => { a.partial = !a.partial; paintAdvanced(); }, { cls: "small" });
+    label("colours", Lx, 306); label("commander", Lx, 372);
+    label("mana cost", Lx, 436); field("cost", C, 426, 220, "e.g. {2}{R}{R}", "Mana cost");
+    label("stats", Lx, 500);
+    label("legal", R, 112); label("sets", R, 176); field("sets", CR, 166, 440, "Set codes, e.g. m11 mh3", "Sets");
+    label("rarity", R, 240); label("artist", R, 306); field("artist", CR, 296, 440, "e.g. Christopher Moeller", "Artist");
+    label("sort by", R, 372);
+    const pips = (have, y, key) => ["W", "U", "B", "R", "G", "C"].forEach((k, i) => {
+      const on = have.includes(k);
+      mark(L, { cls: "m-pip", on, x: 236 + i * 44, y, d: 34, fs: 20, ch: G[k], bg: `var(--pip-${k})`, label: COLOR[k],
+        click: () => { a[key] = k === "C" ? (have === "C" ? "" : "C") : [..."WUBRG"].filter((x) => (x === k ? !have.includes(x) : have.includes(x))).join(""); paintAdvanced(); } });
+    });
+    pips(a.cols, 300, "cols");
+    [["=", "exactly"], [":", "including"], ["<=", "at most"]].forEach(([op, w], i) => opt(L, w, [512, 594, 692][i], 300, a.cmode === op, () => { a.cmode = op; paintAdvanced(); }, { cls: "small" }));
+    pips(a.ident, 366, "ident");
+    const STAT = [["mv", "mana value"], ["pow", "power"], ["tou", "toughness"], ["loy", "loyalty"]];
+    const CMP = ["=", "<", "<=", ">", ">=", "!="];
+    const SHOW = { "=": "=", "<": "<", "<=": "≤", ">": ">", ">=": "≥", "!=": "≠" };
+    a.stats.forEach(([k, op, val], i) => {
+      const y = 494 + i * 56;
+      const si = STAT.findIndex((x) => x[0] === k);
+      opt(L, STAT[si][1], 230, y, val !== "", () => { a.stats[i][0] = STAT[(si + 1) % STAT.length][0]; paintAdvanced(); }, { label: "stat " + (i + 1) });
+      opt(L, SHOW[op], 380, y - 4, val !== "", () => { a.stats[i][1] = CMP[(CMP.indexOf(op) + 1) % CMP.length]; paintAdvanced(); }, { cls: "cmp big", label: "comparison" });
+      const n = el("input", "dk-field num", { left: "420px", top: px(y - 6), width: "70px" });
+      n.value = val;
+      n.inputMode = "numeric";
+      n.dataset.field = "stat" + i;
+      n.setAttribute("aria-label", STAT[si][1] + " value");
+      n.oninput = () => { a.stats[i][2] = n.value.replace(/[^\d]/g, ""); refresh(); };
+      L.append(n);
+      if (focused === "stat" + i) setTimeout(() => n.focus(), 0);
+    });
+    const FM = ["", ...FL], ST = ["legal", "banned", "restricted"];
+    opt(L, a.legal[0], 956, 106, !!a.legal[1], () => { a.legal[0] = ST[(ST.indexOf(a.legal[0]) + 1) % 3]; paintAdvanced(); });
+    opt(L, a.legal[1] ? FNAME[a.legal[1]] : "any format", 1086, 106, !!a.legal[1], () => { a.legal[1] = FM[(FM.indexOf(a.legal[1]) + 1) % FM.length]; paintAdvanced(); });
+    RARE.forEach(([k, name], i) => {
+      const on = a.rar.includes(k);
+      mark(L, { cls: "m-gem g-" + k, on, x: 956 + i * 40, y: 232, d: 38, fs: 27, ch: GEM, label: name, click: () => { a.rar = on ? a.rar.filter((x) => x !== k) : [...a.rar, k]; paintAdvanced(); } });
+    });
+    [["name", "name"], ["cmc", "mana value"], ["color", "colour"], ["rarity", "rarity"], ["set", "newest set"]].forEach(([k, w], i) =>
+      opt(L, w, [956, 1034, 1160, 956, 1040][i], 366 + (i > 2 ? 44 : 0), a.order === k, () => { a.order = k; paintAdvanced(); }));
+    L.append(el("div", "dk-adv-label", { left: "56px", top: "664px" }, "query"));
+    L.append(line);
+    refresh();
+    L.append(billet("Search", 1168, 706, 268, 66, applyAdvanced));
+    L.append(button("Cancel", 1168, 836, "underlined", closeAdvanced, { width: "268px", textAlign: "center" }));
+  }
+
+  function applyAdvanced() {
+    const q = advQuery();
+    s.adv = null;
+    nodes.over.replaceChildren();
+    if (q) setQ(q);
+  }
+
+  function closeAdvanced() {
+    s.adv = null;
+    nodes.over.replaceChildren();
+  }
+
+  // ---- import and export -----------------------------------------------------------------------------------------
+
+  function openImport(tab) {
+    s.imp = { tab, text: "", source: "pasted", read: null, style: "dck", out: "", note: "" };
+    host.draw();
+    if (tab === "export") exportText();
+  }
+
+  function readText(text, source) {
+    s.imp.text = text;
+    s.imp.source = source;
+    s.imp.note = "";
+    return host.invoke("deck_import", { text, commander: commanderKind() }).then((r) => {
+      s.imp.read = r;
+      host.draw();
+    }).catch((e) => { s.imp.note = String(e); host.draw(); });
+  }
+
+  function exportText() {
+    host.invoke("deck_export", { draft: s.draft, style: s.imp.style }).then((t) => { s.imp.out = t; host.draw(); }).catch((e) => { s.imp.note = String(e); host.draw(); });
+  }
+
+  // a dropped file, by the app's drag-and-drop event
+  function dropped(paths) {
+    if (!s.draft || !paths?.length) return;
+    if (!s.imp || s.imp.tab !== "import") s.imp = { tab: "import", text: "", source: "pasted", read: null, style: "dck", out: "", note: "" };
+    host.invoke("read_deck_file", { path: paths[0] }).then((f) => readText(f.text, "from " + f.name)).catch((e) => { s.imp.note = String(e); host.draw(); });
+  }
+
+  function pasted(e) {
+    if (!s.imp || s.imp.tab !== "import" || e.target?.tagName === "TEXTAREA" || e.target?.tagName === "INPUT") return;
+    const text = e.clipboardData?.getData("text") ?? "";
+    if (text.trim()) { e.preventDefault(); readText(text, "pasted"); }
+  }
+
+  // the deck that an import makes, as a draft
+  function importedDraft() {
+    const r = s.imp.read;
+    const kind = s.draft.kind;
+    const d = { id: null, name: r.name || s.draft.name || "Imported deck", kind, format: s.draft.format, main: r.main, side: r.side, commander: commanderKind() ? r.commander : [], meta: [], extra: [] };
+    if (!commanderKind() && r.commander.length) d.main = [...r.commander, ...d.main];
+    return d;
+  }
+
+  function drawImport(stage) {
+    const imp = s.imp;
+    const paste = imp.tab === "import";
+    const V = [];
+    for (let y = -20, i = 0; y <= 930; y += 70, i += 1) V.push([690 + (i ? JAG[i % JAG.length] : 0) + Math.sin(i) * 6, y]);
+    const hot = paste ? V.slice(0, 6) : V.slice(0, 3);
+    stage.insertAdjacentHTML("beforeend", window.Skin.slab({ crack: V, glows: [{ pts: hot, w: 40, o: 0.6 }], warm: hot, hot: hot.slice(0, -1), white: hot.slice(0, -2) }));
+    stage.lastChild.classList.add("svg-layer");
+    const layer = el("div", "layer menus decks");
+    stage.append(layer);
+    nodes = { layer };
+    const tabs = el("div", "dk-tabs", { left: "30px", top: "14px" });
+    tabs.setAttribute("role", "tablist");
+    for (const [k, w] of [["import", "Import"], ["export", "Export"]]) {
+      const t = el("button", "tab" + (k === imp.tab ? " on" : ""), null, w);
+      t.setAttribute("role", "tab");
+      t.setAttribute("aria-selected", k === imp.tab ? "true" : "false");
+      t.onclick = () => { imp.tab = k; host.draw(); if (k === "export") exportText(); };
+      tabs.append(t);
+    }
+    layer.append(tabs);
+    const list = el("div", "dk-lines", { left: "40px", top: "128px", width: "630px", height: "690px" });
+    let deck = null;
+    if (paste) {
+      const r = imp.read;
+      if (r) {
+        const head = el("div", "dk-kind-row", { left: "38px", top: "76px" });
+        head.append(el("span", "dk-kind", null, r.styleName), el("span", "dk-source", null, imp.source));
+        layer.append(head);
+      }
+      const file = el("input", null, { display: "none" });
+      file.type = "file";
+      file.accept = ".dck,.dek,.txt,.dec,.csv,text/plain";
+      file.onchange = () => {
+        const fl = file.files?.[0];
+        if (!fl) return;
+        fl.text().then((t) => readText(t, "from " + fl.name));
+      };
+      layer.append(file);
+      layer.append(button("Open a file", 520, 74, "underlined dk-open", () => file.click()));
+      if (r) layer.append(button("Paste again", 380, 74, "underlined dk-open", () => { imp.read = null; imp.text = ""; host.draw(); }));
+      if (!r) {
+        const t = el("textarea", "dk-paste", { left: "40px", top: "128px", width: "620px", height: "660px" });
+        t.placeholder = "Paste a deck list here, or drop a file on the window.\n\nArena, Moxfield, MTGO (a list or a .dek file) and Forge's .dck are found by themselves.";
+        t.spellcheck = false;
+        t.setAttribute("aria-label", "A deck list");
+        t.value = imp.text;
+        t.oninput = () => { clearTimeout(typing); typing = setTimeout(() => { if (t.value.trim()) readText(t.value, "pasted"); }, 500); };
+        layer.append(t);
+        setTimeout(() => t.focus(), 0);
+      } else {
+        for (const [i, l] of r.lines.entries()) {
+          const row = el("div", "dk-line l-" + l.what);
+          const text = el("span", "dk-line-text", null, l.text || " ");
+          row.append(text);
+          const c = l.card ? [...r.main, ...r.side, ...r.commander].find((x) => x.name === l.card) : null;
+          if (l.what === "unknown" && l.fix) {
+            const fix = el("button", "dk-fix", null, l.fix + "?");
+            fix.onclick = () => {
+              const lines = imp.text.split("\n");
+              const at = lines.findIndex((x) => x.trimEnd() === l.text);
+              if (at >= 0) {
+                const m = l.text.match(/^(\s*(?:SB:\s*)?\d*x?\s*)(.*?)(\s*(?:[([{<|].*)?)$/);
+                lines[at] = m ? m[1] + l.fix + m[3] : l.fix;
+              }
+              readText(lines.join("\n"), imp.source);
+            };
+            row.append(fix);
+          } else if (l.what === "unknown" && /^\s*\d/.test(l.text)) row.append(el("span", "dk-line-note", null, "no such card"));
+          if (c) {
+            const bad = (s.importMarks ?? {})[c.name];
+            if (bad) { row.classList.add("l-banned"); row.append(el("span", "dk-line-note", null, bad)); }
+          }
+          void i;
+          list.append(row);
+        }
+        deck = importedDraft();
+      }
+    } else {
+      const styles = el("div", "dk-styles", { left: "34px", top: "76px" });
+      styles.setAttribute("role", "radiogroup");
+      for (const [k, w] of [["dck", "Forge .dck"], ["mtgo", "MTGO"], ["arena", "Arena"], ["moxfield", "Moxfield"]]) {
+        const b = el("button", "dk-way" + (k === imp.style ? " on" : ""), null, w);
+        b.setAttribute("role", "radio");
+        b.setAttribute("aria-checked", k === imp.style ? "true" : "false");
+        b.onclick = () => { imp.style = k; exportText(); };
+        styles.append(b);
+      }
+      layer.append(styles);
+      for (const t of (imp.out || "").split("\n")) {
+        const head = /^\[.*\]$|^(Deck|Sideboard|Commander|SIDEBOARD:|COMMANDER:)$/.test(t.trim());
+        list.append(el("div", "dk-line l-out" + (head ? " l-header" : ""), null, t || " "));
+      }
+      deck = s.draft;
+    }
+    // the box to paste in has the place to itself until something is read
+    if (!paste || imp.read) layer.append(list);
+    if (imp.note) layer.append(word(imp.note, 40, 800, "ember small wrap"));
+    // what was read lies on the table at the right
+    nodes.deck = part(layer, "dk-deck");
+    if (deck) importDeck(nodes.deck, deck, paste);
+    if (paste) {
+      if (imp.read) {
+        layer.append(billet("Make deck", 1168, 706, 268, 50, () => {
+          const d = importedDraft();
+          s.draft = d;
+          s.saved = "";
+          s.imp = null;
+          s.view = null;
+          s.q = startQuery();
+          host.draw();
+          check().then(() => { if (commanderKind() && d.commander.length) setQ(startQuery()); });
+          search();
+        }));
+        layer.append(button(`Add to ${s.draft.name || "this deck"}`, 1168, 836, "underlined", () => {
+          const d = importedDraft();
+          const into = (list, add) => {
+            for (const l of add) {
+              const have = list.find((x) => x.name === l.name);
+              if (have) have.count += l.count; else list.push({ ...l });
+            }
+          };
+          into(s.draft.main, d.main);
+          into(s.draft.side, d.side);
+          if (commanderKind() && !s.draft.commander.length) s.draft.commander = d.commander;
+          s.imp = null;
+          host.draw();
+          check();
+          search();
+        }, { width: "268px", textAlign: "center" }));
+      }
+    } else {
+      layer.append(billet("Copy", 1168, 706, 268, 60, () => {
+        copyText(imp.out).then(() => { imp.note = "Copied."; host.draw(); });
+      }));
+      layer.append(button("Save as file", 1168, 836, "underlined", () => {
+        host.invoke("deck_export_file", { draft: s.draft, style: imp.style }).then((p) => { imp.note = `Saved as ${p}`; host.draw(); }).catch((e) => { imp.note = String(e); host.draw(); });
+      }, { width: "268px", textAlign: "center" }));
+    }
+    layer.append(button("Back", 24, 838, "corner", () => { s.imp = null; host.draw(); paintResults(); }));
+  }
+
+  function copyText(text) {
+    if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(text).catch(() => fallbackCopy(text));
+    return Promise.resolve(fallbackCopy(text));
+  }
+
+  function fallbackCopy(text) {
+    const t = el("textarea", null, { position: "fixed", left: "-9999px" });
+    t.value = text;
+    document.body.append(t);
+    t.select();
+    document.execCommand("copy");
+    t.remove();
+  }
+
+  // the deck an import makes, or the deck to export, as piles by mana value with each card's printing
+  let importing = 0;
+  function importDeck(L, d, paste) {
+    const n = ++importing;
+    host.invoke("deck_check", { draft: d }).then((v) => {
+      if (n !== importing || !s.imp) return;
+      L.replaceChildren();
+      if (paste) {
+        const marks = {};
+        for (const c of [...v.main, ...v.side]) if (c.bad && /banned|not legal|restricted/.test(c.bad)) marks[c.name] = c.bad;
+        const changedMarks = JSON.stringify(marks) !== JSON.stringify(s.importMarks ?? {});
+        s.importMarks = marks;
+        if (changedMarks) { host.draw(); return; }
+      }
+      const name = el("input", "dk-name big", { left: "736px", top: "18px", width: "440px" });
+      name.setAttribute("aria-label", "Deck name");
+      name.value = d.name;
+      name.oninput = () => { if (paste) { s.imp.read.name = name.value; } else s.draft.name = name.value; };
+      L.append(name);
+      L.append(el("div", "dk-format static", { left: "740px", top: "82px" }, commanderKind() ? (VARIANTS.find((x) => x[0] === d.kind)?.[1] ?? "") : d.format || "Any"));
+      const box = el("div", "dk-count", { left: "1230px", top: "12px" });
+      box.append(el("span", "dk-count-n", null, String(v.count)), el("span", "dk-count-of", null, `/ ${v.target}`));
+      L.append(box);
+      const keyOf = (c) => (c.kind === "land" ? "land" : Math.min(c.mv ?? 0, 6));
+      const groups = [];
+      for (const k of [0, 1, 2, 3, 4, 5, 6, "land"]) {
+        const es = v.main.filter((c) => keyOf(c) === k).sort((a, b) => (a.mv ?? 0) - (b.mv ?? 0) || a.name.localeCompare(b.name));
+        if (es.length) groups.push({ k, es, total: es.reduce((t, c) => t + c.count, 0) });
+      }
+      const side = [...v.commander, ...v.side];
+      if (side.length) groups.push({ k: "side", es: side, total: side.reduce((t, c) => t + c.count, 0) });
+      const step = Math.min(120, Math.floor(700 / Math.max(1, groups.length)));
+      const size = Math.min(84, step - 30), strip = 20, cardH = Math.round(size * 1.4);
+      const most = Math.max(1, ...groups.filter((g) => g.k !== "side").map((g) => g.total));
+      groups.forEach((g, i) => {
+        const x = 720 + i * step + (g.k === "side" ? 8 : 0);
+        const h = g.k === "side" ? 36 : Math.max(32, (58 * g.total) / most);
+        const dent = el("div", "dk-dent", { left: px(x - (g.k === "side" ? 6 : 0)), top: px(206 - h), width: px(g.k === "side" ? 124 : size), height: px(h) });
+        const row = el("div", "dk-dent-row");
+        if (g.k !== "side") row.append(el("span", "dk-dent-glyph" + (g.k === "land" ? " typed" : ""), null, g.k === "land" ? GLYPH.land : DIGIT[g.k]));
+        row.append(el("span", "dk-dent-n", null, String(g.total)));
+        if (g.k === "side") row.append(el("span", "dk-dent-word", null, "sideboard"));
+        dent.append(row);
+        L.append(dent);
+        g.es.forEach((c, j) => {
+          const y = 216 + j * strip, last = j === g.es.length - 1;
+          const bad = c.bad && /banned|not legal|restricted/.test(c.bad) ? c.bad : null;
+          card(L, c, size, x, y, 0, { title: c.name + (bad ? "\n" + bad : "") });
+          if (bad) ember(L, x + 4, y + 2, size - 8, last ? cardH - 4 : strip - 2);
+          if (c.count > 1 || bad) badge(L, c.count, x - 12, y - 1, 20, !!bad);
+          L.append(el("div", "dk-code static", { left: px(x + size + 2), top: px(y + 1) }, c.set ?? ""));
+        });
+      });
+    }).catch(() => {});
+  }
+
+  // ---- keys ------------------------------------------------------------------------------------------------------
+
+  function key(e) {
+    if (!s.draft) { if (e.key === "Escape") { really(); return true; } return false; }
+    const typingIn = e.target?.tagName === "INPUT" || e.target?.tagName === "TEXTAREA";
+    if (s.ask) {
+      if (e.key === "Escape") { s.ask = null; nodes.over?.replaceChildren(); return true; }
+      if (e.key === "Enter") { const a = s.ask; s.ask = null; a.go(); return true; }
+      return true;
+    }
+    if (s.adv) {
+      if (e.key === "Escape") { closeAdvanced(); return true; }
+      if (e.key === "Enter") { applyAdvanced(); return true; }
+      return false;
+    }
+    if (s.look) {
+      if (e.key === "Escape") { closeLook(); return true; }
+      return false;
+    }
+    if (s.imp) {
+      if (e.key === "Escape") { s.imp = null; host.draw(); return true; }
+      return false;
+    }
+    const find = (e.key === "/" && !typingIn) || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f");
+    if (find) {
+      nodes.query?.focus();
+      nodes.query?.setSelectionRange(nodes.query.value.length, nodes.query.value.length);
+      return true;
+    }
+    if (e.key === "Escape") {
+      if (s.types) { s.types = false; paintDeck(); return true; }
+      if (s.armed != null) { disarm(); return true; }
+      if (e.target === nodes.query) {
+        const base = startQuery();
+        if (s.q.trim() !== base.trim()) setQ(base); else nodes.query.blur();
+        return true;
+      }
+      if (typingIn) { e.target.blur(); return true; }
+      leave();
+      return true;
+    }
+    return false;
+  }
+
+  window.addEventListener("paste", pasted);
+
+  return { open, draw, key, dropped, state: s };
+})();

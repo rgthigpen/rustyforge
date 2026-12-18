@@ -97,17 +97,26 @@ ${plates}
 ${sparks}</svg>`;
   }
 
-  // the main button: a billet just out of the forge, `w` wide
-  function billet(w = 268) {
-    return `<svg width="${w}" height="${Math.round((w * 136) / 268)}" viewBox="0 0 268 136" aria-hidden="true" style="position:absolute;left:0;top:-6px;overflow:visible">
+  // the main button: a billet just out of the forge, `w` by `h`; it hugs its word, so it is sized to it (`fit`)
+  function billet(w = 268, h = Math.round((w * 136) / 268)) {
+    return `<svg width="${w}" height="${h}" viewBox="0 0 268 136" preserveAspectRatio="none" aria-hidden="true" style="position:absolute;left:0;top:0;overflow:visible">
 <defs><linearGradient id="billet" x1="0" y1="0" x2="1" y2="0.35"><stop offset="0" stop-color="#ffdf8e"></stop><stop offset="0.45" stop-color="#ff9d33"></stop><stop offset="1" stop-color="#e2500f"></stop></linearGradient>
-<filter id="billet-soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="14"/></filter>
-<filter id="billet-rough" x="-10%" y="-10%" width="120%" height="120%"><feTurbulence type="fractalNoise" baseFrequency="0.035 0.05" numOctaves="3" seed="3" result="r"/><feDisplacementMap in="SourceGraphic" in2="r" scale="20" xChannelSelector="R" yChannelSelector="G"/></filter></defs>
-<path d="M26 22L118 10 214 24 256 44 246 104 168 124 70 116 14 98Z" fill="#ff5a14" opacity="0.65" filter="url(#billet-soft)"></path>
-<path d="M22 26L112 12 206 22 258 40 244 106 160 122 72 114 10 100Z" fill="url(#billet)" filter="url(#billet-rough)"></path></svg>`;
+<filter id="billet-soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="9"/></filter>
+<filter id="billet-rough" x="-10%" y="-10%" width="120%" height="120%"><feTurbulence type="fractalNoise" baseFrequency="0.035 0.05" numOctaves="3" seed="3" result="r"/><feDisplacementMap in="SourceGraphic" in2="r" scale="12" xChannelSelector="R" yChannelSelector="G"/></filter></defs>
+<path d="M14 14L118 4 220 12 262 30 254 118 168 132 64 126 6 110Z" fill="#ff5a14" opacity="0.55" filter="url(#billet-soft)"></path>
+<path d="M10 16L112 6 210 12 262 30 252 118 160 132 70 126 4 112Z" fill="url(#billet)" filter="url(#billet-rough)"></path></svg>`;
+  }
+
+  // how big a billet is for a word at a size: the word and a little heat around it
+  let ruler = null;
+  function fit(text, size) {
+    ruler = ruler ?? document.createElement("canvas").getContext("2d");
+    ruler.font = `800 ${size}px "Grenze Gotisch", Grenze, Georgia, serif`;
+    const width = ruler.measureText(text).width;
+    return { w: Math.round(width + size * 0.9), h: Math.round(size * 1.3) };
   }
 
   const eye = `<svg width="30" height="20" viewBox="0 0 30 20" class="eye"><path d="M2 10C7 3 23 3 28 10C23 17 7 17 2 10Z" stroke-width="2.4" stroke-linejoin="round"></path><circle cx="15" cy="10" r="4.2"></circle></svg>`;
 
-  return { name: "anvil", table, slab, arrow, billet, eye };
+  return { name: "anvil", table, slab, arrow, billet, fit, eye };
 })();

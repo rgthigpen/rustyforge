@@ -468,8 +468,10 @@
 
   // the molten button, for what is done most
   function act(text, onclick, enabled = true) {
-    const b = el("button", "act" + (text.length > 7 ? " small" : ""));
-    b.insertAdjacentHTML("beforeend", window.Skin.billet());
+    const small = text.length > 7;
+    const f = window.Skin.fit(text, small ? 44 : 60);
+    const b = el("button", "act" + (small ? " small" : ""), { width: px(f.w), height: px(f.h), lineHeight: px(f.h) });
+    b.insertAdjacentHTML("beforeend", window.Skin.billet(f.w, f.h));
     b.append(el("span", null, null, text));
     b.disabled = !enabled;
     b.onclick = onclick;
@@ -1110,6 +1112,10 @@
     asked(e.payload);
     ui.status = "";
     draw();
+  });
+  // a deck file dropped on the window goes to the deck builder's import
+  listen("tauri://drag-drop", (e) => {
+    if (ui.screen && window.Menus.state.screen === "decks") window.Decks.dropped(e.payload?.paths);
   });
   listen("over", (e) => {
     ui.ask = null;

@@ -807,6 +807,7 @@ fn menus(res: &Path, out: &Path) {
     catalog["own"] = json!("~/Library/Application Support/RustyForge/decks");
     let write = |name: &str, v: &Value| std::fs::write(out.join(name), v.to_string()).expect("a menu fixture");
     write("catalog.json", &catalog);
+    builder(&world, &out.with_file_name("decks"));
     for (kind, format) in
         [(Kind::Duel, "Any"), (Kind::Duel, "Modern"), (Kind::Duel, "Standard"), (Kind::FreeForAll, "Any")]
             .into_iter()
@@ -821,4 +822,74 @@ fn menus(res: &Path, out: &Path) {
         }
         write(&format!("problems-{}-{format}.json", kind.key()), &problems);
     }
+}
+
+/// What the deck builder gets from the app for a Modern burn deck and a Commander precon (`dev/decks`).
+fn builder(world: &forge_app::world::World, out: &Path) {
+    use forge_app::builder::{self, Draft};
+    use forge_app::decks::Line;
+    use forge_app::formats::Kind;
+    std::fs::create_dir_all(out).expect("the decks folder");
+    let ix = world.index();
+    let write = |name: &str, v: &Value| std::fs::write(out.join(name), v.to_string()).expect("a deck fixture");
+    let mut searches = serde_json::Map::new();
+    for (q, per) in [
+        ("f:modern ", 14),
+        ("f:modern bolt", 14),
+        ("f:modern c<=rw", 14),
+        ("t:creature id:bg mv<=3 -o:sacrifice", 7),
+        ("f:commander id:wbr ", 7),
+        ("xyz:foo bolt", 14),
+    ] {
+        let found = ix.search(q);
+        let cards: Vec<Value> = found.cards.iter().take(per).map(|i| ix.card_json(&ix.items[*i], None)).collect();
+        let pages = found.cards.len().div_ceil(per).max(1);
+        searches.insert(
+            format!("{q}|{per}"),
+            json!({ "count": found.cards.len(), "cards": cards, "bad": found.bad, "order": found.order, "page": 0, "pages": pages, "ms": 0 }),
+        );
+    }
+    write("search.json", &Value::Object(searches));
+    let mut details = serde_json::Map::new();
+    for name in ["Lightning Bolt", "Goblin Guide", "Edgar Markov"] {
+        details.insert(name.to_owned(), builder::detail(ix, name).unwrap_or_default());
+    }
+    write("detail.json", &Value::Object(details));
+    let mut burn = Draft::new(Kind::Duel, "Modern");
+    burn.name = "Boros Burn".into();
+    let line = |n: usize, name: &str| Line::new(n, name);
+    burn.main = vec![
+        line(4, "Goblin Guide"), line(4, "Monastery Swiftspear"), line(4, "Eidolon of the Great Revel"), line(2, "Fury"),
+        line(4, "Lightning Bolt"), line(4, "Boros Charm"), line(4, "Lightning Helix"), line(2, "Skullcrack"),
+        line(4, "Lava Spike"), line(4, "Rift Bolt"), line(4, "Skewer the Critics"),
+        line(4, "Inspiring Vantage"), line(2, "Sacred Foundry"), line(4, "Bloodstained Mire"), line(6, "Mountain"),
+    ];
+    burn.side = vec![line(3, "Kor Firewalker"), line(3, "Path to Exile"), line(2, "Deflecting Palm"), line(2, "Rest in Peace")];
+    let mut cmd = Draft::new(Kind::Commander, "");
+    cmd.name = "Vampires".into();
+    cmd.commander = vec![line(1, "Edgar Markov")];
+    cmd.main = ["Sol Ring", "Demonic Tutor", "Bloodline Keeper", "Captivating Vampire", "Lightning Helix", "Counterspell", "Swamp"]
+        .iter()
+        .map(|n| line(if *n == "Swamp" { 30 } else { 1 }, n))
+        .collect();
+    write("open.json", &json!({ "duel": burn, "commander": cmd }));
+    write("check.json", &json!({ "duel": builder::check(world, ix, &burn), "commander": builder::check(world, ix, &cmd) }));
+    let arena = "Deck\n4 Goblin Guide (ZEN) 126\n4 Monastery Swiftspear (KTK) 118\n4 Lightening Bolt (M11) 149\n4 Lava Spike (CHK) 178\n\
+                 2 Fury (MH2) 126\n4 Inspiring Vantage (KLD) 246\n8 Mountain (ZEN) 242\n\nSideboard\n3 Path to Exile (CMD) 25\n";
+    let read = forge_app::deckio::import(arena, ix, false);
+    let lines: Vec<Value> =
+        read.lines.iter().map(|l| json!({ "text": l.text, "what": l.what, "card": l.card, "fix": l.fix })).collect();
+    let d = &read.deck;
+    write(
+        "import.json",
+        &json!({ "text": arena, "style": read.style.key(), "styleName": read.style.name(), "name": read.name, "lines": lines,
+                 "main": d.main, "side": d.sideboard, "commander": d.commander }),
+    );
+    let mut exports = serde_json::Map::new();
+    for style in ["dck", "mtgo", "arena", "moxfield"] {
+        let st = forge_app::deckio::Style::from_key(style).expect("a style");
+        exports.insert(style.to_owned(), json!(forge_app::deckio::export(&burn.deck(), st, ix)));
+    }
+    write("export.json", &Value::Object(exports));
+    write("lists.json", &json!({ "sets": ix.recent_sets(16) }));
 }

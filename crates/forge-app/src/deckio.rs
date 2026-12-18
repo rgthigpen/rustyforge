@@ -139,8 +139,11 @@ fn name_line(line: &str) -> Option<String> {
     r.captures(line).map(|c| c[1].to_owned())
 }
 
+/// A card line read: how many, the name, the edition and collector number it names, and its own section (`SB:`).
+type CardLine = (usize, String, Option<String>, Option<String>, Option<Section>);
+
 /// One card line, as Forge's `DeckRecognizer` patterns read it.
-fn card_line(line: &str) -> Option<(usize, String, Option<String>, Option<String>, Option<Section>)> {
+fn card_line(line: &str) -> Option<CardLine> {
     static SECTION: OnceLock<Regex> = OnceLock::new();
     static COUNT: OnceLock<Regex> = OnceLock::new();
     static XMAGE: OnceLock<Regex> = OnceLock::new();
@@ -491,7 +494,9 @@ pub fn export(deck: &Deck, style: Style, ix: &Index) -> String {
 mod tests {
     use super::*;
 
-    fn cards(text: &str, style: Style) -> Vec<(usize, String, Option<String>, Option<String>, Section)> {
+    type Read = (usize, String, Option<String>, Option<String>, Section);
+
+    fn cards(text: &str, style: Style) -> Vec<Read> {
         read(text, style)
             .into_iter()
             .filter_map(|(_, w)| match w {

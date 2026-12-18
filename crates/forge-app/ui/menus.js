@@ -88,10 +88,14 @@ window.Menus = (() => {
     return b;
   }
 
-  // the molten billet, `w` wide, with its word turned a little
+  // the molten billet: it hugs its word and sits at the right of the place `w` wide that is kept for it, so that it
+  // covers nothing beside it
   function billet(text, x, y, w, size, onclick) {
-    const b = el("button", "billet", { left: px(x), top: px(y), width: px(w), height: px(Math.round((w * 136) / 268)), fontSize: px(size), lineHeight: px(Math.round((w * 136) / 268)) });
-    b.insertAdjacentHTML("beforeend", window.Skin.billet(w));
+    const room = Math.round((w * 136) / 268);
+    const f = window.Skin.fit(text, size);
+    const bw = Math.min(f.w, w), bh = f.h;
+    const b = el("button", "billet", { left: px(x + w - bw), top: px(y + (room - bh) / 2), width: px(bw), height: px(bh), fontSize: px(size), lineHeight: px(bh) });
+    b.insertAdjacentHTML("beforeend", window.Skin.billet(bw, bh));
     b.append(el("span", null, null, text));
     b.onclick = onclick;
     return b;
@@ -163,13 +167,13 @@ window.Menus = (() => {
     layer.append(title);
     if (inGame()) paused(layer);
     layer.append(billet("Play", 92, 404, 420, 112, () => leaveFirst("Leave the game in progress?", openSetup)));
-    const items = [["Settings", true, 586, () => { m.screen = "settings"; host.draw(); }], ["Decks", false, 806], ["Draft and Sealed", false, 912], ["Online with friends", false, 1142]];
+    const items = [["Settings", true, 586, () => { m.screen = "settings"; host.draw(); }], ["Decks", true, 806, openDecks], ["Draft and Sealed", false, 968], ["Online with friends", false, 1190]];
     for (const [name, live, x, go] of items) {
       const b = button(name, x, crackAt(x) + (live ? 12 : 22), live ? "item" : "item later", go);
       b.disabled = !live;
       layer.append(b);
     }
-    layer.append(word("later", 812, crackAt(812) + 66, "later-word"));
+    layer.append(word("later", 974, crackAt(974) + 60, "later-word"));
     layer.append(button("Quit", 24, 838, "corner", () => leaveFirst("Leave the game and quit?", () => host.invoke("quit"))));
     layer.append(button("Credits", 104, 838, "corner dim", () => { m.screen = "credits"; host.draw(); }));
     if (m.status) layer.append(word(m.status, 260, 846, "ember small"));
@@ -392,6 +396,31 @@ window.Menus = (() => {
 
   // ---- the deck picker ----------------------------------------------------------------------------------------
 
+  // the decks to build: every deck of yours and Forge's, and new ones
+  function openDecks() {
+    m.pick = { who: -1, edit: true, tab: "yours", q: "", picked: null, scroll: 0 };
+    m.screen = "picker";
+    host.draw();
+  }
+
+  // a deck from the builder is tried: the setup table, with it as yours
+  function tryDeck(id, kind, format) {
+    const s = m.setup;
+    const commander = kind !== "duel" && kind !== "ffa";
+    if (commander) s.kind = kind;
+    else {
+      if (!["duel", "ffa"].includes(s.kind)) s.kind = "duel";
+      if (format && format !== "Any") s.format = format;
+    }
+    s.you.deck = id;
+    fitDecks();
+    s.you.deck = id;
+    save();
+    host.invoke("catalog").then((c) => { m.catalog = c; refresh(); host.draw(); }).catch(() => {});
+    m.status = "";
+    openSetup();
+  }
+
   function openPicker(who) {
     const seat = who < 0 ? m.setup.you : m.setup.seats[who];
     const d = deckById(seat.deck);
@@ -405,6 +434,13 @@ window.Menus = (() => {
   }
 
   function choose() {
+    if (m.pick.edit) {
+      const id = m.pick.picked;
+      if (!id) return;
+      m.pick = null;
+      window.Decks.open(host, id);
+      return;
+    }
     const seat = pickerSeat();
     seat.deck = m.pick.picked;
     seat.bracket = m.pick.bracket;
@@ -416,22 +452,45 @@ window.Menus = (() => {
   }
 
   // the decks of the picker's tab that suit the game, those that can be played first
-  function pickerList() {
+  // the formats decks are filed under, in this order (src/builder.rs, format_of)
+  const FILED = ["Standard", "Pioneer", "Pauper", "Modern", "Legacy", "Vintage", "Historic", "Constructed", "Commander", "Brawl", "Oathbreaker", "Tiny Leaders", "Duel Commander", "Other"];
+  const filedAt = (f) => { const i = FILED.indexOf(f); return i < 0 ? FILED.length : i; };
+  const NEW_KIND = { Commander: "commander", Brawl: "brawl", Oathbreaker: "oathbreaker", "Tiny Leaders": "tiny", "Duel Commander": "duelcmd" };
+
+  // the decks of the picker's tab that suit the game and the format chosen, grouped by format: each format starts a
+  // row of its own (a `null` fills the rest of a row)
+  function pickerDecks() {
     const commander = kindOf().commander;
     const q = m.pick.q.trim().toLowerCase();
+    const yours = m.pick.tab === "yours";
+    return m.catalog.decks.filter((d) => d.yours === yours && (m.pick.edit || (d.commanders.length > 0) === commander)
+      && (!q || d.name.toLowerCase().includes(q) || d.commanders.some((c) => c.toLowerCase().includes(q)) || (d.top?.name ?? "").toLowerCase().includes(q)));
+  }
+
+  function pickerList() {
+    const commander = kindOf().commander;
     if (m.pick.tab === "random") {
       const ids = commander ? ["random:commander", "random:cardbased"] : ["random:colors"];
       return ids.map((id) => ({ id, name: RANDOM_NAMES[id], random: true }));
     }
-    const yours = m.pick.tab === "yours";
-    const fits = (d) => d.yours === yours && (d.commanders.length > 0) === commander
-      && (!q || d.name.toLowerCase().includes(q) || d.commanders.some((c) => c.toLowerCase().includes(q)) || (d.top?.name ?? "").toLowerCase().includes(q));
-    const list = m.catalog.decks.filter(fits);
-    const ok = (d) => (m.problems[d.id] ? 1 : 0);
-    return list.sort((a, b) => ok(a) - ok(b) || a.name.localeCompare(b.name));
+    const fmt = m.pick.fmt ?? "All";
+    const ok = (d) => (!m.pick.edit && m.problems[d.id] ? 1 : 0);
+    const list = pickerDecks().filter((d) => fmt === "All" || d.format === fmt)
+      .sort((a, b) => filedAt(a.format) - filedAt(b.format) || ok(a) - ok(b) || a.name.localeCompare(b.name));
+    const out = [];
+    if (m.pick.edit && m.pick.tab === "yours" && !m.pick.q.trim()) {
+      // one new deck: its kind is chosen in the builder; it starts as the format chosen here
+      const id = NEW_KIND[fmt] ? `new:${NEW_KIND[fmt]}` : `new:duel:${FILED.includes(fmt) && !["Constructed", "Other"].includes(fmt) ? fmt : m.setup?.format && m.setup.format !== "Any" ? m.setup.format : "Modern"}`;
+      out.push({ id, name: "New deck", hollow: true, format: list[0]?.format });
+    }
+    for (const d of list) {
+      if (fmt === "All" && out.length && out[out.length - 1] && out[out.length - 1].format !== d.format) while (out.length % 5) out.push(null);
+      out.push(d);
+    }
+    return out;
   }
 
-  const SLOTS = [[64, 0, -3], [334, -14, 2], [604, 6, -1.5], [874, -10, 2.5], [1144, 2, -2]];
+  const SLOTS = [[64, 0, -3], [294, -14, 2], [524, 6, -1.5], [754, -10, 2.5], [984, 2, -2]];
   const ROW = 320;
 
   function picker(layer, stage) {
@@ -440,13 +499,15 @@ window.Menus = (() => {
     stage.append(el("div", "mveil soft"), layer);
     const seat = pickerSeat();
     const head = el("div", "pick-head", { left: "40px", top: "26px" });
-    head.append(el("h2", null, null, m.pick.who < 0 ? "Your deck" : `${seat.name}'s deck`), el("span", "pick-kind", null, kindOf().commander ? kindOf().name : (m.setup.format === "Any" ? kindOf().name : m.setup.format)));
+    const kindWord = m.pick.edit ? "to build" : kindOf().commander ? kindOf().name : (m.setup.format === "Any" ? kindOf().name : m.setup.format);
+    head.append(el("h2", null, null, m.pick.edit ? "Decks" : m.pick.who < 0 ? "Your deck" : `${seat.name}'s deck`), el("span", "pick-kind", null, kindWord));
     layer.append(head);
     const commander = kindOf().commander;
-    const count = (yours) => m.catalog.decks.filter((d) => d.yours === yours && (d.commanders.length > 0) === commander).length;
+    const count = (yours) => m.catalog.decks.filter((d) => d.yours === yours && (m.pick.edit || (d.commanders.length > 0) === commander)).length;
     const tabs = el("div", "tabs", { left: "40px", top: "92px" });
     tabs.setAttribute("role", "tablist");
-    for (const [id, name, n] of [["yours", "Yours", count(true)], ["forge", "Forge's", count(false)], ["random", "Random", ""]]) {
+    const tabList = [["yours", "Yours", count(true)], ["forge", "Forge's", count(false)], ["random", "Random", ""]].slice(0, m.pick.edit ? 2 : 3);
+    for (const [id, name, n] of tabList) {
       const t = el("button", "tab" + (m.pick.tab === id ? " on" : ""), null, name);
       t.setAttribute("role", "tab");
       t.setAttribute("aria-selected", m.pick.tab === id);
@@ -455,6 +516,23 @@ window.Menus = (() => {
       tabs.append(t);
     }
     layer.append(tabs);
+    // the formats the decks of this tab are filed under: one chosen shows only its decks
+    if (m.pick.tab !== "random") {
+      const have = [...new Set(pickerDecks().map((d) => d.format).filter(Boolean))].sort((a, b) => filedAt(a) - filedAt(b));
+      if ((m.pick.fmt ?? "All") !== "All" && !have.includes(m.pick.fmt)) m.pick.fmt = "All";
+      const row = el("div", "pick-formats", { left: "400px", top: "100px" });
+      row.setAttribute("role", "radiogroup");
+      row.setAttribute("aria-label", "Format");
+      for (const f of ["All", ...have]) {
+        const on = (m.pick.fmt ?? "All") === f;
+        const b = el("button", "format" + (on ? " on" : ""), null, f);
+        b.setAttribute("role", "radio");
+        b.setAttribute("aria-checked", on);
+        b.onclick = () => { m.pick.fmt = f; m.pick.scroll = 0; host.draw(); };
+        row.append(b);
+      }
+      layer.append(row);
+    }
     if (m.pick.tab !== "random") {
       const find = el("div", "pick-find", { left: "1010px", top: "30px" });
       find.insertAdjacentHTML("beforeend", `<svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><circle cx="14" cy="14" r="10" fill="none" stroke-width="3.5"></circle><path d="M22 22l9 9" stroke-width="4.5" stroke-linecap="round"></path></svg>`);
@@ -484,19 +562,30 @@ window.Menus = (() => {
       for (let row = first; row < last; row++) {
         for (let col = 0; col < 5; col++) {
           const d = list[row * 5 + col];
-          if (!d) break;
+          if (d === undefined) break;
+          if (d === null) continue;
           const [x, dy, t] = SLOTS[col];
           const y = 30 + row * ROW + dy;
           const on = d.id === m.pick.picked;
-          const bad = m.problems[d.id];
+          const bad = m.pick.edit ? null : m.problems[d.id];
+          if (d.hollow) {
+            const hollow = el("button", "hollow" + (on ? " on" : ""), { left: px(x), top: px(y), width: "130px", height: "182px", transform: `rotate(${t}deg)` }, "+");
+            hollow.setAttribute("aria-label", d.name);
+            hollow.onclick = () => { m.pick.picked = d.id; m.pick.scroll = box.scrollTop; host.draw(); };
+            hollow.ondblclick = () => { m.pick.picked = d.id; choose(); };
+            inner.append(hollow);
+            inner.append(el("div", "pick-label" + (on ? " on" : ""), { left: px(x - 45), top: px(y + 204) }, d.name));
+            continue;
+          }
           deckPile(inner, d.random ? null : d, x, y, 130, t, {
             look: on ? "target" : bad ? "dim" : undefined, on, label: d.name,
             onclick: () => { m.pick.picked = d.id; m.pick.scroll = box.scrollTop; host.draw(); },
             ondblclick: () => { m.pick.picked = d.id; choose(); },
           });
-          inner.append(el("div", "pick-label" + (on ? " on" : ""), { left: px(x - 60), top: px(y + 204) }, d.name));
-          if (bad) inner.append(el("div", "pick-fault", { left: px(x - 60), top: px(y + 240) }, bad[0]));
+          inner.append(el("div", "pick-label" + (on ? " on" : ""), { left: px(x - 45), top: px(y + 204) }, d.name));
+          if (bad) inner.append(el("div", "pick-fault", { left: px(x - 45), top: px(y + 240) }, bad[0]));
           else if (d.colors) pips(inner, d.colors, x + 65 - (d.colors.length * 34 - 8) / 2, y + 244, 26);
+          if ((m.pick.fmt ?? "All") === "All" && d.format) inner.append(el("div", "pick-format", { left: px(x - 45), top: px(y + 276) }, d.format));
         }
       }
     };
@@ -522,11 +611,17 @@ window.Menus = (() => {
       sec.append(row);
       layer.append(sec);
     }
-    layer.append(billet("Choose", 1168, 706, 268, 60, choose));
-    layer.append(button("Close", 1168, 836, "underlined", () => { m.pick = null; m.screen = "setup"; host.draw(); }, { width: "268px", textAlign: "center" }));
+    layer.append(billet(m.pick.edit ? "Build" : "Choose", 1168, 706, 268, 60, choose));
+    layer.append(button("Close", 1168, 836, "underlined", closePicker, { width: "268px", textAlign: "center" }));
   }
   let refocus = false;
   let typing = 0;
+
+  function closePicker() {
+    m.screen = m.pick?.edit ? "main" : "setup";
+    m.pick = null;
+    host.draw();
+  }
 
   // ---- settings and credits -----------------------------------------------------------------------------------
 
@@ -587,6 +682,7 @@ window.Menus = (() => {
       layer.append(word("Loading the cards…", 60, 400, "dim big-word"));
       return;
     }
+    if (m.screen === "decks") { window.Decks.draw(stage, host); return; }
     if (m.screen === "setup" && m.setup) setupTable(layer, stage);
     else if (m.screen === "picker" && m.pick) picker(layer, stage);
     else if (m.screen === "settings" && m.settings) settings(layer, stage);
@@ -597,6 +693,7 @@ window.Menus = (() => {
 
   // Enter starts (or chooses), Escape goes back
   function key(e) {
+    if (m.screen === "decks") return window.Decks.key(e);
     if (m.ask) {
       if (e.key === "Escape") { m.ask = null; host.draw(); }
       else if (e.key === "Enter") { const a = m.ask; m.ask = null; a.go(); }
@@ -604,7 +701,7 @@ window.Menus = (() => {
     }
     if (e.key === "Escape") {
       if (m.more) m.more = false;
-      else if (m.screen === "picker") { m.pick = null; m.screen = "setup"; }
+      else if (m.screen === "picker") { closePicker(); return true; }
       else if (m.screen === "main") { if (inGame()) { host.back(); return true; } }
       else m.screen = "main";
       host.draw();
@@ -620,5 +717,8 @@ window.Menus = (() => {
     return false;
   }
 
-  return { draw, key, load, state: m, openSetup };
+  // the builder with a deck, by its id
+  const build = (id) => window.Decks.open(host, id);
+
+  return { draw, key, load, state: m, openSetup, tryDeck, build };
 })();

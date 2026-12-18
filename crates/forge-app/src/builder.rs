@@ -54,8 +54,8 @@ impl Draft {
         Self { name, kind: kind.key().to_owned(), format, ..Self::default() }
     }
 
-    /// From a deck file: its game is what the file says (`Game`, else Forge's `Deck Type`), else the folder it is in,
-    /// else whether it has a commander.
+    /// From a deck file: its game is what the file says (`Game`); else a deck with a commander is a Commander deck
+    /// of the kind its `Deck Type` or folder names; else the folder or `Deck Type` says.
     pub fn of(deck: Deck, id: Option<String>) -> Self {
         let folder = id.as_deref().and_then(|i| i.split_once(':')).map(|(_, p)| p.split('/').next().unwrap_or(""));
         let by_type = deck.meta("Deck Type").and_then(|t| match t.to_ascii_lowercase().as_str() {
@@ -74,12 +74,16 @@ impl Draft {
             "constructed" => Some(Kind::Duel),
             _ => None,
         });
-        let kind = deck
-            .meta("Game")
-            .and_then(Kind::from_key)
-            .or(by_type)
-            .or(by_folder)
-            .unwrap_or(if deck.commander.is_empty() { Kind::Duel } else { Kind::Commander });
+        // Forge writes `Deck Type=Constructed` into Commander decks too, so a deck with a commander is one of the
+        // Commander games whatever that says
+        let leading = |k: &Kind| k.commander();
+        let kind = deck.meta("Game").and_then(Kind::from_key).unwrap_or_else(|| {
+            if deck.commander.is_empty() {
+                by_folder.or(by_type).unwrap_or(Kind::Duel)
+            } else {
+                by_type.filter(leading).or(by_folder.filter(leading)).unwrap_or(Kind::Commander)
+            }
+        });
         let kind = if kind == Kind::FreeForAll { Kind::Duel } else { kind };
         let format = if kind.commander() { String::new() } else { deck.meta("Format").unwrap_or("Any").to_owned() };
         let meta = deck.meta.into_iter().filter(|(k, _)| !["Game", "Format", "Deck Type"].contains(&k.as_str())).collect();
@@ -125,6 +129,39 @@ impl Draft {
     pub fn read_only(&self) -> bool {
         self.id.as_deref().is_some_and(|id| !id.starts_with("own:"))
     }
+}
+
+/// The constructed formats a deck is sorted under when it does not say, the most restrictive first.
+const NARROWEST: [&str; 6] = ["Standard", "Pioneer", "Pauper", "Modern", "Legacy", "Vintage"];
+
+/// The format a deck is filed under: its game for a Commander deck (`Commander`, `Brawl`, ...); for a constructed
+/// deck the format it was saved with, else the most restrictive one whose cards it keeps to, else `Other`.
+pub fn format_of(deck: &Deck, id: &str, cards: &crate::cards::Cards, formats: &crate::formats::Formats) -> String {
+    let draft = Draft::of(deck.clone(), Some(id.to_owned()));
+    let kind = draft.kind();
+    if kind.commander() {
+        return kind.name().to_owned();
+    }
+    if !draft.format.is_empty() && draft.format != "Any" {
+        return draft.format;
+    }
+    let all: Vec<&Line> = deck.all().collect();
+    if all.is_empty() {
+        return "Other".into();
+    }
+    NARROWEST
+        .iter()
+        .find(|f| formats.get(f).is_some_and(|f| all.iter().all(|l| f.allows(cards, &l.name))))
+        .map_or_else(|| "Other".to_owned(), |f| (*f).to_owned())
+}
+
+/// The folder of RustyForge's decks a deck is saved in: its format, or its game for a Commander deck.
+pub fn folder_of(d: &Draft) -> String {
+    let kind = d.kind();
+    if kind.commander() {
+        return kind.name().to_owned();
+    }
+    if d.format.is_empty() || d.format == "Any" { "Constructed".to_owned() } else { d.format.clone() }
 }
 
 /// Opens a deck by its id, or a new one (`new:duel:Modern`, `new:commander`).
@@ -352,17 +389,42 @@ pub fn save(world: &World, d: &Draft) -> Result<String, String> {
     Ok(id)
 }
 
-/// Saves a deck into a folder, as `save` does.
+/// Saves a deck into a folder, as `save` does: in the subfolder of its format (`Modern/Burn.dck`). A deck of
+/// RustyForge's that changed format moves to the new subfolder; a subfolder the player made stays where it is.
 pub fn save_in(dir: &Path, d: &Draft) -> Result<String, String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let own = d.id.as_deref().and_then(|id| id.strip_prefix("own:")).filter(|p| !p.split(['/', '\\']).any(|x| x == ".." || x.is_empty()));
+    let own = d
+        .id
+        .as_deref()
+        .and_then(|id| id.strip_prefix("own:"))
+        .filter(|p| !p.split(['/', '\\']).any(|x| x == ".." || x.is_empty()))
+        .filter(|p| dir.join(p).exists());
+    let folder = folder_of(d);
+    let known = ["Constructed", "Commander", "Brawl", "Oathbreaker", "Tiny Leaders", "Duel Commander"];
     let path = match own {
-        Some(p) if dir.join(p).exists() => p.to_owned(),
-        _ => file_for(dir, &d.name),
+        Some(p) => {
+            let (parent, _) = p.rsplit_once('/').unwrap_or(("", p));
+            // a deck in a folder of formats that now has another format moves; one in the player's own stays
+            let ours = parent.is_empty() || known.contains(&parent) || crate::search::SHOWN_FORMATS.contains(&parent);
+            if !ours || parent == folder {
+                p.to_owned()
+            } else {
+                let file = file_for(&dir.join(&folder), &d.name);
+                format!("{folder}/{file}")
+            }
+        }
+        None => format!("{folder}/{}", file_for(&dir.join(&folder), &d.name)),
     };
     let file = dir.join(&path);
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
     let part = file.with_extension("part");
     std::fs::write(&part, d.deck().text()).map_err(|e| format!("{}: {e}", part.display()))?;
     std::fs::rename(&part, &file).map_err(|e| format!("{}: {e}", file.display()))?;
+    if let Some(old) = own
+        && old != path
+    {
+        let _ = std::fs::remove_file(dir.join(old));
+    }
     Ok(format!("own:{path}"))
 }

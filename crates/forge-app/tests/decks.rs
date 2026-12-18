@@ -97,7 +97,7 @@ fn search_in_scryfall_syntax() {
     assert!(has(&legends, "Krenko, Mob Boss") && has(&legends, "Ezuri, Renegade Leader") && !has(&legends, "Goblin Guide"));
     let not_red = found(ix, "bolt -(c:r)");
     assert!(!has(&not_red, "Lightning Bolt"));
-    assert!(has(&found(ix, "through (depths or sands or mists)"), "Through the Breach") == false);
+    assert!(!has(&found(ix, "through (depths or sands or mists)"), "Through the Breach"));
     assert!(has(&found(ix, "through (depths or sands or mists)"), "Sift Through Sands"));
     // formats, rarity, sets, artists, years, keywords, mana costs, is:
     let modern = found(ix, "f:modern bolt");
@@ -230,8 +230,8 @@ fn saves_and_reads_decks() {
     d.main = vec![Line { set: Some("M11".into()), art: Some("[149]".into()), ..Line::new(4, "Lightning Bolt") }];
     d.side = vec![Line::new(2, "Rest in Peace")];
     let id = builder::save_in(&dir, &d).unwrap();
-    assert_eq!(id, "own:Boros Burn.dck");
-    let text = std::fs::read_to_string(dir.join("Boros Burn.dck")).unwrap();
+    assert_eq!(id, "own:Modern/Boros Burn.dck", "saved in the folder of its format");
+    let text = std::fs::read_to_string(dir.join("Modern/Boros Burn.dck")).unwrap();
     assert!(text.contains("4 Lightning Bolt|M11|[149]") && text.contains("Deck Type=Constructed") && text.contains("Format=Modern"), "{text}");
     let back = Draft::of(Deck::parse(&text, "x"), Some(id.clone()));
     assert_eq!((back.kind.as_str(), back.format.as_str(), &back.main, &back.side), ("duel", "Modern", &d.main, &d.side));
@@ -240,11 +240,35 @@ fn saves_and_reads_decks() {
     assert_eq!(again, id);
     let copy = Draft { id: Some("forge-user:commander/Boros Burn.dck".into()), ..back.clone() };
     assert!(copy.read_only());
-    assert_eq!(builder::save_in(&dir, &copy).unwrap(), "own:Boros Burn (2).dck");
+    assert_eq!(builder::save_in(&dir, &copy).unwrap(), "own:Modern/Boros Burn (2).dck");
+    // another format: it moves to that folder
+    let legacy = Draft { format: "Legacy".into(), ..back.clone() };
+    assert_eq!(builder::save_in(&dir, &legacy).unwrap(), "own:Legacy/Boros Burn.dck");
+    assert!(!dir.join("Modern/Boros Burn.dck").exists());
+    // a folder the player made keeps its decks
+    std::fs::create_dir_all(dir.join("Mine")).unwrap();
+    std::fs::write(dir.join("Mine/X.dck"), "[metadata]\nName=X\n[Main]\n4 Lightning Bolt\n").unwrap();
+    let mine = Draft { id: Some("own:Mine/X.dck".into()), ..Draft::of(Deck::parse("[metadata]\nName=X\n[Main]\n4 Lightning Bolt\n", "x"), None) };
+    assert_eq!(builder::save_in(&dir, &mine).unwrap(), "own:Mine/X.dck");
     // a Commander deck read from Forge's commander folder is a Commander deck
     let forge = Draft::of(Deck::parse("[metadata]\nName=X\n[Main]\n1 Sol Ring\n", "x"), Some("forge-user:commander/X.dck".into()));
     assert_eq!(forge.kind, "commander");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn decks_are_filed_by_format() {
+    let Some(w) = world() else { return };
+    let filed = |text: &str, id: &str| builder::format_of(&Deck::parse(text, "x"), id, &w.cards, &w.formats);
+    assert_eq!(filed("[metadata]\nName=A\nFormat=Pioneer\n[Main]\n4 Lightning Bolt\n", "own:A.dck"), "Pioneer");
+    assert_eq!(filed("[Main]\n4 Lightning Bolt\n20 Mountain\n", "own:B.dck"), "Pauper", "commons from old sets");
+    assert_eq!(filed("[Main]\n4 Goblin Guide\n20 Mountain\n", "own:C.dck"), "Modern");
+    assert_eq!(filed("[Main]\n1 Black Lotus\n", "own:D.dck"), "Vintage");
+    assert_eq!(filed("[Commander]\n1 Edgar Markov\n[Main]\n1 Sol Ring\n", "own:E.dck"), "Commander");
+    assert_eq!(filed("[Main]\n1 Sol Ring\n", "forge-user:brawl/F.dck"), "Brawl");
+    // Forge writes this into its Commander decks as well
+    let forge = "[metadata]\nName=G\nDeck Type=Constructed\n[Commander]\n1 Edgar Markov\n[Main]\n1 Sol Ring\n";
+    assert_eq!(filed(forge, "forge-user:commander/G.dck"), "Commander");
 }
 
 #[test]

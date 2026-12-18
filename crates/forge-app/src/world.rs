@@ -22,6 +22,8 @@ pub struct Known {
     pub source: Source,
     pub path: String,
     pub deck: Deck,
+    /// The format it is filed under (`builder::format_of`).
+    pub format: String,
 }
 
 impl Known {
@@ -75,7 +77,9 @@ impl World {
         for source in Source::ALL {
             for path in self.folders.files(source) {
                 if let Ok(deck) = self.folders.read(source, &path) {
-                    all.push(Known { source, path, deck });
+                    let id = format!("{}:{path}", source.key());
+                    let format = crate::builder::format_of(&deck, &id, &self.cards, &self.formats);
+                    all.push(Known { source, path, deck, format });
                 }
             }
         }
@@ -132,7 +136,14 @@ impl World {
         let main: Vec<&str> = FORMATS.iter().copied().filter(|n| constructed.iter().any(|f| f.name == *n)).collect();
         let more: Vec<&str> = constructed.iter().map(|f| f.name.as_str()).filter(|n| !FORMATS.contains(n)).collect();
         let decks = self.decks.read().map(|d| d.clone()).unwrap_or_default();
-        let list: Vec<Value> = decks.iter().map(|k| decks::summary(k.source, &k.path, &k.deck, &self.cards)).collect();
+        let list: Vec<Value> = decks
+            .iter()
+            .map(|k| {
+                let mut v = decks::summary(k.source, &k.path, &k.deck, &self.cards);
+                v["format"] = json!(k.format);
+                v
+            })
+            .collect();
         json!({ "kinds": kinds, "formats": { "main": main, "more": more }, "ais": AIS, "decks": list })
     }
 
