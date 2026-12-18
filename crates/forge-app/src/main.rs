@@ -11,6 +11,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::thread;
 
+use forge_app::builder::{self, Draft};
+use forge_app::deckio;
 use forge_app::decks::Deck;
 use forge_app::formats::Kind;
 use forge_app::pics::{self, Pics, Want};
@@ -166,7 +168,7 @@ fn play_next(app: &AppHandle, table: &Table, world: &Arc<World>) -> Result<(), S
     };
     for (_, deck) in &players {
         for l in deck.all().chain(&deck.extra) {
-            table.pics.note_deck(&format!("{} {}|{}", l.count, l.name, l.set.as_deref().unwrap_or("")));
+            table.pics.note_deck(&format!("{} {}", l.count, l.request()));
         }
     }
     let opponents = players.len() - 1;
@@ -293,6 +295,114 @@ fn quit_match(table: State<'_, Table>) {
     }
 }
 
+// ---- the deck builder ---------------------------------------------------------------------------------------
+
+/// A page of the cards a query in Scryfall's syntax finds, one per name, and the words it could not read.
+#[tauri::command(async)]
+fn search_cards(table: State<'_, Table>, query: String, page: usize, per: usize) -> Result<Value, String> {
+    let world = world(&table)?;
+    let ix = world.index();
+    let started = std::time::Instant::now();
+    let found = ix.search(&query);
+    let ms = started.elapsed().as_secs_f64() * 1000.0;
+    let per = per.clamp(1, 60);
+    let pages = found.cards.len().div_ceil(per).max(1);
+    let page = page % pages;
+    let cards: Vec<Value> =
+        found.cards.iter().skip(page * per).take(per).map(|i| ix.card_json(&ix.items[*i], None)).collect();
+    Ok(json!({ "count": found.cards.len(), "cards": cards, "bad": found.bad, "order": found.order, "page": page, "pages": pages, "ms": ms }))
+}
+
+/// A card looked at closely: its text, printings and legality.
+#[tauri::command(async)]
+fn card_detail(table: State<'_, Table>, name: String) -> Result<Value, String> {
+    let world = world(&table)?;
+    builder::detail(world.index(), &name).ok_or_else(|| format!("No card called {name}"))
+}
+
+/// A deck to build: one that exists by its id, or a new one (`new:duel:Modern`).
+#[tauri::command(async)]
+fn deck_open(table: State<'_, Table>, id: String) -> Result<Draft, String> {
+    let world = world(&table)?;
+    builder::open(&world, &id)
+}
+
+/// What the builder shows of the deck as it is now.
+#[tauri::command(async)]
+fn deck_check(table: State<'_, Table>, draft: Draft) -> Result<Value, String> {
+    let world = world(&table)?;
+    Ok(builder::check(&world, world.index(), &draft))
+}
+
+/// Saves the deck into RustyForge's folder; a deck from elsewhere becomes a copy there. Its id, and every deck.
+#[tauri::command(async)]
+fn deck_save(table: State<'_, Table>, draft: Draft) -> Result<Value, String> {
+    let world = world(&table)?;
+    let id = builder::save(&world, &draft)?;
+    Ok(json!({ "id": id, "catalog": world.catalog() }))
+}
+
+/// Reads a pasted list or a file, finding which program wrote it.
+#[tauri::command(async)]
+fn deck_import(table: State<'_, Table>, text: String, commander: bool) -> Result<Value, String> {
+    let world = world(&table)?;
+    let read = deckio::import(&text, world.index(), commander);
+    let lines: Vec<Value> = read
+        .lines
+        .iter()
+        .map(|l| json!({ "text": l.text, "what": l.what, "card": l.card, "fix": l.fix }))
+        .collect();
+    let d = &read.deck;
+    Ok(json!({
+        "style": read.style.key(),
+        "styleName": read.style.name(),
+        "name": read.name,
+        "lines": lines,
+        "main": d.main, "side": d.sideboard, "commander": d.commander,
+    }))
+}
+
+/// The deck as text for another program.
+#[tauri::command(async)]
+fn deck_export(table: State<'_, Table>, draft: Draft, style: String) -> Result<String, String> {
+    let world = world(&table)?;
+    let style = deckio::Style::from_key(&style).ok_or("No such style")?;
+    Ok(deckio::export(&draft.deck(), style, world.index()))
+}
+
+/// Writes the deck as text into the Downloads folder; where it went.
+#[tauri::command(async)]
+fn deck_export_file(table: State<'_, Table>, draft: Draft, style: String) -> Result<String, String> {
+    let text = deck_export(table, draft.clone(), style.clone())?;
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let dir = home.join("Downloads");
+    let dir = if dir.is_dir() { dir } else { home };
+    let ext = if style == "dck" { "dck" } else { "txt" };
+    let base: String = draft.name.chars().filter(|c| c.is_alphanumeric() || " -_'()".contains(*c)).collect();
+    let base = if base.trim().is_empty() { "Deck".to_owned() } else { base.trim().to_owned() };
+    let mut file = dir.join(format!("{base}.{ext}"));
+    let mut n = 2;
+    while file.exists() {
+        file = dir.join(format!("{base} ({n}).{ext}"));
+        n += 1;
+    }
+    std::fs::write(&file, text).map_err(|e| format!("{}: {e}", file.display()))?;
+    Ok(file.display().to_string())
+}
+
+/// A deck file dropped on the window: its name and text. Only small text files.
+#[tauri::command(async)]
+fn read_deck_file(path: String) -> Result<Value, String> {
+    let file = PathBuf::from(&path);
+    let size = std::fs::metadata(&file).map_err(|e| format!("{path}: {e}"))?.len();
+    if size > 2 << 20 {
+        return Err("That file is too big to be a deck.".into());
+    }
+    let text = std::fs::read_to_string(&file).map_err(|e| format!("{path}: {e}"))?;
+    let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    Ok(json!({ "name": name, "text": text }))
+}
+
 /// A card picture for `card://localhost/<key>`, where the key is what the board names it by. Not found when there is
 /// none, or not yet: the window then draws the card itself.
 fn picture(pics: &Pics, path: &str) -> Response<Vec<u8>> {
@@ -323,6 +433,7 @@ fn main() {
     let spawned = thread::Builder::new().name("load".into()).spawn(move || {
         if let Ok(w) = forge_app::world::shared(&loading, &from) {
             w.playable();
+            w.index();
         }
     });
     if let Err(e) = spawned {
@@ -367,7 +478,16 @@ fn main() {
             leave,
             quit_match,
             quit,
-            current
+            current,
+            search_cards,
+            card_detail,
+            deck_open,
+            deck_check,
+            deck_save,
+            deck_import,
+            deck_export,
+            deck_export_file,
+            read_deck_file
         ])
         .run(tauri::generate_context!())
         .expect("the window could not be opened");

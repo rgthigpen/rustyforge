@@ -12,6 +12,8 @@ use crate::cards::Cards;
 use crate::deckgen::{self, Brackets, Leading, Matrix, Pool};
 use crate::decks::{self, Deck, Folders, Source};
 use crate::formats::{self, Format, Formats, Kind};
+use crate::printings::Printings;
+use crate::search::Index;
 use crate::setup::{AIS, Seat, Setup};
 
 /// A deck file that was read.
@@ -38,6 +40,10 @@ pub struct World {
     /// The names of the cards the engine can play, worked out once in the background.
     playable: OnceLock<HashSet<String>>,
     matrix: OnceLock<Matrix>,
+    /// Every printing, by Forge's editions.
+    pub printings: Arc<Printings>,
+    /// The card search, built the first time it is needed.
+    index: OnceLock<Index>,
 }
 
 /// The formats that the setup table names; the others are under "more…".
@@ -56,6 +62,8 @@ impl World {
             library,
             playable: OnceLock::new(),
             matrix: OnceLock::new(),
+            printings: Arc::new(Printings::load(res)),
+            index: OnceLock::new(),
         };
         world.read_decks();
         Ok(world)
@@ -85,6 +93,15 @@ impl World {
                 .filter(|c| self.library.find(&c.name).is_ok())
                 .map(|c| c.name.to_lowercase())
                 .collect()
+        })
+    }
+
+    /// The card search. Slow the first time: it needs what the engine can play.
+    pub fn index(&self) -> &Index {
+        self.index.get_or_init(|| {
+            let playable = |name: &str| self.can_play(name);
+            let gamechanger = |name: &str| self.brackets.gamechanger(&name.to_lowercase());
+            Index::build(&self.library.cards, &self.cards, Arc::clone(&self.printings), &self.formats, &playable, &gamechanger)
         })
     }
 

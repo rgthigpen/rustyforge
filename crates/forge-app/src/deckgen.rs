@@ -317,7 +317,7 @@ fn to_lines(cards: &[Arc<Card>]) -> Vec<Line> {
     for c in cards {
         match out.iter_mut().find(|l| l.name == c.name) {
             Some(l) => l.count += 1,
-            None => out.push(Line { count: 1, name: c.name.clone(), set: None }),
+            None => out.push(Line::new(1, &c.name)),
         }
     }
     out
@@ -394,6 +394,28 @@ impl Brackets {
             b = b.max(4);
         }
         b
+    }
+
+    /// What puts a deck in its bracket, lower case: Game Changers, mass land denial, extra turns and the two cards
+    /// of each combo. The same lists `bracket` counts.
+    pub fn reasons(&self, names: &HashSet<String>) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for list in [&self.gamechangers, &self.land_denial, &self.chained, &self.extra_turns] {
+            let mut found: Vec<&String> = names.iter().filter(|n| list.contains(*n)).collect();
+            found.sort();
+            out.extend(found.into_iter().cloned());
+        }
+        for (a, b) in self.early.iter().chain(&self.late) {
+            if names.contains(a) && names.contains(b) {
+                out.push(format!("{a} + {b}"));
+            }
+        }
+        out
+    }
+
+    /// Whether a card, by lower-case name, is a Game Changer.
+    pub fn gamechanger(&self, name: &str) -> bool {
+        self.gamechangers.contains(name)
     }
 
     /// Java: `DeckgenUtil.limitCardsToCommanderBracket`: keeps cards in order while the deck stays in the bracket.
@@ -570,8 +592,8 @@ pub fn commander_deck(
     };
     let size = rules.main.0 - usize::from(partner.is_some() && kind != Kind::Oathbreaker);
     let main = commander_build(pool, kind, &leader, colors, chosen, size, rng);
-    let mut commander = vec![Line { count: 1, name: leader.name.clone(), set: None }];
-    commander.extend(partner.iter().map(|p| Line { count: 1, name: p.name.clone(), set: None }));
+    let mut commander = vec![Line::new(1, &leader.name)];
+    commander.extend(partner.iter().map(|p| Line::new(1, &p.name)));
     let name = match &partner {
         Some(p) => format!("{} and {}", leader.name, p.name),
         None => leader.name.clone(),

@@ -55,12 +55,14 @@ pub struct Want {
     pub name: String,
     /// `""` for a card with one face, else `front` or `back`.
     pub face: String,
+    /// A printing asked for by its edition, and in it the art index (`2`) or collector number (`[123]`).
+    pub set: Option<(String, String)>,
 }
 
 impl Want {
-    /// `c|name|face` or `t|script|face`, as the window writes it.
+    /// `c|name|face` or `t|script|face`, as the window writes it; `c|name|face|SET|[123]` for one printing.
     pub fn parse(key: &str) -> Option<Self> {
-        let mut parts = key.splitn(3, '|');
+        let mut parts = key.splitn(5, '|');
         let token = match parts.next()? {
             "c" => false,
             "t" => true,
@@ -71,7 +73,8 @@ impl Want {
         if name.is_empty() || !matches!(face.as_str(), "" | "front" | "back") {
             return None;
         }
-        Some(Self { token, name, face })
+        let set = parts.next().filter(|s| !s.is_empty()).map(|s| (s.to_owned(), parts.next().unwrap_or("").to_owned()));
+        Some(Self { token, name, face, set })
     }
 }
 
@@ -143,7 +146,7 @@ impl Index {
     }
 
     /// The printings to try for a card, the one a deck names first.
-    fn prints(&self, name: &str, wanted: Option<&(String, usize)>) -> Vec<Print> {
+    fn prints(&self, name: &str, wanted: Option<&(String, String)>) -> Vec<Print> {
         let all = self.cards.get(&name.to_lowercase()).or_else(|| {
             // a card with two halves is listed by its whole name, or by its first half
             let first = name.split(" // ").next()?;
@@ -151,15 +154,24 @@ impl Index {
         });
         let Some(all) = all else { return Vec::new() };
         let mut out = Vec::new();
-        if let Some((code, art)) = wanted {
+        if let Some((code, which)) = wanted {
             let named =
                 |e: &Edition| e.code.eq_ignore_ascii_case(code) || e.also.iter().any(|a| a.eq_ignore_ascii_case(code));
             let same = all.iter().filter(|p| named(&self.editions[p.edition]));
             // the deck's art index counts the entries of the card in that edition, in the order they are listed
             let mut same: Vec<&Print> = same.collect();
             same.sort_by_key(|p| natural(&p.number));
-            if let Some(p) = same.get(art.saturating_sub(1)).or(same.first()) {
-                out.push((*p).clone());
+            let which = which.trim();
+            let by_number = |n: &str| same.iter().find(|p| p.number.eq_ignore_ascii_case(n)).copied();
+            let found = match which.strip_prefix('[').and_then(|w| w.strip_suffix(']')) {
+                Some(n) => by_number(n),
+                None => match which.parse::<usize>() {
+                    Ok(art) => same.get(art.saturating_sub(1)).copied().or_else(|| by_number(which)),
+                    Err(_) => by_number(which),
+                },
+            };
+            if let Some(p) = found.or(same.first().copied()) {
+                out.push(p.clone());
             }
         }
         for p in all {
@@ -171,6 +183,17 @@ impl Index {
             }
         }
         out
+    }
+}
+
+impl Index {
+    /// Which of the card's entries in its edition a printing is, by collector number, from 1.
+    fn art_of(&self, name: &str, print: &Print) -> usize {
+        let all = self.cards.get(&name.to_lowercase()).or_else(|| self.cards.get(&name.split(" // ").next()?.to_lowercase()));
+        let Some(all) = all else { return 1 };
+        let mut same: Vec<&Print> = all.iter().filter(|p| p.edition == print.edition).collect();
+        same.sort_by_key(|p| natural(&p.number));
+        same.iter().position(|p| *p == print).map_or(1, |i| i + 1)
     }
 }
 
@@ -345,8 +368,8 @@ pub struct Pics {
     res: PathBuf,
     dir: PathBuf,
     index: OnceLock<Index>,
-    /// The edition and art index that the decks of this game name, by lower-case card name.
-    wanted: RwLock<HashMap<String, (String, usize)>>,
+    /// The edition and art index (or `[number]`) that the decks of this game name, by lower-case card name.
+    wanted: RwLock<HashMap<String, (String, String)>>,
     /// Pictures that Scryfall does not have, so they are not asked for again while the program runs.
     missing: Mutex<HashSet<PathBuf>>,
     /// One download of a picture at a time.
@@ -396,7 +419,7 @@ impl Pics {
             }
             let mut parts = card.split('|');
             let (Some(name), Some(set)) = (parts.next(), parts.next()) else { continue };
-            let art = parts.next().and_then(|a| a.trim().parse().ok()).unwrap_or(1);
+            let art = parts.next().unwrap_or("").trim().to_owned();
             wanted.entry(name.trim().to_lowercase()).or_insert_with(|| (set.trim().to_owned(), art));
         }
     }
@@ -416,12 +439,18 @@ impl Pics {
             ));
             (file, prints)
         } else {
-            let wanted = self.wanted.read().ok().and_then(|w| w.get(&want.name.to_lowercase()).cloned());
+            let wanted = want
+                .set
+                .clone()
+                .or_else(|| self.wanted.read().ok().and_then(|w| w.get(&want.name.to_lowercase()).cloned()));
             let prints = index.prints(&want.name, wanted.as_ref());
             let first = prints.first()?;
             let edition = &index.editions[first.edition];
             let back = if want.face == "back" { ".back" } else { "" };
-            let name = format!("{}{back}.fullborder.jpg", file_name(&want.name));
+            // a second art in the same edition is kept apart, as Forge names it (`Forest2`)
+            let art = index.art_of(&want.name, first);
+            let art = if art > 1 { art.to_string() } else { String::new() };
+            let name = format!("{}{art}{back}.fullborder.jpg", file_name(&want.name));
             (self.dir.join("cards").join(file_name(&edition.code)).join(name), prints)
         };
         let urls =
@@ -554,13 +583,16 @@ mod tests {
         let index = index();
         let newest = index.prints("Forest", None);
         assert_eq!(index.editions[newest[0].edition].code, "M20");
-        let named = index.prints("forest", Some(&("M10".to_owned(), 2)));
+        let named = index.prints("forest", Some(&("M10".to_owned(), "2".to_owned())));
         assert_eq!((index.editions[named[0].edition].code.as_str(), named[0].number.as_str()), ("M10", "247"));
         // each other edition once
         assert_eq!(named.len(), 2);
         // by its other code
-        let other = index.prints("Forest", Some(&("magic10".to_owned(), 1)));
+        let other = index.prints("Forest", Some(&("magic10".to_owned(), "1".to_owned())));
         assert_eq!(other[0].number, "246");
+        let numbered = index.prints("Forest", Some(&("M10".to_owned(), "[247]".to_owned())));
+        assert_eq!(numbered[0].number, "247");
+        assert_eq!(index.art_of("Forest", &numbered[0]), 2);
     }
 
     #[test]
@@ -586,11 +618,15 @@ mod tests {
     fn what_the_window_asks_for() {
         assert_eq!(
             Want::parse(&decode("c%7CFire%20%2F%2F%20Ice%7Cfront")),
-            Some(Want { token: false, name: "Fire // Ice".into(), face: "front".into() })
+            Some(Want { token: false, name: "Fire // Ice".into(), face: "front".into(), set: None })
         );
         assert_eq!(
             Want::parse("t|w_1_1_soldier|"),
-            Some(Want { token: true, name: "w_1_1_soldier".into(), face: String::new() })
+            Some(Want { token: true, name: "w_1_1_soldier".into(), face: String::new(), set: None })
+        );
+        assert_eq!(
+            Want::parse("c|Lightning Bolt||M11|[149]").and_then(|w| w.set),
+            Some(("M11".to_owned(), "[149]".to_owned()))
         );
         assert_eq!(Want::parse("x|y|"), None);
         assert_eq!(Want::parse("c|y|sideways"), None);

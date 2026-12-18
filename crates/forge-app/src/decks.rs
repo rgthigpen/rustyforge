@@ -9,16 +9,36 @@ use std::path::{Path, PathBuf};
 
 use forge_cards::CoreType;
 use forge_cards::mana::Colors;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::cards::Cards;
 
-/// One line of a deck: how many, the card's name, and the edition it names, if any.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// One line of a deck: how many, the card's name, and the printing it names, if any: an edition, and in it an art
+/// index (`2`) or a collector number (`[123]`), as Forge writes them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Line {
     pub count: usize,
     pub name: String,
+    #[serde(default)]
     pub set: Option<String>,
+    #[serde(default)]
+    pub art: Option<String>,
+}
+
+impl Line {
+    pub fn new(count: usize, name: &str) -> Self {
+        Self { count, name: name.to_owned(), ..Self::default() }
+    }
+
+    /// `Name|SET|[123]`, as a `.dck` file and the picture notes want it.
+    pub fn request(&self) -> String {
+        match (&self.set, &self.art) {
+            (Some(set), Some(art)) => format!("{}|{set}|{art}", self.name),
+            (Some(set), None) => format!("{}|{set}", self.name),
+            _ => self.name.clone(),
+        }
+    }
 }
 
 /// A deck as its file says.
@@ -30,6 +50,8 @@ pub struct Deck {
     pub commander: Vec<Line>,
     /// What else the file has under `[Attractions]`, `[Contraptions]` and the like, which go with the main deck.
     pub extra: Vec<Line>,
+    /// The rest of `[metadata]`, kept as it was: `Deck Type`, `Comment`, `Format` and the like.
+    pub meta: Vec<(String, String)>,
 }
 
 impl Deck {
@@ -46,6 +68,8 @@ impl Deck {
                 "metadata" => {
                     if let Some(name) = line.strip_prefix("Name=") {
                         deck.name = name.trim().to_owned();
+                    } else if let Some((k, v)) = line.split_once('=') {
+                        deck.meta.push((k.trim().to_owned(), v.trim().to_owned()));
                     }
                 }
                 "main" | "sideboard" | "commander" | "attractions" | "contraptions" | "stickers" => {
@@ -69,22 +93,34 @@ impl Deck {
     /// The file again, as Forge writes one.
     pub fn text(&self) -> String {
         let mut out = format!("[metadata]\nName={}\n", self.name);
+        for (k, v) in &self.meta {
+            out += &format!("{k}={v}\n");
+        }
         let mut part = |title: &str, lines: &[Line]| {
             if lines.is_empty() {
                 return;
             }
             out += &format!("[{title}]\n");
             for l in lines {
-                out += &match &l.set {
-                    Some(set) => format!("{} {}|{set}\n", l.count, l.name),
-                    None => format!("{} {}\n", l.count, l.name),
-                };
+                out += &format!("{} {}\n", l.count, l.request());
             }
         };
         part("Commander", &self.commander);
         part("Main", &self.main);
         part("Sideboard", &self.sideboard);
         out
+    }
+
+    /// A value of `[metadata]` other than the name.
+    pub fn meta(&self, key: &str) -> Option<&str> {
+        self.meta.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| v.as_str())
+    }
+
+    pub fn set_meta(&mut self, key: &str, value: Option<&str>) {
+        self.meta.retain(|(k, _)| !k.eq_ignore_ascii_case(key));
+        if let Some(v) = value {
+            self.meta.push((key.to_owned(), v.to_owned()));
+        }
     }
 
     pub fn main_count(&self) -> usize {
@@ -125,7 +161,8 @@ fn card_line(line: &str) -> Option<Line> {
     let mut parts = rest.split('|');
     let name = parts.next()?.trim().trim_end_matches('+').to_owned();
     let set = parts.next().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
-    (!name.is_empty()).then_some(Line { count, name, set })
+    let art = parts.next().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty() && set.is_some());
+    (!name.is_empty()).then_some(Line { count, name, set, art })
 }
 
 /// Where a deck comes from.
@@ -298,7 +335,8 @@ mod tests {
                     2 Plains\n[Sideboard]\n1 Duress\n[shop]\nCredits=1\n";
         let deck = Deck::parse(text, "file");
         assert_eq!(deck.name, "Test Deck");
-        assert_eq!(deck.commander, vec![Line { count: 1, name: "Edgar Markov".into(), set: Some("C17".into()) }]);
+        assert_eq!(deck.commander, vec![Line { count: 1, name: "Edgar Markov".into(), set: Some("C17".into()), art: None }]);
+        assert_eq!(deck.main[0].art.as_deref(), Some("1"));
         assert_eq!(deck.main.len(), 2);
         assert_eq!(deck.main_count(), 6);
         assert_eq!(deck.sideboard[0].name, "Duress");

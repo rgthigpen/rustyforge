@@ -30,7 +30,7 @@ fn world() -> Option<Arc<World>> {
 }
 
 fn line(count: usize, name: &str) -> Line {
-    Line { count, name: name.to_owned(), set: None }
+    Line::new(count, name)
 }
 
 fn deck(main: &[(usize, &str)], commander: &[&str]) -> Deck {
