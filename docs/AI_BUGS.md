@@ -168,6 +168,7 @@ bad choice has to be made.
 | When two replacement effects could apply, mostly takes the first. An Adventure that another effect let it cast is therefore exiled without a way to cast the creature, and an Omen is exiled instead of shuffled into the library | `AiController.chooseSingleReplacementEffect` has no case for cards that change zones | Read in Java |
 | Leaves most of the 2,423 cards whose scripts say `AI:RemoveDeck:All` out of the decks it builds, because it cannot play them well | `CardAiHints` | Counted |
 | Never activates an ability of an effect in the command zone: Discord, Lord of Disharmony never casts a copy, and the same is so for Channel and Guardian Angel. The random player of the recorder uses them since Discord was added | `ComputerUtilAbility.getAvailableCards` takes command zone cards only if they are not immutable or are emblems | Read in Java; seed 98100, 325 end steps with Discord and no copy |
+| Repeats actions only because they are free: moves a free equipment such as Lightning Greaves back and forth between two creatures, over and over, which gains nothing and slows the game. Seen by the user in Forge and XMage | Not traced in Java yet | Seen in play |
 
 ## 8. Not explained yet
 
@@ -222,6 +223,24 @@ For the AI this means:
 - Keep the engine's single question. Splitting it to copy Java would only make room for the same mistake.
 
 Traced from the recorded game, with the Java methods named; not read a second time.
+
+## The Rust AI: what the user asked for (2026-12-18)
+
+Not bugs of Forge, but requirements for the Rust AI, in the user's words where they matter.
+
+- **Plan ahead while others play.** "I don't want to have the real players sitting and waiting for the AI to make up its
+  mind on its own turn." At the end of its turn the AI already knows what it will do next turn if nothing changes. When
+  the game changes (a spell, an attack…) it re-checks that plan; when it draws, it weighs only the new options against
+  the plan it has. This must not stop the game or cost much: one background thread at low priority, on a copy of
+  the game, given up when it is out of date, and only if it does not bog the game down ("I don't want to force this
+  behavior if it's going to bog down the game").
+- **No peeking.** Planning on a copy must use only what the AI may know: other players' hands and every library are
+  hidden from it (Forge's `HiddenInfoShuffler` does this for its simulations).
+- **Only what can really be done.** When deciding whether to respond, look only at cards and abilities that have a real,
+  legal option now, never at everything on its board: "the larger their board is, the longer the AI takes, even if 99% of
+  their board has nothing on it." See the speed section above.
+- **No action only because it is possible.** A free action is taken only if it makes the AI's position better; the same
+  action on the same thing is not repeated without a gain (the Lightning Greaves swap in section 7).
 
 ## Adding to this list
 
