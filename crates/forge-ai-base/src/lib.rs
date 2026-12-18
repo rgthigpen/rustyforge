@@ -19,8 +19,10 @@ pub mod attack;
 pub mod block;
 pub mod eval;
 pub mod fight;
+pub mod group;
 pub mod hidden;
 pub mod plan;
+pub mod prof;
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -307,6 +309,7 @@ impl Ai {
 
     /// The copy to play ahead in: nothing in it that `me` could not know, and chance of its own.
     pub(crate) fn copy(g: &Game, me: PlayerId, seed: i64) -> Game {
+        let _t = prof::span("copy (clone+hide)");
         let mut copy = g.clone();
         copy.log = None;
         copy.guarded = true;
@@ -340,12 +343,17 @@ impl Ai {
                 if p == me { Box::new(probe) as Box<dyn Agent> } else { Box::new(Simple::default()) }
             })
             .collect();
-        if let Some(choice) = choice
-            && !copy.try_action(&mut io, me, choice).ok()?
-        {
-            return None;
+        if let Some(choice) = choice {
+            let _t = prof::span("try_action");
+            if !copy.try_action(&mut io, me, choice).ok()? {
+                return None;
+            }
         }
-        copy.resolve_stack(&mut io, RESOLUTIONS).ok()?;
+        {
+            let _t = prof::span("resolve_stack");
+            copy.resolve_stack(&mut io, RESOLUTIONS).ok()?;
+        }
+        let _t = prof::span("eval::score");
         let score = eval::score(&copy, me, stats);
         let seen = seen.borrow_mut().take();
         Some(Run { score, seen })
@@ -411,6 +419,7 @@ impl Ai {
     }
 
     fn priority(&mut self, g: &Game, d: &Decision) -> usize {
+        let _t = prof::span("priority (all)");
         let started = Instant::now();
         let me = d.player;
         if self.turn != g.turn {
@@ -456,7 +465,10 @@ impl Ai {
         candidates.sort_by_key(|c| Self::order(g, c));
 
         let seed = self.rng.below(1 << 30) as i64;
-        let stats = DeckStats::of(g, me);
+        let stats = {
+            let _t = prof::span("DeckStats::of");
+            DeckStats::of(g, me)
+        };
         let mut sims = 1;
         let Some(base) = self.run(g, me, seed, &stats, None, &Pick::Usual) else { return pass };
         let mut report = Report { pass: base.score, tried: Vec::new() };
@@ -713,6 +725,7 @@ impl Ai {
         match &d.question {
             Question::Priority => vec![self.priority(g, d)],
             Question::Attack => {
+                let _t = prof::span("attack::declare");
                 let attacks = attack::declare(g, d, &self.rng);
                 (self.assault, self.aggression) = (attacks.assault, attacks.aggression);
                 attacks.picks
@@ -721,18 +734,23 @@ impl Ai {
             Question::Exert => vec![usize::from(!self.assault)],
             Question::Block(id) => {
                 if self.blocks.key != block::key(g, d.player) || !self.blocks.map.contains_key(id) {
+                    let _t = prof::span("block::plan");
                     self.blocks = block::plan(g, d.player);
                 }
+                let _t = prof::span("block::answer");
                 block::answer(g, d, *id, &self.blocks)
             }
             Question::CombatDamage(from, to) => match block::damage(g, d, *from, *to) {
                 Some(answer) => answer,
                 None => self.simple.decide(g, d),
             },
-            _ => match answer::choose(g, d, &mut self.memory) {
-                Some(answer) => answer,
-                None => self.simple.decide(g, d),
-            },
+            _ => {
+                let _t = prof::span("answer::choose (other)");
+                match answer::choose(g, d, &mut self.memory) {
+                    Some(answer) => answer,
+                    None => self.simple.decide(g, d),
+                }
+            }
         }
     }
 }
