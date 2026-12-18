@@ -3,7 +3,8 @@
 //! When it has priority it tries each thing it may do on a copy of the game, lets what that puts on the stack resolve,
 //! and scores the position (Forge: `SpellAbilityPicker`, `GameStateEvaluator`). It does the best one, or passes if
 //! nothing is clearly better than that. Combat (stage 2) is decided in [`attack`], [`block`] and [`fight`]; every other
-//! question goes to [`Simple`] for now.
+//! question (stage 3) in [`answer`], or on copies when it comes up while an action is played out: the first choice
+//! that an action asks of the player (targets, X, modes, kicker, "may" and "pay or") is tried both ways.
 //!
 //! - **No peeking:** the copy is stripped of what the player may not know first, see [`hidden`].
 //! - **Only real options:** the engine offers what can be done and paid for; nothing else is looked at, and
@@ -13,6 +14,7 @@
 //! - **Cost:** at most [`Budget::sims`] copies and [`Budget::time`] for one decision; a position that was looked at
 //!   and where it passed is not looked at again until something changes.
 
+pub mod answer;
 pub mod attack;
 pub mod block;
 pub mod eval;
@@ -92,32 +94,72 @@ pub struct Report {
     pub tried: Vec<(Choice, i64, Option<Choice>)>,
 }
 
-/// A target that the first question of a copy offered several, for the same action.
+/// The first choice that an action asked its player for in a copy, and what was answered.
 struct Seen {
+    question: Question,
     choices: Vec<Choice>,
-    taken: usize,
+    min: usize,
+    taken: Vec<usize>,
 }
 
-/// Plays like [`Simple`] in a copy of the game, except that it answers the first question about targets of the
-/// player's own with what it has been told to.
+/// What to answer at the first choice of a copy instead of the usual.
+#[derive(Clone, Debug)]
+enum Pick {
+    Usual,
+    These(Vec<usize>),
+}
+
+/// The questions that are tried both ways: they come up while an action is played, and what it is worth depends on them.
+fn varies(q: &Question) -> bool {
+    matches!(
+        q,
+        Question::Target { .. }
+            | Question::X
+            | Question::Times(_)
+            | Question::MoreMana { .. }
+            | Question::Mode
+            | Question::Extra(_)
+            | Question::OneCost
+            | Question::Gift
+            | Question::PlayAs
+            | Question::May(_)
+            | Question::PayUnless { .. }
+            | Question::PayTrigger(_)
+            | Question::Replacement
+    )
+}
+
+/// Plays like [`answer`] in a copy of the game, except that it answers the first question that is tried both ways
+/// with what it has been told to.
 struct Probe {
     me: PlayerId,
     inner: Simple,
-    pick: Option<usize>,
+    memory: answer::Memory,
+    pick: Pick,
     seen: Rc<RefCell<Option<Seen>>>,
 }
 
 impl Agent for Probe {
     fn decide(&mut self, g: &Game, d: &Decision) -> Vec<usize> {
-        let answer = self.inner.decide(g, d);
-        let one = d.min == 1 && d.max == 1 && d.choices.len() > 1;
-        if d.player == self.me && matches!(d.question, Question::Target { .. }) && one && self.seen.borrow().is_none() {
-            let taken =
-                self.pick.filter(|k| *k < d.choices.len()).unwrap_or_else(|| answer.first().copied().unwrap_or(0));
-            *self.seen.borrow_mut() = Some(Seen { choices: d.choices.clone(), taken });
-            return vec![taken];
+        let usual = match answer::choose(g, d, &mut self.memory) {
+            Some(a) => a,
+            None => self.inner.decide(g, d),
+        };
+        let few = d.max == 1 && d.min <= 1 && !d.choices.is_empty() && (d.choices.len() > 1 || d.min == 0);
+        if d.player == self.me && varies(&d.question) && few && self.seen.borrow().is_none() {
+            let taken = match &self.pick {
+                Pick::These(a) if d.allows(a) => a.clone(),
+                _ => usual,
+            };
+            *self.seen.borrow_mut() = Some(Seen {
+                question: d.question.clone(),
+                choices: d.choices.clone(),
+                min: d.min,
+                taken: taken.clone(),
+            });
+            return taken;
         }
-        answer
+        usual
     }
 }
 
@@ -125,6 +167,13 @@ impl Agent for Probe {
 struct Run {
     score: i64,
     seen: Option<Seen>,
+}
+
+/// The answer to the first choice of an action that was found best, if the same question is asked again.
+struct Pin {
+    question: Question,
+    choices: Vec<Choice>,
+    answer: Vec<usize>,
 }
 
 pub struct Ai {
@@ -141,8 +190,10 @@ pub struct Ai {
     actions: usize,
     /// The position in which passing was found best, so that it is not looked at again.
     quiet: Option<u64>,
-    /// The target that the action just chosen was found best with.
-    target: Option<Choice>,
+    /// What the first choice of the action just chosen was found best with: for the question that asks it again.
+    pin: Option<Pin>,
+    /// What it has to remember for the questions outside priority.
+    memory: answer::Memory,
     /// Who blocks what in the combat that is being declared.
     blocks: block::Blocks,
     /// The attack that was declared last was all out, so exerting is worth it.
@@ -164,7 +215,8 @@ impl Ai {
             taken: Vec::new(),
             actions: 0,
             quiet: None,
-            target: None,
+            pin: None,
+            memory: answer::Memory::default(),
             blocks: block::Blocks::default(),
             assault: false,
             aggression: 0,
@@ -199,14 +251,20 @@ impl Ai {
         seed: i64,
         stats: &DeckStats,
         choice: Option<&Choice>,
-        pick: Option<usize>,
+        pick: &Pick,
     ) -> Option<Run> {
         let mut copy = Self::copy(g, me, seed);
         let seen = Rc::new(RefCell::new(None));
         let mut io: Vec<Box<dyn Agent>> = copy
             .player_ids()
             .map(|p| {
-                let probe = Probe { me, inner: Simple::default(), pick, seen: Rc::clone(&seen) };
+                let probe = Probe {
+                    me,
+                    inner: Simple::default(),
+                    memory: answer::Memory::default(),
+                    pick: pick.clone(),
+                    seen: Rc::clone(&seen),
+                };
                 if p == me { Box::new(probe) as Box<dyn Agent> } else { Box::new(Simple::default()) }
             })
             .collect();
@@ -286,7 +344,6 @@ impl Ai {
         if self.turn != g.turn {
             (self.turn, self.taken, self.actions, self.quiet) = (g.turn, Vec::new(), 0, None);
         }
-        self.target = None;
         let pass = d.choices.iter().position(|c| *c == Choice::Pass).unwrap_or(0);
         // what is on the stack from this player is left to resolve (Java: `SpellAbilityPicker`)
         if g.stack.last().is_some_and(|s| s.ctx.you == me) {
@@ -298,6 +355,7 @@ impl Ai {
         if candidates.is_empty() || self.actions >= MOST_ACTIONS {
             return pass;
         }
+        self.pin = None;
         let here = Self::position(g, me);
         self.metrics.borrow_mut().decisions += 1;
         if self.quiet == Some(here) {
@@ -308,35 +366,46 @@ impl Ai {
         let seed = self.rng.below(1 << 30) as i64;
         let stats = DeckStats::of(g, me);
         let mut sims = 1;
-        let Some(base) = self.run(g, me, seed, &stats, None, None) else { return pass };
+        let Some(base) = self.run(g, me, seed, &stats, None, &Pick::Usual) else { return pass };
         let mut report = Report { pass: base.score, tried: Vec::new() };
-        // the best so far: its score, where it is in `d.choices`, and its target
-        let mut best: Option<(i64, usize, Option<Choice>)> = None;
+        // the best so far: its score, where it is in `d.choices`, and what its first choice was found best with
+        let mut best: Option<(i64, usize, Option<Pin>)> = None;
         for c in candidates {
             if sims >= self.budget.sims || started.elapsed() > self.budget.time {
                 break;
             }
             let index = d.choices.iter().position(|o| o == c).unwrap_or(pass);
             sims += 1;
-            let Some(run) = self.run(g, me, seed, &stats, Some(c), None) else { continue };
-            let mut tries = vec![(run.score, run.seen.as_ref().map(|s| s.choices[s.taken].clone()))];
-            // a few targets are each tried, many are left to the simple choice
-            if let Some(Seen { choices, taken }) = &run.seen
-                && choices.len() <= MOST_TARGETS
+            let Some(run) = self.run(g, me, seed, &stats, Some(c), &Pick::Usual) else { continue };
+            let pin_of = |s: &Seen, answer: &[usize]| Pin {
+                question: s.question.clone(),
+                choices: s.choices.clone(),
+                answer: answer.to_vec(),
+            };
+            let mut tries = vec![(run.score, run.seen.as_ref().map(|s| pin_of(s, &s.taken)))];
+            // a few ways to answer the first choice are each tried, many are left to the usual answer
+            if let Some(seen) = &run.seen
+                && seen.choices.len() <= MOST_TARGETS
             {
-                for k in (0..choices.len()).filter(|k| k != taken) {
+                let mut others: Vec<Vec<usize>> = (0..seen.choices.len()).map(|k| vec![k]).collect();
+                if seen.min == 0 {
+                    others.push(Vec::new());
+                }
+                others.retain(|a| *a != seen.taken);
+                for other in others {
                     if sims >= self.budget.sims || started.elapsed() > self.budget.time {
                         break;
                     }
                     sims += 1;
-                    if let Some(other) = self.run(g, me, seed, &stats, Some(c), Some(k)) {
-                        tries.push((other.score, Some(choices[k].clone())));
+                    if let Some(r) = self.run(g, me, seed, &stats, Some(c), &Pick::These(other.clone())) {
+                        tries.push((r.score, Some(pin_of(seen, &other))));
                     }
                 }
             }
-            for (score, target) in tries {
+            for (score, pin) in tries {
                 if self.keep_report {
-                    report.tried.push((c.clone(), score, target.clone()));
+                    let shown = pin.as_ref().and_then(|p| p.answer.first().map(|i| p.choices[*i].clone()));
+                    report.tried.push((c.clone(), score, shown));
                 }
                 // what is free has to make a difference, and not the same one again
                 let after =
@@ -347,7 +416,7 @@ impl Ai {
                     _ => needs,
                 };
                 if score >= needs && best.as_ref().is_none_or(|(b, ..)| score > *b) {
-                    best = Some((score, index, target));
+                    best = Some((score, index, pin));
                 }
             }
         }
@@ -363,7 +432,7 @@ impl Ai {
         if self.keep_report {
             self.report = Some(report);
         }
-        let Some((score, index, target)) = best else {
+        let Some((score, index, pin)) = best else {
             self.quiet = Some(here);
             return pass;
         };
@@ -374,13 +443,21 @@ impl Ai {
             self.taken.retain(|(a, i, _)| (*a, *i) != (id, n));
             self.taken.push((id, n, score));
         }
-        self.target = target;
+        self.pin = pin;
         index
     }
 }
 
 impl Agent for Ai {
     fn decide(&mut self, g: &Game, d: &Decision) -> Vec<usize> {
+        // the answer that the action was found best with, if this is the same question again
+        if let Some(pin) = &self.pin
+            && d.question == pin.question
+            && d.choices == pin.choices
+            && d.allows(&pin.answer)
+        {
+            return self.pin.take().map(|p| p.answer).unwrap_or_default();
+        }
         match &d.question {
             Question::Priority => vec![self.priority(g, d)],
             Question::Attack => {
@@ -400,15 +477,15 @@ impl Agent for Ai {
                 Some(answer) => answer,
                 None => self.simple.decide(g, d),
             },
-            // the target that the action was found best with, if it is still on offer
-            Question::Target { .. } if d.min <= 1 && d.max >= 1 => {
-                match self.target.take().and_then(|t| d.choices.iter().position(|c| *c == t)) {
-                    Some(i) => vec![i],
-                    None => self.simple.decide(g, d),
-                }
-            }
-            _ => self.simple.decide(g, d),
+            _ => match answer::choose(g, d, &mut self.memory) {
+                Some(answer) => answer,
+                None => self.simple.decide(g, d),
+            },
         }
+    }
+
+    fn settled(&mut self, _: &Game, d: &Decision, _: &[usize]) {
+        self.memory.settled(d.player, &d.question);
     }
 }
 

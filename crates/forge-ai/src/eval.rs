@@ -165,7 +165,7 @@ fn mana_made(rules: &CardRules) -> (i64, u8) {
 }
 
 /// Java: `GameStateEvaluator.evaluateLand`.
-fn land_value(rules: &CardRules) -> i64 {
+pub fn land_value(rules: &CardRules) -> i64 {
     let (made, colors) = mana_made(rules);
     let mut value = 3 + 100 * made + 3 * i64::from(colors.count_ones());
     for a in rules.activated.iter().filter(|a| !a.is_mana && a.zone == Zone::Battlefield) {
