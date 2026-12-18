@@ -686,7 +686,7 @@ impl Game {
             if self.card(*id).zone == Zone::Graveyard {
                 self.exile_to_pay(io, *id, source)?;
                 self.card_mut(source).delved.push(*id);
-            } else if self.tap_by(*id, Some(self.card(*id).controller)) {
+            } else if self.tap_by(io, *id, Some(self.card(*id).controller))? {
                 tapped.push(*id);
             }
         }
@@ -811,7 +811,7 @@ impl Game {
         crate::seen::worked(part);
         match &part.pay {
             Pay::Tap => {
-                if self.tap_by(id, Some(p)) {
+                if self.tap_by(io, id, Some(p))? {
                     self.tapped_together(&[id]);
                 }
             }
@@ -882,14 +882,24 @@ impl Game {
                 let worth: Option<Worth<'_>> = if *power { Some(&power_of) } else { None };
                 let cards = self.pick(io, bill, Question::Pay(Paying::Tap), cards, n, worth)?;
                 note(self, Paid::Tapped, &cards);
-                let tapped: Vec<_> = cards.into_iter().filter(|id| self.tap_by(*id, Some(p))).collect();
+                let mut tapped = Vec::new();
+                for id in cards {
+                    if self.tap_by(io, id, Some(p))? {
+                        tapped.push(id);
+                    }
+                }
                 self.tapped_together(&tapped);
             }
             Pay::TapAlike { .. } => {
                 let cards = self.alike(self.payable_with(part, bill), Shared::CreatureType, 2);
                 let cards = self.pick_alike(io, bill, Question::Pay(Paying::Tap), cards, n, Shared::CreatureType)?;
                 note(self, Paid::Tapped, &cards);
-                let tapped: Vec<_> = cards.into_iter().filter(|id| self.tap_by(*id, Some(p))).collect();
+                let mut tapped = Vec::new();
+                for id in cards {
+                    if self.tap_by(io, id, Some(p))? {
+                        tapped.push(id);
+                    }
+                }
                 self.tapped_together(&tapped);
             }
             Pay::UntapOthers { .. } => {
@@ -924,7 +934,7 @@ impl Game {
                 let cards = self.payable_with(part, bill);
                 note(self, Paid::Tapped, &cards);
                 for id in &cards {
-                    self.tap_by(*id, Some(p));
+                    self.tap_by(io, *id, Some(p))?;
                 }
             }
             Pay::SacrificeAll(_) | Pay::SacrificeThis(_) => {
@@ -1407,28 +1417,30 @@ impl Game {
     }
 
     /// True if it was not tapped already.
-    pub(crate) fn tap(&mut self, id: CardId) -> bool {
-        self.tap_by(id, None)
+    pub(crate) fn tap(&mut self, io: Io<'_, '_>, id: CardId) -> Result<bool, Stop> {
+        self.tap_by(io, id, None)
     }
 
     /// `by` is who does it, if anyone does: nobody taps attackers. Java: `Card.tap`.
-    pub(crate) fn tap_by(&mut self, id: CardId, by: Option<PlayerId>) -> bool {
-        let taps = !self.card(id).tapped;
-        if taps {
-            self.card_mut(id).tapped = true;
-            self.tapped_event(id, by, false);
-        }
-        taps
+    pub(crate) fn tap_by(&mut self, io: Io<'_, '_>, id: CardId, by: Option<PlayerId>) -> Result<bool, Stop> {
+        self.tap_as(io, id, by, false)
     }
 
     /// A creature is tapped because it attacks, which nobody does.
-    pub(crate) fn tap_to_attack(&mut self, id: CardId) -> bool {
-        let taps = !self.card(id).tapped;
-        if taps {
-            self.card_mut(id).tapped = true;
-            self.tapped_event(id, None, true);
+    pub(crate) fn tap_to_attack(&mut self, io: Io<'_, '_>, id: CardId) -> Result<bool, Stop> {
+        self.tap_as(io, id, None, true)
+    }
+
+    fn tap_as(&mut self, io: Io<'_, '_>, id: CardId, by: Option<PlayerId>, attacks: bool) -> Result<bool, Stop> {
+        if self.card(id).tapped {
+            return Ok(false);
         }
-        taps
+        if self.about_to(io, id, About::Tap(attacks))?.is_some_and(|o| o != crate::replace::Outcome::Updated) {
+            return Ok(false);
+        }
+        self.card_mut(id).tapped = true;
+        self.tapped_event(id, by, attacks);
+        Ok(true)
     }
 
     /// Whether a tapped permanent would untap, in the untap step of `step` if that is why.

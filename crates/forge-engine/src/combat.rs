@@ -162,7 +162,13 @@ impl Game {
         }
         let mut tapped: Vec<_> = attacks.iter().map(|(id, _)| *id).filter(|id| !self.has(*id, Kw::Vigilance)).collect();
         tapped.retain(|id| !self.is_odd(Quirk::AttacksUntapped, Some(&self.snap(*id)), None));
-        tapped.retain(|id| self.tap_to_attack(*id));
+        let mut taps = Vec::new();
+        for id in tapped {
+            if self.tap_to_attack(io, id)? {
+                taps.push(id);
+            }
+        }
+        let tapped = taps;
         self.tapped_together(&tapped);
         self.attackers_event(&attacks);
         for (id, defender) in &attacks {
@@ -820,7 +826,14 @@ impl Game {
     }
 
     /// All combat damage of this step, and whether any creature assigned some.
-    fn combat_hits(&self, io: Io<'_, '_>, combat: &Combat, first_strike: bool) -> Result<(Vec<Hit>, bool), Stop> {
+    /// Only that of the attackers with `attackers_only`.
+    fn combat_hits(
+        &self,
+        io: Io<'_, '_>,
+        combat: &Combat,
+        first_strike: bool,
+        attackers_only: bool,
+    ) -> Result<(Vec<Hit>, bool), Stop> {
         let deals = |g: &Self, o: Obj| g.deals_now(combat, o, first_strike);
         // a blocked attacker without blockers left assigns its damage to nothing, but it does assign
         let (mut hits, mut assigned) = (Vec::new(), false);
@@ -834,6 +847,20 @@ impl Game {
             }
         }
         hits.sort_by_key(|(source, ..)| attacks.iter().position(|a| a.attacker == source.obj));
+        if attackers_only {
+            return Ok((hits, assigned));
+        }
+        self.blocker_hits(io, combat, first_strike, (hits, assigned))
+    }
+
+    fn blocker_hits(
+        &self,
+        io: Io<'_, '_>,
+        combat: &Combat,
+        first_strike: bool,
+        (mut hits, mut assigned): (Vec<Hit>, bool),
+    ) -> Result<(Vec<Hit>, bool), Stop> {
+        let deals = |g: &Self, o: Obj| g.deals_now(combat, o, first_strike);
         let mut blockers: Vec<(Obj, Vec<Obj>)> = Vec::new();
         for a in combat.attacks.iter().filter(|a| self.on_battlefield(a.attacker)) {
             for b in a.blockers.iter().filter(|b| deals(self, **b)) {
@@ -854,7 +881,27 @@ impl Game {
     pub(crate) fn combat_damage(&mut self, io: Io<'_, '_>, first_strike: bool) -> Result<bool, Stop> {
         let Some(combat) = self.combat.clone() else { return Ok(false) };
         // nothing changes before all of it is divided
-        let (hits, assigned) = self.at_rest(|g| g.combat_hits(io, &combat, first_strike))?;
+        let (hits, assigned) = if self.could_be_replaced(&crate::replace::What::AssignDamage) {
+            // except that each creature can be turned face up before it assigns its damage, the attackers first.
+            // Java: `Combat.assignAttackersDamage` and `assignBlockersDamage`
+            let deals = |g: &Self, o: Obj| g.deals_now(&combat, o, first_strike);
+            for o in combat.attacks.iter().map(|a| a.attacker).filter(|o| deals(self, *o)).collect::<Vec<_>>() {
+                self.about_to(io, o.id, crate::replace::What::AssignDamage)?;
+            }
+            let (hits, assigned) = self.at_rest(|g| g.combat_hits(io, &combat, first_strike, true))?;
+            let mut blockers: Vec<Obj> = Vec::new();
+            for b in combat.attacks.iter().filter(|a| self.on_battlefield(a.attacker)).flat_map(|a| &a.blockers) {
+                if deals(self, *b) && !blockers.contains(b) {
+                    blockers.push(*b);
+                }
+            }
+            for o in blockers {
+                self.about_to(io, o.id, crate::replace::What::AssignDamage)?;
+            }
+            self.at_rest(|g| g.blocker_hits(io, &combat, first_strike, (hits, assigned)))?
+        } else {
+            self.at_rest(|g| g.combat_hits(io, &combat, first_strike, false))?
+        };
         let deals = |g: &Self, o: Obj| g.deals_now(&combat, o, first_strike);
         if first_strike {
             let dealt: Vec<_> = self.fighters().filter(|o| deals(self, *o)).collect();

@@ -362,3 +362,61 @@ fn word_of_command_has_the_opponent_cast_the_card_with_lands_only() {
     p.run(1);
     assert_eq!(p.zone(bears), Zone::Hand, "{}", p.log());
 }
+
+/// Java: `ChooseCardNameEffect` at random among all cards, `PlayEffect` with `CopyFromChosenName$`, and an
+/// `ImmediateTrigger` that runs the ability that made the effect again, looked up by name as it runs.
+#[test]
+fn discord_casts_copies_of_named_spells_again_and_again() {
+    let mut p = Position::new();
+    // the only nonland card there is
+    p.game.library = common::library(&["Shock", "Forest"]);
+    p.field(ME, &["Discord, Lord of Disharmony", "Forest", "Forest", "Forest"]);
+    p.moves(ME, &["end", "use Discord, Lord of Disharmony's Effect", "cast Shock", "you"]);
+    // the effect that the copied ability makes is named after the one that had it
+    p.moves(ME, &["use Discord, Lord of Disharmony's Effect's Effect", "cast Shock", "you"]);
+    // and that runs the same ability again, which is only translated once
+    p.moves(ME, &["use Discord, Lord of Disharmony's Effect's Effect's Effect", "cast Shock", "you"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 14, "{}", p.log());
+    // as long as Discord is there: the copied ability still imprints it as its `OriginalHost` (seed 99140, game 5)
+    let names: Vec<_> = p.game.player(ME).command.iter().map(|id| p.game.name(*id).to_owned()).collect();
+    assert_eq!(names, ["Discord, Lord of Disharmony's Effect's Effect's Effect's Effect"], "{}", p.log());
+}
+
+/// Java: `CardProperty` with `CanPayManaCost`, `PlayEffect` with `CastFaceDown$`, and the replacements of
+/// `addIllusionaryMaskReplace`: the creature is turned face up as it would become tapped to attack.
+#[test]
+fn illusionary_mask_casts_a_creature_face_down_until_it_attacks() {
+    let mut p = Position::new();
+    p.field(ME, &["Illusionary Mask", "Forest", "Forest", "Forest"]);
+    let bears = p.hand(ME, &["Grizzly Bears", "Hill Giant"])[0];
+    p.moves(ME, &["use Illusionary Mask", "2", "cast "]);
+    p.run(1);
+    assert!(p.game.card(bears).face.is_down(), "{}", p.log());
+    assert_eq!(p.game.player(ME).command.len(), 1, "{}", p.log());
+    // the opponent's turn, then mine
+    p.moves(ME, &["attack a face-down card"]);
+    p.run(2);
+    assert!(!p.game.card(bears).face.is_down(), "{}", p.log());
+    assert_eq!(p.life(YOU), 18, "{}", p.log());
+}
+
+/// Java: `ReplacementType.DealtDamage` in `Card.addDamageAfterPrevention`: the creature is turned face up first, and
+/// the damage is dealt to what it is then.
+#[test]
+fn illusionary_mask_turns_the_creature_up_before_it_is_dealt_damage() {
+    let mut p = Position::new();
+    p.field(ME, &["Illusionary Mask", "Mountain", "Forest", "Forest", "Forest"]);
+    let giant = p.hand(ME, &["Hill Giant"])[0];
+    p.field(YOU, &["Mountain"]);
+    p.hand(YOU, &["Shock"]);
+    p.moves(ME, &["use Illusionary Mask", "4", "cast "]);
+    p.run(1);
+    assert!(p.game.card(giant).face.is_down(), "{}", p.log());
+    p.moves(YOU, &["cast Shock", "a face-down card"]);
+    p.run(1);
+    // a 2/2 would have died
+    assert_eq!(p.zone(giant), Zone::Battlefield, "{}", p.log());
+    assert!(!p.game.card(giant).face.is_down(), "{}", p.log());
+    assert!(p.log().contains("Hill Giant is turned face up\nShock deals 2 damage to Hill Giant"), "{}", p.log());
+}

@@ -221,7 +221,11 @@ class RandomPlayer extends PlayerControllerAi {
     /** Everything that Java says can be played now, paid for and aimed at something. */
     private List<SpellAbility> playable() {
         List<SpellAbility> out = new ArrayList<>();
-        for (Card c : ComputerUtilAbility.getAvailableCards(getGame(), player)) {
+        CardCollection cards = new CardCollection(ComputerUtilAbility.getAvailableCards(getGame(), player));
+        // the AI leaves out effects in the command zone, but their abilities can be used as well: Discord, Lord of
+        // Disharmony, Channel, Guardian Angel
+        cards.addAll(CardLists.filter(player.getCardsIn(ZoneType.Command), c -> c.isImmutable() && !c.isEmblem()));
+        for (Card c : cards) {
             for (SpellAbility sa : c.getAllPossibleAbilities(player, true)) {
                 sa.setActivatingPlayer(player);
                 if (!sa.isManaAbility() && !failed.contains(name(sa)) && sa.canPlay()

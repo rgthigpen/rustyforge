@@ -69,6 +69,8 @@ pub(super) fn makes_chosen_name(l: Lower<'_>) -> bool {
     all.any(|a| match a.api {
         ApiType::MakeCard => a.params.get("Name") == Some("ChosenName"),
         ApiType::Clone => a.params.get("CopyFromChosenName").is_some(),
+        // a copy of any card is cast
+        ApiType::Play => a.params.get("CopyFromChosenName").is_some(),
         _ => false,
     })
 }

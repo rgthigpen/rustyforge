@@ -78,6 +78,10 @@ else reads them.
   through `forge-game` for both the parameter and the effect. Say there what it changes if Java is wrong
   about the card.
 - Game state is plain cloneable data. Every decision of a player is a pick from a list.
+- A script is translated once, before the game. An ability that runs itself again, as Java finds an SVar by name each
+  time (Discord, Lord of Disharmony: its effect's ability ends in an `ImmediateTrigger` that runs the ability that made
+  the effect), gets a reference that `Lower::running` fills in once the translation around it is done
+  (`effects::Again`). Nothing else changes: it is only used where the translation would never end.
 
 Others are changing the same files, so add to lists rather than reordering them, and leave code that
 you do not need to change alone.
@@ -110,8 +114,9 @@ target/release/forge playable --names > target/known.txt     # before you start
    untested. Record more games with new seeds until new games show nothing new, and say what is left.
    Forge's AI never plays some cards and never uses others in some way. `DECIDES=random` in front of
    `tools/lockstep.sh` has Java play anything its rules allow instead, and `DECIDES=mixed` gives each
-   side one kind of player. Nothing such a player does is an excuse for a difference. `OFFERS=true`
-   compares what could have been done as well, see below.
+   side one kind of player. Nothing such a player does is an excuse for a difference. Unlike Forge's AI, the random
+   player also uses abilities of effects in the command zone, such as the copies that Discord, Lord of Disharmony lets
+   its controller cast. `OFFERS=true` compares what could have been done as well, see below.
    For what still never comes up, write a test in `crates/forge-engine/tests`, with the outcome taken
    from the Java code.
 6. `forge exercised RECORDINGS...` counts the playable cards that were used in a matching game: by a
@@ -183,6 +188,9 @@ What is not yet as in Java, and what it would take to see it.
 | Every player is asked for the two colors of each Cryptic Spires before the game (`Game::mark_colors`), unless `Card::marked` is set already. That is something a deck can carry, so a user interface has to ask for it as the deck is built or before the game | Only computer players are asked (`GameAction.runPreOpeningHandActions`). A person's deck has the colors with the card (`PaperCard.getMarkedColors`), and without them the land makes colorless mana |
 | Psychic Rebuttal copies the spell that the countered card has where it is now, without targets or X. A split card has none as a whole, so nothing is copied | `AbilityUtils.getDefinedSpellAbilities` copies every spell ability of the remembered card (`CardState.getSpellAbilities`). For cards with flashback that was one copy in each of 133 recorded resolutions (seeds 98200 and 98250); for a split card it would be both halves, which no recording has shown yet |
 | A static triggered ability of a spell belongs to whoever cast it, even if the spell has left the stack before the ability runs: Approach of the Second Sun, cast with Talent of the Telepath and put into the graveyard with the other revealed cards (seed 3110000, game 168) | `TriggerHandler.runWaitingTrigger` asks who controls the card by then, and in a graveyard that is its owner |
+| Each attacker that deals combat damage is asked whether something turns it face up (Illusionary Mask) before any of them assigns its damage, and then each blocker before the blockers assign theirs | `Combat.assignAttackersDamage` asks each attacker right before it assigns its damage, and `assignBlockersDamage` each blocker. That only differs if a creature that is turned face up changes how another one assigns its damage |
+| A creature that Illusionary Mask turns face up as it attacks, and that dies right after attackers are declared, has its abilities for leaving the battlefield: Sadistic Augermage with a -1/-1 counter (seed 99260, game 67) | State-based actions look at the battlefield as it was when it was last copied (`Game.copyLastState`, at the end of each decision at priority and as something resolves), and declaring attackers copies nothing. There the creature was face down and had no abilities. Copying that would mean keeping such a copy of the battlefield here at the same points |
+| Discord, Lord of Disharmony that is exiled to pay for the copy its effect lets somebody cast (Necrotic Fumes) is no longer imprinted, so the ability is not copied | The effect's static trigger that forgets Discord waits until the ability has resolved, and `OriginalHost.inZoneBattlefield` still finds the card that left, so the ability is copied, and the next effect imprints Discord in exile (seed 99300, game 8). Static triggers here run at once |
 | Thoughtsteal Sprites offers "Vendilion Clique" from its spellbook | Its script says "Vendillion Clique", which no card has. `DraftEffect` then throws a NullPointerException one time in five and the game stops. The user decided on 2026-12-17 not to copy a crash |
 
 Night Shift of the Living Dead and Xenosquirrels, which change a die after it was rolled, are played as their text
@@ -212,8 +220,6 @@ card here asks for. None of them is impossible.
 | Wall of Shadows | Asks for the words in `ValidTgts$`, which are gone once they are read |
 | Gutmorn, Pactbound Servant | A trigger whose controller is named by `TriggerController$` and that has conditions as well |
 | Backdraft | The damage that a spell, kept as a copy, dealt this turn |
-| Discord, Lord of Disharmony | Its effect has an ability whose immediate trigger runs the ability that made the effect again ("copy this ability": `MaybeRepeat` executes `ChooseName`, which makes the effect with `DiscordCast`, whose sub-abilities end in `MaybeRepeat`). Java reads that script as the trigger happens; `lower.rs` writes out everything in advance and overflows its stack. It needs a part of a script that is only translated when it runs, or an effect that runs the ability that made its effect card again. The rest is small: `CopyFromChosenName` of any card, and `CouldCastTiming` with `NamedSpell` as `ValidSA$`, took some thirty lines in `play.rs` when it was tried |
-| Illusionary Mask | `CanPayManaCost`, which compares a mana cost with the mana that was spent on the ability; `Play` with `CastFaceDown$` and `ReplaceIlluMask$`; and an effect with three replacements that turn the creature up before it assigns or deals damage (`AssignDealDamage`, which Java asks about at four places: both kinds of combatants in `Combat`, `FightEffect` and `DamageDealEffect`), is dealt damage (`DealtDamage`, in `Card.addDamageAfterPrevention`) or becomes tapped (`ReplaceTap`, in `Card.tap`), none of which is an event here yet. Seed 98100 has 24 games in which Java casts a creature this way |
 
 ## Suspected bugs in Java
 
@@ -240,6 +246,7 @@ enough: one entry that came from reading alone turned out to be wrong.
 | Tokens that are made together end each other's effects. As soon as one of them leaves the battlefield, everything is over that should last until one of the others does: what an ability of the other token has exiled comes back, a copy of it ends (Zygon Infiltrator), and if it was the Ring-bearer, it is not any more | `CardCopyService.copyCard` passes on the list of `getLeavesPlayCommands` itself, not a copy of it, and all these tokens are copied from one card | Seed 6106300, games 156 and 168 |
 | Replacing the creature type Bat also changes "Battlefield" in the scripts. Wingnut, Bat on the Belfry gets triggers that work in the zone "Elftlefield", which is none | `AbilityUtils.getReplacedText` only asks that a word begins there, not that it ends | Shown by calling `Card.addChangedTextTypeWord` in Java |
 | A card that asks for one of several additional costs is cast without any of them if it is face down in exile. Disruption Protocol then costs only its mana | `PlaySpellAbility.playSpellAbility` turns the card up after `GameActionUtil.getAdditionalCostSpell` has asked it for its keywords | Seed 7400000, game 187: cast from exile with Gonti, Night Minister, with {U}{U} paid and nothing tapped |
+| A creature that Illusionary Mask lets its controller cast face down still asks for its additional costs. Surtland Elementalist has to reveal a Giant or have {2} paid, and is not cast if neither can be done; the effect of the Mask stays in the command zone anyway | `PlayEffect` casts it with `CardFactoryUtil.abilityCastFaceDown` while the card is face up in the hand, and `GameActionUtil.getAdditionalCostSpell` asks that card. Nothing takes back what `addIllusionaryMaskReplace` made | Seed 99200, game 53: the face-down spell goes on the stack, {2} is asked and not paid |
 | Tempt with Mayhem copies nothing if every opponent declines, although it says that you copy the spell once anyway | `AbilityUtils.playerXCount` returns 0 if there are no players, before the `/Plus.1` of the script | Seed 7400000, game 56: the opponent says no, and the stack has only the first spell |
 | Lupine Harbingers gets a +1/+1 counter for every turn that its controller has begun, and not only for those since it was foretold | `BookkeepingEffect` notes the number under `Card.getName()`, which is empty by then because the card is face down in exile. `NotedNumber` asks for Lupine Harbingers and finds 0 | Seed 7420000, games 48, 72, 91 and 162 |
 | A permanent that became a copy of another gives abilities that say "ORIGINALHOST" about the card it copied. A Masterwork of Ingenuity that copied Shuriken gives its creature an ability that unattaches the other Shuriken, wherever that is attached, deals damage with it and gives it away | The copied static keeps the `CardState` of the card it was copied from (`CardTraitBase.copyHelper`), and `getOriginalHost` is that card. Only tokens get theirs back (`CardState.resetOriginalHost`, for their prototype) | Recordings `rec-unused2`, game 238: the creature with the Masterwork pays with the Shuriken that the opponent controls |
@@ -254,11 +261,6 @@ Susan Foreman, Fractured Powerstone, Ichor Elixir), which do nothing without a p
 game within the game; and the Un-cards that open boosters, use stickers of other cards or come in several versions
 (Booster Tutor, Ersta, Friend to All, Clandestine Chameleon, Pin Collection, Everythingamajig, Garbage Elemental,
 Sly Spy, Vedalken Squirrel-Whacker). The reasons for most of them are below. Every other card is to be played.
-
-- Discord, Lord of Disharmony and Illusionary Mask: see "Cards that wait". Recordings of what Java does with them
-  are in seed 98100 (200 games, decks of stand-ins of eight refused cards). In 325 end steps with Discord nobody cast a
-  spell with its ability. Its random name is drawn over every face of every card, one number each
-  (`StreamUtil.random`), so the name is only known in a replay if the copy is cast.
 
 - Pin Collection and Clandestine Chameleon have the abilities of stickers on other cards
   (`GainsStickerAbilitiesOf`). From reading the source,

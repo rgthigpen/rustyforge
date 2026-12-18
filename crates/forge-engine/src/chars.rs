@@ -1440,7 +1440,13 @@ impl Game {
                     Some(Root::Trigger(t)) => t.giver,
                     None => None,
                 };
-                vec![Target::Card(giver.unwrap_or(ctx.source.obj))]
+                // what an effect does itself is about the card that made the first of them: the ability of Discord,
+                // Lord of Disharmony that one of its effects copies imprints Discord (seed 99140, game 5)
+                let mut host = ctx.source.obj;
+                while let Some(from) = giver.is_none().then(|| self.card(host.id).effect_of.clone()).flatten() {
+                    host = from.obj;
+                }
+                vec![Target::Card(giver.unwrap_or(host))]
             }
             Defined::EffectSource => {
                 let mut root = self.card(ctx.source.obj.id).effect_of.clone();

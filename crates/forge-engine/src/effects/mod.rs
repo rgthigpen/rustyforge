@@ -86,7 +86,7 @@ pub(crate) mod upkeep;
 pub(crate) use contraptions::Sprocket;
 pub(crate) use control::stored_for;
 pub(crate) use dying::then_dying;
-pub(crate) use effect::effect_rules;
+pub(crate) use effect::{Again, effect_rules};
 pub(crate) use entering::{enters_tapped, enters_with, riot};
 pub(crate) use named::Unattach;
 
@@ -286,7 +286,10 @@ impl Game {
         {
             let reached = if fizzled { Moved::Fizzled } else { Moved::Resolved };
             let how = Arrival { fizzled: Some(fizzled), how: Some(reached), ..Arrival::default() };
-            if self.card(id).token {
+            // a copy of a card that an effect let somebody cast is no copy of a spell: it goes where a card would, and its
+            // replacement effects apply. A copy of an Omen shuffles the library (seed 99140, game 21). Java:
+            // `MagicStack.removeCardFromStack` asks `isCopiedSpell`
+            if self.card(id).token && self.card(id).cast.is_none_or(|c| c.copied) {
                 self.end_spell_copy(id);
             } else {
                 // Nothing looks at that as cards moving together, unless the spell goes somewhere else: that is a
@@ -672,13 +675,19 @@ impl Game {
         match op {
             Op::Nothing | Op::Charm { .. } => {}
             Op::Damage { to, amount: n, divided, by, gather } => {
-                let dealers: Vec<_> = match by {
-                    None => vec![self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source))],
-                    Some(by) => {
-                        let cards = self.defined(by, ctx, steps).into_iter();
-                        cards.filter_map(|t| if let Target::Card(o) = t { self.known(o) } else { None }).collect()
+                let find = |g: &Self| -> Vec<_> {
+                    match by {
+                        None => vec![g.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source))],
+                        Some(by) => {
+                            let cards = g.defined(by, ctx, steps).into_iter();
+                            cards.filter_map(|t| if let Target::Card(o) = t { g.known(o) } else { None }).collect()
+                        }
                     }
                 };
+                let mut dealers = find(self);
+                if !dealers.is_empty() && self.about_to_deal(io, &dealers)? {
+                    dealers = find(self);
+                }
                 let n = amount(self, n);
                 // without anyone to deal it, nothing is gathered either
                 if *gather && !dealers.is_empty() && ctx.gathered.is_none() {
@@ -789,8 +798,12 @@ impl Game {
                 }
             }
             Op::Tap { what } => {
-                let mut tapped = self.on_battlefield_only(self.defined_cards(what, ctx, steps));
-                tapped.retain(|id| self.tap_by(*id, Some(ctx.you)));
+                let mut tapped = Vec::new();
+                for id in self.on_battlefield_only(self.defined_cards(what, ctx, steps)) {
+                    if self.tap_by(io, id, Some(ctx.you))? {
+                        tapped.push(id);
+                    }
+                }
                 self.tapped_together(&tapped);
             }
             Op::Untap { what } => {
@@ -799,14 +812,19 @@ impl Game {
                 }
             }
             Op::TapAll { whose, filter, untap } => {
-                let mut cards = self.find_of(Zone::Battlefield, whose, filter, ctx, steps);
+                let cards = self.find_of(Zone::Battlefield, whose, filter, ctx, steps);
                 if *untap {
                     for id in cards {
                         self.untap(id, None);
                     }
                 } else {
-                    cards.retain(|id| self.tap_by(*id, Some(ctx.you)));
-                    self.tapped_together(&cards);
+                    let mut tapped = Vec::new();
+                    for id in cards {
+                        if self.tap_by(io, id, Some(ctx.you))? {
+                            tapped.push(id);
+                        }
+                    }
+                    self.tapped_together(&tapped);
                 }
             }
             Op::Act(act) => act.run(self, io, ctx, steps)?,

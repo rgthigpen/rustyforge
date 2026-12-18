@@ -2203,7 +2203,7 @@ impl<'a> Lower<'a> {
     pub(crate) fn executed(self, name: &str) -> Lowered<(Arc<Effect>, Option<Cost>)> {
         let Some(SVar::Ability(a)) = self.face.svars.get(name) else { return Err(format!("sub-ability {name}")) };
         if a.kind == AbilityKind::Sub && a.cost.is_none() {
-            return Ok((self.effect(a)?, None));
+            return self.running(name, || self.effect(a)).map(|effect| (effect, None));
         }
         if a.kind == AbilityKind::Spell {
             return Err(format!("sub-ability {name}"));
@@ -2223,6 +2223,67 @@ impl<'a> Lower<'a> {
         let effect = Lower { own_x, ..l }.effect_from(a, &r)?;
         r.finish()?;
         Ok((effect, cost.filter(|_| !free)))
+    }
+
+    /// Translates what an SVar does, unless that is being translated already in the same way, around this. Java looks
+    /// an SVar up by name each time it runs it, so an ability can run itself again: Discord, Lord of Disharmony
+    /// makes an effect whose ability ends in an immediate trigger that runs the ability that made the effect. Such a
+    /// reference is only filled in once the translation around it is done, and found by name as it runs.
+    fn running(self, name: &str, translate: impl FnOnce() -> Lowered<Arc<Effect>>) -> Lowered<Arc<Effect>> {
+        type Slot = Arc<std::sync::OnceLock<Arc<Effect>>>;
+        thread_local! {
+            static RUNNING: RefCell<Vec<(String, Slot, Cell<bool>)>> = const { RefCell::new(Vec::new()) };
+        }
+        /// Takes this translation off the list again, also if it panics.
+        struct Done(bool);
+        impl Drop for Done {
+            fn drop(&mut self) {
+                if !self.0 {
+                    RUNNING.with_borrow_mut(Vec::pop);
+                }
+            }
+        }
+        // everything that makes the translation come out differently
+        let key = format!(
+            "{name} {:p} {:?} {:?} {} {} {} {} {} {} {:?} {} {:?} {}",
+            self.face,
+            self.trigger,
+            self.replacing,
+            self.replaces_self,
+            self.in_effect,
+            self.recalls,
+            self.reflexive,
+            self.giving,
+            self.inside,
+            self.x_names,
+            self.own_x,
+            self.spawner,
+            self.of_copies,
+        );
+        let again = RUNNING.with_borrow(|running| {
+            running.iter().find(|(k, ..)| *k == key).map(|(_, slot, used)| {
+                used.set(true);
+                Arc::clone(slot)
+            })
+        });
+        if let Some(slot) = again {
+            return Ok(simple(Op::Act(Arc::new(crate::effects::Again { name: name.to_owned(), slot }))));
+        }
+        let slot = Arc::new(std::sync::OnceLock::new());
+        RUNNING.with_borrow_mut(|running| running.push((key, Arc::clone(&slot), Cell::new(false))));
+        let mut done = Done(false);
+        let effect = translate();
+        done.0 = true;
+        let used = RUNNING.with_borrow_mut(|running| running.pop().is_some_and(|(_, _, used)| used.get()));
+        let effect = effect?;
+        if used {
+            // `Again` runs it as part of another effect, which has no targets of its own for it
+            if effect.chain().any(|e| e.target.is_some() || matches!(e.op, Op::Charm { .. })) {
+                return Err(format!("sub-ability {name} that runs itself with targets"));
+            }
+            let _ = slot.set(Arc::clone(&effect));
+        }
+        Ok(effect)
     }
 
     /// What an ability in an SVar does first.

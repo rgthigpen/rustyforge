@@ -114,10 +114,12 @@ impl Game {
                 let usable = |a: &&Arc<Activated>| own || a.activator.is_some();
                 for (i, a) in self.card(id).rules.activated.iter().enumerate().filter(|(_, a)| usable(a)) {
                     let mana = a.is_mana;
-                    // these are normally used while paying
+                    // these are normally used while paying. Split second leaves out neither those nor what does not use
+                    // the stack either: Java's `AbilityStatic.canPlay` does not ask (Discord, Lord of Disharmony with
+                    // Sudden Death on the stack, seed 99300, game 11)
                     if (a.zone == zone || a.also == Some(zone))
                         && (!mana || offer_mana)
-                        && (mana || !split_second)
+                        && (mana || a.immediate || !split_second)
                         && self.can_activate(p, id, i, a)
                     {
                         out.push(if mana { Choice::MakeMana(id, i) } else { Choice::Activate(id, i) });
@@ -482,11 +484,16 @@ impl Game {
     /// With `asks_x` what depends on X is left to [`Game::payable_x`]. Java: `PlaySpellAbility` asks
     /// `checkRestrictions` once X is chosen.
     pub(crate) fn can_be_cast_now(&self, p: PlayerId, spell: &Arc<Snap>, asks_x: bool) -> bool {
+        let forbidden = !(asks_x && costs_x(spell)) && self.cant_cast(p, spell, self.sorcery_time(p));
+        !forbidden && self.could_be_cast(p, spell)
+    }
+
+    /// The same, apart from what forbids casting spells. An effect offers such a spell, and only casting it fails.
+    /// Java: `Spell.canPlayFromHost` does not ask `checkRestrictions`.
+    pub(crate) fn could_be_cast(&self, p: PlayerId, spell: &Arc<Snap>) -> bool {
         // CR 205.4e
         let legendary = !spell.rules.is_permanent() && spell.rules.types.supertypes.contains(&Supertype::Legendary);
-        if legendary && !self.battlefield.iter().any(|id| self.is_legend(p, *id))
-            || !(asks_x && costs_x(spell)) && self.cant_cast(p, spell, self.sorcery_time(p))
-        {
+        if legendary && !self.battlefield.iter().any(|id| self.is_legend(p, *id)) {
             return false;
         }
         spell.rules.cast_only.is_empty()
@@ -795,7 +802,12 @@ impl Game {
         let flash = by_effect || self.has_flash(p, &listed, &source, way);
         let hurry = if flash || self.sorcery_time(p) { None } else { self.flash_if(p, &source) };
         let must = if let Some(FlashIf::Paid(extra)) = &hurry { Some(*extra) } else { None };
-        let Some(mut cost) = self.choose_costs(io, p, (&listed, &rules), way, terms, (must, &mut ctx))? else {
+        // Java: `GameActionUtil.getAdditionalCostSpell` asks the card as it is in the hand, also when an effect casts it
+        // face down without a way of its own to do so (Illusionary Mask, seed 99200, game 53)
+        let up = (way.alt.is_none() && way.face.is_down() && !self.card(id).face.is_down())
+            .then(|| Arc::clone(&self.as_face(id, Face::Original).rules));
+        let asked: (&CardRules, &CardRules) = up.as_deref().map_or((&listed, &rules), |up| (up, up));
+        let Some(mut cost) = self.choose_costs(io, p, asked, way, terms, (must, &mut ctx))? else {
             return Ok(false);
         };
         if let Some(FlashIf::UpToX(n)) = &hurry {
