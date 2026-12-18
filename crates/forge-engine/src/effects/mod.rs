@@ -1106,5 +1106,7 @@ impl Game {
             library
         });
         self.player_mut(p).library = library;
+        // nobody knows which card is where any more
+        self.forget_order(p);
     }
 }

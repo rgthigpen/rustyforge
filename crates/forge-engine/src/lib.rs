@@ -28,6 +28,7 @@ mod exits;
 mod faces;
 pub mod filters;
 mod keywords;
+pub mod knowledge;
 pub mod lasting;
 pub mod layers;
 mod leaving;

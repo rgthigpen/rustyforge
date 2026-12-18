@@ -30,6 +30,8 @@ struct Draw {
 struct Discard {
     who: Defined,
     mode: Mode,
+    /// The whole hand is shown to everyone, not only looked at by who chooses.
+    reveals: bool,
     amount: Option<Amount>,
     filter: Filter,
     optional: bool,
@@ -173,11 +175,13 @@ fn discard(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Discard> 
         "Defined" => Mode::Defined(l.defined(r.need("DefinedCards")?)?),
         m => return Err(r.bad("Mode", m)),
     };
+    let reveals = matches!(r.peek("Mode"), Some("RevealYouChoose" | "RevealTgtChoose" | "RevealDiscardAll"));
     let who = if matches!(mode, Mode::Others(_)) { aim.defined_first("You")? } else { aim.targets_first("You")? };
     r.get("DiscardMessage");
     Ok(Discard {
         who,
         mode,
+        reveals,
         amount: r.get("NumCards").map(|n| l.amount(n)).transpose()?,
         filter: l.filter(r.get("DiscardValid").unwrap_or("Card"))?,
         optional: r.flag("Optional")?,
@@ -299,7 +303,8 @@ impl Discard {
         if g.cant_discard(p, ctx.you) && !(matches!(self.mode, Mode::Hand) && hand.is_empty()) {
             if let Some(shown) = &self.reveal {
                 let n = size(g, shown, ctx, steps).min(hand.len());
-                g.ask_cards(io, p, Question::Reveal, source, choices(&hand), n, n)?;
+                let shown = g.ask_cards(io, p, Question::Reveal, source, choices(&hand), n, n)?;
+                g.reveal_cards(&shown);
             }
             return Ok(None);
         }
@@ -338,6 +343,13 @@ impl Discard {
                 None => return Ok(None),
             },
         };
+        if matches!(self.mode, Mode::Yours | Mode::Others(_)) {
+            if self.reveals {
+                g.reveal_cards(&hand);
+            } else {
+                g.look_at(chooser, &hand);
+            }
+        }
         if let (Mode::Theirs, Some(unless)) = (&self.mode, &self.unless) {
             let instead: Vec<_> = hand.iter().copied().filter(|id| g.matches(unless, &g.snap(*id), ctx)).collect();
             if n > 1 && !instead.is_empty() && g.ask_yes(io, p, Question::DiscardInstead, source)? {
@@ -351,6 +363,7 @@ impl Discard {
         if let Some(shown) = &self.reveal {
             let n = size(g, shown, ctx, steps).min(hand.len());
             hand = g.ask_cards(io, p, Question::Reveal, source, choices(&hand), n, n)?;
+            g.reveal_cards(&hand);
         }
         let open = matching(g, &hand);
         let max = if self.any_number { open.len() } else { n.min(open.len()) };
@@ -448,6 +461,7 @@ impl Act for LookAtTop {
         }
         for (p, n) in sizes {
             let top: Vec<_> = g.player(p).library.iter().take(n).copied().collect();
+            g.look_at(p, &top);
             let question = if self.surveil { Question::Surveil } else { Question::ScryBottom };
             let away = g.ask_cards(io, p, question, source, choices(&top), 0, top.len())?;
             let mut kept: Vec<_> = top.iter().copied().filter(|id| !away.contains(id)).collect();
@@ -505,6 +519,7 @@ impl Act for Explore {
                 let land = top.is_some_and(|id| g.card(id).rules.is(CoreType::Land));
                 if let Some(id) = top {
                     g.say(|g| format!("{} explores and reveals {}", g.name(o.id), g.name(id)));
+                    g.reveal_cards(&[id]);
                     if land {
                         g.move_cards(io, &[id], Zone::Hand)?;
                     } else {

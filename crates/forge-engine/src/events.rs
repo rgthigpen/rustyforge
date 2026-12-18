@@ -718,6 +718,7 @@ impl Game {
         let card = self.card_mut(id);
         let before = card.last.replace(Arc::clone(old));
         card.stay += 1;
+        card.known = crate::knowledge::after_move(card.known, old.zone, to, owner);
         card.zone = to;
         card.timestamp = time;
         card.world_since = None;

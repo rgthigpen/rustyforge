@@ -179,6 +179,8 @@ pub struct Card {
     pub haunting: Option<Obj>,
     /// Who may look at it while it is face down in exile.
     pub seen_by: Vec<PlayerId>,
+    /// Which players know what this card is while it lies in a hidden zone, one bit for each (`knowledge.rs`).
+    pub known: u32,
     /// Put onto the battlefield face down by an effect.
     pub manifested: bool,
     /// The cards that make up a melded or mutated permanent, this one included, the one on top first.
@@ -1401,6 +1403,7 @@ impl Game {
             encoded_on: None,
             haunting: None,
             seen_by: Vec::new(),
+            known: 0,
             manifested: false,
             merged: Vec::new(),
             parts: Vec::new(),
