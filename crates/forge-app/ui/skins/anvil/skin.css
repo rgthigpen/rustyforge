@@ -139,3 +139,81 @@ select.plain option { background: #1b1d20; color: var(--ink); }
 .banner.won { color: var(--gold); text-shadow: 0 0 30px rgba(255, 120, 30, .8); }
 /* the table under a choice spread over it stays in the dark */
 .spread.veil { background: rgba(6, 7, 8, .9); }
+
+/* ---- the menus ---- */
+.menus { font-family: var(--face); color: var(--ink); }
+.engraved { font-family: var(--gothic); font-weight: 800; color: #c4bfb7; text-shadow: 0 -4px 3px #050506, 0 3px 1px rgba(255, 255, 255, .3); }
+.title { color: #c4bfb7; }
+.you-name { color: #f4efe6; }
+.seat-name { color: #b9b4ac; font-weight: 700; text-shadow: var(--engraved); }
+.seat-name.empty { color: #77716a; }
+.mword { color: var(--ink-soft); text-shadow: var(--shadow); }
+.mword.dim, .dim { color: var(--ink-dim); }
+.billet { color: #1c0a00; font-family: var(--gothic); font-weight: 800; }
+.billet:hover > span { color: #000; }
+.item { color: var(--ink); font-family: var(--gothic); font-weight: 700; text-shadow: 0 -2px 2px #050506, 0 2px 3px #000; }
+.item:not([disabled]):hover { color: var(--gold); }
+.item.later { color: #807a72; font-weight: 600; text-shadow: 0 -1px 1px #050506, 0 1px 1px rgba(255, 255, 255, .14); }
+.later-word { color: var(--ink-faint); }
+.menus .corner { color: var(--ink-soft); text-shadow: var(--shadow); }
+.menus .corner.dim { color: var(--ink-faint); }
+.menus .corner:hover { color: var(--gold); }
+.underlined { color: var(--ink); text-shadow: var(--shadow); text-decoration: underline; text-decoration-color: var(--ink-faint); text-decoration-thickness: 2px; text-underline-offset: 6px; }
+.underlined:hover { color: var(--gold); }
+.whose-turn { font-family: var(--gothic); font-weight: 700; color: var(--gold); text-shadow: 0 2px 4px #000; }
+.foe { color: var(--ink-dim); }
+.foe.lost { opacity: .45; }
+.foe-name { font-weight: 600; text-shadow: var(--shadow); }
+.foe-life { font-family: var(--gothic); font-weight: 700; text-shadow: var(--engraved); }
+.my-life { font-family: var(--gothic); font-weight: 800; color: #f4efe6; text-shadow: 0 -4px 3px #050506, 0 3px 1px rgba(255, 255, 255, .3); }
+.paused:hover .back-word { color: var(--gold); }
+.kind { color: var(--later-step); font-family: var(--gothic); font-weight: 500; text-shadow: var(--shadow); }
+.kind.on { color: var(--now-step); font-weight: 700; }
+.kind:hover { color: var(--gold); }
+.format { color: var(--ink-soft); font-weight: 600; text-shadow: var(--shadow); }
+.format.on { color: var(--gold); text-decoration: underline; text-decoration-color: var(--cast-mark); text-decoration-thickness: 3px; text-underline-offset: 6px; }
+.format.more { color: var(--ink-dim); }
+.format:hover { color: var(--gold); }
+.more-list { background: rgba(10, 11, 12, .92); box-shadow: 0 6px 18px rgba(0, 0, 0, .8); }
+.ai { font-weight: 600; text-shadow: var(--shadow); }
+.leave { color: var(--ink-faint); font-family: var(--gothic); font-weight: 700; text-shadow: var(--shadow); }
+.leave:hover { color: var(--ember); }
+.deck-name { font-family: var(--gothic); font-weight: 700; color: var(--ink-soft); }
+.deck-name.big { color: var(--ink); }
+.from { color: var(--ink-dim); font-weight: 600; }
+.ember { color: var(--ember); font-weight: 600; }
+.bracket { color: var(--ink-dim); font-weight: 600; text-shadow: var(--shadow); }
+.bracket .underlined { font-family: var(--gothic); font-weight: 700; }
+.hollow { background: #121315; color: var(--ink-faint); font-family: var(--gothic); font-weight: 700; text-shadow: 0 2px 2px #000;
+  box-shadow: inset 0 4px 10px #000, inset 0 -1px 0 rgba(255, 255, 255, .12), 0 1px 0 rgba(255, 255, 255, .08); }
+.hollow:hover { color: var(--gold); }
+.pile { background: var(--back); box-shadow: inset 0 0 0 4px var(--black), 2px 3px 0 var(--back-rim), 3px 5px 0 var(--black), 5px 8px 0 var(--back-rim),
+  6px 10px 0 var(--black), 8px 13px 0 var(--back-rim), 10px 18px 16px rgba(0, 0, 0, .8); }
+.unknown { background: var(--back); color: var(--ink-soft); font-family: var(--gothic); font-weight: 700; text-shadow: 0 -2px 2px #050506, 0 2px 1px rgba(255, 255, 255, .25);
+  box-shadow: inset 0 0 0 5px var(--black), inset 0 0 0 9px #33383e, 0 4px 10px rgba(0, 0, 0, .8); }
+.deck-spot:hover { box-shadow: var(--look-usable); }
+.deck-spot.on { box-shadow: var(--look-target); }
+.mpip { box-shadow: 0 0 0 2.5px var(--black), 0 3px 4px rgba(0, 0, 0, .8); }
+.mveil { background: rgba(6, 7, 8, .82); }
+.mveil.soft { background: rgba(6, 7, 8, .62); }
+.pick-head h2 { font-family: var(--gothic); font-weight: 700; color: var(--ink); text-shadow: var(--shadow); }
+.pick-kind { font-family: var(--gothic); font-weight: 600; color: var(--gold); text-shadow: var(--shadow); }
+.tab { color: var(--ink-soft); font-family: var(--gothic); font-weight: 600; text-shadow: var(--shadow); }
+.tab.on { color: var(--gold); text-decoration: underline; text-decoration-color: var(--cast-mark); text-decoration-thickness: 3px; text-underline-offset: 7px; }
+.tab-n { color: var(--ink-dim); font-family: var(--face); }
+.pick-find svg { filter: drop-shadow(0 2px 2px #000); }
+.pick-find circle, .pick-find path { stroke: var(--ink-soft); }
+.pick-label { font-family: var(--gothic); font-weight: 700; color: var(--ink); text-shadow: 0 2px 3px #000; }
+.pick-label.on { color: var(--gold); }
+.pick-fault { color: var(--ember); font-weight: 600; text-shadow: var(--shadow); }
+.pick-box::-webkit-scrollbar { width: 10px; }
+.pick-box::-webkit-scrollbar-thumb { background: #3a3e43; border-radius: 5px; }
+.chance-title { color: var(--gold); font-weight: 600; text-shadow: var(--shadow); }
+.chance .step-button { color: var(--ink); font-family: var(--gothic); font-weight: 700; text-shadow: var(--shadow); }
+.chance .step-button:hover { color: var(--gold); }
+.chance-n { color: #fff6e4; font-family: var(--gothic); font-weight: 800; border-bottom: 5px solid #ff8a2a; text-shadow: 0 3px 4px #000; }
+.ask-line { color: var(--ink); font-family: var(--gothic); font-weight: 600; }
+.name-input { color: #fff6e4; font-family: var(--gothic); border-bottom: 4px solid #ff8a2a !important; text-shadow: 0 3px 4px #000; }
+.path { color: var(--ink-dim); }
+.credits-text { color: var(--ink-soft); text-shadow: var(--shadow); }
+.score { color: var(--gold); font-family: var(--gothic); }

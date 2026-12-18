@@ -7,17 +7,22 @@ window.Skin = (() => {
   const path = (d, stroke, w, o = 1) =>
     `<path d="${d}" stroke="${stroke}" stroke-width="${w}" opacity="${o}"></path>`;
 
-  // the slab: hammered steel, scratched, darker towards the edges; plates for the opponents; the crack, molten up to
-  // the step the turn is in
-  function table(g) {
-    const W = g.W, H = g.H;
-    const defs = `<defs>
+  // the steel's grain and the heat's blur, shared by the table and the menus
+  function filters(W, H) {
+    return `<defs>
 <filter id="hammered" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB"><feTurbulence type="turbulence" baseFrequency="0.011 0.013" numOctaves="1" seed="23" result="n"/><feGaussianBlur in="n" stdDeviation="2.5" result="b"/><feColorMatrix in="b" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  1.6 0 0 0 0" result="h"/><feSpecularLighting in="h" surfaceScale="17" specularConstant="0.85" specularExponent="11" lighting-color="#c9cdd0" result="l"><feDistantLight azimuth="240" elevation="52"/></feSpecularLighting><feGaussianBlur in="l" stdDeviation="3.2"/></filter>
 <filter id="scratched" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="0.9 0.006" numOctaves="2" seed="4"/><feColorMatrix type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.9 -0.48"/></filter>
 <filter id="rough" filterUnits="userSpaceOnUse" x="-40" y="-40" width="${W + 80}" height="${H + 80}"><feTurbulence type="fractalNoise" baseFrequency="0.035 0.05" numOctaves="3" seed="3" result="r"/><feDisplacementMap in="SourceGraphic" in2="r" scale="20" xChannelSelector="R" yChannelSelector="G"/></filter>
 <filter id="soft" filterUnits="userSpaceOnUse" x="-40" y="-40" width="${W + 80}" height="${H + 80}"><feGaussianBlur stdDeviation="20"/></filter>
 <linearGradient id="dusk" x1="0" y1="0" x2="0.25" y2="1"><stop offset="0" stop-color="#08090a" stop-opacity="0.6"/><stop offset="0.42" stop-color="#101213" stop-opacity="0.35"/><stop offset="1" stop-color="#0a0b0c" stop-opacity="0.6"/></linearGradient>
 </defs>`;
+  }
+
+  // the slab: hammered steel, scratched, darker towards the edges; plates for the opponents; the crack, molten up to
+  // the step the turn is in
+  function table(g) {
+    const W = g.W, H = g.H;
+    const defs = filters(W, H);
     const tints = [0.26, 0.1, 0.34, 0.18];
     const plates = g.plates.map((p, i) =>
       `<path d="${line(p.pts)}Z" fill="${p.active ? "#ff7a2a" : "#000000"}" opacity="${p.active ? 0.07 : tints[i % tints.length]}"></path>`).join("");
@@ -64,9 +69,37 @@ ${plates}
     return `<g style="filter: drop-shadow(0 5px 5px rgba(0,0,0,.75))"><path d="${all}" fill="#0b0c0e" stroke="#0b0c0e" stroke-width="7" stroke-linejoin="round"></path><path d="${face(-1)}" fill="${tones[0]}"></path><path d="${face(1)}" fill="${tones[1]}"></path><circle cx="${from[0]}" cy="${from[1]}" r="${width * 0.62}" fill="${tones[1]}" stroke="#0b0c0e" stroke-width="3"></circle><circle cx="${from[0]}" cy="${from[1]}" r="${width * 0.24}" fill="${tones[2]}"></circle></g>`;
   }
 
-  // the main button: a billet just out of the forge
-  function billet() {
-    return `<svg width="268" height="136" viewBox="0 0 268 136" aria-hidden="true" style="position:absolute;left:0;top:-6px;overflow:visible">
+  // the slab of the menus: the same steel, with its crack and plates and the heat in it, from what the layout says:
+  // `crack` (the line), `forks` (more cracks), `plates` ({pts, shade}), `warm`, `hot` and `white` (the parts of the
+  // crack that burn, ever hotter), `glows` ({pts, w, o}: heat under the steel), `sparks` ([x, y, r, hot])
+  function slab(s) {
+    const W = 1440, H = 900;
+    const plates = (s.plates ?? []).map((p) => `<path d="${line(p.pts)}Z" fill="#000000" opacity="${p.shade}"></path>`).join("");
+    const glows = (s.glows ?? []).map((g) => path(line(g.pts), "#ff5a14", g.w, g.o)).join("");
+    const cut = s.cut ?? 18;
+    const strokes = [
+      ...(s.forks ?? []).map((f) => path(line(f), "#040405", cut)),
+      path(line(s.crack), "#040405", cut),
+      path(line(s.crack.map(([x, y]) => [x, y + 7])), "#6c747d", 2, 0.5),
+      ...(s.warm ? [path(line(s.warm), "#c2340c", 12)] : []),
+      ...(s.hot ? [path(line(s.hot), "#ff7d1c", 13)] : []),
+      ...(s.white ? [path(line(s.white), "#ffe3a0", 6)] : []),
+    ];
+    const sparks = (s.sparks ?? []).map(([x, y, r, hot]) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${hot ? "#ffe3a0" : "#ff9d4d"}"></circle>`).join("");
+    return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true">${filters(W, H)}
+<rect width="${W}" height="${H}" fill="#25282a"></rect>
+<rect width="${W}" height="${H}" filter="url(#hammered)" opacity="0.42"></rect>
+<rect width="${W}" height="${H}" filter="url(#scratched)" opacity="0.13"></rect>
+<rect width="${W}" height="${H}" fill="url(#dusk)"></rect>
+${plates}
+<g fill="none" stroke-linecap="round" stroke-linejoin="round" filter="url(#soft)">${glows}</g>
+<g fill="none" stroke-linecap="round" stroke-linejoin="round" filter="url(#rough)">${strokes.join("")}</g>
+${sparks}</svg>`;
+  }
+
+  // the main button: a billet just out of the forge, `w` wide
+  function billet(w = 268) {
+    return `<svg width="${w}" height="${Math.round((w * 136) / 268)}" viewBox="0 0 268 136" aria-hidden="true" style="position:absolute;left:0;top:-6px;overflow:visible">
 <defs><linearGradient id="billet" x1="0" y1="0" x2="1" y2="0.35"><stop offset="0" stop-color="#ffdf8e"></stop><stop offset="0.45" stop-color="#ff9d33"></stop><stop offset="1" stop-color="#e2500f"></stop></linearGradient>
 <filter id="billet-soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="14"/></filter>
 <filter id="billet-rough" x="-10%" y="-10%" width="120%" height="120%"><feTurbulence type="fractalNoise" baseFrequency="0.035 0.05" numOctaves="3" seed="3" result="r"/><feDisplacementMap in="SourceGraphic" in2="r" scale="20" xChannelSelector="R" yChannelSelector="G"/></filter></defs>
@@ -76,5 +109,5 @@ ${plates}
 
   const eye = `<svg width="30" height="20" viewBox="0 0 30 20" class="eye"><path d="M2 10C7 3 23 3 28 10C23 17 7 17 2 10Z" stroke-width="2.4" stroke-linejoin="round"></path><circle cx="15" cy="10" r="4.2"></circle></svg>`;
 
-  return { name: "anvil", table, arrow, billet, eye };
+  return { name: "anvil", table, slab, arrow, billet, eye };
 })();

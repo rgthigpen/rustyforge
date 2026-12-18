@@ -4,8 +4,10 @@
 <meta charset="utf-8">
 <title>RustyForge page, without the app</title>
 <!-- The app's page with boards written by `fixtures` (or by the app with RUSTYFORGE_DUMP=dir) instead of a game.
-     Serve crates/forge-app and open /dev/dev.html?f=<fixture>. Card pictures come from the app only, so cards are drawn. -->
+     Serve crates/forge-app and open /dev/dev.html?f=<fixture>, or /dev/dev.html?menu for the menus (dev/menus). Card
+     pictures come from the app only, so cards are drawn. -->
 <link rel="stylesheet" href="../ui/table.css">
+<link rel="stylesheet" href="../ui/menus.css">
 <link rel="stylesheet" href="../ui/skins/anvil/skin.css">
 <style>
   #fixtures { position: fixed; right: 4px; top: 4px; z-index: 99999; font: 12px system-ui; opacity: .35; }
@@ -33,8 +35,15 @@ window.__TAURI__ = {
     convertFileSrc: (key, protocol) => `${protocol}-missing/${encodeURIComponent(key)}`,
     invoke: async (cmd, args) => {
       console.log("invoke", cmd, args);
-      if (cmd === "decks") return ["Elves", "Burn"];
+      if (cmd === "catalog") return fetch("menus/catalog.json").then((r) => r.json());
+      if (cmd === "problems") {
+        const format = args.kind === "duel" || args.kind === "ffa" ? args.format : "Any";
+        return fetch(`menus/problems-${args.kind}-${format}.json`).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+      }
+      if (cmd === "start") throw "The page without the app starts no games.";
       if (cmd === "current") {
+        // ?menu: the menus, with no game being played
+        if (params.has("menu")) return null;
         const a = await shot;
         return "question" in a ? a : { ...a, question: "", priority: false, choices: [], min: 0, max: 0 };
       }
@@ -46,6 +55,7 @@ window.__TAURI__ = {
 </script>
 <script src="../ui/skins/anvil/skin.js"></script>
 <script src="../ui/table.js"></script>
+<script src="../ui/menus.js"></script>
 <script src="../ui/app.js"></script>
 <script>
 // ?click=<card id> clicks that card once the board is drawn, to see what clicking it shows

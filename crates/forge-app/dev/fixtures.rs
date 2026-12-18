@@ -12,7 +12,8 @@
 //! (`fight-*`): a crowd that attacks a player and a planeswalker, four players, blocking a crowd, a refusal, exerting,
 //! and dividing damage among blockers. And one of each kind of question that is answered on the table (`ask-*`): a
 //! mulligan, cards from a library, a graveyard or a hand, scry and surveil, orders, modes, numbers, colors, types,
-//! names, piles, dice, yes or no, and the end of a game.
+//! names, piles, dice, yes or no, and the end of a game. And what the menus get from the app, with Forge's own decks
+//! (`dev/menus`; `--menus` writes only those).
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -136,6 +137,11 @@ fn main() {
     let out = PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| "crates/forge-app/dev/fixtures".to_owned()));
     let res = PathBuf::from(std::env::var_os("FORGE_RES").expect("FORGE_RES names Forge's res folder"));
     std::fs::create_dir_all(&out).expect("the fixture folder");
+    menus(&res, &out.with_file_name("menus"));
+    // `--menus` writes only those
+    if std::env::args().any(|a| a == "--menus") {
+        return;
+    }
     let library = Library::load(&res).expect("Forge's cards");
     let mut index = Vec::new();
 
@@ -785,4 +791,34 @@ fn choosing(library: &Library, out: &Path) -> Vec<String> {
     write("ask-23-won", json!({ "over": "You won on turn 9.", "board": board }));
     write("ask-24-lost", json!({ "over": "Opponent won on turn 7.", "board": board }));
     written
+}
+
+/// What the menus get from the app (`catalog`, `problems`), with Forge's own decks only: `dev/menus`.
+fn menus(res: &Path, out: &Path) {
+    use forge_app::formats::Kind;
+    let world = forge_app::world::World::load(res).expect("Forge's cards");
+    std::fs::create_dir_all(out).expect("the menus folder");
+    let mut catalog = world.catalog();
+    if let Some(decks) = catalog["decks"].as_array_mut() {
+        decks.retain(|d| d["yours"] == json!(false));
+    }
+    catalog["settings"] = json!(forge_app::setup::Settings::default());
+    catalog["setup"] = json!(forge_app::setup::Setup::default());
+    catalog["own"] = json!("~/Library/Application Support/RustyForge/decks");
+    let write = |name: &str, v: &Value| std::fs::write(out.join(name), v.to_string()).expect("a menu fixture");
+    write("catalog.json", &catalog);
+    for (kind, format) in
+        [(Kind::Duel, "Any"), (Kind::Duel, "Modern"), (Kind::Duel, "Standard"), (Kind::FreeForAll, "Any")]
+            .into_iter()
+            .chain(
+                [Kind::Commander, Kind::Brawl, Kind::Oathbreaker, Kind::TinyLeaders, Kind::DuelCommander]
+                    .map(|k| (k, "Any")),
+            )
+    {
+        let mut problems = world.problems(kind, format);
+        if let Some(all) = problems.as_object_mut() {
+            all.retain(|id, _| !id.starts_with("own:") && !id.starts_with("forge-user:"));
+        }
+        write(&format!("problems-{}-{format}.json", kind.key()), &problems);
+    }
 }

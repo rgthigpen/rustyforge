@@ -28,14 +28,14 @@
     // the card whose ways to be played are shown next to it
     ways: null,
     play: null,
-    menu: true,
+    // the menu screen in front of the table (menus.js), or null for the table
+    screen: "main",
     log: false,
     over: null,
+    won: false,
+    // the match the game is in: games, played, wins, names, over
+    match: null,
     status: "",
-    decks: [],
-    mine: localStorage.getItem("mine") ?? "",
-    theirs: localStorage.getItem("theirs") ?? "",
-    opponents: Number(localStorage.getItem("opponents") ?? 1),
     picture: (key) => convertFileSrc(key, "card"),
     openZone: (pid) => { ui.zone = pid; draw(); },
     closeZone: () => { ui.zone = null; draw(); },
@@ -782,8 +782,10 @@
     const panel = el("div", null, { zIndex: 1500 });
     panel.id = "ask";
     if (!a) {
-      // the game is over: back to the menu
-      if (ui.over && !ui.menu) panel.append(act("Menu", () => { ui.menu = true; draw(); }));
+      // the game is over: the next game of the match, or back to the menu
+      if (ui.over && ui.match && !ui.match.over) {
+        panel.append(act("Next game", nextGame), second("Menu", () => { openMenu(); }));
+      } else if (ui.over) panel.append(act("Menu", () => { invoke("quit_match"); openMenu(); }));
       return panel;
     }
     // how many of a pile: the number, then send them or not
@@ -1002,7 +1004,7 @@
     const log = el("button", "corner word", { left: "24px", color: "var(--ink-soft)", zIndex: 1600 }, "Log");
     log.onclick = () => { ui.log = !ui.log; draw(); };
     const menu = el("button", "corner word", { left: "86px", color: "var(--ink-soft)", zIndex: 1600 }, "Menu");
-    menu.onclick = () => { ui.menu = !ui.menu; draw(); };
+    menu.onclick = () => { openMenu(); };
     out.push(log, menu);
     if (ui.status) out.push(el("div", "word refusal", { left: "180px", bottom: "26px", top: "auto", fontSize: "19px", zIndex: 1600 }, ui.status));
     return out;
@@ -1027,62 +1029,47 @@
     });
   }
 
-  function select(options, value, onchange) {
-    const s = el("select", "plain");
-    for (const o of options) {
-      const opt = el("option", null, null, o.text ?? o);
-      opt.value = o.value ?? o;
-      s.append(opt);
-    }
-    s.value = value;
-    s.onchange = () => onchange(s.value);
-    return s;
-  }
-
-  function menuPanel() {
-    return overlay((inner) => {
-      inner.append(el("div", "panel-title", { position: "absolute", left: "120px", top: "40px", fontSize: "64px" }, "RustyForge"));
-      const m = el("div", "menu word", { color: "var(--ink)" });
-      const pick = (label, control) => { const l = el("label"); l.append(el("span", null, { minWidth: "150px", color: "var(--ink-soft)" }, label), control); return l; };
-      const names = ui.decks.length ? ui.decks : [""];
-      if (!names.includes(ui.mine)) ui.mine = names[0];
-      if (!names.includes(ui.theirs)) ui.theirs = names[Math.min(1, names.length - 1)];
-      m.append(pick("Your deck", select(names, ui.mine, (v) => { ui.mine = v; localStorage.setItem("mine", v); })));
-      m.append(pick("Theirs", select(names, ui.theirs, (v) => { ui.theirs = v; localStorage.setItem("theirs", v); })));
-      const counts = [1, 2, 3].map((n) => ({ value: String(n), text: n === 1 ? "One opponent" : `${n} opponents` }));
-      m.append(pick("Against", select(counts, String(ui.opponents), (v) => { ui.opponents = Number(v); localStorage.setItem("opponents", v); })));
-      const start = el("button", "plain", { marginTop: "18px" }, ui.board ? "Start a new game" : "Start");
-      start.onclick = () => {
-        ui.status = "Loading the cards…";
-        ui.over = null;
-        ui.menu = false;
-        ui.board = null;
-        ui.ask = null;
-        draw();
-        invoke("start", { mine: ui.mine, theirs: ui.theirs, opponents: ui.opponents, seed: Date.now() % 1000000 })
-          .then(() => { ui.status = ""; draw(); })
-          .catch((e) => { ui.status = String(e); ui.menu = true; draw(); });
-      };
-      m.append(start);
-      if (ui.board && !ui.over) {
-        const back = el("button", "plain", null, "Back to the game");
-        back.onclick = () => { ui.menu = false; draw(); };
-        const leave = el("button", "plain", null, "Leave the game");
-        leave.onclick = () => { invoke("leave"); ui.menu = false; draw(); };
-        m.append(back, leave);
-      }
-      inner.append(m);
-      inner.append(el("div", "credits word", { color: "var(--ink-faint)" },
-        "Fonts: Grenze and Grenze Gotisch by the Grenze Project Authors, and the Mana font by Andrew Gioia, all under the " +
-        "SIL Open Font License 1.1. The mana symbols are copyright Wizards of the Coast. Card pictures come from Scryfall. " +
-        "Magic: The Gathering is copyright Wizards of the Coast; RustyForge is not made or endorsed by them."));
-    });
-  }
-
   let drawn = null;
   const aim = el("div", "aim", { zIndex: 950 });
 
+  // the main menu in front of the table
+  function openMenu() {
+    window.Menus.state.screen = "main";
+    window.Menus.state.ask = null;
+    ui.screen = "main";
+    draw();
+  }
+
+  // what the menus need of the window
+  const host = {
+    invoke, ui, draw: () => draw(), picture: ui.picture,
+    back: () => { ui.screen = null; draw(); },
+    // a new match: the table is cleared first, since its first question can come before the answer does
+    start: (setup) => {
+      ui.board = null; ui.ask = null; ui.over = null; ui.match = null; ui.status = "";
+      return invoke("start", { setup, seed: Date.now() % 1000000000 }).then(() => { ui.screen = null; draw(); });
+    },
+  };
+
+  function nextGame() {
+    ui.board = null; ui.ask = null; ui.over = null; ui.status = "Shuffling…";
+    draw();
+    invoke("next_game").then(() => { ui.status = ""; draw(); }).catch((e) => { ui.status = String(e); draw(); });
+  }
+
+  // who has won how many games of the match, under the banner
+  function score() {
+    const mt = ui.match;
+    if (!mt || mt.games < 2) return null;
+    const text = mt.names.map((n, i) => `${n} ${mt.wins[i]}`).join("   ");
+    return el("div", "score whose", { zIndex: 1700 }, text);
+  }
+
   function draw() {
+    if (ui.screen) {
+      window.Menus.draw(stage, host);
+      return;
+    }
     ui.play = play();
     drawn = window.Table.draw(stage, ui);
     aim.replaceChildren();
@@ -1090,11 +1077,11 @@
     stage.append(aim, ...(spread ? [spread] : []), askPanel(), ...waysOf(drawn), ...corner());
     if (ui.over) {
       // who won, struck across the table
-      const won = /^You won/.test(ui.over);
-      stage.append(el("div", "banner whose" + (won ? " won" : ""), { zIndex: 1700 }, ui.over.replace(/\.$/, "")));
+      stage.append(el("div", "banner whose" + (ui.won ? " won" : ""), { zIndex: 1700 }, ui.over.replace(/\.$/, "")));
+      const sc = score();
+      if (sc) stage.append(sc);
     }
     if (ui.log) stage.append(logPanel());
-    if (ui.menu) stage.append(menuPanel());
   }
 
   // a new question: what combat starts from
@@ -1128,6 +1115,8 @@
     ui.ask = null;
     ui.board = e.payload.view;
     ui.over = e.payload.text;
+    ui.won = e.payload.won;
+    ui.match = e.payload.match ?? null;
     draw();
   });
 
@@ -1149,7 +1138,10 @@
 
   // Space or Enter is the molten button; Escape takes back what is tried, or closes what is open
   window.addEventListener("keydown", (e) => {
-    if (ui.menu || e.target?.tagName === "SELECT") return;
+    if (ui.screen) {
+      if (window.Menus.key(e)) e.preventDefault();
+      return;
+    }
     // what is typed to find a name goes there, except that Escape still closes what is open
     if (e.target?.tagName === "INPUT" && e.key !== "Escape") return;
     if (e.key === " " || e.key === "Enter") {
@@ -1162,20 +1154,23 @@
       else if (ui.zone != null) ui.closeZone();
       else if (ui.log) { ui.log = false; draw(); }
       else if (ui.ask?.trying) cancel();
+      else { openMenu(); }
     }
   });
 
   window.addEventListener("resize", fit);
   fit();
   draw();
-  invoke("decks").then((names) => { ui.decks = names; draw(); }).catch((e) => { ui.status = String(e); draw(); });
+  window.Menus.load(host);
   invoke("current").then((a) => {
+    if (a) ui.match = a.match ?? null;
     if (a?.over) {
       // the game was over before the window was reloaded
       ui.over = a.over;
+      ui.won = a.won;
       ui.board = a.board;
-      ui.menu = false;
+      ui.screen = null;
       draw();
-    } else if (a) { asked(a); ui.menu = false; draw(); }
+    } else if (a) { asked(a); ui.screen = null; draw(); }
   });
 })();

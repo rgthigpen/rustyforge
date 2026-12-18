@@ -1,0 +1,94 @@
+/* Where the menus' things are and how big: the same for every skin. Colours, fonts and the drawn steel are in skins/. */
+
+.menus > * { position: absolute; }
+:where(.menus) button { border: 0; margin: 0; padding: 0; background: none; font: inherit; color: inherit; cursor: pointer; text-align: left; }
+:where(.menus) button[disabled] { cursor: default; }
+.mword, .mbutton { white-space: nowrap; }
+.mword.wrap { white-space: normal; width: 560px; }
+
+.title { margin: 0; font-size: 156px; line-height: 1; letter-spacing: -2px; white-space: nowrap; }
+.billet { display: block; box-sizing: border-box; padding: 0 0 6px 8px !important; text-align: center !important; }
+.billet > span { position: relative; display: block; transform: rotate(-3deg); }
+.item { height: 60px; padding: 0 8px !important; font-size: 54px; line-height: 60px; transform: rotate(-5deg); transform-origin: left center; }
+.item.later { height: 44px; padding: 0 6px !important; font-size: 31px; line-height: 44px; }
+.later-word { font-size: 21px; transform: rotate(-5deg); transform-origin: left center; }
+.corner { height: 46px; padding: 0 8px !important; font-size: 23px; font-weight: 600; }
+.underlined { font-size: 25px; font-weight: 600; height: 46px; }
+
+/* the paused game on the main menu */
+.paused { display: block; cursor: pointer; }
+.paused > * { position: absolute; white-space: nowrap; }
+.whose-turn { font-size: 30px; transform: rotate(-4deg); transform-origin: left center; }
+.foe > span { display: block; }
+.foe-name { font-size: 22px; line-height: 1; }
+.foe-life { margin-top: -8px; font-size: 86px; line-height: .92; letter-spacing: -2px; }
+.my-life { font-size: 168px; line-height: 1; letter-spacing: -5px; }
+.back-word { font-size: 27px; height: auto; }
+
+/* the setup table */
+.kinds { display: flex; align-items: baseline; gap: 22px; height: 44px; transform: rotate(-4deg); transform-origin: left center; white-space: nowrap; }
+.kind { height: 44px; padding: 0 4px !important; font-size: 25px; line-height: 44px; white-space: nowrap; }
+.kind.on { font-size: 44px; }
+.formats { display: flex; align-items: baseline; gap: 16px; height: 44px; transform: rotate(-4deg); transform-origin: left center; white-space: nowrap; }
+.format { height: 44px; padding: 0 4px !important; font-size: 23px; line-height: 44px; white-space: nowrap; }
+.more-list { display: flex; flex-direction: column; gap: 2px; padding: 8px 14px; z-index: 10; }
+.seat-name { font-size: 64px; line-height: 1; letter-spacing: -1px; }
+.seat-name.one { font-size: 104px; }
+.you-name { font-size: 200px; line-height: 1; letter-spacing: -1px; }
+.ai { display: flex; align-items: center; gap: 4px; font-size: 23px; white-space: nowrap; }
+.ai .underlined { height: 44px; padding: 0 6px !important; font-size: 23px; }
+.leave { width: 44px; height: 44px; font-size: 30px; line-height: 44px; text-align: center !important; }
+.deck-name { font-size: 29px; overflow: hidden; text-overflow: ellipsis; }
+.deck-name.one { font-size: 40px; }
+.deck-name.big { font-size: 54px; max-width: 580px; }
+.from { font-size: 21px; }
+.ember { font-size: 22px; }
+.ember.small { font-size: 19px; }
+.bracket { display: flex; align-items: center; gap: 2px; font-size: 21px; white-space: nowrap; }
+.bracket .underlined { height: 40px; padding: 0 6px !important; font-size: 26px; }
+.hollow { border-radius: 6px; font-size: 64px; line-height: 1; text-align: center !important; }
+.match { text-align: center !important; }
+
+/* decks lying on the table */
+.pile, .unknown { position: absolute; box-sizing: border-box; border-radius: 5px; pointer-events: none; }
+.unknown { text-align: center; }
+.deck-spot { position: absolute; border-radius: 6px; }
+.mpip { position: absolute; }
+
+/* the deck picker */
+.mveil { left: 0; top: 0; width: 1440px; height: 900px; }
+.pick-head { display: flex; align-items: baseline; gap: 18px; white-space: nowrap; }
+.pick-head h2 { margin: 0; font-size: 50px; line-height: 1; }
+.pick-kind { font-size: 34px; line-height: 1; }
+.tabs { display: flex; align-items: baseline; gap: 36px; }
+.tab { height: 52px; padding: 0 4px !important; font-size: 36px; line-height: 52px; white-space: nowrap; }
+.tab-n { margin-left: 8px; font-size: 21px; }
+.pick-find { display: flex; align-items: center; gap: 12px; }
+.pick-find .find { width: 340px; height: 56px; font-size: 38px; }
+.pick-box { overflow-y: auto; overflow-x: hidden; }
+.pick-inner { position: relative; width: 1440px; }
+.pick-inner > * { position: absolute; }
+.pick-label { width: 250px; text-align: center; font-size: 28px; line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.pick-fault { width: 250px; text-align: center; font-size: 19px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.big-word { font-size: 27px; }
+.chance { width: 354px; text-align: center; }
+.chance-title { font-size: 27px; line-height: 1.1; }
+.chance-row { display: flex; align-items: center; justify-content: center; margin-top: 4px; }
+.chance .step-button { width: 78px; height: 120px; font-size: 84px; line-height: 1; text-align: center !important; }
+.chance-n { width: 150px; height: 130px; text-align: center; font-size: 128px; line-height: 1; }
+
+/* a question before something is left */
+.ask-line { width: 600px; text-align: center; font-size: 40px; white-space: normal; }
+
+/* settings and credits */
+.screen-title { margin: 0; font-size: 64px; line-height: 1; }
+.label { font-size: 30px; }
+.name-input { width: 520px; height: 60px; border: 0; padding: 0 4px; background: transparent; font-size: 40px; outline: none; }
+.path { font-size: 21px; }
+.credits-text { width: 1100px; font-size: 24px; line-height: 1.45; white-space: normal; }
+.credits-text p { margin: 0 0 18px; }
+
+/* the score of a match under the banner */
+.score { position: absolute; left: 0; width: 1440px; top: 450px; text-align: center; font-size: 40px; white-space: pre; }
+/* words are never in the way of a click */
+.menus > .mword, .menus > .engraved:not(button) { pointer-events: none; }

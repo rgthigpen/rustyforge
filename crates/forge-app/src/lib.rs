@@ -1,6 +1,12 @@
 //! What the desktop app shows of a game, and the card pictures it shows it with. Nothing here needs the window, so
 //! the tests and the fixture maker use it as it is.
 
+pub mod cards;
+pub mod deckgen;
+pub mod decks;
+pub mod formats;
 pub mod pics;
+pub mod setup;
 pub mod trial;
 pub mod view;
+pub mod world;

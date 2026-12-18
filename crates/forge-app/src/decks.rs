@@ -1,0 +1,316 @@
+//! Decks: Forge's `.dck` files, where they are kept, and what the window shows of each one.
+//!
+//! Forge's own decks are its precons (`res/quest/precons`), its Commander precons (`res/quest/commanderprecons`) and
+//! the decks its genetic AI made (`res/geneticaidecks`). A player's own decks are RustyForge's (its folder in the
+//! application data) and, only to read, those in Forge's decks folder. Java: `DeckSerializer`, `ForgeConstants`,
+//! `ForgeProfileProperties`.
+
+use std::path::{Path, PathBuf};
+
+use forge_cards::CoreType;
+use forge_cards::mana::Colors;
+use serde_json::{Value, json};
+
+use crate::cards::Cards;
+
+/// One line of a deck: how many, the card's name, and the edition it names, if any.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Line {
+    pub count: usize,
+    pub name: String,
+    pub set: Option<String>,
+}
+
+/// A deck as its file says.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Deck {
+    pub name: String,
+    pub main: Vec<Line>,
+    pub sideboard: Vec<Line>,
+    pub commander: Vec<Line>,
+    /// What else the file has under `[Attractions]`, `[Contraptions]` and the like, which go with the main deck.
+    pub extra: Vec<Line>,
+}
+
+impl Deck {
+    /// Java: `DeckSerializer.fromSections`.
+    pub fn parse(text: &str, fallback_name: &str) -> Self {
+        let mut deck = Self::default();
+        let mut section = String::new();
+        for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+            if let Some(name) = line.strip_prefix('[') {
+                section = name.trim_end_matches(']').to_ascii_lowercase();
+                continue;
+            }
+            match section.as_str() {
+                "metadata" => {
+                    if let Some(name) = line.strip_prefix("Name=") {
+                        deck.name = name.trim().to_owned();
+                    }
+                }
+                "main" | "sideboard" | "commander" | "attractions" | "contraptions" | "stickers" => {
+                    let Some(l) = card_line(line) else { continue };
+                    match section.as_str() {
+                        "main" => deck.main.push(l),
+                        "sideboard" => deck.sideboard.push(l),
+                        "commander" => deck.commander.push(l),
+                        _ => deck.extra.push(l),
+                    }
+                }
+                _ => {}
+            }
+        }
+        if deck.name.is_empty() {
+            fallback_name.clone_into(&mut deck.name);
+        }
+        deck
+    }
+
+    /// The file again, as Forge writes one.
+    pub fn text(&self) -> String {
+        let mut out = format!("[metadata]\nName={}\n", self.name);
+        let mut part = |title: &str, lines: &[Line]| {
+            if lines.is_empty() {
+                return;
+            }
+            out += &format!("[{title}]\n");
+            for l in lines {
+                out += &match &l.set {
+                    Some(set) => format!("{} {}|{set}\n", l.count, l.name),
+                    None => format!("{} {}\n", l.count, l.name),
+                };
+            }
+        };
+        part("Commander", &self.commander);
+        part("Main", &self.main);
+        part("Sideboard", &self.sideboard);
+        out
+    }
+
+    pub fn main_count(&self) -> usize {
+        self.main.iter().map(|l| l.count).sum()
+    }
+
+    /// Main deck, sideboard and commanders. Java: `Deck.getAllCardsInASinglePool`.
+    pub fn all(&self) -> impl Iterator<Item = &Line> {
+        self.main.iter().chain(&self.sideboard).chain(&self.commander)
+    }
+
+    /// The colours its cards (or its commanders) allow.
+    pub fn identity(&self, cards: &Cards) -> Colors {
+        let from = if self.commander.is_empty() { &self.main } else { &self.commander };
+        from.iter().filter_map(|l| cards.get(&l.name)).fold(Colors::NONE, |c, card| c.union(card.identity))
+    }
+
+    /// The card that lies on top of the deck: its commander, else its first planeswalker, else what it has most of,
+    /// the costliest first.
+    pub fn top(&self, cards: &Cards) -> Option<String> {
+        if let Some(first) = self.commander.first() {
+            return Some(first.name.clone());
+        }
+        let known = || self.main.iter().filter_map(|l| Some((l, cards.get(&l.name)?)));
+        if let Some((l, _)) = known().find(|(_, c)| c.is(CoreType::Planeswalker)) {
+            return Some(l.name.clone());
+        }
+        let spells = known().filter(|(_, c)| !c.is(CoreType::Land));
+        let best = spells.max_by_key(|(l, c)| (l.count, c.mana_value, std::cmp::Reverse(l.name.clone())));
+        best.or_else(|| known().next()).map(|(l, _)| l.name.clone())
+    }
+}
+
+/// `4 Lightning Bolt|M10|1`.
+fn card_line(line: &str) -> Option<Line> {
+    let (count, rest) = line.split_once(' ')?;
+    let count = count.trim_end_matches('x').parse().ok()?;
+    let mut parts = rest.split('|');
+    let name = parts.next()?.trim().trim_end_matches('+').to_owned();
+    let set = parts.next().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
+    (!name.is_empty()).then_some(Line { count, name, set })
+}
+
+/// Where a deck comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// RustyForge's own decks folder.
+    Own,
+    /// Forge's decks folder, only read.
+    ForgeUser,
+    Precon,
+    CommanderPrecon,
+    Genetic,
+}
+
+impl Source {
+    pub const ALL: [Self; 5] = [Self::Own, Self::ForgeUser, Self::Precon, Self::CommanderPrecon, Self::Genetic];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Own => "own",
+            Self::ForgeUser => "forge-user",
+            Self::Precon => "precon",
+            Self::CommanderPrecon => "commander-precon",
+            Self::Genetic => "genetic",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.key() == key)
+    }
+
+    /// The deck picker's tab: the player's own, or Forge's.
+    pub fn yours(self) -> bool {
+        matches!(self, Self::Own | Self::ForgeUser)
+    }
+}
+
+/// The folders decks are read from.
+#[derive(Clone, Debug)]
+pub struct Folders {
+    pub res: PathBuf,
+    pub own: PathBuf,
+    pub forge_user: Option<PathBuf>,
+}
+
+impl Folders {
+    pub fn new(res: &Path) -> Self {
+        Self { res: res.to_owned(), own: own_dir(), forge_user: forge_decks_dir(res) }
+    }
+
+    pub fn dir(&self, source: Source) -> Option<PathBuf> {
+        match source {
+            Source::Own => Some(self.own.clone()),
+            Source::ForgeUser => self.forge_user.clone(),
+            Source::Precon => Some(self.res.join("quest").join("precons")),
+            Source::CommanderPrecon => Some(self.res.join("quest").join("commanderprecons")),
+            Source::Genetic => Some(self.res.join("geneticaidecks")),
+        }
+    }
+
+    /// Every deck file of a source, with its path under the source's folder.
+    pub fn files(&self, source: Source) -> Vec<String> {
+        let Some(dir) = self.dir(source) else { return Vec::new() };
+        let mut out = Vec::new();
+        walk(&dir, &dir, &mut out);
+        out.sort();
+        out
+    }
+
+    /// Reads a deck by source and path. The path has to stay inside the source's folder.
+    pub fn read(&self, source: Source, path: &str) -> Result<Deck, String> {
+        let dir = self.dir(source).ok_or("There is no such folder.")?;
+        if path.split(['/', '\\']).any(|p| p == ".." || p.is_empty()) {
+            return Err(format!("No deck at {path}"));
+        }
+        let file = dir.join(path);
+        let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let stem = Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        Ok(Deck::parse(&text, &stem))
+    }
+}
+
+fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            walk(root, &path, out);
+        } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("dck"))
+            && let Ok(rel) = path.strip_prefix(root)
+        {
+            out.push(rel.to_string_lossy().replace('\\', "/"));
+        }
+    }
+}
+
+/// RustyForge's own folder in the application data: its decks, settings and last setup.
+pub fn app_dir() -> PathBuf {
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    if cfg!(target_os = "macos") {
+        home.join("Library/Application Support/RustyForge")
+    } else if cfg!(windows) {
+        std::env::var_os("APPDATA").map_or_else(|| home.join("AppData/Roaming"), PathBuf::from).join("RustyForge")
+    } else {
+        std::env::var_os("XDG_DATA_HOME").map_or_else(|| home.join(".local/share"), PathBuf::from).join("rustyforge")
+    }
+}
+
+/// RustyForge's decks; made the first time.
+pub fn own_dir() -> PathBuf {
+    let dir = app_dir().join("decks");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+/// Forge's decks folder, as `ForgeProfileProperties` finds it: `decksDir` or `userDir` in `forge.profile.properties`
+/// next to Forge's `res`, else the user folder Forge uses on this system. `None` if there is none.
+pub fn forge_decks_dir(res: &Path) -> Option<PathBuf> {
+    let props = res.parent().map(|p| p.join("forge.profile.properties"));
+    let text = props.and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+    let value = |key: &str| {
+        text.lines().filter_map(|l| l.split_once('=')).find(|(k, _)| k.trim() == key).map(|(_, v)| {
+            // a properties file escapes its backslashes
+            PathBuf::from(v.trim().replace("\\\\", "\\"))
+        })
+    };
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let user = value("userDir").unwrap_or_else(|| {
+        if cfg!(target_os = "macos") {
+            home.join("Library/Application Support/Forge")
+        } else if cfg!(windows) {
+            std::env::var_os("APPDATA").map_or_else(|| home.join(".forge"), PathBuf::from).join("Forge")
+        } else {
+            home.join(".forge")
+        }
+    });
+    let decks = value("decksDir").unwrap_or_else(|| user.join("decks"));
+    decks.is_dir().then_some(decks)
+}
+
+/// What the window shows of a deck.
+pub fn summary(source: Source, path: &str, deck: &Deck, cards: &Cards) -> Value {
+    let colors = deck.identity(cards);
+    let top = deck.top(cards).and_then(|name| {
+        let c = cards.get(&name)?;
+        Some(json!({ "name": c.name, "cost": c.cost, "types": c.types, "colors": letters(c.colors), "img": format!("c|{}|", c.name) }))
+    });
+    json!({
+        "id": format!("{}:{path}", source.key()),
+        "name": deck.name,
+        "yours": source.yours(),
+        "commanders": deck.commander.iter().map(|l| l.name.clone()).collect::<Vec<_>>(),
+        "top": top,
+        "colors": letters(colors),
+        "size": deck.main_count() + deck.commander.iter().map(|l| l.count).sum::<usize>(),
+    })
+}
+
+pub fn letters(c: Colors) -> String {
+    "WUBRG".chars().enumerate().filter(|(i, _)| c.0 & (1 << i) != 0).map(|(_, l)| l).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_and_writes_a_deck() {
+        let text = "[metadata]\nName=Test Deck\n[Commander]\n1 Edgar Markov|C17\n[Main]\n4 Lightning Bolt|M10|1\n\
+                    2 Plains\n[Sideboard]\n1 Duress\n[shop]\nCredits=1\n";
+        let deck = Deck::parse(text, "file");
+        assert_eq!(deck.name, "Test Deck");
+        assert_eq!(deck.commander, vec![Line { count: 1, name: "Edgar Markov".into(), set: Some("C17".into()) }]);
+        assert_eq!(deck.main.len(), 2);
+        assert_eq!(deck.main_count(), 6);
+        assert_eq!(deck.sideboard[0].name, "Duress");
+        let again = Deck::parse(&deck.text(), "other");
+        assert_eq!(again, deck);
+        assert_eq!(Deck::parse("[Main]\n1 Island\n", "Nameless").name, "Nameless");
+    }
+
+    #[test]
+    fn paths_stay_in_their_folder() {
+        let folders = Folders { res: PathBuf::from("/nowhere"), own: PathBuf::from("/nowhere/own"), forge_user: None };
+        assert!(folders.read(Source::Own, "../secret.dck").is_err());
+        assert!(folders.read(Source::ForgeUser, "a.dck").is_err());
+    }
+}

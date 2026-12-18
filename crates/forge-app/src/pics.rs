@@ -353,6 +353,8 @@ pub struct Pics {
     busy: Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>,
     pace: Pace,
     agent: ureq::Agent,
+    /// Whether pictures that are not on the disk yet are downloaded (the settings).
+    downloads: std::sync::atomic::AtomicBool,
 }
 
 impl Pics {
@@ -371,7 +373,13 @@ impl Pics {
             busy: Mutex::default(),
             pace: Pace::default(),
             agent: config.into(),
+            downloads: std::sync::atomic::AtomicBool::new(true),
         }
+    }
+
+    /// Turns downloading pictures on or off; those on the disk are shown either way.
+    pub fn set_downloads(&self, on: bool) {
+        self.downloads.store(on, std::sync::atomic::Ordering::SeqCst);
     }
 
     fn index(&self) -> &Index {
@@ -427,7 +435,7 @@ impl Pics {
         if let Ok(bytes) = std::fs::read(&file) {
             return Some(bytes);
         }
-        if self.missing.lock().ok()?.contains(&file) {
+        if !self.downloads.load(std::sync::atomic::Ordering::SeqCst) || self.missing.lock().ok()?.contains(&file) {
             return None;
         }
         let lock = Arc::clone(self.busy.lock().ok()?.entry(file.clone()).or_default());

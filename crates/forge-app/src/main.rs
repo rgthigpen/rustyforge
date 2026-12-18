@@ -6,16 +6,20 @@
 
 mod seat;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::thread;
 
+use forge_app::decks::Deck;
+use forge_app::formats::Kind;
 use forge_app::pics::{self, Pics, Want};
+use forge_app::setup::{self, Settings, Setup};
 use forge_app::view;
+use forge_app::world::World;
 use forge_engine::agents::Simple;
-use forge_engine::rules::CardRules;
-use forge_engine::{Agent, Game, Library, Outcome, PlayerId};
+use forge_engine::rng::JavaRandom;
+use forge_engine::{Agent, Outcome, PlayerId};
 use serde_json::{Value, json};
 use tauri::http::Response;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -25,17 +29,44 @@ use crate::seat::{Reply, Seat};
 /// Everything the window can ask for.
 struct Table {
     res: PathBuf,
-    library: Mutex<Option<Library>>,
+    /// The cards, formats and decks, loaded in the background as the app starts.
+    world: Arc<OnceLock<Result<Arc<World>, String>>>,
     game: Mutex<Option<Running>>,
     /// The last question, for a window that was reloaded.
     asked: Arc<Mutex<Option<Value>>>,
     pics: Arc<Pics>,
+    /// The games of a match: best of one, three or five.
+    matchup: Arc<Mutex<Option<Match>>>,
 }
 
 /// A game being played: where answers go, and the flag that ends it.
 struct Running {
     answers: mpsc::Sender<Reply>,
     stop: Arc<AtomicBool>,
+}
+
+/// One, three or five games with the same decks, and who won which.
+struct Match {
+    kind: Kind,
+    players: Vec<(String, Deck)>,
+    games: u32,
+    played: u32,
+    /// Games won, by seat; the window's player first.
+    wins: Vec<u32>,
+    seed: i64,
+}
+
+impl Match {
+    /// The score as the window shows it.
+    fn json(&self) -> Value {
+        let names: Vec<&str> = self.players.iter().map(|(n, _)| n.as_str()).collect();
+        json!({ "games": self.games, "played": self.played, "wins": self.wins, "names": names, "over": self.over() })
+    }
+
+    /// Over once somebody has won more than half of the games, or all were played.
+    fn over(&self) -> bool {
+        self.wins.iter().any(|w| *w * 2 > self.games) || self.played >= self.games
+    }
 }
 
 fn res() -> PathBuf {
@@ -46,104 +77,144 @@ fn error(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-/// Forge's ready-made decks, by file name.
+fn world(table: &Table) -> Result<Arc<World>, String> {
+    forge_app::world::shared(&table.world, &table.res)
+}
+
+/// What the menus offer: kinds of game, formats, decks, and the settings and last setup.
+#[tauri::command(async)]
+fn catalog(table: State<'_, Table>) -> Result<Value, String> {
+    let world = world(&table)?;
+    let mut out = world.catalog();
+    out["settings"] = json!(setup::load::<Settings>(&setup::settings_file()));
+    let file = setup::setup_file();
+    out["setup"] = if file.exists() { json!(setup::load::<Setup>(&file)) } else { json!(Setup::default()) };
+    out["own"] = json!(world.folders.own.display().to_string());
+    out["forge"] = json!(world.folders.forge_user.as_ref().map(|p| p.display().to_string()));
+    Ok(out)
+}
+
+/// What is wrong with each deck for this game, by id.
+#[tauri::command(async)]
+fn problems(table: State<'_, Table>, kind: String, format: String) -> Result<Value, String> {
+    let kind = Kind::from_key(&kind).ok_or("No such game")?;
+    Ok(world(&table)?.problems(kind, &format))
+}
+
 #[tauri::command]
-fn decks(table: State<'_, Table>) -> Result<Vec<String>, String> {
-    let dir = table.res.join("geneticaidecks");
-    let mut names: Vec<String> = std::fs::read_dir(&dir)
-        .map_err(|e| format!("{}: {e}", dir.display()))?
-        .filter_map(|e| e.ok()?.file_name().into_string().ok())
-        .filter_map(|n| n.strip_suffix(".dck").map(str::to_owned))
-        .collect();
-    names.sort();
-    // `RUSTYFORGE_DECKS=yours,theirs` lists those first, which the menu starts with: to try out a deck quickly
-    if let Ok(first) = std::env::var("RUSTYFORGE_DECKS") {
-        for name in first.split(',').rev() {
-            if let Some(i) = names.iter().position(|n| n == name.trim()) {
-                let name = names.remove(i);
-                names.insert(0, name);
-            }
+fn save_setup(setup: Setup) -> Result<(), String> {
+    setup::save(&setup::setup_file(), &setup)
+}
+
+#[tauri::command]
+fn save_settings(table: State<'_, Table>, settings: Settings) -> Result<(), String> {
+    table.pics.set_downloads(settings.pictures);
+    setup::save(&setup::settings_file(), &settings)
+}
+
+/// Starts a match as the setup table says: the decks are read or made, checked as Forge checks them, and the first
+/// game begins.
+#[tauri::command(async)]
+fn start(app: AppHandle, table: State<'_, Table>, setup: Setup, seed: i64) -> Result<Value, String> {
+    leave(table.clone());
+    let _ = setup::save(&setup::setup_file(), &setup);
+    let world = world(&table)?;
+    let kind = setup.kind();
+    let settings: Settings = setup::load(&setup::settings_file());
+    let rng = JavaRandom::new(seed);
+    let mut seats = vec![(settings.name.clone(), &setup.you, false)];
+    seats.extend(setup.opponents().into_iter().map(|s| (s.name.clone(), s, true)));
+    if seats.len() < 2 {
+        return Err("Seat somebody across the table.".into());
+    }
+    let mut players = Vec::new();
+    for (name, seat, ai) in seats {
+        let deck = world.deck(&setup, seat, ai, &rng).map_err(|e| format!("{name}: {e}"))?;
+        // a deck made at random is made to fit; only one that was chosen is checked
+        if !seat.deck.starts_with("random:")
+            && let Some((short, long)) = world.problem(kind, world.format(&setup.format), &deck)
+        {
+            return Err(format!("{name}: {short} ({}: {long})", deck.name));
+        }
+        let name = if name.trim().is_empty() { "You".to_owned() } else { name };
+        players.push((name, deck));
+    }
+    let games = u32::from(setup.games.clamp(1, 5)) | 1;
+    let wins = vec![0; players.len()];
+    let shown: Vec<Value> = players.iter().map(|(n, d)| json!({ "name": n, "deck": d.name })).collect();
+    *table.matchup.lock().map_err(error)? = Some(Match { kind, players, games, played: 0, wins, seed });
+    play_next(&app, &table, &world)?;
+    Ok(json!({ "players": shown }))
+}
+
+/// The next game of the match.
+#[tauri::command(async)]
+fn next_game(app: AppHandle, table: State<'_, Table>) -> Result<(), String> {
+    let world = world(&table)?;
+    if table.matchup.lock().map_err(error)?.as_ref().is_none_or(Match::over) {
+        return Err("The match is over.".into());
+    }
+    play_next(&app, &table, &world)
+}
+
+/// Plays the next game of the match in its own thread.
+fn play_next(app: &AppHandle, table: &Table, world: &Arc<World>) -> Result<(), String> {
+    let (kind, players, seed) = {
+        let m = table.matchup.lock().map_err(error)?;
+        let m = m.as_ref().ok_or("No match")?;
+        (m.kind, m.players.clone(), m.seed + i64::from(m.played))
+    };
+    for (_, deck) in &players {
+        for l in deck.all().chain(&deck.extra) {
+            table.pics.note_deck(&format!("{} {}|{}", l.count, l.name, l.set.as_deref().unwrap_or("")));
         }
     }
-    Ok(names)
-}
-
-fn library(table: &Table) -> Result<Library, String> {
-    let mut loaded = table.library.lock().map_err(error)?;
-    if loaded.is_none() {
-        *loaded = Some(Library::load(&table.res).map_err(error)?);
-    }
-    Ok(loaded.clone().expect("loaded above"))
-}
-
-type Deck = Vec<Arc<CardRules>>;
-
-/// A deck from Forge's ready-made ones, with its cards outside the game. Its printings are noted for the pictures.
-fn deck(library: &Library, res: &Path, pics: &Pics, name: &str) -> Result<(String, Deck, Deck), String> {
-    let file = res.join("geneticaidecks").join(format!("{name}.dck"));
-    let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let cards = library
-        .deck(&text)
-        .map_err(|errors| format!("{name}: {}", errors.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; ")))?;
-    let (outside, _) = library.sideboard(&text);
-    pics.note_deck(&text);
-    Ok((name.to_owned(), cards, outside))
-}
-
-/// Starts a game of the first deck, played in the window, against the second, played by the simple automatic player
-/// for each of `opponents` (one to three).
-#[tauri::command]
-fn start(
-    app: AppHandle,
-    table: State<'_, Table>,
-    mine: String,
-    theirs: String,
-    opponents: Option<usize>,
-    seed: i64,
-) -> Result<(), String> {
-    leave(table.clone());
-    let library = library(&table)?;
-    let opponents = opponents.unwrap_or(1).clamp(1, 3);
-    let mut decks = vec![deck(&library, &table.res, &table.pics, &mine)?];
-    decks[0].0 = "You".to_owned();
-    for i in 0..opponents {
-        let mut d = deck(&library, &table.res, &table.pics, &theirs)?;
-        d.0 = if opponents == 1 { "Opponent".to_owned() } else { format!("Opponent {}", i + 1) };
-        decks.push(d);
+    let opponents = players.len() - 1;
+    let mut game = setup::game(&world.library, kind, players, &world.cards, seed, true)?;
+    if let Ok(mut asked) = table.asked.lock() {
+        *asked = None;
     }
     let (tx, rx) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
     *table.game.lock().map_err(error)? = Some(Running { answers: tx, stop: Arc::clone(&stop) });
     let asked = Arc::clone(&table.asked);
     let asked_after = Arc::clone(&table.asked);
+    let matchup = Arc::clone(&table.matchup);
+    let app = app.clone();
     thread::Builder::new()
         .name("game".into())
         .stack_size(64 << 20)
         .spawn(move || {
-            let outside: Vec<_> = decks.iter().map(|(_, _, o)| o.clone()).collect();
-            let decks = decks.into_iter().map(|(n, d, _)| (n, d)).collect();
-            let mut game = Game::new(library, decks, seed, true);
-            for (p, cards) in game.player_ids().zip(outside) {
-                game.add_sideboard(p, cards);
-            }
             let seat = Seat::new(app.clone(), rx, Arc::clone(&stop), asked);
             let mut agents: Vec<Box<dyn Agent>> = vec![Box::new(seat)];
+            // every computer player is the engine's simple one, whatever its seat chose: there is no other yet
             agents.extend((0..opponents).map(|_| Box::new(Simple::default()) as Box<dyn Agent>));
             let result = game.play(&mut agents, u32::MAX);
-            let text = match result {
-                _ if stop.load(Ordering::SeqCst) => "You left the game.".to_owned(),
-                Ok(Outcome::Finished(Some(p))) => format!("{} won on turn {}.", game.player(p).name, game.turn),
-                Ok(_) => "The game is a draw.".to_owned(),
-                Err(e) => format!("The game cannot go on: {e:?}"),
-            };
-            let board = view::board(&game, PlayerId(0), None);
-            // kept for a window that is reloaded, as a question is; unless the game was left on purpose
-            if !stop.load(Ordering::SeqCst)
-                && let Ok(mut asked) = asked_after.lock()
-            {
-                *asked = Some(json!({ "over": text, "board": board }));
+            if stop.load(Ordering::SeqCst) {
+                return;
             }
-            let _ = app.emit("over", json!({ "text": text, "view": board }));
+            let (text, winner) = match result {
+                Ok(Outcome::Finished(Some(p))) => {
+                    (format!("{} won on turn {}.", game.player(p).name, game.turn), Some(p))
+                }
+                Ok(_) => ("The game is a draw.".to_owned(), None),
+                Err(e) => (format!("The game cannot go on: {e:?}"), None),
+            };
+            let score = matchup.lock().ok().and_then(|mut m| {
+                let m = m.as_mut()?;
+                m.played += 1;
+                if let Some(w) = winner.and_then(|p| m.wins.get_mut(usize::from(p.0))) {
+                    *w += 1;
+                }
+                Some(m.json())
+            });
+            let board = view::board(&game, PlayerId(0), None);
+            let won = winner == Some(PlayerId(0));
+            let over = json!({ "over": text, "won": won, "board": board, "match": score });
+            if let Ok(mut asked) = asked_after.lock() {
+                *asked = Some(over);
+            }
+            let _ = app.emit("over", json!({ "text": text, "won": won, "view": board, "match": score }));
         })
         .map_err(error)?;
     Ok(())
@@ -196,10 +267,30 @@ fn leave(table: State<'_, Table>) {
     }
 }
 
-/// The question that waits for an answer, if any.
+/// Closes the app.
+#[tauri::command]
+fn quit(app: AppHandle, table: State<'_, Table>) {
+    leave(table);
+    app.exit(0);
+}
+
+/// The question that waits for an answer, if any, and the match it is in.
 #[tauri::command]
 fn current(table: State<'_, Table>) -> Option<Value> {
-    table.asked.lock().ok()?.clone()
+    let mut asked = table.asked.lock().ok()?.clone()?;
+    if let Some(m) = table.matchup.lock().ok()?.as_ref() {
+        asked["match"] = m.json();
+    }
+    Some(asked)
+}
+
+/// Ends the match: the game being played, and those that would come after it.
+#[tauri::command]
+fn quit_match(table: State<'_, Table>) {
+    leave(table.clone());
+    if let Ok(mut m) = table.matchup.lock() {
+        *m = None;
+    }
 }
 
 /// A card picture for `card://localhost/<key>`, where the key is what the board names it by. Not found when there is
@@ -224,6 +315,19 @@ fn picture(pics: &Pics, path: &str) -> Response<Vec<u8>> {
 fn main() {
     let res = res();
     let pics = Arc::new(Pics::new(res.clone(), pics::cache_dir()));
+    let settings: Settings = setup::load(&setup::settings_file());
+    pics.set_downloads(settings.pictures);
+    // the cards and decks load while the menu is drawn, and then what the engine can play
+    let world: Arc<OnceLock<Result<Arc<World>, String>>> = Arc::default();
+    let (loading, from) = (Arc::clone(&world), res.clone());
+    let spawned = thread::Builder::new().name("load".into()).spawn(move || {
+        if let Ok(w) = forge_app::world::shared(&loading, &from) {
+            w.playable();
+        }
+    });
+    if let Err(e) = spawned {
+        eprintln!("No thread to load the cards: {e}");
+    }
     let served = Arc::clone(&pics);
     tauri::Builder::default()
         .register_asynchronous_uri_scheme_protocol("card", move |_ctx, request, responder| {
@@ -240,15 +344,30 @@ fn main() {
         .setup(move |app| {
             app.manage(Table {
                 res,
-                library: Mutex::new(None),
+                world,
                 game: Mutex::new(None),
                 asked: Arc::new(Mutex::new(None)),
                 pics,
+                matchup: Arc::default(),
             });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            decks, start, answer, block, confirm, cancel, pass_turn, leave, current
+            catalog,
+            problems,
+            save_setup,
+            save_settings,
+            start,
+            next_game,
+            answer,
+            block,
+            confirm,
+            cancel,
+            pass_turn,
+            leave,
+            quit_match,
+            quit,
+            current
         ])
         .run(tauri::generate_context!())
         .expect("the window could not be opened");

@@ -1,0 +1,180 @@
+//! Everything the menus need, loaded once: the cards, Forge's formats, the decks of every source, and what the engine
+//! can play. The window asks it for the decks to choose from, what is wrong with them, and the decks of a game.
+
+use std::collections::HashSet;
+use std::sync::{Arc, OnceLock, RwLock};
+
+use forge_engine::Library;
+use forge_engine::rng::JavaRandom;
+use serde_json::{Map, Value, json};
+
+use crate::cards::Cards;
+use crate::deckgen::{self, Brackets, Leading, Matrix, Pool};
+use crate::decks::{self, Deck, Folders, Source};
+use crate::formats::{self, Format, Formats, Kind};
+use crate::setup::{AIS, Seat, Setup};
+
+/// A deck file that was read.
+#[derive(Clone, Debug)]
+pub struct Known {
+    pub source: Source,
+    pub path: String,
+    pub deck: Deck,
+}
+
+impl Known {
+    pub fn id(&self) -> String {
+        format!("{}:{}", self.source.key(), self.path)
+    }
+}
+
+pub struct World {
+    pub library: Library,
+    pub cards: Cards,
+    pub formats: Formats,
+    pub folders: Folders,
+    pub decks: RwLock<Vec<Known>>,
+    pub brackets: Brackets,
+    /// The names of the cards the engine can play, worked out once in the background.
+    playable: OnceLock<HashSet<String>>,
+    matrix: OnceLock<Matrix>,
+}
+
+/// The formats that the setup table names; the others are under "more…".
+pub const FORMATS: [&str; 7] = ["Standard", "Pioneer", "Modern", "Legacy", "Vintage", "Pauper", "Historic"];
+
+impl World {
+    pub fn load(res: &std::path::Path) -> Result<Self, String> {
+        let library = Library::load(res).map_err(|e| format!("{}: {e}", res.display()))?;
+        let cards = Cards::new(&library.cards, res);
+        let world = Self {
+            cards,
+            formats: Formats::load(res),
+            folders: Folders::new(res),
+            decks: RwLock::new(Vec::new()),
+            brackets: Brackets::load(res),
+            library,
+            playable: OnceLock::new(),
+            matrix: OnceLock::new(),
+        };
+        world.read_decks();
+        Ok(world)
+    }
+
+    /// Reads every deck file again.
+    pub fn read_decks(&self) {
+        let mut all = Vec::new();
+        for source in Source::ALL {
+            for path in self.folders.files(source) {
+                if let Ok(deck) = self.folders.read(source, &path) {
+                    all.push(Known { source, path, deck });
+                }
+            }
+        }
+        if let Ok(mut decks) = self.decks.write() {
+            *decks = all;
+        }
+    }
+
+    /// The names of what the engine can play. Slow the first time.
+    pub fn playable(&self) -> &HashSet<String> {
+        self.playable.get_or_init(|| {
+            self.cards
+                .all
+                .iter()
+                .filter(|c| self.library.find(&c.name).is_ok())
+                .map(|c| c.name.to_lowercase())
+                .collect()
+        })
+    }
+
+    pub fn can_play(&self, name: &str) -> bool {
+        self.playable().contains(&name.to_lowercase())
+    }
+
+    /// Card relations for the card-based commander decks, counted from the Commander decks there are.
+    pub fn matrix(&self) -> &Matrix {
+        self.matrix.get_or_init(|| {
+            let decks = self.decks.read().map(|d| d.clone()).unwrap_or_default();
+            let commander = decks.iter().filter(|k| !k.deck.commander.is_empty()).map(|k| &k.deck);
+            deckgen::matrix(commander, &self.cards, &self.formats, Kind::Commander)
+        })
+    }
+
+    pub fn format(&self, name: &str) -> Option<&Format> {
+        (name != "Any").then(|| self.formats.get(name)).flatten()
+    }
+
+    /// What the setup table offers: the kinds of game, the formats, the computer players and every deck.
+    pub fn catalog(&self) -> Value {
+        let kinds: Vec<Value> = Kind::ALL
+            .iter()
+            .map(|k| json!({ "key": k.key(), "name": k.name(), "commander": k.commander(), "opponents": k.opponents().1 }))
+            .collect();
+        let constructed = self.formats.constructed();
+        let main: Vec<&str> = FORMATS.iter().copied().filter(|n| constructed.iter().any(|f| f.name == *n)).collect();
+        let more: Vec<&str> = constructed.iter().map(|f| f.name.as_str()).filter(|n| !FORMATS.contains(n)).collect();
+        let decks = self.decks.read().map(|d| d.clone()).unwrap_or_default();
+        let list: Vec<Value> = decks.iter().map(|k| decks::summary(k.source, &k.path, &k.deck, &self.cards)).collect();
+        json!({ "kinds": kinds, "formats": { "main": main, "more": more }, "ais": AIS, "decks": list })
+    }
+
+    /// What is wrong with each deck for this game, by id: a few words, and Forge's whole reason. Decks with cards the
+    /// engine cannot play yet are named too.
+    pub fn problems(&self, kind: Kind, format: &str) -> Value {
+        let format = self.format(format);
+        let decks = self.decks.read().map(|d| d.clone()).unwrap_or_default();
+        let mut out = Map::new();
+        for k in &decks {
+            // a deck for the other sort of game is not listed at all
+            if k.deck.commander.is_empty() == kind.commander() {
+                continue;
+            }
+            if let Some((short, long)) = self.problem(kind, format, &k.deck) {
+                out.insert(k.id(), json!([short, long]));
+            }
+        }
+        Value::Object(out)
+    }
+
+    /// What is wrong with one deck for this game.
+    pub fn problem(&self, kind: Kind, format: Option<&Format>, deck: &Deck) -> Option<(String, String)> {
+        if let Some(p) = formats::check(kind, format, deck, &self.cards, &self.formats) {
+            return Some(p);
+        }
+        let missing: Vec<&str> =
+            deck.all().chain(&deck.extra).filter(|l| !self.can_play(&l.name)).map(|l| l.name.as_str()).collect();
+        (!missing.is_empty())
+            .then(|| ("Can't be played yet".to_owned(), format!("the engine can't play {}", missing.join(", "))))
+    }
+
+    /// A deck by its id, or a new random one.
+    pub fn deck(&self, setup: &Setup, seat: &Seat, for_ai: bool, rng: &JavaRandom) -> Result<Deck, String> {
+        let kind = setup.kind();
+        if let Some(how) = seat.deck.strip_prefix("random:") {
+            let playable = |name: &str| self.can_play(name);
+            let pool = Pool { cards: &self.cards, formats: &self.formats, playable: &playable, for_ai };
+            return match (kind.commander(), how) {
+                (false, _) => Ok(deckgen::color_deck(&pool, self.format(&setup.format), rng)),
+                (true, "cardbased") => {
+                    let how = Leading::CardBased;
+                    deckgen::commander_deck(&pool, kind, how, self.matrix(), &self.brackets, seat.bracket, rng)
+                        .ok_or_else(|| "No commander deck could be made".to_owned())
+                }
+                (true, _) => {
+                    let empty = Matrix::new();
+                    deckgen::commander_deck(&pool, kind, Leading::Random, &empty, &self.brackets, seat.bracket, rng)
+                        .ok_or_else(|| "No commander deck could be made".to_owned())
+                }
+            };
+        }
+        let (source, path) = seat.deck.split_once(':').ok_or("Choose a deck first.")?;
+        let source = Source::from_key(source).ok_or("Choose a deck first.")?;
+        self.folders.read(source, path)
+    }
+}
+
+/// Loaded once, by whoever asks first; the others wait for it.
+pub fn shared(cell: &OnceLock<Result<Arc<World>, String>>, res: &std::path::Path) -> Result<Arc<World>, String> {
+    cell.get_or_init(|| World::load(res).map(Arc::new)).clone()
+}
