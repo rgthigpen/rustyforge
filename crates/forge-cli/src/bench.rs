@@ -919,7 +919,7 @@ fn verdict(o: &Options, r: &Results, took: Duration) {
         }
     }
 
-    println!("\n{:<24} {:<26} {:<26} {}", "check", "result", "limit", "");
+    println!("\n{:<24} {:<26} limit", "check", "result");
     for [a, b, c, d] in rows {
         println!("{a:<24} {b:<26} {c:<26} {d}");
     }
