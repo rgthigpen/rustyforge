@@ -4371,8 +4371,15 @@ impl Agent for Seat {
         let mut f = self.0.borrow_mut();
         if n < from.len() {
             let choices = from.iter().copied().map(Choice::Card).collect();
-            let d =
-                Decision { player: PlayerId(0), question: Question::Discard, source: None, choices, min: n, max: n };
+            let d = Decision {
+                player: PlayerId(0),
+                question: Question::Discard,
+                source: None,
+                choices,
+                min: n,
+                max: n,
+                about: None,
+            };
             return f.moved(g, &d).map(|picked| picked.into_iter().map(|i| from[i]).collect());
         }
         f.order_moved(from).or_else(|| f.arranged(from))

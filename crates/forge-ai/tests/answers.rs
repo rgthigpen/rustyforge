@@ -17,7 +17,7 @@ fn ask(p: &Position, question: Question, choices: Vec<Choice>, min: usize, max: 
 }
 
 fn ask_with(ai: &mut Ai, p: &Position, question: Question, choices: Vec<Choice>, min: usize, max: usize) -> Vec<usize> {
-    let d = Decision { player: ME, question, source: None, choices, min, max };
+    let d = Decision { player: ME, question, source: None, choices, min, max, about: None };
     let answer = ai.decide(&p.game, &d);
     assert!(d.allows(&answer), "{:?} is not an answer to {:?}", answer, d.question);
     answer
@@ -312,19 +312,27 @@ fn always_answers_what_it_must_choose() {
     ];
     let all: Vec<_> = hand.iter().chain(&own).copied().collect();
     for q in questions {
-        let d = Decision { player: ME, question: q, source: None, choices: cards(&all), min: 1, max: 1 };
+        let d = Decision { player: ME, question: q, source: None, choices: cards(&all), min: 1, max: 1, about: None };
         let answer = Ai::new(1).decide(&p.game, &d);
         assert!(d.allows(&answer) && answer.len() == 1, "{:?}: {answer:?}", d.question);
     }
     // a spell that the opponent's creatures are no target for, and no good one of its own either
     let q = Question::Target { what: "creature".to_owned(), part: 0, chosen: 0, harmful: true };
-    let d = Decision { player: ME, question: q, source: None, choices: cards(&own), min: 1, max: 1 };
+    let d = Decision { player: ME, question: q, source: None, choices: cards(&own), min: 1, max: 1, about: None };
     let answer = Ai::new(1).decide(&p.game, &d);
     assert_eq!(answer.len(), 1);
     // modes: at least one if it has to, none if it may and nothing more than it may
     let modes: Vec<_> = ["a", "b", "c"].map(|m| Choice::Mode(m.to_owned())).to_vec();
     for (min, max) in [(1, 1), (2, 2), (0, 1), (0, 0), (1, 3)] {
-        let d = Decision { player: ME, question: Question::Mode, source: None, choices: modes.clone(), min, max };
+        let d = Decision {
+            player: ME,
+            question: Question::Mode,
+            source: None,
+            choices: modes.clone(),
+            min,
+            max,
+            about: None,
+        };
         let answer = Ai::new(1).decide(&p.game, &d);
         assert!(d.allows(&answer), "modes {min}..{max}: {answer:?}");
     }

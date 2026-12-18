@@ -697,6 +697,10 @@ pub fn ask(game: &Game, d: &Decision, refusal: Option<String>) -> Value {
         "source": d.source.map(|id| eyes.any(id)),
         "board": board(game, d.player, Some(d.player)),
     });
+    // which event a replacement effect would change; the engine words it for this player, hidden cards unnamed
+    if let (Question::Replacement, Some(about)) = (&d.question, &d.about) {
+        extra.insert("about".into(), json!(about));
+    }
     if let Value::Object(m) = &mut out {
         m.extend(extra);
     }

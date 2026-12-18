@@ -168,8 +168,15 @@ fn what_it_decides_does_not_depend_on_what_it_may_not_know() {
         let mut ai = Ai::new(3);
         ai.keep_report = true;
         let choices = p.game.priority_choices(ME, false);
-        let d =
-            Decision { player: ME, question: forge_engine::Question::Priority, source: None, choices, min: 1, max: 1 };
+        let d = Decision {
+            player: ME,
+            question: forge_engine::Question::Priority,
+            source: None,
+            choices,
+            min: 1,
+            max: 1,
+            about: None,
+        };
         let answer = ai.decide(&p.game, &d);
         (answer, ai.report.clone())
     };

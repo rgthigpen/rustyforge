@@ -187,7 +187,7 @@ fn every_card_is_a_choice_of_its_own_with_its_way() {
     let one = place(&mut game, ME, "Bolt Of Test", Zone::Hand);
     let two = place(&mut game, ME, "Bolt Of Test", Zone::Hand);
     let choices = game.priority_choices(ME, true);
-    let d = Decision { player: ME, question: Question::Priority, source: None, choices, min: 1, max: 1 };
+    let d = Decision { player: ME, question: Question::Priority, source: None, choices, min: 1, max: 1, about: None };
     let asked = ask(&game, &d, None);
     let list = asked["choices"].as_array().expect("a list");
     let of = |id: CardId| list.iter().find(|c| c["card"] == id.0 && c["kind"] == "cast").cloned().expect("offered");

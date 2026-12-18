@@ -20,6 +20,19 @@ fn with_lands() -> Position {
 
 // --- replacement effects ---
 
+/// The question for the order says which event it is about, in words for the one who is asked.
+#[test]
+fn the_order_of_replacements_says_what_is_replaced() {
+    let mut p = with_lands();
+    p.field(ME, &["Alhammarret's Archive", "Honor Troll"]);
+    p.hand(ME, &["Thragtusk"]);
+    p.moves(ME, &["cast Thragtusk", "If you would gain life, you gain twice that much life instead."]);
+    common::ABOUT.with(|a| a.borrow_mut().clear());
+    p.run(1);
+    let told = common::ABOUT.with(|a| a.borrow().clone());
+    assert!(told.iter().any(|t| t == "you would gain 5 life"), "{told:?}");
+}
+
 /// `ReplacementHandler.run`: each one applies once, in the order the affected player likes.
 #[test]
 fn two_changes_to_one_gain_apply_in_the_chosen_order() {

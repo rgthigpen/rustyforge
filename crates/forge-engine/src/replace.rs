@@ -585,7 +585,8 @@ impl Game {
                 source: host.obj.id,
                 text: r.text.replace("CARDNAME", &host.rules.name),
             });
-            let picked = self.ask(io, decider, Question::Replacement, None, choices.collect(), 1, 1)?;
+            let about = Some(self.about_event(event, decider));
+            let picked = self.ask_about(io, decider, Question::Replacement, None, choices.collect(), 1, 1, about)?;
             picked.first().copied().unwrap_or(0)
         };
         let (host, r) = possible.remove(chosen);
@@ -645,6 +646,88 @@ impl Game {
     }
 
     /// The affected player, or who controls the affected card.
+    /// Words for what is about to happen, for the one who chooses. A card that player can't see is just "a card".
+    pub(crate) fn about_event(&self, event: &Attempt, viewer: PlayerId) -> String {
+        let who = |p: PlayerId| if p == viewer { "you".to_owned() } else { self.player(p).name.clone() };
+        let whose = |p: PlayerId| if p == viewer { "your".to_owned() } else { format!("{}'s", self.player(p).name) };
+        let hidden = |snap: &Snap, zone: Zone| {
+            snap.rules.name.is_empty() || matches!(zone, Zone::Library) || (zone == Zone::Hand && snap.owner != viewer)
+        };
+        let card = |snap: &Snap, zone: Zone| {
+            if hidden(snap, zone) { "a card".to_owned() } else { snap.rules.name.clone() }
+        };
+        let subject = match (event.affected, &event.card) {
+            (Target::Player(p), _) => who(p),
+            (Target::Card(_), Some(c)) => card(c, c.zone),
+            (Target::Card(o), None) => {
+                let c = self.card(o.id);
+                if c.rules.name.is_empty()
+                    || matches!(c.zone, Zone::Library)
+                    || (c.zone == Zone::Hand && c.owner != viewer)
+                {
+                    "a card".to_owned()
+                } else {
+                    c.rules.name.clone()
+                }
+            }
+            (Target::Ability(_), _) => "an ability".to_owned(),
+        };
+        // "you would", "Bears would"
+        let you = subject == "you";
+        let n = event.amount();
+        let plural = |n: i32, one: &str, many: &str| if n == 1 { format!("{n} {one}") } else { format!("{n} {many}") };
+        match &event.what {
+            What::Move { was, from, to, .. } => {
+                let name = card(was, *from);
+                let owner = whose(was.owner);
+                match to {
+                    Zone::Battlefield => format!("{name} would enter the battlefield"),
+                    Zone::Graveyard if *from == Zone::Battlefield && was.rules.is(forge_cards::CoreType::Creature) => {
+                        format!("{name} would die")
+                    }
+                    Zone::Graveyard => format!("{name} would be put into {owner} graveyard"),
+                    Zone::Hand => format!("{name} would be put into {owner} hand"),
+                    Zone::Library => format!("{name} would be put into {owner} library"),
+                    Zone::Exile => format!("{name} would be exiled"),
+                    Zone::Stack => format!("{name} would be put onto the stack"),
+                    other => format!("{name} would be moved to the {} zone", format!("{other:?}").to_lowercase()),
+                }
+            }
+            What::Destroy { .. } => format!("{subject} would be destroyed"),
+            What::Untap(_) => format!("{subject} would untap"),
+            What::Tap(true) => format!("{subject} would attack"),
+            What::Tap(false) => format!("{subject} would become tapped"),
+            What::Counter => format!("{subject} would be countered"),
+            What::Damage(_) => format!("{subject} would be dealt {n} damage"),
+            What::Draw if you => "you would draw a card".to_owned(),
+            What::Draw => format!("{subject} would draw a card"),
+            What::GainLife(_) if you => format!("you would gain {n} life"),
+            What::GainLife(_) => format!("{subject} would gain {n} life"),
+            What::LoseLife { .. } if you => format!("you would lose {n} life"),
+            What::LoseLife { .. } => format!("{subject} would lose {n} life"),
+            What::Counters { list, .. } => {
+                let counters = list.iter().map(|(k, c)| format!("{c} {k:?}")).collect::<Vec<_>>().join(", ");
+                format!("{counters} counters would be put on {subject}")
+            }
+            What::Tokens(list) => {
+                let names = list.iter().map(|(r, _, c)| format!("{c} {}", r.name)).collect::<Vec<_>>().join(", ");
+                format!("{names} would be created")
+            }
+            What::Turn { extra: true } => "an extra turn would begin".to_owned(),
+            What::LoseGame(_) if you => "you would lose the game".to_owned(),
+            What::LoseGame(_) => format!("{subject} would lose the game"),
+            What::WinGame if you => "you would win the game".to_owned(),
+            What::WinGame => format!("{subject} would win the game"),
+            What::Roll(r) => format!("{subject} would roll {}", plural(r.dice, "die", "dice")),
+            What::TurnUp => format!("{subject} would be turned face up"),
+            What::Transform => format!("{subject} would transform"),
+            What::LoseMana => format!("{subject} would lose mana"),
+            What::DeclareBlockers { .. } => format!("blockers would be declared for {subject}"),
+            What::CopySpell(..) => format!("{subject} would be copied"),
+            _ => format!("this would happen: {}", subject),
+        }
+    }
+
     fn decider(&self, event: &Attempt) -> PlayerId {
         match (event.affected, &event.card) {
             (Target::Player(p), _) => p,

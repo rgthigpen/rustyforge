@@ -59,6 +59,12 @@ window.Order = (() => {
     const title = pick ? "Which applies first" : a.asks === "OrderCopies" ? "Order the copies" : "Order your triggers";
     inner.append(el("h2", "dk-adv-title", { position: "absolute", left: px(PLATE.x + 44), top: px(PLATE.y + 24), margin: "0", fontSize: "50px" }, title + from));
 
+    // which event the replacement effects are about, engraved over the cards
+    if (pick && a.about) {
+      const text = `${a.about[0].toUpperCase()}${a.about.slice(1)} \u2014 which applies first?`;
+      inner.append(el("div", "dk-adv-label order-about", { position: "absolute", left: px(PLATE.x + 44), top: px(PLATE.y + 118), width: px(PLATE.w - 88), fontSize: "30px", textAlign: "left" }, text));
+    }
+
     // which end resolves first, engraved over the cards
     if (!pick) {
       const left = x0, right = x0 + G.total;

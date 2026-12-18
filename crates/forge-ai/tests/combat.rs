@@ -278,7 +278,15 @@ fn assigns(p: &Position, from: CardId, blockers: &[CardId], to: CardId, amounts:
         ..Combat::default()
     });
     let choices = amounts.iter().copied().map(Choice::Number).collect();
-    let d = Decision { player: ME, question: Question::CombatDamage(from, to), source: None, choices, min: 1, max: 1 };
+    let d = Decision {
+        player: ME,
+        question: Question::CombatDamage(from, to),
+        source: None,
+        choices,
+        min: 1,
+        max: 1,
+        about: None,
+    };
     let answer = Ai::new(1).decide(&game, &d);
     amounts[answer[0]]
 }

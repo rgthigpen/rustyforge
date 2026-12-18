@@ -269,6 +269,7 @@ fn blocks_name_no_face_down_attacker() {
         choices: vec![Choice::Card(morph)],
         min: 0,
         max: 1,
+        about: None,
     };
     let asked = ask(&game, &d, None);
     // what each creature could block, by number only
@@ -290,7 +291,7 @@ fn blocks_name_no_face_down_attacker() {
 /// A question that offers cards of a library: the scry of my top cards, as `ME` would be asked.
 fn offering(game: &Game, player: PlayerId, question: Question, cards: &[CardId]) -> serde_json::Value {
     let choices = cards.iter().map(|id| Choice::Card(*id)).collect();
-    let d = Decision { player, question, source: None, choices, min: 0, max: cards.len() };
+    let d = Decision { player, question, source: None, choices, min: 0, max: cards.len(), about: None };
     ask(game, &d, None)
 }
 
@@ -393,6 +394,7 @@ fn piles_are_named_card_by_card() {
         choices,
         min: 1,
         max: 1,
+        about: None,
     };
     let asked = ask(&game, &d, None);
     assert_eq!(asked["choices"][0]["pile"], serde_json::json!(["Beast In Their Hand", "Bear In My Hand"]));
@@ -454,7 +456,7 @@ fn trigger(source: CardId, text: &str) -> Choice {
 /// What `OrderTriggers` shows `player`, for these triggers.
 fn ordering(game: &Game, player: PlayerId, question: Question, list: Vec<Choice>) -> serde_json::Value {
     let n = list.len();
-    ask(game, &Decision { player, question, source: None, choices: list, min: n, max: n }, None)
+    ask(game, &Decision { player, question, source: None, choices: list, min: n, max: n, about: None }, None)
 }
 
 #[test]
@@ -506,4 +508,30 @@ fn what_the_replacement_effects_say_comes_with_their_cards() {
     assert_eq!(view["choices"][1]["what"], "If it would die, exile it instead");
     assert_eq!(view["choices"][1]["face"]["name"], "Top Peeker");
     assert!(view.get("same").is_none());
+}
+
+#[test]
+fn the_event_a_replacement_is_about_is_told_and_a_hidden_card_is_not_named() {
+    let mut game = game();
+    let a = put(&mut game, "Top Peeker", Zone::Battlefield);
+    let list = vec![Choice::Replacement { source: a, text: "If it would die, exile it instead.".to_owned() }];
+    let decision = |about: &str| Decision {
+        player: ME,
+        question: Question::Replacement,
+        source: None,
+        choices: list.clone(),
+        min: 1,
+        max: 1,
+        about: Some(about.to_owned()),
+    };
+    let told = ask(&game, &decision("Grizzly Bears would be dealt 5 damage"), None);
+    assert_eq!(told["about"], "Grizzly Bears would be dealt 5 damage");
+    // what the engine words for a card nobody may see is only "a card", and that is all the window gets
+    let hidden = ask(&game, &decision("a card would be put into your hand"), None);
+    assert_eq!(hidden["about"], "a card would be put into your hand");
+    assert!(!hidden.to_string().contains("Grizzly"));
+    // no words, no line
+    let mut none = decision("");
+    none.about = None;
+    assert!(ask(&game, &none, None).get("about").is_none());
 }

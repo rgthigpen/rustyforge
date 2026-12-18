@@ -284,7 +284,7 @@ fn clicking(library: &Library, out: &Path) -> Vec<String> {
         put(&mut game, them, name, Zone::Hand);
     }
     let choices = game.priority_choices(me, true);
-    let d = Decision { player: me, question: Question::Priority, source: None, choices, min: 1, max: 1 };
+    let d = Decision { player: me, question: Question::Priority, source: None, choices, min: 1, max: 1, about: None };
     let mut written = Vec::new();
     let write = |name: &str, ask: serde_json::Value, written: &mut Vec<String>| {
         if std::fs::write(out.join(format!("{name}.json")), ask.to_string()).is_ok() {
@@ -688,13 +688,14 @@ fn choosing(library: &Library, out: &Path) -> Vec<String> {
             written.push(name.to_owned());
         }
     };
-    let ask =
-        |game: &Game,
-         question: Question,
-         source: Option<forge_engine::state::CardId>,
-         choices: Vec<Choice>,
-         min: usize,
-         max: usize| { view::ask(game, &Decision { player: me, question, source, choices, min, max }, None) };
+    let ask = |game: &Game,
+               question: Question,
+               source: Option<forge_engine::state::CardId>,
+               choices: Vec<Choice>,
+               min: usize,
+               max: usize| {
+        view::ask(game, &Decision { player: me, question, source, choices, min, max, about: None }, None)
+    };
     let command = named(&game, Zone::Hand, me, "Kozilek's Command");
     let passage = named(&game, Zone::Hand, me, "Fabled Passage");
     let preordain = named(&game, Zone::Hand, me, "Preordain");
