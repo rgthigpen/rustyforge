@@ -123,7 +123,7 @@ fn decide(g: &Game, config: Config) -> (Vec<usize>, Option<Vec<(f64, usize)>>) {
     let mut a = ai(config);
     a.keep_report = true;
     let choices = g.priority_choices(ME, false);
-    let d = Decision { player: ME, question: Question::Priority, source: None, choices, min: 1, max: 1 };
+    let d = Decision { player: ME, question: Question::Priority, source: None, choices, min: 1, max: 1, about: None };
     let answer = a.decide(g, &d);
     (answer, a.found.clone().map(|f| f.values))
 }
