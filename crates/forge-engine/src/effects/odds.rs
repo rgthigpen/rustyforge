@@ -166,21 +166,24 @@ impl Act for ChooseDirection {
 }
 
 impl Act for TapAll {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         if self.remember {
             g.forget_all(ctx);
         }
-        let mut cards = g.find_of(Zone::Battlefield, &self.whose, &self.filter, ctx, steps);
+        let cards = g.find_of(Zone::Battlefield, &self.whose, &self.filter, ctx, steps);
         if self.remember {
             // those that were tapped before as well
             let all: Vec<_> = cards.iter().map(|id| Target::Card(g.obj(*id))).collect();
             g.remember(ctx, all);
         }
-        cards.retain(|id| {
-            let by = if self.by_controller { g.card(*id).controller } else { ctx.you };
-            g.tap_by(*id, Some(by))
-        });
-        g.tapped_together(&cards);
+        let mut tapped = Vec::new();
+        for id in cards {
+            let by = if self.by_controller { g.card(id).controller } else { ctx.you };
+            if g.tap_by(io, id, Some(by))? {
+                tapped.push(id);
+            }
+        }
+        g.tapped_together(&tapped);
         Ok(())
     }
 }

@@ -50,6 +50,29 @@ pub(super) struct Forget;
 #[derive(Debug)]
 pub(super) struct End;
 
+/// An ability that runs the one of which it is a part, as Java finds it by name. See `Lower::running`.
+pub(crate) struct Again {
+    pub name: String,
+    /// Filled in once all of it is translated.
+    pub slot: Arc<std::sync::OnceLock<Arc<crate::rules::Effect>>>,
+}
+
+/// Only the name, as what it stands for contains it.
+impl std::fmt::Debug for Again {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Again({})", self.name)
+    }
+}
+
+impl Act for Again {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        match self.slot.get() {
+            Some(effect) => g.run_nested(io, effect, ctx, steps),
+            None => Ok(()),
+        }
+    }
+}
+
 /// Java: `DelayedTriggerEffect` and `ImmediateTriggerEffect`.
 #[derive(Debug)]
 struct Later {

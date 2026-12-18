@@ -168,7 +168,12 @@ impl Act for Plain {
                 let choices = vec![Choice::Text("tap".to_owned()), Choice::Text("untap".to_owned())];
                 let source = Some(ctx.source.obj.id);
                 if g.ask(io, ctx.you, Question::Choose(Wanted::Either), source, choices, 1, 1)? == [0] {
-                    let tapped: Vec<_> = cards.into_iter().filter(|id| g.tap(*id)).collect();
+                    let mut tapped = Vec::new();
+                    for id in cards {
+                        if g.tap(io, id)? {
+                            tapped.push(id);
+                        }
+                    }
                     g.tapped_together(&tapped);
                 } else {
                     for id in cards {

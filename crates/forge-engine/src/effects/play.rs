@@ -59,6 +59,8 @@ enum Cards {
     Valid(Vec<Zone>, Filter),
     /// A new copy of the one of these whose name was chosen.
     Named(Vec<Arc<CardRules>>),
+    /// A new copy of the card whose name was chosen, whichever that is.
+    AnyNamed,
     /// A new copy of one of these, at random.
     AnyOf(Vec<Arc<CardRules>>),
 }
@@ -101,6 +103,55 @@ pub(super) struct Play {
     imprint: bool,
     forget: bool,
     forget_all: bool,
+    /// Cast face down as a 2/2 creature, whatever the card says. Java: `CardFactoryUtil.abilityCastFaceDown`.
+    face_down: bool,
+    /// An effect that turns it face up when it would deal or be dealt damage or become tapped.
+    /// Java: `PlayEffect.addIllusionaryMaskReplace`.
+    mask: Option<Arc<CardRules>>,
+}
+
+/// The rules of the effect that `ReplaceIlluMask$` makes, from Java's own lines.
+fn mask_effect(l: Lower<'_>) -> Lowered<Arc<CardRules>> {
+    let text = "If the creature that spell becomes as it resolves has not been turned face up and would assign or deal \
+        damage, be dealt damage, or become tapped, instead it's turned face up and assigns or deals damage, is dealt \
+        damage, or becomes tapped.";
+    let lines = format!(
+        "Name:Effect\n\
+         R:Event$ AssignDealDamage | ValidCard$ Card.IsRemembered+faceDown | ReplaceWith$ Up | \
+         ReplacementResult$ Updated | Layer$ Other | Description$ {text}\n\
+         R:Event$ DealtDamage | ValidCard$ Card.IsRemembered+faceDown | ReplaceWith$ Up | ReplacementResult$ Updated | \
+         Layer$ Other\n\
+         R:Event$ Tap | ValidCard$ Card.IsRemembered+faceDown | ReplaceWith$ Up | ReplacementResult$ Updated | \
+         Layer$ Other\n\
+         T:Mode$ Countered | ValidCard$ Card.IsRemembered | TriggerZones$ Command | Static$ True | Execute$ Gone\n\
+         SVar:Up:DB$ SetState | Defined$ ReplacedCard | Mode$ TurnFaceUp\n\
+         SVar:Gone:DB$ ChangeZone | Defined$ Self | Origin$ Command | Destination$ Exile"
+    );
+    let (raw, _) = forge_cards::script::RawCard::parse(&lines);
+    let (card, _) = forge_cards::compile::compile(&raw, l.types, |_| None);
+    let face = card.face(0).ok_or("param Play ReplaceIlluMask")?;
+    let inside = Lower { in_effect: true, trigger: None, replacing: None, replaces_self: false, inside: 0, ..l };
+    let inside = inside.with_face(face);
+    let mut rules = super::effect::effect_rules("CARDNAME's Effect".to_owned());
+    rules.colors = l.face.colors;
+    for r in &face.replacements {
+        rules
+            .replacements
+            .push(Arc::new(crate::replace::Replacement { zones: Some(vec![Zone::Command]), ..inside.replacement(r)? }));
+    }
+    // Java: `addExileOnMovedTrigger` with the battlefield, then `addExileOnCounteredTrigger`
+    let left = Trigger::new(
+        Event::RememberedLeft { from: vec![Zone::Battlefield], to_any: true },
+        simple(Op::Act(Arc::new(super::effect::End))),
+        String::new(),
+    );
+    rules.triggers.push(Arc::new(Trigger { zones: Some(vec![Zone::Command]), immediate: true, ..left }));
+    for t in &face.triggers {
+        let t = inside.trigger(t)?;
+        rules.triggers.push(Arc::new(Trigger { zones: Some(vec![Zone::Command]), ..t }));
+    }
+    rules.complete();
+    Ok(Arc::new(rules))
 }
 
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
@@ -123,8 +174,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         None => {
             r.get("ValidZone");
             if r.flag("CopyFromChosenName")? {
-                return lower_play(l, r, Cards::Named(choices_of_names(l)?.ok_or("param Play CopyFromChosenName")?))
-                    .map(Some);
+                let cards = choices_of_names(l)?.map_or(Cards::AnyNamed, Cards::Named);
+                return lower_play(l, r, cards).map(Some);
             }
             if let Some(list) = r.get("AnySupportedCard") {
                 let Some(names) = list.strip_prefix("Names:").filter(|_| r.get("RandomCopied").is_some()) else {
@@ -187,7 +238,8 @@ fn lower_play(l: Lower<'_>, r: &Reader<'_>, cards: Cards) -> Lowered<Op> {
         optional: r.flag("Optional")?,
         terms: Terms {
             price,
-            alt: None,
+            // Java: `Spell.setCastFaceDown`
+            alt: r.peek("CastFaceDown").map(|_| Alt::FaceDown),
             exile,
             by: None,
             raise: match r.get("PlayRaiseCost") {
@@ -210,6 +262,8 @@ fn lower_play(l: Lower<'_>, r: &Reader<'_>, cards: Cards) -> Lowered<Op> {
         imprint: r.flag("ImprintPlayed")?,
         forget: r.flag("ForgetPlayed")?,
         forget_all: r.flag("ForgetRemembered")?,
+        face_down: r.flag("CastFaceDown")?,
+        mask: if r.flag("ReplaceIlluMask")? { Some(mask_effect(l)?) } else { None },
     })))
 }
 
@@ -224,7 +278,7 @@ impl Act for Play {
                 });
                 cards.filter(|id| g.card(*id).zone != Zone::Nowhere).collect()
             }
-            Cards::Named(_) | Cards::AnyOf(_) => Vec::new(),
+            Cards::Named(_) | Cards::AnyNamed | Cards::AnyOf(_) => Vec::new(),
             // what was only made to be copied is in no zone
             Cards::Valid(zones, f) if zones[..] == [Zone::Nowhere] => {
                 let all = (0..g.cards.len()).map(|i| CardId(i as u32));
@@ -239,6 +293,17 @@ impl Act for Play {
                 let chosen = list.iter().find(|c| Some(&c.name) == name.as_ref());
                 chosen.map(|rules| g.create(Arc::clone(rules), p, Zone::Nowhere, true)).into_iter().collect()
             }
+            // Java: `CardDb.getUniqueByName`
+            Cards::AnyNamed => match g.chosen(ctx).names.last().cloned() {
+                None => Vec::new(),
+                Some(name) => match g.library.find(&name) {
+                    Ok(rules) => vec![g.create(rules, p, Zone::Nowhere, true)],
+                    Err(why) => {
+                        g.say(|_| format!("{name} cannot be cast: {why}"));
+                        Vec::new()
+                    }
+                },
+            },
             Cards::AnyOf(list) => {
                 let all: Vec<_> = (0..list.len()).collect();
                 let names: Vec<_> = list.iter().map(|c| c.name.as_str()).collect();
@@ -397,10 +462,23 @@ impl Play {
                 let spell = g.as_face(id, g.face_cast(id, way));
                 terms.exile &= g.matches(f, &Snap { zone: Zone::Stack, controller: p, ..Snap::clone(&spell) }, ctx);
             }
-            if g.cast(io, p, id, way, Some(&terms))? {
+            let mask = |g: &mut Game| {
+                if let Some(rules) = &self.mask {
+                    let source = g.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
+                    let effect = g.add_effect(Arc::clone(rules), ctx.you, &source, Vec::new());
+                    g.card_mut(effect).remembered = vec![Target::Card(g.obj(id))];
+                }
+            };
+            mask(g);
+            // what forbids casting it says no only now
+            let spell = g.as_face(id, g.face_cast(id, way));
+            let forbidden = g.cant_cast(p, &spell, g.sorcery_time(p));
+            if !forbidden && g.cast(io, p, id, way, Some(&terms))? {
                 played.push(id);
             } else {
                 *g = before;
+                // nothing takes back the effect of Illusionary Mask (seed 99200, game 53)
+                mask(g);
                 // Java: `PlayEffect` turned it up to cast it, and nothing turns it down if that fails
                 if was_down && !self.copy && g.show_face(id, Face::Original) {
                     g.refresh();
@@ -449,7 +527,13 @@ impl Play {
                 }
             }
         }
-        out.retain(|way| g.can_be_cast_now(p, &g.as_face(id, g.face_cast(id, *way)), false));
+        // `PlayEffect` only filters by `ValidSA$`, so it asks whether to cast a copy of a named card that nothing lets be
+        // cast, and that only fails then (Discord, Lord of Disharmony after Calamity's Wake, seed 99300, game 3)
+        let asks = self.optional && self.spell.is_some() && matches!(self.cards, Cards::Named(_) | Cards::AnyNamed);
+        out.retain(|way| {
+            let spell = g.as_face(id, g.face_cast(id, *way));
+            if asks { g.could_be_cast(p, &spell) } else { g.can_be_cast_now(p, &spell, false) }
+        });
         out.retain(|way| {
             let Some(f) = &self.spell else { return true };
             let snap = Snap {
@@ -460,6 +544,9 @@ impl Play {
             };
             g.matches(f, &snap, ctx)
         });
+        if self.face_down && !out.is_empty() {
+            return vec![Way { face: Face::FaceDown, alt: None, permit: Some(crate::rules::Permit::Effect) }];
+        }
         out
     }
 }
@@ -587,6 +674,8 @@ impl Play {
             imprint: false,
             forget: false,
             forget_all: false,
+            face_down: false,
+            mask: None,
         }
     }
 }

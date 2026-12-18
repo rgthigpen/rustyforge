@@ -69,11 +69,17 @@ impl Act for Fight {
             Some(b) => fighters(b).into_iter().next(),
             None => a.get(1).cloned(),
         };
-        if let (Some(a), Some(b)) = (a.into_iter().next(), b) {
+        if let (Some(mut a), Some(mut b)) = (a.into_iter().next(), b) {
             let host = g.card(ctx.source.obj.id).controller;
             let text = format!("have {} fight {}", a.rules.name, b.rules.name);
             if self.optional && !g.ask_yes(io, host, Question::May(text), Some(ctx.source.obj.id))? {
                 return Ok(());
+            }
+            // Java: `FightEffect.dealDamage`, before it looks at their power
+            for fighter in [&mut a, &mut b] {
+                if g.about_to(io, fighter.obj.id, crate::replace::What::AssignDamage)?.is_some() {
+                    *fighter = g.snap(fighter.obj.id);
+                }
             }
             let hits = vec![
                 (Arc::clone(&a), Target::Card(b.obj), a.now.power),

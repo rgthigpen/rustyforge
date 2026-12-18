@@ -98,6 +98,7 @@ const MANA_GONE: &str = "it tapped something for mana that it had already sacrif
 /// `CountersMultiplyAi.setTargets` never forgets what it chose the last time that it thought about it.
 const LEFT_SINCE: &str = "it doubles the counters on something that had left since it was chosen";
 const NEGATIVE_DAMAGE: &str = "it assigned less than no damage to a blocker, and the player got the rest";
+const TAPPED_FOR_NOTHING: &str = "it tapped something for a mana ability whose other costs it did not pay";
 const PAID_TWICE: &str = "it paid two parts of a cost with the same cards";
 
 /// `ExploreAi` takes the best creature without asking `SpellAbility.canTarget`.
@@ -229,6 +230,7 @@ impl Follower {
                 if what != MANA_GONE
                     // random players pay for mana like the AI
                     && what != UNNOTICED
+                    && what != TAPPED_FOR_NOTHING
                     // until `RandomPlayer` no longer leaves these spells to the AI
                     && what != TOO_MANY_PRINTS
                     && what != NO_CARDS
@@ -462,6 +464,8 @@ impl Follower {
             self.fail(format!("{AI_ODDITY}{NO_X_COLORS}"));
         } else if self.left_equipment(g, start, end) {
             self.fail(format!("{AI_ODDITY}it did not choose what to attach an equipment to"));
+        } else if self.tapped_for_nothing(g, start, &differences) {
+            self.fail(format!("{AI_ODDITY}{TAPPED_FOR_NOTHING}"));
         } else {
             self.fail(differences.join("\n"));
         }
@@ -1918,7 +1922,13 @@ impl Follower {
                 let land = self.find("move", |r| Some(r.id(1)) == source && r.get(3) == "Battlefield");
                 // a card that was discovered does not go to the hand if it turns out that it can't be cast, whether or
                 // not it was on the stack already
-                if wanted.is_none() && asked.is_some_and(|by| self.discovers(&by)) {
+                if wanted.is_none() && asked.as_ref().is_some_and(|by| self.discovers(by)) {
+                    return Some(vec![0]);
+                }
+                // the only way, which went on the stack and was not paid for: Illusionary Mask casting a card that asks
+                // for an additional cost (seed 99200, game 53)
+                let tried = || self.find("move", |r| Some(r.id(1)) == source && r.get(3) == "Stack").is_some();
+                if wanted.is_none() && asked.is_some() && d.choices.len() == 1 && tried() {
                     return Some(vec![0]);
                 }
                 let picked = d.choices.iter().position(|c| {
@@ -1932,6 +1942,8 @@ impl Follower {
                     let same = here == *alt || way.alt.is_none() && alt == "Madness" || here == "Fuse" && alt == "-";
                     let one_of = || !g.as_face(*id, g.face_cast(*id, *way)).rules.one_of.is_empty();
                     let same = same || here == "-" && alt == "OtherCost" && one_of();
+                    // cast face down because an effect says so, as with Illusionary Mask
+                    let same = same || here == "-" && alt == "FaceDown" && way.face.is_down();
                     *face == format!("{:?}", java_face(g.face_cast(*id, *way))) && same
                 });
                 Some(picked.into_iter().collect())
@@ -3494,6 +3506,25 @@ impl Follower {
         modal && !said && !modes.is_empty() && modes.iter().all(String::is_empty)
     }
 
+    /// Whether something stays tapped only in Java, because Forge's AI tapped it for a mana ability while it paid for
+    /// a spell, and then did not pay the rest of what that ability costs: Apprentice Wizard, whose {U} the AI did not
+    /// have, for a copy that Discord, Lord of Disharmony lets it cast with mana of any type (seed 99300, game 29).
+    fn tapped_for_nothing(&self, g: &Game, until: usize, differences: &[String]) -> bool {
+        let records = &self.records[self.at..until];
+        let unpaid = |id: JavaId| {
+            let tapped = records.iter().position(|r| r.kind() == "tap" && r.id(1) == id);
+            tapped.is_some_and(|i| records[i..].iter().any(|r| r.kind() == "paid" && r.id(2) == id && r.get(3) == "no"))
+        };
+        let taps: Vec<_> =
+            records.iter().filter(|r| r.kind() == "tap").map(|r| r.id(1)).filter(|id| unpaid(*id)).collect();
+        let names: Vec<_> = taps.iter().filter_map(|id| self.ids.get(id)).map(|id| g.name(*id)).collect();
+        let lines: Vec<_> = differences.iter().flat_map(|d| d.lines()).filter(|d| !d.starts_with("  ")).collect();
+        !lines.is_empty()
+            && lines.iter().all(|d| {
+                d.strip_suffix(" tapped: Java tapped, here untapped").is_some_and(|name| names.contains(&name))
+            })
+    }
+
     /// Whether mana was made there for a cost that was not paid in the end.
     fn gave_up(&self, start: usize, end: usize) -> bool {
         let mut records = self.records[start..end].iter().skip_while(|r| r.kind() != "made");
@@ -4374,6 +4405,37 @@ impl Agent for Seat {
         let picked = new.skip(before).filter_map(|r| names.iter().position(|n| *n == r.get(4))).next();
         if let Some(Err(why)) = picked.map(|i| g.library.find(names[i])) {
             f.fail(format!("{NOT_HERE}{why}"));
+        }
+        // or the name that an effect made now has with it, as the next state says (Discord, Lord of Disharmony). No
+        // card is made, so it does not matter whether it could be played
+        if picked.is_none() && !spells {
+            let effects: Vec<_> = f.records[f.at..f.until]
+                .iter()
+                .filter(|r| r.kind() == "move" && r.get(2) == "-" && r.get(3) == "Command")
+                .map(|r| r.id(1))
+                .collect();
+            let next = (f.until + 1..f.records.len()).find(|i| f.records[*i].kind() == "state");
+            let kept = f.records[f.until..next.unwrap_or(f.records.len())]
+                .iter()
+                .filter(|r| r.kind() == "keeps" && effects.contains(&r.id(1)));
+            let mut named =
+                kept.filter_map(|r| r.get(2).split(';').find_map(|m| m.strip_prefix("N=")).map(str::to_owned));
+            // the recorder writes commas as spaces, and the newest name is the last one
+            let plain = |n: &str| n.replace([',', ';', '=', '\t'], " ");
+            let picked = named.next_back().and_then(|list| {
+                let last = list.split(',').next_back().unwrap_or_default().to_owned();
+                names.iter().position(|n| plain(n) == last)
+            });
+            // unless Java casts a copy of it later (Booster Tutor, seed 99300, game 38)
+            if let Some(Err(why)) = picked.map(|i| g.library.find(names[i])) {
+                let name = names[picked.unwrap_or_default()];
+                let cast =
+                    |r: &Record| r.kind() == "move" && r.get(2) == "None" && r.get(3) == "Stack" && r.get(4) == name;
+                if f.records[f.until..].iter().any(cast) {
+                    f.fail(format!("{NOT_HERE}{why}"));
+                }
+            }
+            return picked;
         }
         // `PlayEffect` leaves out what Forge's AI should not have in a deck, such as Ignorant Bliss
         if spells { picked.or(Some(names.len())) } else { picked }

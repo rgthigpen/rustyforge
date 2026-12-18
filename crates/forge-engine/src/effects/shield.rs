@@ -267,13 +267,13 @@ impl Act for Heal {
 }
 
 impl Act for Regeneration {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let mut tapped = Vec::new();
         for o in g.defined_cards(&self.what, ctx, steps) {
             let card = g.card_mut(o.id);
             (card.damage, card.deathtouched) = (0, false);
             let controller = g.card(o.id).controller;
-            if g.tap_by(o.id, Some(controller)) {
+            if g.tap_by(io, o.id, Some(controller))? {
                 tapped.push(o.id);
             }
             g.annals.regenerated.push(o);

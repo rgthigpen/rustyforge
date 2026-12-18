@@ -191,6 +191,19 @@ pub enum Occasion {
     DeclaresBlockers {
         player: Option<Filter>,
     },
+    /// A creature is about to assign or deal damage. Java: `ReplaceAssignDealDamage`.
+    AssignsDamage {
+        card: Option<Filter>,
+    },
+    /// A permanent is about to be dealt damage that was not prevented. Java: `ReplaceDealtDamage`.
+    TakesDamage {
+        card: Option<Filter>,
+    },
+    /// A permanent is about to become tapped, maybe only to attack or not. Java: `ReplaceTap`.
+    Taps {
+        card: Option<Filter>,
+        attacker: Option<bool>,
+    },
 }
 
 /// Something that a player or a permanent is about to do, with a number for how much of it.
@@ -413,6 +426,10 @@ pub enum What {
     DeclareBlockers {
         declarer: PlayerId,
     },
+    AssignDamage,
+    TakeDamage,
+    /// Whether it is to attack.
+    Tap(bool),
 }
 
 /// An event that has not happened yet.
@@ -505,6 +522,16 @@ const MOST_NESTED: usize = 100;
 type Replacer = (Arc<Snap>, Arc<Replacement>);
 
 impl Game {
+    /// Lets replacement effects change something that is about to happen to a permanent, such as being tapped. `None`
+    /// if none did.
+    pub(crate) fn about_to(&mut self, io: Io<'_, '_>, id: CardId, what: What) -> Result<Option<Outcome>, Stop> {
+        if !self.could_be_replaced(&what) {
+            return Ok(None);
+        }
+        let (affected, card) = (Target::Card(self.obj(id)), Some(self.snap(id)));
+        self.replace(io, &mut Attempt { what, affected, card, outcome: None, counting: None })
+    }
+
     /// Lets replacement effects change what is about to happen. `None` if none did.
     pub(crate) fn replace(&mut self, io: Io<'_, '_>, event: &mut Attempt) -> Result<Option<Outcome>, Stop> {
         // most events have nothing to do with any
@@ -921,6 +948,11 @@ impl Game {
                 player(f) && by.as_ref().is_none_or(fits)
             }
             (Occasion::TurnsUp { card: f }, What::TurnUp) => card(f),
+            (Occasion::AssignsDamage { card: f }, What::AssignDamage)
+            | (Occasion::TakesDamage { card: f }, What::TakeDamage) => card(f),
+            (Occasion::Taps { card: f, attacker }, What::Tap(attacks)) => {
+                card(f) && attacker.is_none_or(|a| a == *attacks)
+            }
             (Occasion::Transforms { card: f }, What::Transform) => card(f),
             (
                 Occasion::ManaMade { card: f, player: to, by: who, amount, any_ability },
@@ -1021,6 +1053,9 @@ impl Occasion {
                 | (Self::ManaLost { .. }, What::LoseMana)
                 | (Self::LosesCounters { .. }, What::LoseCounters { .. })
                 | (Self::DeclaresBlockers { .. }, What::DeclareBlockers { .. })
+                | (Self::AssignsDamage { .. }, What::AssignDamage)
+                | (Self::TakesDamage { .. }, What::TakeDamage)
+                | (Self::Taps { .. }, What::Tap(_))
         ) || matches!((self, what), (Self::Does { what: a, .. }, What::Do { what: b, .. }) if a == b)
     }
 }
@@ -1205,6 +1240,9 @@ impl Lower<'_> {
             T::LoseMana => Occasion::ManaLost { player: filter("ValidPlayer")? },
             T::DeclareBlocker => Occasion::DeclaresBlockers { player: filter("ValidPlayer")? },
             T::TurnFaceUp => Occasion::TurnsUp { card: filter("ValidCard")? },
+            T::AssignDealDamage => Occasion::AssignsDamage { card: filter("ValidCard")? },
+            T::DealtDamage => Occasion::TakesDamage { card: filter("ValidCard")? },
+            T::Tap => Occasion::Taps { card: filter("ValidCard")?, attacker: only("Attacker") },
             T::Transform => Occasion::Transforms { card: filter("ValidCard")? },
             T::RollDice => Occasion::Rolls {
                 player: filter("ValidPlayer")?,

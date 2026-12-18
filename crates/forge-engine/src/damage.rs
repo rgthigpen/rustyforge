@@ -170,6 +170,8 @@ impl Game {
                         None
                     }
                     Target::Card(o) if self.on_battlefield(*o) && self.card(o.id).rules.can_be_damaged() => {
+                        // Java: `Card.addDamageAfterPrevention`
+                        self.about_to(io, o.id, What::TakeDamage)?;
                         let snap = self.snap(o.id);
                         if lethal.iter().all(|(l, _)| l != o) {
                             lethal.push((*o, self.takes(o.id)));

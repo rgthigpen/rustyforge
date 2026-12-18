@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use forge_cards::CoreType;
-use forge_cards::mana::Colors;
+use forge_cards::mana::{Colors, ManaSymbol};
 
 use crate::chars::{creature_types, mana_value, shares};
 use crate::cost::{Bill, Of};
@@ -97,6 +97,13 @@ pub enum Look {
     NamedLikeYours,
     /// It has the name that each player the source remembers has chosen.
     NamedByRemembered,
+    /// A spell with a name that was chosen for the source. Java: `SpellAbilityProperty` with `NamedSpell`.
+    NamedSpell,
+    /// The mana spent on the ability could pay its mana cost. Java: `CardProperty` with `CanPayManaCost`.
+    CanPayManaCost,
+    /// Its controller could cast it now, if it were not cast by an effect. Java: `SpellAbilityProperty` with
+    /// `CouldCastTiming`.
+    CouldCastTiming,
     Worthy,
     /// The front or back of a card that another card is cast as.
     Prepared,
@@ -311,6 +318,9 @@ impl Lower<'_> {
             "wasDealtDamageByThisGame" => Look::HurtBySource,
             "sharesNameWith ThisTurnCast" => Look::NamedLikeCast,
             "NamedByRememberedPlayer" => Look::NamedByRemembered,
+            "NamedSpell" => Look::NamedSpell,
+            "CouldCastTiming" => Look::CouldCastTiming,
+            "CanPayManaCost" => Look::CanPayManaCost,
             // nobody has noted anything in a draft
             "NotedGuessPhantasm" => Look::Never,
             _ if name.starts_with("NotedFor") => Look::Never,
@@ -470,6 +480,25 @@ impl Game {
                 let own = self.cast_this_turn.iter().filter(|s| s.controller == ctx.you);
                 let mut names = own.map(|s| &s.rules.name);
                 names.any(|name| *name == card.rules.name)
+            }
+            Look::CanPayManaCost => {
+                let cost = card.rules.mana_cost.clone().unwrap_or_default();
+                let mut shards: Vec<Option<ManaSymbol>> =
+                    cost.symbols.iter().copied().filter(|s| *s != ManaSymbol::X).map(Some).collect();
+                // Java sorts the symbols first, which changes nothing about whether they can be paid
+                shards.extend((0..cost.generic.max(0)).map(|_| None));
+                let mut spent: Vec<Option<&crate::state::Mana>> = ctx.spent.iter().map(Some).collect();
+                pays_shards(&mut shards, 0, &mut spent)
+            }
+            // the name of the face that is cast, not of the whole card
+            Look::NamedSpell => self.chosen(ctx).names.contains(&card.rules.name),
+            // `sourceController` is whoever plays it
+            Look::CouldCastTiming => {
+                !self.split_second()
+                    && (self.sorcery_time(card.controller)
+                        || card.rules.is(CoreType::Instant)
+                        || card.now.kws.has(crate::rules::Kw::Flash)
+                        || self.with_flash(card.controller, &Arc::new(card.clone())))
             }
             Look::OtherSector => card.marks.sector != ctx.source.marks.sector,
             Look::ChosenSector => card.marks.sector == self.card(ctx.source.obj.id).marks.chosen_sector,
@@ -749,4 +778,37 @@ fn alike(what: Alike, a: &Snap, b: &Snap) -> bool {
         Alike::AllCardTypes => ours.core.iter().all(|t| theirs.is(*t)) && theirs.core.iter().all(|t| ours.is(*t)),
         Alike::Owner => a.owner == b.owner,
     }
+}
+
+/// Whether the symbols from `i` on can be paid with what is left of this mana, one each, and `None` is generic mana.
+/// Java: `CheckCanPayManaCost.checkShard` in `CardProperty`, which tries every way.
+fn pays_shards(shards: &mut Vec<Option<ManaSymbol>>, i: usize, mana: &mut [Option<&crate::state::Mana>]) -> bool {
+    let Some(&shard) = shards.get(i) else { return true };
+    for m in 0..mana.len() {
+        let Some(one) = mana[m] else { continue };
+        let fits = shard.is_some_and(|s| s.kinds() & (1 << one.kind) != 0 || s.is_snow() && one.snow);
+        if fits {
+            mana[m] = None;
+            if pays_shards(shards, i + 1, mana) {
+                return true;
+            }
+            mana[m] = Some(one);
+        }
+        // generic, and a symbol that two generic mana can pay as well, but not snow
+        let two = shard.is_some_and(|s| s.mana_value() == 2);
+        if shard.is_none_or(|s| two && !s.is_snow()) {
+            if two {
+                shards.push(None);
+            }
+            mana[m] = None;
+            if pays_shards(shards, i + 1, mana) {
+                return true;
+            }
+            mana[m] = Some(one);
+            if two {
+                shards.pop();
+            }
+        }
+    }
+    false
 }

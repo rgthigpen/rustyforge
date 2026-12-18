@@ -209,6 +209,18 @@ impl Game {
             .filter_map(|t| if let Target::Card(o) = t { self.known(o) } else { None })
             .collect()
     }
+
+    /// Lets replacement effects turn the sources of damage face up before they deal it. True if one did.
+    /// Java: `DamageDealEffect`, `ReplacementType.AssignDealDamage`.
+    pub(crate) fn about_to_deal(&mut self, io: Io<'_, '_>, dealers: &[Arc<Snap>]) -> Result<bool, Stop> {
+        let mut any = false;
+        for d in dealers {
+            if self.is_current(d.obj) {
+                any |= self.about_to(io, d.obj.id, crate::replace::What::AssignDamage)?.is_some();
+            }
+        }
+        Ok(any)
+    }
 }
 
 impl Act for Deal {
@@ -217,9 +229,12 @@ impl Act for Deal {
     }
 
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
-        let dealers = g.dealers(&self.from, ctx, steps);
+        let mut dealers = g.dealers(&self.from, ctx, steps);
         if dealers.is_empty() {
             return Ok(());
+        }
+        if g.about_to_deal(io, &dealers)? {
+            dealers = g.dealers(&self.from, ctx, steps);
         }
         let n = g.amount(&self.amount, ctx, steps).max(0);
         let source = ctx.source.obj.id;
@@ -490,7 +505,7 @@ impl Act for Tap {
                 if self.remember && !g.card(o.id).tapped {
                     g.remember(ctx, [Target::Card(o)]);
                 }
-                if g.tap_by(o.id, Some(tapper)) {
+                if g.tap_by(io, o.id, Some(tapper))? {
                     tapped.push(o.id);
                 }
             }
