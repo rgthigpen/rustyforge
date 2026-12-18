@@ -2,7 +2,8 @@
 //!
 //! When it has priority it tries each thing it may do on a copy of the game, lets what that puts on the stack resolve,
 //! and scores the position (Forge: `SpellAbilityPicker`, `GameStateEvaluator`). It does the best one, or passes if
-//! nothing is clearly better than that. Every other question goes to [`Simple`] for now.
+//! nothing is clearly better than that. Combat (stage 2) is decided in [`attack`], [`block`] and [`fight`]; every other
+//! question goes to [`Simple`] for now.
 //!
 //! - **No peeking:** the copy is stripped of what the player may not know first, see [`hidden`].
 //! - **Only real options:** the engine offers what can be done and paid for; nothing else is looked at, and
@@ -12,7 +13,10 @@
 //! - **Cost:** at most [`Budget::sims`] copies and [`Budget::time`] for one decision; a position that was looked at
 //!   and where it passed is not looked at again until something changes.
 
+pub mod attack;
+pub mod block;
 pub mod eval;
+pub mod fight;
 pub mod hidden;
 
 use std::cell::RefCell;
@@ -139,6 +143,12 @@ pub struct Ai {
     quiet: Option<u64>,
     /// The target that the action just chosen was found best with.
     target: Option<Choice>,
+    /// Who blocks what in the combat that is being declared.
+    blocks: block::Blocks,
+    /// The attack that was declared last was all out, so exerting is worth it.
+    assault: bool,
+    /// What the last attack was like, for the tests.
+    pub aggression: u8,
 }
 
 impl Ai {
@@ -155,6 +165,9 @@ impl Ai {
             actions: 0,
             quiet: None,
             target: None,
+            blocks: block::Blocks::default(),
+            assault: false,
+            aggression: 0,
         }
     }
 
@@ -370,6 +383,23 @@ impl Agent for Ai {
     fn decide(&mut self, g: &Game, d: &Decision) -> Vec<usize> {
         match &d.question {
             Question::Priority => vec![self.priority(g, d)],
+            Question::Attack => {
+                let attacks = attack::declare(g, d, &self.rng);
+                (self.assault, self.aggression) = (attacks.assault, attacks.aggression);
+                attacks.picks
+            }
+            // only worth it when the attack wins, or nothing needs the creature afterwards
+            Question::Exert => vec![usize::from(!self.assault)],
+            Question::Block(id) => {
+                if self.blocks.key != block::key(g, d.player) || !self.blocks.map.contains_key(id) {
+                    self.blocks = block::plan(g, d.player);
+                }
+                block::answer(g, d, *id, &self.blocks)
+            }
+            Question::CombatDamage(from, to) => match block::damage(g, d, *from, *to) {
+                Some(answer) => answer,
+                None => self.simple.decide(g, d),
+            },
             // the target that the action was found best with, if it is still on offer
             Question::Target { .. } if d.min <= 1 && d.max >= 1 => {
                 match self.target.take().and_then(|t| d.choices.iter().position(|c| *c == t)) {
