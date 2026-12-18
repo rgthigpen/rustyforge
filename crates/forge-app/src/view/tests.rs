@@ -446,3 +446,64 @@ fn cards_seen_in_a_hand_only_for_those_who_saw_them() {
     game.card_mut(top).known = 1;
     assert!(!board(&game, ME, None).to_string().contains("Beast In Their Library"));
 }
+
+fn trigger(source: CardId, text: &str) -> Choice {
+    Choice::Trigger { source, about: Vec::new(), amount: 0, text: text.to_owned() }
+}
+
+/// What `OrderTriggers` shows `player`, for these triggers.
+fn ordering(game: &Game, player: PlayerId, question: Question, list: Vec<Choice>) -> serde_json::Value {
+    let n = list.len();
+    ask(game, &Decision { player, question, source: None, choices: list, min: n, max: n }, None)
+}
+
+#[test]
+fn triggers_that_are_the_same_ability_need_no_order() {
+    let mut game = game();
+    let a = put(&mut game, "Beast In My Library", Zone::Battlefield);
+    let b = put(&mut game, "Beast In My Library", Zone::Battlefield);
+    let c = put(&mut game, "Top Peeker", Zone::Battlefield);
+    let same = |list| ordering(&game, ME, Question::OrderTriggers, list)["same"].clone();
+    let t = "Draw a card.";
+    assert_eq!(same(vec![trigger(a, t), trigger(b, t), trigger(a, t)]), true);
+    // another text, or another card, is another trigger
+    assert_eq!(same(vec![trigger(a, t), trigger(b, "Scry 1.")]), false);
+    assert_eq!(same(vec![trigger(a, t), trigger(c, t)]), false);
+    // one alone is nothing to order
+    assert_eq!(same(vec![trigger(a, t)]), false);
+    // copies are told apart by their targets
+    let copies = ordering(&game, ME, Question::OrderCopies, vec![Choice::Card(a), Choice::Card(b)]);
+    assert_eq!(copies["same"], false);
+}
+
+#[test]
+fn hidden_triggers_are_never_known_to_be_the_same() {
+    let game = game();
+    // the face-down permanent of theirs, twice: I may not know that they are one card, nor what they do
+    let morph = game.battlefield.iter().copied().find(|id| game.card(*id).controller == THEM).expect("the morph");
+    let t = "Draw a card.";
+    let view = ordering(&game, ME, Question::OrderTriggers, vec![trigger(morph, t), trigger(morph, t)]);
+    assert_eq!(view["same"], false);
+    let text = view.to_string();
+    assert!(!text.contains("Beast Face Down On Their Side"));
+    assert!(!text.contains(t), "what a hidden card does is not told");
+    for c in view["choices"].as_array().expect("choices") {
+        assert_eq!(c["face"]["hidden"], true);
+        assert!(c["what"].is_null());
+    }
+}
+
+#[test]
+fn what_the_replacement_effects_say_comes_with_their_cards() {
+    let mut game = game();
+    let a = put(&mut game, "Top Peeker", Zone::Battlefield);
+    let list = vec![
+        Choice::Replacement { source: a, text: "If damage would be dealt, prevent it.".to_owned() },
+        Choice::Replacement { source: a, text: "If it would die, exile it instead.".to_owned() },
+    ];
+    let view = ordering(&game, ME, Question::Replacement, list);
+    assert_eq!(view["asks"], "Replacement");
+    assert_eq!(view["choices"][1]["what"], "If it would die, exile it instead");
+    assert_eq!(view["choices"][1]["face"]["name"], "Top Peeker");
+    assert!(view.get("same").is_none());
+}

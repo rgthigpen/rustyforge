@@ -1,0 +1,188 @@
+"use strict";
+// The window for ordering triggers and copies, and for choosing which replacement effect applies first: a steel plate
+// over a dark scrim, with the effects as their cards, fanned like a stack. Triggers and copies are dragged (or moved
+// with the arrow keys) into the order they go on the stack; replacements are only clicked.
+//
+// The order is kept as a list of the choices' numbers, left to right. The engine's answer to `OrderTriggers` and
+// `OrderCopies` is the order they go on the stack, first to last, which is the same list: the leftmost goes on the
+// stack first and resolves last, the rightmost goes on last and resolves first.
+window.Order = (() => {
+  const { el, px } = window.Table;
+  const W = 1440, PLATE = { x: 90, y: 90, w: 1260, h: 720 }, AREA = 1100, SIZE = 220;
+
+  // ---- what needs no page: where the cards lie, and what is answered ----------------------------------------------
+
+  // the size of the cards and the step from one to the next: fanned over each other to order, apart to pick
+  function geometry(n, fan) {
+    if (n < 2) return { size: SIZE, step: 0, total: SIZE };
+    const size = fan ? Math.min(SIZE, AREA / (1 + (n - 1) * 0.4)) : Math.min(SIZE, (AREA - 24 * (n - 1)) / n);
+    const step = fan ? Math.min(size * 0.72, (AREA - size) / (n - 1)) : Math.min(size + 28, (AREA - size) / (n - 1));
+    return { size, step, total: size + (n - 1) * step };
+  }
+
+  // the place a card dragged to `x` (its left edge, relative to the first slot) is dropped in
+  const slotAt = (x, step, n) => (step <= 0 ? 0 : Math.max(0, Math.min(n - 1, Math.round(x / step))));
+
+  // the list with the one at `from` taken out and put at `to`
+  function moved(list, from, to) {
+    const out = list.slice();
+    out.splice(to, 0, out.splice(from, 1)[0]);
+    return out;
+  }
+
+  // what is sent to the engine for an order on the screen: the numbers of the choices, left to right
+  const answer = (list) => list.slice();
+
+  // ---- the window -----------------------------------------------------------------------------------------------
+
+  // one list per question, kept while the page draws again
+  const kept = { ask: null, list: [], focus: null };
+
+  // `o`: the question, the board's picture of a card, a choice's face, and what to do to answer and to draw again
+  function view(o) {
+    const a = o.ask;
+    const pick = a.asks === "Replacement";
+    if (kept.ask !== a) Object.assign(kept, { ask: a, list: a.choices.map((c) => c.i), focus: null });
+    const n = a.choices.length;
+    const G = geometry(n, !pick);
+    const x0 = PLATE.x + (PLATE.w - G.total) / 2, y0 = PLATE.y + 180;
+    const H = Math.round(G.size * 1.4);
+    const veil = el("div", "order-window", { position: "absolute", left: "0px", top: "0px", width: px(W), height: "900px", zIndex: 1300 });
+    veil.append(el("div", "dk-scrim", { position: "absolute", left: "0px", top: "0px", width: px(W), height: "900px" }));
+    const plate = el("div", "dk-plate", { position: "absolute", left: px(PLATE.x), top: px(PLATE.y), width: px(PLATE.w), height: px(PLATE.h), overflow: "hidden", borderRadius: "6px" });
+    plate.insertAdjacentHTML("beforeend", window.Skin.slab({ crack: [[-20, 2000], [1460, 2000]] }));
+    plate.firstChild.style.cssText = `position:absolute;left:${-PLATE.x}px;top:${-PLATE.y}px`;
+    veil.append(plate);
+    const inner = el("div", "inner", { position: "absolute", left: "0px", top: "0px", width: px(W), height: "900px" });
+    veil.append(inner);
+    const from = a.source?.name ? ` (${a.source.name})` : "";
+    const title = pick ? "Which applies first" : a.asks === "OrderCopies" ? "Order the copies" : "Order your triggers";
+    inner.append(el("h2", "dk-adv-title", { position: "absolute", left: px(PLATE.x + 44), top: px(PLATE.y + 24), margin: "0", fontSize: "50px" }, title + from));
+
+    // which end resolves first, engraved over the cards
+    if (!pick) {
+      const left = x0, right = x0 + G.total;
+      const bar = (label, align, x, w) => el("div", "dk-adv-label order-end", { position: "absolute", left: px(x), top: px(PLATE.y + 118), width: px(w), fontSize: "26px", textAlign: align }, label);
+      inner.append(bar("resolves last", "left", left, 300), bar("resolves first", "right", right - 300, 300));
+      inner.append(el("div", "order-rule", { position: "absolute", left: px(left), top: px(PLATE.y + 160), width: px(G.total) }));
+    }
+
+    const ctx = { layer: inner, at: new Map(), lit: new Map(), marks: new Map(), tips: new Map(), picture: o.picture, onCard: null };
+    const choice = (i) => a.choices[i];
+    const parts = new Map();
+    const place = (i, slot, lift) => {
+      const p = parts.get(i), left = x0 + slot * G.step;
+      p.card.style.left = px(left);
+      p.card.style.top = px(y0 - (lift ? 18 : 0));
+      p.card.style.zIndex = String(lift ? 900 : 20 + slot);
+      p.cap.style.left = px(left);
+      p.cap.style.width = px(slot === n - 1 || pick ? G.size : Math.max(96, G.step - 8));
+    };
+    for (const i of kept.list) {
+      const c = choice(i);
+      const face = o.faceOf(c);
+      let card;
+      if (face) {
+        card = window.Table.card({ ...face, tapped: false }, G.size, { x: x0, y: y0, upright: true, z: 20 }, ctx);
+      } else {
+        const who = o.board.players[c.player];
+        card = el("div", "card order-plain", { width: px(G.size), height: px(H), fontSize: "30px" }, who ? (who.me ? "You" : who.name) : c.text);
+        inner.append(card);
+      }
+      card.classList.add("order-card");
+      card.tabIndex = 0;
+      card.setAttribute("role", "button");
+      // what the effect is, under its card; a card whose face is hidden says only that
+      const says = c.what ?? (a.asks === "OrderCopies" ? (face?.name ?? c.text ?? "") : "");
+      const cap = el("div", "order-cap", { position: "absolute", top: px(y0 + H + 12), fontSize: n > 6 ? "14px" : "17px" }, says);
+      cap.title = c.what ?? "";
+      inner.append(cap);
+      parts.set(i, { card, cap, c });
+    }
+
+    const commit = (list, focus) => { kept.list = list; kept.focus = focus; o.redraw(); };
+    kept.list.forEach((i, slot) => {
+      const p = parts.get(i);
+      place(i, slot, false);
+      const name = p.c.what ? `${o.faceOf(p.c)?.name ?? "Card"}: ${p.c.what}` : (o.faceOf(p.c)?.name ?? p.c.text ?? "choice");
+      p.card.setAttribute("aria-label", pick ? `${name}. Choose to apply first` : `${name}. Place ${slot + 1} of ${n}, ${slot === n - 1 ? "resolves first" : slot === 0 ? "resolves last" : "in between"}. Arrow keys move it`);
+      p.card.classList.add("can");
+      if (kept.focus === i) setTimeout(() => p.card.focus(), 0);
+      if (pick) {
+        p.card.onclick = (e) => { e.stopPropagation(); o.reply([i]); };
+        p.card.onkeydown = (e) => {
+          if (e.key === "Enter" || e.key === " ") { e.preventDefault(); o.reply([i]); }
+          else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+            const to = kept.list[Math.max(0, Math.min(n - 1, slot + (e.key === "ArrowLeft" ? -1 : 1)))];
+            parts.get(to).card.focus();
+          }
+        };
+        return;
+      }
+      // keys: the arrows move the card one place, Home and End to the ends
+      p.card.onkeydown = (e) => {
+        const to = { ArrowLeft: slot - 1, ArrowRight: slot + 1, Home: 0, End: n - 1 }[e.key];
+        if (to == null) return;
+        e.preventDefault();
+        if (to >= 0 && to < n && to !== slot) commit(moved(kept.list, slot, to), i);
+      };
+      // the mouse and fingers: it follows the pointer, and the others slide apart to make room
+      p.card.onpointerdown = (e) => {
+        if (e.button > 0) return;
+        const scale = veil.getBoundingClientRect().width / W;
+        const startX = e.clientX, base = x0 + slot * G.step;
+        let slotNow = slot, dragging = false;
+        p.card.setPointerCapture(e.pointerId);
+        const others = () => kept.list.filter((j) => j !== i);
+        const layout = (target) => {
+          const order = others();
+          order.splice(target, 0, i);
+          order.forEach((j, s) => { if (j !== i) place(j, s, false); });
+        };
+        p.card.onpointermove = (ev) => {
+          const dx = (ev.clientX - startX) / scale;
+          if (!dragging && Math.abs(dx) < 5) return;
+          if (!dragging) {
+            dragging = true;
+            veil.classList.add("dragging");
+            p.card.classList.add("held");
+            for (const q of parts.values()) q.card.classList.add("slides"), q.cap.classList.add("slides");
+            p.card.classList.remove("slides");
+            p.cap.classList.remove("slides");
+          }
+          const left = Math.max(x0 - G.size / 2, Math.min(x0 + G.total - G.size / 2, base + dx));
+          p.card.style.left = px(left);
+          p.card.style.top = px(y0 - 18);
+          p.card.style.zIndex = "900";
+          slotNow = slotAt(left - x0, G.step, n);
+          layout(slotNow);
+          // its text follows it into the place it is going to
+          p.cap.style.left = px(x0 + slotNow * G.step);
+        };
+        const end = () => {
+          p.card.onpointermove = null;
+          p.card.onpointerup = null;
+          p.card.onpointercancel = null;
+          if (!dragging) return;
+          // the click that ends a drag is not one
+          p.card.addEventListener("click", (c) => c.stopImmediatePropagation(), { capture: true, once: true });
+          commit(moved(kept.list, slot, slotNow), i);
+        };
+        p.card.onpointerup = end;
+        p.card.onpointercancel = end;
+      };
+    });
+
+    if (!pick) {
+      const f = window.Skin.fit("Stack them", 54);
+      const go = el("button", "billet", { position: "absolute", left: px(PLATE.x + PLATE.w - 44 - f.w), top: px(PLATE.y + PLATE.h - 40 - f.h), width: px(f.w), height: px(f.h), fontSize: "54px", lineHeight: px(f.h) });
+      go.insertAdjacentHTML("beforeend", window.Skin.billet(f.w, f.h));
+      go.append(el("span", null, null, "Stack them"));
+      go.onclick = () => o.reply(answer(kept.list));
+      inner.append(go);
+    }
+    return veil;
+  }
+
+  return { view, geometry, slotAt, moved, answer };
+})();

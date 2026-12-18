@@ -679,6 +679,10 @@ pub fn ask(game: &Game, d: &Decision, refusal: Option<String>) -> Value {
         Question::Band(id) => {
             extra.insert("from".into(), json!(id.0));
         }
+        // triggers that are one and the same ability, however they are ordered, need no ordering by the player
+        Question::OrderTriggers | Question::OrderCopies => {
+            extra.insert("same".into(), json!(interchangeable(&eyes, &d.choices)));
+        }
         _ => {}
     }
     let mut out = json!({
@@ -723,6 +727,20 @@ fn pile(game: &Game, text: &str) -> Option<Vec<String>> {
         rest = after.strip_prefix(", ").unwrap_or(after);
     }
     Some(out)
+}
+
+/// Whether the choices of an order are all the same triggered ability of cards of one name, whose faces this player may
+/// see: the order of them cannot matter, so nobody is asked. A card whose face is hidden is not known to be the same as
+/// another. Copies are told apart by their targets, so they are never the same.
+fn interchangeable(eyes: &Eyes, choices: &[Choice]) -> bool {
+    let key = |c: &Choice| match c {
+        Choice::Trigger { source, text, .. } if eyes.knows(*source) => {
+            Some((eyes.game.card(*source).rules.name.clone(), text.clone()))
+        }
+        _ => None,
+    };
+    let Some(first) = choices.first().and_then(key) else { return false };
+    choices.len() > 1 && choices.iter().all(|c| key(c).as_ref() == Some(&first))
 }
 
 /// What a question asks, in words. An effect's "choose" says what kind of thing.

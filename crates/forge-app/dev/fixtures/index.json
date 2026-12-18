@@ -59,5 +59,9 @@
   "ask-22-discard",
   "ask-23-won",
   "ask-24-lost",
-  "info-four"
+  "info-four",
+  "order-1-triggers",
+  "order-2-same",
+  "order-3-copies",
+  "order-4-replacement"
 ]

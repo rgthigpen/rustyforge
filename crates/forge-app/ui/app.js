@@ -150,6 +150,8 @@
     if (words) return n > 12 ? "search" : "lines";
     if (a.asks === "PlayAs") return "lines";
     if (a.asks === "Surveil" || a.asks === "ScryBottom") return "scry";
+    // triggers and copies are put in order, replacements picked, in a window of their own
+    if ((REVERSED.includes(a.asks) && a.min === n && n > 1) || (a.asks === "Replacement" && n > 1)) return "stack";
     if (ORDERED.includes(a.asks) && a.min === n && n > 1) return "order";
     const drawn = drawnIds(ui.board);
     const away = (c) => c.kind === "trigger" || (c.card != null && !drawn.has(c.card));
@@ -776,6 +778,9 @@
   function spreadView() {
     const a = ui.ask;
     const s = shape(a);
+    if (s === "stack") {
+      return window.Order.view({ ask: a, board: ui.board, picture: ui.picture, faceOf, reply, redraw: draw });
+    }
     if (!SPREAD.includes(s)) return null;
     if (ui.peek) {
       const back = el("button", "second peek", { zIndex: 1300 }, "Back to the choice");
@@ -824,6 +829,8 @@
       return panel;
     }
     const s = shape(a);
+    // the window of an order has its own button
+    if (s === "stack") return panel;
     const t = a.trying;
     const cs = a.choices;
     const words = el("div", "words");
@@ -1136,6 +1143,8 @@
       ui.noteUntil = Date.now() + 4500;
       setTimeout(draw, 4600);
     }
+    // triggers that are one and the same ability: their order cannot matter, so it is not asked
+    if (a.same && shape(a) === "stack") setTimeout(() => ui.ask === a && reply(window.Order.answer(a.choices.map((c) => c.i))), 0);
   }
 
   listen("ask", (e) => {
