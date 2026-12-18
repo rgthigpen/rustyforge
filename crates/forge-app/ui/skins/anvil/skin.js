@@ -82,7 +82,7 @@ ${plates}
   // `crack` (the line), `forks` (more cracks), `plates` ({pts, shade}), `warm`, `hot` and `white` (the parts of the
   // crack that burn, ever hotter), `glows` ({pts, w, o}: heat under the steel), `sparks` ([x, y, r, hot])
   function slab(s) {
-    const W = 1440, H = 900;
+    const W = 1440, H = s.h ?? 900;
     const plates = (s.plates ?? []).map((p) => `<path d="${line(p.pts)}Z" fill="#000000" opacity="${p.shade}"></path>`).join("");
     const glows = (s.glows ?? []).map((g) => path(line(g.pts), "#ff5a14", g.w, g.o)).join("");
     const cut = s.cut ?? 18;

@@ -328,8 +328,13 @@ select.plain option { background: #1b1d20; color: var(--ink); }
 :root { --later-minor: #a39d94; }
 .stud { background: #131416; box-shadow: inset 0 2px 4px #000, 0 1px 0 rgba(255, 255, 255, .14); }
 .stud.on { background: radial-gradient(circle at 38% 34%, #fff6d0 0, #ffc45a 34%, #ff7d1c 70%, #d2440c 100%); box-shadow: 0 0 0 1.5px #0b0c0e, 0 0 9px 2px rgba(255, 140, 26, .85); }
-.stopbtn:hover .stud, .step:hover .stud { outline: 2px solid var(--gold); outline-offset: 2px; }
-.peek-name { font: 700 24px var(--gothic); color: var(--gold); text-shadow: 0 0 10px rgba(255, 140, 26, .6), 0 2px 3px #000; }
+.stopopt:hover .stud, .step:hover .stud { outline: 2px solid var(--gold); outline-offset: 2px; }
+.stopline { color: var(--ink-dim); font-family: var(--face); font-weight: 600; text-shadow: var(--shadow); }
+.stops-edit { color: var(--gold); font-weight: 700; text-shadow: 0 2px 3px #000; text-decoration: underline; text-decoration-color: var(--cast-mark); text-decoration-thickness: 2px; text-underline-offset: 4px; }
+.stops-edit:hover { color: #fff3d6; }
+.stopopt { font-family: var(--face); font-weight: 600; color: var(--ink-soft); text-shadow: var(--shadow); }
+.stopopt.on { color: var(--gold); font-weight: 700; text-shadow: 0 0 10px rgba(255, 140, 26, .45), 0 2px 3px #000; }
+.stopopt:not(.on):hover { color: var(--gold); }
 /* summoning sickness: faded, grey, or marked with an hourglass */
 .sickmark { background: #2b2f33; box-shadow: 0 0 0 2px #0b0c0e, 0 3px 5px rgba(0, 0, 0, .8); }
 body[data-sick=faded] .card.sick > .face { filter: saturate(.55) brightness(.82); }

@@ -41,10 +41,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; }
 .pip { position: absolute; border-radius: 50%; display: flex; align-items: center; justify-content: center; pointer-events: none; }
 .step { position: absolute; height: 44px; padding: 0 2px; display: flex; align-items: center; gap: 6px; border: 0; background: none; cursor: pointer; white-space: nowrap; transform-origin: left center; }
 .stud { flex: none; display: block; border-radius: 50%; }
-.stoprow { position: absolute; display: flex; align-items: center; }
-.stopbtn { display: flex; align-items: center; justify-content: center; border: 0; padding: 0; background: none; cursor: pointer; }
-.stopgap { flex: none; display: block; }
-.peek-name { position: absolute; transform: translateX(-50%); white-space: nowrap; pointer-events: none; }
+.stopline { position: absolute; }
+.stops-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.2; }
+.stops-edit { display: inline-block; margin-top: 2px; font-size: 1.15em; line-height: 1.2; }
+.stopopt { display: flex; align-items: center; gap: 14px; font-size: 30px; line-height: 1; white-space: nowrap; }
 .sickmark { position: absolute; right: -6px; top: -6px; display: none; box-sizing: border-box; border-radius: 50%; pointer-events: none; z-index: 5; }
 body[data-sick=marked] .card .sickmark { display: block; }
 .tag { position: absolute; width: 150px; text-align: center; white-space: nowrap; pointer-events: none; }

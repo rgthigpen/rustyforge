@@ -15,6 +15,8 @@ window.Settings = (() => {
   let cache = null;
   let cacheAsked = false;
   let note = "";
+  // how far the main screen is scrolled
+  let paneAt = 0;
 
   // what the keys do, in the order they are listed; the same defaults as app.js
   const KEYS = [
@@ -56,6 +58,10 @@ window.Settings = (() => {
     stage.lastChild.classList.add("svg-layer");
     stage.append(layer);
   }
+
+  // the main screen is taller than the window: its steel and its layer lie in one pane that scrolls, while the corner
+  // words stay on a layer of their own over it
+  const TALL = 980;
 
   // ---- pieces ------------------------------------------------------------------------------------------------
 
@@ -127,27 +133,26 @@ window.Settings = (() => {
   // a stud: a hole in the steel, or a drop of molten metal in it where play stops
   const stud = (on, d) => el("span", "stud" + (on ? " on" : ""), { width: px(d), height: px(d) });
 
-  // the short row of twelve studs for a player's turns, which is the same row as at the table
-  const GROUPS = [[0, 1], [2], [3, 4, 5, 6, 7, 8], [9], [10, 11]];
-  function stopRow(layer, x, y, key, who) {
+  // the twelve steps of a turn by name, as two lines of choices, each molten when it is a stop: click to toggle
+  function stopNames(layer, x, y, key, label, who, lw) {
     const set = api.state.settings[key];
-    const row = el("div", "stoprow", { left: px(x - 9), top: px(y - 15) });
-    row.setAttribute("role", "group");
-    row.setAttribute("aria-label", `Stops on ${who}`);
-    GROUPS.forEach((group, k) => {
-      for (const i of group) {
+    const names = window.Table.SPELLED;
+    [[0, 6], [6, 12]].forEach(([from, to], k) => {
+      const r = el("div", "srow", { left: px(x + lw), top: px(y + k * 44) });
+      r.setAttribute("role", "group");
+      r.setAttribute("aria-label", `Stops on ${who}, line ${k + 1}`);
+      for (let i = from; i < to; i++) {
         const on = !!set[i];
-        const b = el("button", "stopbtn", { width: "19px", height: "30px" });
-        b.append(stud(on, STEPS[i][1] ? 15 : 9));
-        b.setAttribute("aria-label", `${on ? "Stop" : "No stop"} at ${STEPS[i][2].toLowerCase()} on ${who}`);
+        const b = el("button", "sopt" + (on ? " on" : ""), null, names[i]);
         b.setAttribute("aria-pressed", on);
+        b.setAttribute("aria-label", `${on ? "Stop" : "No stop"} at ${STEPS[i][2].toLowerCase()} on ${who}`);
         b.title = STEPS[i][2];
         b.onclick = () => change({ [key]: set.map((v, j) => (j === i ? !v : v)) });
-        row.append(b);
+        r.append(b);
       }
-      if (k < GROUPS.length - 1) row.append(el("span", "stopgap", { width: "13px" }));
+      layer.append(r);
     });
-    layer.append(row);
+    layer.append(el("span", "slabel", { left: px(x), top: px(y) }, label));
   }
 
   // the path of a folder as a few words: the home folder is ~, and the middle is left out
@@ -172,16 +177,21 @@ window.Settings = (() => {
 
   // ---- the main screen -------------------------------------------------------------------------------------
 
-  function main(layer, stage) {
+  function main(pinned, stage) {
     const s = api.state.settings;
+    const pane = el("div", "spane", { left: "0px", top: "0px", width: "1440px", height: "900px" });
+    const inner = el("div", null, { position: "relative", width: "1440px", height: px(TALL), overflow: "hidden" });
+    pane.append(inner);
+    stage.append(pane);
+    const layer = el("div", "layer menus", { height: px(TALL) });
     const cat = api.state.catalog;
     if (!cacheAsked) askCache();
     const C = crackOf(452, 60);
     const LEFT = fork(C, 470, [[0, 0], [12, 380], [-8, 320], [6, 250], [-16, 180], [-4, 110], [-22, 40], [-14, -24]]);
     const RIGHT = fork(C, 962, [[0, 0], [-14, 360], [10, 300], [0, 230], [24, 160], [16, 90], [34, 30], [28, -24]]);
     const hot = between(C, -20, 250);
-    slab(stage, layer, {
-      crack: C, forks: [LEFT, RIGHT], cut: 18,
+    slab(inner, layer, {
+      h: TALL, crack: C, forks: [LEFT, RIGHT], cut: 18,
       plates: [
         { pts: [[-20, -24], ...LEFT.slice().reverse(), ...between(C, -20, LEFT[0][0]).reverse()], shade: 0.24 },
         { pts: [...RIGHT, [1480, -24], ...between(C, RIGHT[0][0], 1480).reverse()], shade: 0.16 },
@@ -227,23 +237,25 @@ window.Settings = (() => {
     row(layer, "kept", 1012, 272, 120, [], [el("span", "spath", null, cache ? size(cache.bytes) : "…"), clearButton()]);
     layer.append(el("span", "snote", { left: "1144px", top: "318px" }, shorten(cache?.dir)));
 
-    // playing: the default stops, then how priority passes
+    // playing: the default stops by name, then how priority passes
     head(layer, "Playing", 40, 482, () => { api.state.screen = "settings-playing"; api.host.draw(); });
-    layer.append(el("span", "slabel", { left: "40px", top: "540px" }, "your turns"));
-    layer.append(el("span", "slabel", { left: "40px", top: "586px" }, "their turns"));
-    stopRow(layer, 224, 562, "stops_yours", "your turns");
-    stopRow(layer, 224, 608, "stops_theirs", "your opponents' turns");
-    priority(layer, 40, 632, 520, 540, 160, 140);
-    row(layer, "keys", 520, 678, 140, [], keyPreview());
+    stopNames(layer, 40, 540, "stops_yours", "your turns", "your turns", 130);
+    stopNames(layer, 40, 640, "stops_theirs", "their turns", "your opponents' turns", 130);
+    priority(layer, 40, 744, 520, 744, 160, 140);
+    row(layer, "keys", 520, 886, 140, [], keyPreview());
 
     // the table
     head(layer, "Table", 1012, 482, () => { api.state.screen = "settings-table"; api.host.draw(); });
     tableRows(layer, 1012, 540, 150, 46, false);
     row(layer, "sound", 1012, 770, 150, [["later", false, null, true]]);
-    layer.append(el("span", "snote", { left: "1250px", top: "851px" }, cat?.version ?? ""));
-    layer.append(api.button("Credits", 1310, 838, "corner", () => { api.state.screen = "credits"; api.host.draw(); }));
-    layer.append(api.button("Back", 24, 838, "corner", () => { api.state.screen = "main"; api.host.draw(); }));
-    if (note) layer.append(el("span", "snote", { left: "260px", top: "851px" }, note));
+    stage.append(pinned);
+    pinned.append(el("span", "snote", { left: "1250px", top: "851px" }, cat?.version ?? ""));
+    pinned.append(api.button("Credits", 1310, 838, "corner", () => { api.state.screen = "credits"; api.host.draw(); }));
+    pinned.append(api.button("Back", 24, 838, "corner", () => { api.state.screen = "main"; api.host.draw(); }));
+    if (note) pinned.append(el("span", "snote", { left: "260px", top: "851px" }, note));
+    // where it was scrolled to is kept across the redraws a click makes
+    pane.scrollTop = paneAt;
+    pane.onscroll = () => { paneAt = pane.scrollTop; };
   }
 
   function moveButton() {

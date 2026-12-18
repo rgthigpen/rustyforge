@@ -82,6 +82,11 @@ if (params.get("decks")) {
 if (params.get("click")) {
   setTimeout(() => document.querySelector(`.card[data-id="${params.get("click")}"]`)?.click(), 700);
 }
+// ?text=<words> clicks the first button with those words (&text=a,b clicks each in turn); ?scroll=<px> scrolls the settings
+if (params.get("text")) {
+  params.get("text").split(",").forEach((t, i) => setTimeout(() => [...document.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith(t))?.click(), 700 + i * 400));
+}
+if (params.get("scroll")) setTimeout(() => { const p = document.querySelector(".spane"); if (p) p.scrollTop = +params.get("scroll"); }, 1500);
 </script>
 </body>
 </html>

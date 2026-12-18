@@ -18,6 +18,8 @@ window.Table = (() => {
     ["Damage", 1, "Combat damage"], ["End combat", 0, "End of combat"], ["Main 2", 1, "Second main phase"],
     ["End", 1, "End step"], ["Cleanup", 0, "Cleanup"],
   ];
+  // the twelve steps spelled out, for where there is room
+  const SPELLED = ["Upkeep", "Draw", "Main 1", "Beginning of combat", "Attack", "Block", "First strike", "Damage", "End of combat", "Main 2", "End", "Cleanup"];
   // Forge's default stops (ForgePreferences PHASE_HUMAN_*, PHASE_AI_*)
   const STOPS_YOURS = [2, 5, 9], STOPS_THEIRS = [3, 4, 5, 10];
   const defaultStops = (mine) => STEPS.map((_, i) => (mine ? STOPS_YOURS : STOPS_THEIRS).includes(i));
@@ -444,7 +446,7 @@ window.Table = (() => {
       word(ctx, p.name, 936, 148, { size: 25, weight: 600, fg }).style.width = "190px";
       ctx.layer.lastChild.style.textAlign = "right";
       playerCounters(ctx, p, 1140, 40, 26);
-      stops(ctx, p, 906, 196);
+      stopLine(ctx, p, 796, 190, 330);
       const left = p.command.length ? 330 + p.command.length * 72 : 300;
       row([...field.lands, ...field.rest], Math.max(left, 290), 900, () => 36, 72, ctx);
       row(field.front, 300, 1200, (x) => g.crackY(x + 48) - 150, 92, ctx);
@@ -457,7 +459,9 @@ window.Table = (() => {
     if (p.exile.length) word(ctx, `Exile ${p.exile.length}`, x0 + 26, 136, { button: true, onclick: open, label: `${p.name}'s exile` });
     const after = backs(ctx, p.hand, x0 + 150, -34, 44, 20, 4);
     p.shown.forEach((c, i) => card(c, 58, { x: after + 8 + i * 52, y: -10, turn: -3 + i * 2.5, z: 48, eye: true }, ctx));
-    const ny = g.crackY(x0 + 30) - 196;
+    // the name and life stand as high as the library and graveyard allow, to leave room under them for the stops
+    const ny0 = g.crackY(x0 + 30) - 196;
+    const ny = ny0 - Math.max(0, Math.min(48, ny0 - 172));
     const who = el("button", null, { position: "absolute", left: px(x0 + 26), top: px(ny), color: fg, zIndex: 300 });
     who.append(el("span", "word", { position: "static", display: "block", font: "600 25px/1 var(--face)" }, p.name));
     who.append(el("span", "life", { position: "static", display: "block", marginTop: "-10px", fontSize: "96px", fontWeight: 700, letterSpacing: "-2px" }, String(p.life)));
@@ -465,8 +469,8 @@ window.Table = (() => {
     ctx.layer.append(lifeTotal(ctx, who, p.id));
     ctx.lives.set(p.id, [x0 + 70, ny + 70]);
     playerCounters(ctx, p, x0 + 118, ny + 34, 22);
-    stops(ctx, p, x0 + 36, ny + 116, { gap: 13, ggap: 7 });
-    if (p.monarch) word(ctx, "Monarch", x0 + 26, ny + 120, { size: 17, fg: "var(--gold)" });
+    stopLine(ctx, p, x0 + 26, ny + 112, 114, { size: 14, align: "left", lines: 3 });
+    if (p.monarch) word(ctx, "Monarch", x0 + 26, ny - 20, { size: 17, fg: "var(--gold)" });
     commandZone(ctx, p, x1 - 74, 130, 50);
     const right = x1 - (p.command.length ? 90 : 16);
     row(field.lands, x0 + 150, right, () => 40, 52, ctx);
@@ -481,7 +485,6 @@ window.Table = (() => {
     ctx.layer.append(lifeTotal(ctx, life, p.id));
     ctx.lives.set(p.id, [110, multi ? 570 : 560]);
     playerCounters(ctx, p, 206, multi ? 498 : 476, 30);
-    stops(ctx, p, 34, 776, { gap: 16, ggap: 9 });
     // commander damage dealt to you, by commander
     p.commander_damage.forEach((d, i) => word(ctx, `${d.name} ${d.n} of 21`, 28, 664 + i * 24, { size: 21 }));
     if (p.monarch) word(ctx, "Monarch", 28, 640, { size: 19, fg: "var(--gold)" });
@@ -516,7 +519,7 @@ window.Table = (() => {
     if (!n) return;
     const size = Math.round((n > 8 ? 132 : 152) * (ctx.scale ?? 1));
     const spread = Math.min(140, n > 1 ? 640 / (n - 1) : 0);
-    const mid = (n - 1) / 2, center = 600;
+    const mid = (n - 1) / 2, center = W / 2;
     const choosing = ctx.ask?.priority;
     cards.forEach((c, i) => {
       const lit = ctx.lit.get(c.id);
@@ -589,47 +592,54 @@ window.Table = (() => {
     return el("span", "stud" + (on ? " on" : ""), { width: px(d), height: px(d) });
   }
 
-  // the name of the step a stud stands for, shown while the pointer is on it
-  function peekName(ctx) {
-    if (!ctx.peekName) {
-      ctx.peekName = el("div", "peek-name", { display: "none", zIndex: 1700 });
-      ctx.layer.append(ctx.peekName);
-    }
-    return ctx.peekName;
+  // an opponent's stops in words, small, under their life, and the way to change them
+  function stopLine(ctx, p, x, y, w, o = {}) {
+    const set = ctx.stopsOf?.(p.id) ?? defaultStops(false);
+    const named = STEPS.filter((_, i) => set[i]).map((st) => st[0]);
+    const box = el("div", "stopline", { left: px(x), top: px(y), width: px(w), fontSize: px(o.size ?? 16), textAlign: o.align ?? "right", zIndex: 700 });
+    const text = el("div", "stops-text", o.lines ? { WebkitLineClamp: String(o.lines) } : null, named.length ? "stops: " + named.join(" \u00b7 ") : "no stops");
+    text.title = named.length ? STEPS.filter((_, i) => set[i]).map((st) => st[2]).join(", ") : "";
+    const edit = el("button", "stops-edit", null, "stop on\u2026");
+    edit.setAttribute("aria-label", `Choose where to stop on ${p.name ?? "their"}'s turns`);
+    edit.onclick = (e) => { e.stopPropagation(); ctx.onStopWindow?.(p.id); };
+    box.append(text, edit);
+    ctx.layer.append(box);
   }
 
-  // a player's own stops as a short row of studs: whose turns they are for, and the steps in turn order, grouped as
-  // beginning, main, combat, main and end
-  const GROUPS = [[0, 1], [2], [3, 4, 5, 6, 7, 8], [9], [10, 11]];
-  function stops(ctx, p, x, y, o = {}) {
-    const set = ctx.stopsOf?.(p.id) ?? defaultStops(p.id === ctx.me);
-    const gap = o.gap ?? 19, ggap = o.ggap ?? 13;
-    const who = p.id === ctx.me ? "your turns" : `${p.name ?? "their"}'s turns`;
-    let at = x;
-    const row = el("div", "stoprow", { left: px(x - gap / 2), top: px(y - 15), zIndex: 700 });
-    row.setAttribute("role", "group");
-    row.setAttribute("aria-label", `Stops on ${who}`);
-    GROUPS.forEach((group, k) => {
-      for (const i of group) {
-        const on = !!set[i];
-        const b = el("button", "stopbtn", { width: px(gap), height: "30px" });
-        b.append(stud(on, STEPS[i][1] ? 15 : 9));
-        b.setAttribute("aria-label", `${on ? "Stop" : "No stop"} at ${STEPS[i][2].toLowerCase()} on ${who}`);
-        b.setAttribute("aria-pressed", on);
-        b.onclick = (e) => { e.stopPropagation(); ctx.onStop?.(p.id, i, !on); };
-        const cx = at + gap / 2;
-        b.onmouseenter = () => {
-          const n = peekName(ctx);
-          n.textContent = STEPS[i][2];
-          Object.assign(n.style, { display: "block", left: px(cx), top: px(y + 16) });
-        };
-        b.onmouseleave = () => { peekName(ctx).style.display = "none"; };
-        row.append(b);
-        at += gap;
-      }
-      if (k < GROUPS.length - 1) { row.append(el("span", "stopgap", { width: px(ggap) })); at += ggap; }
+  // the window of one player's stops: every step by name, each toggled by a click
+  function stopWindow(ctx, board, pid, close) {
+    const p = board.players[pid];
+    const veil = el("div", null, { position: "absolute", left: "0px", top: "0px", width: "1440px", height: "900px", zIndex: 2100 });
+    const scrim = el("div", "dk-scrim", { position: "absolute", left: "0px", top: "0px", width: "1440px", height: "900px" });
+    const X = 370, Y = 150, PW = 700, PH = 600;
+    const plate = el("div", "dk-plate", { position: "absolute", left: px(X), top: px(Y), width: px(PW), height: px(PH), overflow: "hidden", borderRadius: "6px" });
+    plate.insertAdjacentHTML("beforeend", window.Skin.slab({ crack: [[-20, 2000], [1460, 2000]] }));
+    plate.firstChild.style.cssText = `position:absolute;left:${-X}px;top:${-Y}px`;
+    veil.append(scrim, plate);
+    const inner = el("div", null, { position: "absolute", left: px(X), top: px(Y), width: px(PW), height: px(PH) });
+    veil.append(inner);
+    const who = p.id === board.me ? "your turns" : `${p.name}'s turns`;
+    inner.append(el("h2", "dk-adv-title", { position: "absolute", left: "40px", top: "24px", margin: "0", fontSize: "44px" }, `Stops on ${who}`));
+    inner.append(el("div", "dk-adv-label", { position: "absolute", left: "42px", top: "84px", fontSize: "20px" }, "play stops here when this step comes"));
+    const set = ctx.stopsOf?.(p.id) ?? defaultStops(p.id === board.me);
+    SPELLED.forEach((name, i) => {
+      const on = !!set[i];
+      const col = i < 6 ? 0 : 1, rowAt = i % 6;
+      const b = el("button", "stopopt" + (on ? " on" : ""), { position: "absolute", left: px(40 + col * 320), top: px(132 + rowAt * 60), width: "300px", height: "52px" });
+      b.append(stud(on, 18), el("span", null, null, name));
+      b.setAttribute("aria-label", `${on ? "Stop" : "No stop"} at ${STEPS[i][2].toLowerCase()} on ${who}`);
+      b.setAttribute("aria-pressed", on);
+      b.onclick = (e) => { e.stopPropagation(); ctx.onStop?.(p.id, i, !on); };
+      inner.append(b);
     });
-    ctx.layer.append(row);
+    const f = window.Skin.fit("Done", 54);
+    const done = el("button", "billet", { position: "absolute", left: px(PW - 40 - f.w), top: px(PH - 40 - f.h), width: px(f.w), height: px(f.h), fontSize: "54px", lineHeight: px(f.h) });
+    done.insertAdjacentHTML("beforeend", window.Skin.billet(f.w, f.h));
+    done.append(el("span", null, null, "Done"));
+    done.onclick = close;
+    inner.append(done);
+    scrim.onclick = close;
+    return veil;
   }
 
   function turn(ctx, g, board) {
@@ -818,7 +828,7 @@ window.Table = (() => {
       layer, at: new Map(), boxes: new Map(), lives: new Map(), stackAt: [], arrows: [], laid: 0, ask: ui.ask, picture: ui.picture, openZone: ui.openZone,
       lit: play.lit ?? lights(ui.ask), marks: play.marks, litPlayers: play.litPlayers, onCard: play.onCard, onPlayer: play.onPlayer, ghost: play.ghost, tips: play.tips,
       extraArrows: play.arrows, byId: cardsOf(board), onItem: play.onItem, litItems: play.litItems,
-      me: board?.me, stopsOf: ui.stopsOf, onStop: ui.onStop, scale: ui.scale ?? 1,
+      me: board?.me, stopsOf: ui.stopsOf, onStop: ui.onStop, onStopWindow: ui.openStops, scale: ui.scale ?? 1,
     };
     if (board) {
       g.foes.forEach((p, k) => opponent(ctx, g, p, k));
@@ -829,9 +839,10 @@ window.Table = (() => {
       tags(ctx, play);
       arrows(ctx);
       if (ui.zone != null && board.players[ui.zone]) stage.append(zoneViewer(ctx, board, ui.zone, ui.closeZone));
+      if (ui.stopWin != null && board.players[ui.stopWin]) stage.append(stopWindow(ctx, board, ui.stopWin, ui.closeStops));
     }
     return ctx;
   }
 
-  return { draw, rich, pip, card, symbols, GLYPH, el, px, pileKey, cardsOf, STEPS, defaultStops };
+  return { draw, rich, pip, card, symbols, GLYPH, el, px, pileKey, cardsOf, STEPS, SPELLED, defaultStops };
 })();

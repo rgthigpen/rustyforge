@@ -11,6 +11,7 @@
     board: null,
     ask: null,
     zone: null,
+    stopWin: null,
     picks: [],
     // combat: whom the creatures that are clicked attack; the blocks declared so far, as [blocker, attacker]; the
     // attacker whose pile is picked to be blocked; an open "how many", and the number of a question about one
@@ -47,6 +48,9 @@
     },
     openZone: (pid) => { ui.zone = pid; draw(); },
     closeZone: () => { ui.zone = null; draw(); },
+    // the window of an opponent's stops
+    openStops: (pid) => { ui.stopWin = pid; draw(); },
+    closeStops: () => { ui.stopWin = null; draw(); },
   };
 
   // the settings, as the menus keep them
@@ -1070,13 +1074,13 @@
     back: () => { ui.screen = null; draw(); },
     // a new match: the table is cleared first, since its first question can come before the answer does
     start: (setup) => {
-      ui.board = null; ui.ask = null; ui.over = null; ui.match = null; ui.status = ""; ui.stops = null;
+      ui.board = null; ui.stopWin = null; ui.ask = null; ui.over = null; ui.match = null; ui.status = ""; ui.stops = null;
       return invoke("start", { setup, seed: Date.now() % 1000000000 }).then(() => { ui.screen = null; draw(); });
     },
   };
 
   function nextGame() {
-    ui.board = null; ui.ask = null; ui.over = null; ui.status = "Shuffling…";
+    ui.board = null; ui.stopWin = null; ui.ask = null; ui.over = null; ui.status = "Shuffling…";
     draw();
     invoke("next_game").then(() => { ui.status = ""; draw(); }).catch((e) => { ui.status = String(e); draw(); });
   }
@@ -1214,6 +1218,7 @@
       if (ui.many) { ui.many = null; draw(); }
       else if (ui.peek) { ui.peek = false; draw(); }
       else if (ui.ways != null) { ui.ways = null; draw(); }
+      else if (ui.stopWin != null) ui.closeStops();
       else if (ui.zone != null) ui.closeZone();
       else if (ui.log) { ui.log = false; draw(); }
       else if (ui.ask?.trying) cancel();
@@ -1230,7 +1235,7 @@
     } else if (does("concede")) {
       e.preventDefault();
       invoke("quit_match").catch(() => {});
-      ui.ask = null; ui.board = null; ui.stops = null;
+      ui.ask = null; ui.board = null; ui.stops = null; ui.stopWin = null;
       openMenu();
     }
   });

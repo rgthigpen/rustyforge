@@ -117,3 +117,8 @@ button.sheading { height: 52px; display: flex; align-items: center; gap: 10px; t
 .turnword { position: absolute; font-size: 32px; font-weight: 700; white-space: nowrap; transform-origin: left center; pointer-events: none; }
 .shape { width: 230px; height: 118px; box-sizing: border-box; border-radius: 4px; }
 .shape-in { position: absolute; top: 8px; height: 102px; display: block; }
+
+/* the main settings screen scrolls: its pane is as big as the window and its layer taller */
+.spane { position: absolute; overflow-y: auto; overflow-x: hidden; }
+.spane::-webkit-scrollbar { width: 10px; }
+.spane::-webkit-scrollbar-thumb { background: #3a3e43; border-radius: 5px; }
