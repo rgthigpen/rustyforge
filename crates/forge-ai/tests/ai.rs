@@ -38,8 +38,7 @@ fn play(p: &mut Position, turns: u32) -> Vec<(u32, Choice)> {
     let until = p.game.turn + turns;
     p.game.resume(&mut agents, until).expect("played");
     p.game.check().expect("a sound game");
-    let picked = picked.borrow().clone();
-    picked
+    std::mem::take(&mut *picked.borrow_mut())
 }
 
 #[test]

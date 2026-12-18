@@ -115,9 +115,7 @@ pub fn creature_value(g: &Game, id: CardId) -> i64 {
     }
     if kw(Kw::CantAttack) && kw(Kw::CantBlock) {
         value = 50 + mana_value(&c.rules) * 5;
-    } else if kw(Kw::CantBlock) {
-        value -= 10;
-    } else if kw(Kw::MustAttack) {
+    } else if kw(Kw::CantBlock) || kw(Kw::MustAttack) {
         value -= 10;
     }
     if !c.tapped {

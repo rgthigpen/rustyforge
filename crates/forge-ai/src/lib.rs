@@ -197,10 +197,10 @@ impl Ai {
                 if p == me { Box::new(probe) as Box<dyn Agent> } else { Box::new(Simple::default()) }
             })
             .collect();
-        if let Some(choice) = choice {
-            if !copy.try_action(&mut io, me, choice).ok()? {
-                return None;
-            }
+        if let Some(choice) = choice
+            && !copy.try_action(&mut io, me, choice).ok()?
+        {
+            return None;
         }
         copy.resolve_stack(&mut io, RESOLUTIONS).ok()?;
         let score = eval::score(&copy, me, stats);
@@ -308,16 +308,16 @@ impl Ai {
             let Some(run) = self.run(g, me, seed, &stats, Some(c), None) else { continue };
             let mut tries = vec![(run.score, run.seen.as_ref().map(|s| s.choices[s.taken].clone()))];
             // a few targets are each tried, many are left to the simple choice
-            if let Some(Seen { choices, taken }) = &run.seen {
-                if choices.len() <= MOST_TARGETS {
-                    for k in (0..choices.len()).filter(|k| k != taken) {
-                        if sims >= self.budget.sims || started.elapsed() > self.budget.time {
-                            break;
-                        }
-                        sims += 1;
-                        if let Some(other) = self.run(g, me, seed, &stats, Some(c), Some(k)) {
-                            tries.push((other.score, Some(choices[k].clone())));
-                        }
+            if let Some(Seen { choices, taken }) = &run.seen
+                && choices.len() <= MOST_TARGETS
+            {
+                for k in (0..choices.len()).filter(|k| k != taken) {
+                    if sims >= self.budget.sims || started.elapsed() > self.budget.time {
+                        break;
+                    }
+                    sims += 1;
+                    if let Some(other) = self.run(g, me, seed, &stats, Some(c), Some(k)) {
+                        tries.push((other.score, Some(choices[k].clone())));
                     }
                 }
             }
