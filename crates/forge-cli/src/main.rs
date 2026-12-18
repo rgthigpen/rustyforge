@@ -1,6 +1,7 @@
 //! Command-line tools for the card scripts.
 
 mod aivs;
+mod bench;
 mod combats;
 mod coverage;
 mod crowd;
@@ -36,6 +37,9 @@ Usage: forge [--res DIR] COMMAND
 
   ai-vs [N] [SEED]          play N games of the AI against the simple player with random decks
                             (--planning off|on|wait: plan ahead in the background; wait = wait for the plan)
+  bench [--set A|B|C|D|all] [--games N] [--seed S] [--sprt]
+                            judge the AI of forge-ai against the accepted one (forge-ai-base), see docs/AI_BUGS.md;
+                            run it in the repository's folder (it reads bench/ and runs cargo test); planning is off
   crowd [CARD|TOKEN]...     how long a turn takes with 50 to 500 of the same for each of two players
 
   check [-v]      load every card and token script and count problems (-v lists them)
@@ -147,6 +151,7 @@ fn main() -> ExitCode {
         args.remove(i);
     }
     let mut planning = aivs::Planning::On;
+    let mut planning_given = false;
     if let Some(i) = args.iter().position(|a| a == "--planning") {
         planning = match args.get(i + 1).map(String::as_str) {
             Some("off") => aivs::Planning::Off,
@@ -158,6 +163,7 @@ fn main() -> ExitCode {
             }
         };
         args.drain(i..=i + 1);
+        planning_given = true;
     }
     let verbose = args.iter().any(|a| a == "-v");
     args.retain(|a| a != "-v");
@@ -203,6 +209,7 @@ fn main() -> ExitCode {
         ["ai-vs", ref rest @ ..] if rest.len() <= 2 => {
             aivs::run(&res, number(rest, 0, Some(100)), number(rest, 1, Some(1)), format, planning)
         }
+        ["bench", ref rest @ ..] => bench::run(&res, rest, planning_given.then_some(planning)),
         ["crowd", ref kinds @ ..] => crowd::run(&res, kinds),
         ["decks", dir, n, ref rest @ ..] if rest.len() <= 2 => {
             let seed = number(rest, 0, Some(1));

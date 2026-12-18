@@ -282,6 +282,12 @@ more than 20% slower than the accepted version unless clearly stronger; strength
 change is only a fix or a speedup and stays at least 48%; B must not drop beyond its margin. A sequential test may
 stop early when the result is already clear. Each accepted version gets a rating relative to version 1.
 
+How it is run: `forge bench [--set A|B|C|D|all] [--games N] [--seed S] [--sprt]`, in the repository's folder, on the PC
+(`pc forge COMMIT bench --set all`). The decks, seeds and the list of known-mistake tests are in `bench/`; the accepted
+version is the crate `forge-ai-base`, which `tools/accept-ai.sh` re-copies from `forge-ai` when a change is accepted.
+The decks were judged by the numbers at the top of `bench/decks-two.txt`. `--sprt` stops A early (H0 50%, H1 53%,
+errors 5%). Planning is off in the benchmark unless `--planning on|wait` is given.
+
 ## Adding to this list
 
 Whoever adds an `AI_ODDITY` to the replayer adds a line here in the same commit: what the AI does, with

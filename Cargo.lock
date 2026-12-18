@@ -820,6 +820,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-ai-base"
+version = "0.1.0"
+dependencies = [
+ "forge-cards",
+ "forge-engine",
+]
+
+[[package]]
 name = "forge-app"
 version = "0.1.0"
 dependencies = [
@@ -844,6 +852,7 @@ name = "forge-cli"
 version = "0.1.0"
 dependencies = [
  "forge-ai",
+ "forge-ai-base",
  "forge-cards",
  "forge-engine",
 ]

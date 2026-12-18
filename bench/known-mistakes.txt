@@ -1,0 +1,15 @@
+# Tests of crates/forge-ai/tests that guard what docs/AI_BUGS.md lists (the ones in that file's rules), by name.
+# `forge bench` set C runs every test of forge-ai; these must be among them, and all must pass.
+# columns (tab separated): test, what it guards
+does_not_swap_lightning_greaves_back_and_forth	section 7: repeats a free action (equipment) only because it is free
+the_copy_shows_nothing_that_the_player_may_not_know	no peeking: the copy hides hands and libraries
+what_it_decides_does_not_depend_on_what_it_may_not_know	no peeking: hidden cards do not change the decision
+it_keeps_the_cards_that_were_revealed_to_it	no peeking: what it was shown stays known
+it_does_not_keep_what_was_shuffled_away_after_it_saw_it	no peeking: shuffled cards are unknown again
+it_keeps_only_the_known_places_of_its_own_library	no peeking: its own library
+a_creature_that_has_to_block_blocks	section 6: leaves out a creature that has to block
+pays_for_an_x_that_kills_what_it_aims_at	section 4: target chosen for another X than it pays
+does_not_cast_x_spells_for_nothing	section 4: X spells
+keeps_a_bolt_when_there_is_nothing_worth_it	no action only because it is possible
+sacrifices_its_worst_creature	section 1: sacrifices
+pays_a_cost_with_the_cheapest_cards	section 2: pays a cost with what is cheapest, whole

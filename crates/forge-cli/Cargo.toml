@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 forge-cards = { path = "../forge-cards" }
 forge-ai = { path = "../forge-ai" }
+forge-ai-base = { path = "../forge-ai-base" }
 forge-engine = { path = "../forge-engine" }
 
 [lints]

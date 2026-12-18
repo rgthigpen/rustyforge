@@ -50,9 +50,8 @@ impl Agent for Fighter {
     }
 }
 
-/// One full turn with `n` of these for each of two players, who also have lands and a few cards in hand. They fight,
-/// or everything is destroyed.
-fn turn(library: &Library, kind: &str, n: usize, wipes: bool) -> Result<(Duration, usize, u64), String> {
+/// A table with `n` of these for each of two players, who also have lands and a few cards in hand.
+pub fn table(library: &Library, kind: &str, n: usize, wipes: bool) -> Result<Game, String> {
     let card = |name: &str| library.find(name).map_err(|e| format!("{e:?}"));
     let crowd = library.token(kind).or_else(|_| card(kind))?;
     let forest = card("Forest")?;
@@ -75,6 +74,12 @@ fn turn(library: &Library, kind: &str, n: usize, wipes: bool) -> Result<(Duratio
             game.place(crowd.clone(), p, Zone::Battlefield);
         }
     }
+    Ok(game)
+}
+
+/// One full turn on such a table. They fight, or everything is destroyed.
+fn turn(library: &Library, kind: &str, n: usize, wipes: bool) -> Result<(Duration, usize, u64), String> {
+    let mut game = table(library, kind, n, wipes)?;
     let fighter = || Box::new(Fighter { asked: DefaultHasher::new(), questions: 0, wipes });
     let (mut one, mut two) = (fighter(), fighter());
     let start = Instant::now();

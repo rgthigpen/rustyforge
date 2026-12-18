@@ -1,0 +1,31 @@
+# 20 fixed decks for set A of `forge bench`: file, archetype, where it came from, and the numbers the archetype was judged by.
+# Every card of every deck is playable by the engine (`forge playable --names`), and every deck is legal in Legacy:
+# 60 cards, at most 4 of any card that is not a basic land, no card on Legacy's banned list (res/formats/Sanctioned/Legacy.txt).
+# How the archetype was judged (from the main deck: N = non-land cards, cmc = average mana value of those):
+#   aggro:    creatures >= 20, average cmc <= 2.2, at least 14 creatures of cmc <= 2  (a deck that wants to win by turn 6)
+#   midrange: 18-24 creatures, average cmc 2.8-3.5, at most 12 of them cmc <= 2       (creatures plus removal, wins by board)
+#   control:  at most 14 creatures, at least 15 instants and sorceries, average cmc 2.7-3.4 (answers first, finishes late)
+#   combo:    wins through an engine rather than a damage race: poison (infect), sacrifice, reanimation, or a free-spell
+#             package (Show and Tell + Sneak Attack). Forge ships no storm or reanimator lists the engine can play, so
+#             these are engine decks by what they are built around, not infinite combos; this is a judgement, not a count.
+# columns (tab separated): file, archetype, source in Forge's res folder, lands/creatures/instants+sorceries/avg cmc
+decks/gam-7-20-martyr-mono-white.dck	aggro	geneticaidecks/GAM_7_20_Martyr Mono White Generated Deck_33_19.dck	20L/26c/7s/1.68
+decks/gam-5-98-red-deck-place.dck	aggro	geneticaidecks/GAM_5_98_Red Deck Place Generated Deck_39_19.dck	22L/23c/15s/1.84
+decks/hazoret-aggro.dck	aggro	quest/precons/Hazoret Aggro.dck	24L/23c/12s/1.83
+decks/gam-17-5-affinity-modern-robots.dck	aggro	geneticaidecks/GAM_17_5_Affinity Modern Robots Generated Deck_19_15.dck	22L/26c/0s/1.37
+decks/lightning-aggro.dck	aggro	quest/precons/Lightning Aggro.dck	22L/21c/15s/2.05
+decks/angelic-might.dck	midrange	quest/precons/Angelic Might.dck	25L/21c/5s/3.06
+decks/bestial-strength.dck	midrange	quest/precons/Bestial Strength.dck	26L/22c/8s/2.97
+decks/dovin-architect-of-law.dck	midrange	quest/precons/Dovin, Architect of Law.dck	26L/21c/11s/2.94
+decks/liliana-the-necromancer.dck	midrange	quest/precons/Liliana, the Necromancer.dck	26L/21c/12s/3.32
+decks/sarkhan-dragonsoul.dck	midrange	quest/precons/Sarkhan, Dragonsoul.dck	26L/21c/12s/3.41
+decks/second-sun-control.dck	control	quest/precons/Second Sun Control.dck	26L/1c/25s/3.32
+decks/dangerous-knowledge.dck	control	quest/precons/Dangerous Knowledge.dck	25L/14c/21s/3.14
+decks/groundbreaker.dck	control	quest/precons/Groundbreaker.dck	24L/13c/22s/3.08
+decks/deep-freeze.dck	control	quest/precons/Deep Freeze.dck	24L/12c/15s/2.78
+decks/dominator.dck	control	quest/precons/Dominator.dck	26L/13c/16s/2.94
+decks/gal-11-49-sneak-show-and.dck	combo	geneticaidecks/GAL_11_49_Sneak Show And Generated Deck_46_19.dck	25L/13c/10s/4.46
+decks/infect-and-defile.dck	combo	quest/precons/Infect and Defile.dck	23L/15c/16s/2.95
+decks/phyrexian-poison.dck	combo	quest/precons/Phyrexian Poison.dck	26L/20c/9s/3.0
+decks/ultimate-sacrifice.dck	combo	quest/precons/Ultimate Sacrifice.dck	24L/26c/6s/2.47
+decks/rituals-of-rebirth.dck	combo	quest/precons/Rituals of Rebirth.dck	24L/23c/13s/3.72
