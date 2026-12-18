@@ -22,6 +22,7 @@ pub mod fight;
 pub mod group;
 pub mod hidden;
 pub mod plan;
+pub mod playout;
 pub mod prof;
 
 use std::cell::RefCell;
@@ -103,6 +104,12 @@ pub struct Metrics {
     pub waited: Duration,
     /// What the background thread did (written when the player is dropped).
     pub plan: plan::PlanStats,
+    /// Decisions that were played out, the play-outs, and the time of those decisions.
+    pub played_out: u64,
+    pub playouts: u64,
+    pub playout_total: Duration,
+    /// Of those decisions, the ones where another option than the one-ply choice won.
+    pub playout_changed: u64,
 }
 
 impl Metrics {
@@ -260,6 +267,10 @@ pub struct Ai {
     declined: i32,
     /// Time spent waiting in the decision that is being made.
     waiting: Duration,
+    /// Plays options out to the end of a few turns, see [`playout`]. On by default (3 turns, 300 ms a decision).
+    pub playouts: playout::Config,
+    /// What the last search of play-outs found, if asked to keep it (for the tests).
+    pub found: Option<playout::Found>,
 }
 
 impl Ai {
@@ -288,6 +299,8 @@ impl Ai {
             asked: Instant::now(),
             declined: -1,
             waiting: Duration::ZERO,
+            playouts: playout::Config::default(),
+            found: None,
         }
     }
 
@@ -300,6 +313,12 @@ impl Ai {
     /// Without planning ahead: decides only when asked, as before stage 4.
     pub fn unplanned(mut self) -> Self {
         self.planning = false;
+        self
+    }
+
+    /// Without play-outs: decides by looking at the table as it is, as before they came in.
+    pub fn without_playouts(mut self) -> Self {
+        self.playouts.on = false;
         self
     }
 
@@ -474,6 +493,8 @@ impl Ai {
         let mut report = Report { pass: base.score, tried: Vec::new() };
         // the best so far: its score, where it is in `d.choices`, and what its first choice was found best with
         let mut best: Option<(i64, usize, Option<Pin>)> = None;
+        // every way of acting that was found clearly better than passing, for the play-outs
+        let mut eligible: Vec<(i64, usize, Option<Pin>)> = Vec::new();
         for c in candidates {
             if sims >= self.budget.sims || started.elapsed() > self.budget.time {
                 break;
@@ -519,8 +540,27 @@ impl Ai {
                     Some((_, _, last)) if Self::is_free(g, c) => needs.max(last + MARGIN),
                     _ => needs,
                 };
-                if score >= needs && best.as_ref().is_none_or(|(b, ..)| score > *b) {
-                    best = Some((score, index, pin));
+                if score >= needs {
+                    if self.playouts.on {
+                        eligible.push((score, index, pin.clone()));
+                    }
+                    if best.as_ref().is_none_or(|(b, ..)| score > *b) {
+                        best = Some((score, index, pin));
+                    }
+                }
+            }
+        }
+        if self.playouts.on && !eligible.is_empty() {
+            let seed = self.rng.below(1 << 30) as i64;
+            let chosen = self.play_out(g, me, &stats, &d.choices, &eligible, pass, seed);
+            if let Some(chosen) = chosen {
+                let was = best.as_ref().map(|(_, i, _)| *i);
+                best = chosen.map(|k| {
+                    let (score, index, pin) = eligible[k].clone();
+                    (score, index, pin)
+                });
+                if best.as_ref().map(|(_, i, _)| *i) != was {
+                    self.metrics.borrow_mut().playout_changed += 1;
                 }
             }
         }
@@ -565,6 +605,55 @@ impl Ai {
 }
 
 impl Ai {
+    /// Plays out passing and the best of the actions that were found better than that. `Some(None)`: pass is best;
+    /// `Some(Some(k))`: `eligible[k]`; `None`: nothing was found, so the one-ply choice stands.
+    #[allow(clippy::too_many_arguments)]
+    fn play_out(
+        &mut self,
+        g: &Game,
+        me: PlayerId,
+        stats: &DeckStats,
+        choices: &[Choice],
+        eligible: &[(i64, usize, Option<Pin>)],
+        pass: usize,
+        seed: i64,
+    ) -> Option<Option<usize>> {
+        let started = Instant::now();
+        // one way for each action, the best one, and the best few of them
+        let mut ways: Vec<usize> = Vec::new();
+        let mut order: Vec<usize> = (0..eligible.len()).collect();
+        order.sort_by_key(|k| std::cmp::Reverse(eligible[*k].0));
+        for k in order {
+            if ways.len() + 1 >= self.playouts.options {
+                break;
+            }
+            if !ways.iter().any(|w| eligible[*w].1 == eligible[k].1) {
+                ways.push(k);
+            }
+        }
+        let mut opts = vec![playout::Opt { choice: None, pin: None, order: Vec::new() }];
+        opts.extend(ways.iter().map(|k| playout::Opt {
+            choice: Some(choices[eligible[*k].1].clone()),
+            pin: eligible[*k].2.clone(),
+            order: Vec::new(),
+        }));
+        let _ = pass;
+        let found = {
+            let _t = prof::span("playouts");
+            playout::search(g, me, stats, &opts, &self.playouts, seed, true)
+        };
+        let mut m = self.metrics.borrow_mut();
+        m.played_out += 1;
+        m.playouts += found.values.iter().map(|(_, n)| *n as u64).sum::<u64>();
+        m.playout_total += started.elapsed();
+        drop(m);
+        let best = found.best;
+        if self.keep_report {
+            self.found = Some(found);
+        }
+        Some(best?.checked_sub(1).map(|i| ways[i]))
+    }
+
     /// What it costs to plan, so far.
     pub fn planning_stats(&self) -> plan::PlanStats {
         self.planner.as_ref().map(Planner::stats).unwrap_or_default()
@@ -744,6 +833,21 @@ impl Ai {
                 Some(answer) => answer,
                 None => self.simple.decide(g, d),
             },
+            Question::OrderTriggers if self.playouts.on => {
+                let seed = self.rng.below(1 << 30) as i64;
+                let started = Instant::now();
+                let _t = prof::span("playouts (order)");
+                let order = playout::order_triggers(g, d, &self.playouts, seed);
+                if order.is_some() {
+                    let mut m = self.metrics.borrow_mut();
+                    m.played_out += 1;
+                    m.playout_total += started.elapsed();
+                }
+                match order {
+                    Some(order) if d.allows(&order) => order,
+                    _ => (0..d.max.min(d.choices.len())).collect(),
+                }
+            }
             _ => {
                 let _t = prof::span("answer::choose (other)");
                 match answer::choose(g, d, &mut self.memory) {

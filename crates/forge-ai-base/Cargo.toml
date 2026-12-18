@@ -10,6 +10,5 @@ publish.workspace = true
 forge-cards = { path = "../forge-cards" }
 forge-engine = { path = "../forge-engine" }
 
-
 [lints]
 workspace = true
