@@ -15,7 +15,7 @@ use crate::fight::{Fighter, Plan, Scene, blocked_profitably, can_destroy, cost_t
 
 /// Whether to keep creatures at home that could be needed to block, as Forge does for a deck that is not an aggro deck
 /// (`pilotsNonAggroDeck`): one stays only if what it would block costs more life than it deals.
-const KEEPS_BLOCKERS: bool = true;
+const KEEPS_BLOCKERS: bool = false;
 
 /// What came of looking at the attack.
 #[derive(Clone, Debug, Default)]
