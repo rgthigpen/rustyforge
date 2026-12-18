@@ -1,5 +1,6 @@
 //! Command-line tools for the card scripts.
 
+mod aicrowd;
 mod aivs;
 mod bench;
 mod combats;
@@ -41,6 +42,8 @@ Usage: forge [--res DIR] COMMAND
                             judge the AI of forge-ai against the accepted one (forge-ai-base), see docs/AI_BUGS.md;
                             run it in the repository's folder (it reads bench/ and runs cargo test); planning is off
   crowd [CARD|TOKEN]...     how long a turn takes with 50 to 500 of the same for each of two players
+  ai-crowd KIND N [rush] [base]  the AI plays a turn on N of KIND for each player, and where its time went
+                            (rush: the first player attacks with everything; base: the accepted AI)
 
   check [-v]      load every card and token script and count problems (-v lists them)
   show NAME       print one card as the engine sees it
@@ -211,6 +214,10 @@ fn main() -> ExitCode {
         }
         ["bench", ref rest @ ..] => bench::run(&res, rest, planning_given.then_some(planning)),
         ["crowd", ref kinds @ ..] => crowd::run(&res, kinds),
+        ["ai-crowd", kind, n] => aicrowd::run(&res, kind, n.parse().unwrap_or(50), false, false),
+        ["ai-crowd", kind, n, "base"] => aicrowd::run(&res, kind, n.parse().unwrap_or(50), false, true),
+        ["ai-crowd", kind, n, "rush", "base"] => aicrowd::run(&res, kind, n.parse().unwrap_or(50), true, true),
+        ["ai-crowd", kind, n, "rush"] => aicrowd::run(&res, kind, n.parse().unwrap_or(50), true, false),
         ["decks", dir, n, ref rest @ ..] if rest.len() <= 2 => {
             let seed = number(rest, 0, Some(1));
             games::write_decks(&res, dir, (number(&[n], 0, None), seed), rest.get(1).copied(), format)

@@ -10,5 +10,9 @@ publish.workspace = true
 forge-cards = { path = "../forge-cards" }
 forge-engine = { path = "../forge-engine" }
 
+[dev-dependencies]
+# the accepted version, to see that a faster way of deciding decides the same
+forge-ai-base = { path = "../forge-ai-base" }
+
 [lints]
 workspace = true
