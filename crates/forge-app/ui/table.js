@@ -449,7 +449,8 @@ window.Table = (() => {
       stopLine(ctx, p, 796, 190, 330);
       const left = p.command.length ? 330 + p.command.length * 72 : 300;
       row([...field.lands, ...field.rest], Math.max(left, 290), 900, () => 36, 72, ctx);
-      row(field.front, 300, 1200, (x) => g.crackY(x + 48) - 150, 92, ctx);
+      // as far as the life and the stops, which stand at the right
+      row(field.front, 300, 780, (x) => g.crackY(x + 48) - 160, 92, ctx);
       return;
     }
     // a plate of its own: the library and who it is on the left, their cards to the right
@@ -467,15 +468,15 @@ window.Table = (() => {
     who.append(el("span", "life", { position: "static", display: "block", marginTop: "-10px", fontSize: "96px", fontWeight: 700, letterSpacing: "-2px" }, String(p.life)));
     who.setAttribute("aria-label", `${p.name}, ${p.life} life`);
     ctx.layer.append(lifeTotal(ctx, who, p.id));
-    ctx.lives.set(p.id, [x0 + 70, ny + 70]);
+    ctx.lives.set(p.id, [x0 + 62, ny + 56]);
     playerCounters(ctx, p, x0 + 118, ny + 34, 22);
     stopLine(ctx, p, x0 + 26, ny + 112, 114, { size: 14, align: "left", lines: 3 });
     if (p.monarch) word(ctx, "Monarch", x0 + 26, ny - 20, { size: 17, fg: "var(--gold)" });
     commandZone(ctx, p, x1 - 74, 130, 50);
     const right = x1 - (p.command.length ? 90 : 16);
-    row(field.lands, x0 + 150, right, () => 40, 52, ctx);
-    row(field.rest, x0 + 150, right, () => 124, 48, ctx);
-    row(field.front, x0 + 150, x1 - 16, (x) => g.crackY(x + 40) - 120, 72, ctx);
+    row(field.lands, x0 + 160, right, () => 40, 52, ctx);
+    row(field.rest, x0 + 160, right, () => 124, 48, ctx);
+    row(field.front, x0 + 160, x1 - 16, (x) => g.crackY(x + 40) - 130, 72, ctx);
   }
 
   function mine(ctx, g, p, board) {
@@ -496,8 +497,14 @@ window.Table = (() => {
       word(ctx, "×" + m.n, 70 + i * 74, 704, { size: 30, weight: 600, big: true, fg: "var(--gold)", z: 420 });
     });
     const field = sortField(p.battlefield);
-    row([...field.front, ...field.rest], 300, 850, (x) => g.crackY(x + 48) + 58, 96, ctx);
-    row(field.lands, 270, 850, () => (multi ? 592 : 572), 72, ctx);
+    // the whole width of your side, up to the stack; while a question puts its words there, only up to them. The
+    // creatures lie clear under the names of the steps, the lands under them, the hand under those.
+    const a = ctx.ask;
+    const wordless = !a || a.priority || a.asks === "Attack" || (a.asks === "Block" && a.blocks);
+    const wide = wordless ? 1210 : 870;
+    const clear = p.command.length ? 856 : 950;
+    row([...field.front, ...field.rest], 300, wide, (x) => g.crackY(x + 48) + 68, 96, ctx);
+    row(field.lands, 270, clear, () => 604, 70, ctx);
     commandZone(ctx, p, 866, 596, 72);
     if (p.command.some((c) => c.commander)) {
       // how often it was cast from the command zone
