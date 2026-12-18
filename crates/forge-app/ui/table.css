@@ -3,6 +3,7 @@
 html, body { margin: 0; height: 100%; overflow: hidden; }
 #stage { position: absolute; left: 0; top: 0; width: 1440px; height: 900px; overflow: hidden; transform-origin: 0 0;
   font-size: 20px; line-height: 1.15; user-select: none; -webkit-user-select: none; }
+#stage.fill { overflow: visible; }
 #stage > * { position: absolute; }
 :where(#stage) button { border: 0; margin: 0; padding: 0; background: none; font: inherit; color: inherit; cursor: pointer; text-align: left; }
 .layer { left: 0; top: 0; width: 1440px; height: 900px; pointer-events: none; }
@@ -38,7 +39,14 @@ html, body { margin: 0; height: 100%; overflow: hidden; }
 .word { position: absolute; white-space: nowrap; }
 .life { position: absolute; line-height: .92; white-space: nowrap; }
 .pip { position: absolute; border-radius: 50%; display: flex; align-items: center; justify-content: center; pointer-events: none; }
-.step { position: absolute; height: 44px; padding: 0 10px; white-space: nowrap; transform-origin: left center; }
+.step { position: absolute; height: 44px; padding: 0 2px; display: flex; align-items: center; gap: 6px; border: 0; background: none; cursor: pointer; white-space: nowrap; transform-origin: left center; }
+.stud { flex: none; display: block; border-radius: 50%; }
+.stoprow { position: absolute; display: flex; align-items: center; }
+.stopbtn { display: flex; align-items: center; justify-content: center; border: 0; padding: 0; background: none; cursor: pointer; }
+.stopgap { flex: none; display: block; }
+.peek-name { position: absolute; transform: translateX(-50%); white-space: nowrap; pointer-events: none; }
+.sickmark { position: absolute; right: -6px; top: -6px; display: none; box-sizing: border-box; border-radius: 50%; pointer-events: none; z-index: 5; }
+body[data-sick=marked] .card .sickmark { display: block; }
 .tag { position: absolute; width: 150px; text-align: center; white-space: nowrap; pointer-events: none; }
 .ways { position: absolute; display: flex; flex-direction: column; gap: 2px; pointer-events: auto; }
 .way { white-space: nowrap; text-align: left; padding: 0 6px !important; }

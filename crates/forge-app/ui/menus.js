@@ -67,6 +67,7 @@ window.Menus = (() => {
     host.invoke("catalog").then((c) => {
       m.catalog = c;
       m.settings = c.settings;
+      host.look?.();
       m.setup = c.setup;
       while (m.setup.seats.length < 3) m.setup.seats.push({ name: ["Ada", "Ben", "Cleo"][m.setup.seats.length], seated: true, ai: "Simple", deck: "random:colors", bracket: 5 });
       fitDecks();
@@ -625,36 +626,6 @@ window.Menus = (() => {
 
   // ---- settings and credits -----------------------------------------------------------------------------------
 
-  function settings(layer, stage) {
-    const low = (pts) => pts.map(([x, y]) => [x, y + 240]);
-    stage.insertAdjacentHTML("beforeend", window.Skin.slab({ crack: low(along(-20, 1460)), warm: low(along(-20, 300)), hot: low(along(40, 300)), white: low(along(150, 294)), glows: [{ pts: low(along(-20, 300)), w: 40, o: 0.6 }] }));
-    stage.lastChild.classList.add("svg-layer");
-    stage.append(layer);
-    const s = m.settings;
-    layer.append(el("h2", "engraved screen-title", { left: "40px", top: "36px" }, "Settings"));
-    layer.append(word("Your name", 60, 190, "dim label"));
-    const name = el("input", "find name-input", { left: "300px", top: "172px" });
-    name.setAttribute("aria-label", "Your name");
-    name.value = s.name;
-    name.onchange = () => { s.name = name.value.trim() || "You"; host.invoke("save_settings", { settings: s }); };
-    layer.append(name);
-    layer.append(word("Card pictures", 60, 290, "dim label"));
-    const row = el("div", "formats", { left: "300px", top: "282px", transform: "none" });
-    for (const [on, text] of [[true, "Download from Scryfall"], [false, "Don't download"]]) {
-      const b = el("button", "format" + (s.pictures === on ? " on" : ""), null, text);
-      b.onclick = () => { s.pictures = on; host.invoke("save_settings", { settings: s }); host.draw(); };
-      row.append(b);
-    }
-    layer.append(row);
-    layer.append(word("Your decks", 60, 390, "dim label"));
-    layer.append(word(m.catalog?.own ?? "", 300, 392, "path"));
-    if (m.catalog?.forge) {
-      layer.append(word("Forge's decks", 60, 446, "dim label"));
-      layer.append(word(`${m.catalog.forge} (only read)`, 300, 448, "path"));
-    }
-    layer.append(button("Back", 24, 838, "corner", () => { m.screen = "main"; host.draw(); }));
-  }
-
   function credits(layer, stage) {
     stage.insertAdjacentHTML("beforeend", window.Skin.slab({ crack: [[-20, 2000], [1460, 2000]] }));
     stage.lastChild.classList.add("svg-layer");
@@ -671,6 +642,11 @@ window.Menus = (() => {
     layer.append(button("Back", 24, 838, "corner", () => { m.screen = "main"; host.draw(); }));
   }
 
+  // the decks, read again (what the settings say about which are listed) and what is wrong with them
+  function refreshDecks() {
+    host.invoke("catalog").then((c) => { m.catalog = c; refresh(); host.draw(); }).catch(() => {});
+  }
+
   // ---- drawing and keys ---------------------------------------------------------------------------------------
 
   function draw(stage, h) {
@@ -685,7 +661,7 @@ window.Menus = (() => {
     if (m.screen === "decks") { window.Decks.draw(stage, host); return; }
     if (m.screen === "setup" && m.setup) setupTable(layer, stage);
     else if (m.screen === "picker" && m.pick) picker(layer, stage);
-    else if (m.screen === "settings" && m.settings) settings(layer, stage);
+    else if (m.screen.startsWith("settings") && m.settings) window.Settings.draw(layer, stage, api);
     else if (m.screen === "credits") credits(layer, stage);
     else { m.screen = "main"; mainMenu(layer, stage); }
     if (m.ask) askPanel(layer);
@@ -699,8 +675,10 @@ window.Menus = (() => {
       else if (e.key === "Enter") { const a = m.ask; m.ask = null; a.go(); }
       return true;
     }
+    if (window.Settings.rebinding?.() && m.screen.startsWith("settings")) return window.Settings.key(e);
     if (e.key === "Escape") {
       if (m.more) m.more = false;
+      else if (m.screen === "settings-playing" || m.screen === "settings-table") m.screen = "settings";
       else if (m.screen === "picker") { closePicker(); return true; }
       else if (m.screen === "main") { if (inGame()) { host.back(); return true; } }
       else m.screen = "main";
@@ -708,7 +686,7 @@ window.Menus = (() => {
       return true;
     }
     if (e.key === "Enter") {
-      if (e.target?.tagName === "INPUT" && m.screen === "settings") return false;
+      if (e.target?.tagName === "INPUT" && m.screen.startsWith("settings")) return false;
       if (m.screen === "setup") start();
       else if (m.screen === "picker") choose();
       else if (m.screen === "main") { if (inGame()) host.back(); else leaveFirst("", openSetup); }
@@ -720,5 +698,7 @@ window.Menus = (() => {
   // the builder with a deck, by its id
   const build = (id) => window.Decks.open(host, id);
 
+  // what the settings screens use of the menus
+  const api = { word, button, el, px, along, state: m, get host() { return host; }, refreshDecks, refresh };
   return { draw, key, load, state: m, openSetup, tryDeck, build };
 })();

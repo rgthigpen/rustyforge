@@ -138,7 +138,7 @@ fn decks_from_every_source() {
     // Forge's Commander precons have their commander
     assert!(decks.iter().filter(|k| k.source == Source::CommanderPrecon).all(|k| !k.deck.commander.is_empty()));
     // RustyForge's own folder is made, and a deck put there is read
-    let own = w.folders.own.clone();
+    let own = w.folders.own();
     assert!(own.is_dir());
     let file = own.join("zz-menus-test.dck");
     std::fs::write(&file, deck(&[(4, "Lightning Bolt"), (56, "Mountain")], &[]).text()).expect("a deck");

@@ -323,3 +323,47 @@ select.plain option { background: #1b1d20; color: var(--ink); }
 .dk-line-note { color: #ffa65a; font-weight: 600; text-shadow: 0 0 8px rgba(255, 90, 20, .6), 0 2px 3px #000; }
 .dk-lines::-webkit-scrollbar { width: 10px; }
 .dk-lines::-webkit-scrollbar-thumb { background: #3a3e43; border-radius: 5px; }
+
+/* stops: a drilled hole in the steel, or a drop of molten metal in it where play stops */
+:root { --later-minor: #a39d94; }
+.stud { background: #131416; box-shadow: inset 0 2px 4px #000, 0 1px 0 rgba(255, 255, 255, .14); }
+.stud.on { background: radial-gradient(circle at 38% 34%, #fff6d0 0, #ffc45a 34%, #ff7d1c 70%, #d2440c 100%); box-shadow: 0 0 0 1.5px #0b0c0e, 0 0 9px 2px rgba(255, 140, 26, .85); }
+.stopbtn:hover .stud, .step:hover .stud { outline: 2px solid var(--gold); outline-offset: 2px; }
+.peek-name { font: 700 24px var(--gothic); color: var(--gold); text-shadow: 0 0 10px rgba(255, 140, 26, .6), 0 2px 3px #000; }
+/* summoning sickness: faded, grey, or marked with an hourglass */
+.sickmark { background: #2b2f33; box-shadow: 0 0 0 2px #0b0c0e, 0 3px 5px rgba(0, 0, 0, .8); }
+body[data-sick=faded] .card.sick > .face { filter: saturate(.55) brightness(.82); }
+body[data-sick=grey] .card.sick > .face { filter: grayscale(1) brightness(.62); }
+/* the speed of what moves on the table (the settings) */
+.card { transition: box-shadow var(--move, .25s) ease, filter var(--move, .25s) ease; }
+/* the log, beside the table */
+.log-beside { position: absolute; left: 1120px; top: 230px; width: 310px; height: 440px; overflow: hidden; box-sizing: border-box; padding: 10px 12px; border-radius: 4px; background: rgba(6, 7, 8, .62); color: var(--ink-soft); font: 600 15px/1.3 var(--face); white-space: pre-wrap; pointer-events: none; z-index: 1500; display: flex; flex-direction: column; justify-content: flex-end; }
+
+/* the settings */
+.sheading { color: #c4bfb7; text-shadow: 0 -3px 2px #050506, 0 2px 1px rgba(255, 255, 255, .28); }
+.sheading .chev { color: var(--ink-faint); font-family: var(--face); }
+.sheading.open:hover { color: var(--gold); }
+.slabel { font-family: var(--face); font-weight: 600; color: #aaa49b; text-shadow: 0 -1px 1px #050506, 0 1px 1px rgba(255, 255, 255, .12); }
+.sopt { font-family: var(--face); font-weight: 600; color: var(--ink-soft); text-shadow: var(--shadow); text-decoration: underline; text-decoration-color: #6f6a63; text-decoration-thickness: 2px; text-underline-offset: 6px; }
+.sopt:not(.on):not(:disabled):hover { color: var(--gold); }
+.sopt.on { color: var(--gold); text-decoration-color: #ffb12b; text-decoration-thickness: 3px; text-shadow: 0 0 10px rgba(255, 140, 26, .45), 0 2px 3px #000; }
+.sopt.off { color: #77716a; text-decoration-color: transparent; }
+.snote { font-family: var(--face); font-weight: 600; color: var(--ink-faint); text-shadow: var(--shadow); }
+.spath { font-family: var(--face); font-weight: 600; color: var(--ink-dim); text-shadow: var(--shadow); }
+.sbox { background: #2b2f33; color: var(--gold); font-family: var(--gothic); font-weight: 700; text-shadow: var(--shadow); box-shadow: 0 0 0 2px #0b0c0e; }
+.sbox.on { box-shadow: 0 0 0 2px #0b0c0e, 0 0 0 4px #ffb12b, 0 0 16px 4px rgba(255, 140, 26, .55); }
+.sbox.later { background: #121315; color: #77716a; box-shadow: inset 0 4px 9px #000, 0 1px 0 rgba(255, 255, 255, .1); }
+.cap { background: #2b2f33; color: #efe9df; font-family: var(--face); text-shadow: 0 -1px 1px #050506, 0 1px 1px rgba(255, 255, 255, .2); box-shadow: 0 0 0 2px #0b0c0e, 0 3px 0 #0b0c0e, inset 0 1px 0 rgba(255, 255, 255, .18); }
+.caps.binding .cap { background: radial-gradient(circle at 40% 30%, #ffdf8e, #ff9d33 60%, #e2500f); color: #1c0a00; box-shadow: 0 0 0 2px #0b0c0e, 0 0 14px 3px rgba(255, 140, 26, .7); }
+.keyword { font-family: var(--face); font-weight: 600; color: var(--ink-soft); text-shadow: var(--shadow); margin-left: 4px; }
+.keyword.binding { color: var(--gold); }
+.turnword { font-family: var(--gothic); color: var(--ink-soft); text-shadow: 0 2px 4px #000; }
+.turnword.mine { color: var(--gold); }
+.shape { background: #08090a; box-shadow: 0 0 0 2px #0b0c0e, 0 3px 6px rgba(0, 0, 0, .7); }
+.shape.on { box-shadow: 0 0 0 2px #0b0c0e, 0 0 0 4px #ffb12b, 0 0 16px 4px rgba(255, 140, 26, .5); }
+.shape-in { background: #2e3236; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .06); }
+/* what a summoning sick creature looks like, shown in the settings whatever is chosen now */
+.card.demo-faded > .face { filter: saturate(.55) brightness(.82); }
+.card.demo-grey > .face { filter: grayscale(1) brightness(.62); }
+.card.demo-marked > .face { filter: none !important; }
+.card.demo-marked .sickmark { display: block; }

@@ -7,12 +7,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
 use forge_engine::decide::{Choice, Refusal, Then};
-use forge_engine::rules::Phase;
 use forge_engine::state::CardId;
 use forge_engine::{Agent, Decision, Game, PlayerId, Question};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter};
 
+use forge_app::setup::Settings;
+use forge_app::stops::{self, Facts, GameStops};
 use forge_app::{trial, view};
 
 /// What the window sends back.
@@ -52,6 +53,9 @@ pub struct Seat {
     replay: VecDeque<(Decision, Vec<usize>)>,
     /// How many actions were tried, for the chance in each copy.
     tries: i64,
+    /// The stops of every player for this game, changed from the window; and the settings, which can change too.
+    stops: Arc<Mutex<GameStops>>,
+    settings: Arc<Mutex<Settings>>,
 }
 
 /// An answer that is never allowed: the engine ends the game with it.
@@ -77,6 +81,8 @@ impl Seat {
         answers: mpsc::Receiver<Reply>,
         stop: Arc<AtomicBool>,
         asked: Arc<Mutex<Option<Value>>>,
+        stops: Arc<Mutex<GameStops>>,
+        settings: Arc<Mutex<Settings>>,
     ) -> Self {
         let dump = std::env::var_os("RUSTYFORGE_DUMP").map(|dir| (dir.into(), 0));
         let tries =
@@ -95,32 +101,41 @@ impl Seat {
             dump,
             replay: VecDeque::new(),
             tries,
+            stops,
+            settings,
         }
     }
 
-    /// Whether priority is passed without asking: nobody wants to be asked in every upkeep.
+    fn settings(&self) -> Settings {
+        self.settings.lock().map(|s| s.clone()).unwrap_or_default()
+    }
+
+    /// Whether priority is passed without asking: Forge's rule, with the stops of the player whose turn it is
+    /// (`forge_app::stops`).
     fn quiet(&self, game: &Game, d: &Decision) -> bool {
-        // mana alone is not worth stopping for: there is nothing to spend it on
-        if d.choices.iter().all(|c| matches!(c, Choice::Pass | Choice::MakeMana(..))) {
-            return true;
-        }
-        if !game.stack.is_empty() {
-            return false;
-        }
-        if self.pass_turn == Some(game.turn) {
-            return true;
-        }
-        let own = game.active == d.player;
-        match game.phase {
-            Phase::Main1 | Phase::Main2 => !own,
-            Phase::DeclareBlockers | Phase::DeclareAttackers => false,
-            Phase::End => own,
-            _ => true,
+        let facts = Facts {
+            stack: !game.stack.is_empty(),
+            only_mana: d.choices.iter().all(|c| matches!(c, Choice::Pass | Choice::MakeMana(..))),
+            passing_turn: self.pass_turn == Some(game.turn),
+            stop: self.stops.lock().is_ok_and(|s| s.stops_at(usize::from(game.active.0), game.phase)),
+        };
+        stops::quiet(&facts, &self.settings())
+    }
+
+    /// Waits before priority is passed without asking, so that the turn can be followed.
+    fn wait(&self) {
+        let ms = u64::from(self.settings().wait_ms);
+        let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+        while std::time::Instant::now() < end && !self.stop.load(Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(25));
         }
     }
 
     /// Sends a question to the window, and keeps it for a window that is reloaded.
-    fn show(&mut self, ask: Value) {
+    fn show(&mut self, mut ask: Value) {
+        if let Ok(stops) = self.stops.lock() {
+            ask["stops"] = json!(stops.players);
+        }
         if let Ok(mut asked) = self.asked.lock() {
             *asked = Some(ask.clone());
         }
@@ -276,6 +291,7 @@ impl Agent for Seat {
             _ => self.blocks = None,
         }
         if d.question == Question::Priority && self.quiet(game, d) {
+            self.wait();
             return vec![0];
         }
         let ask = self.question(game, d);
@@ -294,7 +310,8 @@ impl Agent for Seat {
                 Reply::Pick(answer)
                     if d.question == Question::Priority
                         && answer.len() == 1
-                        && d.choices.get(answer[0]).is_some_and(trial::is_tried) =>
+                        && d.choices.get(answer[0]).is_some_and(trial::is_tried)
+                        && self.settings().try_first =>
                 {
                     match self.try_choice(game, d, answer[0]) {
                         Tried::Confirmed => return answer,

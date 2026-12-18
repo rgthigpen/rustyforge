@@ -181,7 +181,7 @@ pub fn printing<'a>(ix: &'a Index, line: &Line) -> Option<&'a Printing> {
     let own = line.set.as_deref().and_then(|set| ix.printings.find(&line.name, set, line.art.as_deref()));
     own.or_else(|| {
         let it = ix.get(&line.name)?;
-        it.printings.get(it.default)
+        it.printings.get(ix.default_of(it))
     })
 }
 
@@ -363,7 +363,7 @@ pub fn detail(ix: &Index, name: &str) -> Option<Value> {
         })
         .collect();
     v["printings"] = json!(printings);
-    v["default"] = json!(item.default);
+    v["default"] = json!(ix.default_of(item));
     let formats: Vec<Value> = ix.shown_formats(item).into_iter().map(|(f, l)| json!({ "name": f, "legal": l.word() })).collect();
     v["formats"] = json!(formats);
     Some(v)
@@ -384,7 +384,7 @@ fn file_for(dir: &Path, name: &str) -> String {
 
 /// Saves a deck into RustyForge's folder: over itself if it came from there, else as a new file. Its id.
 pub fn save(world: &World, d: &Draft) -> Result<String, String> {
-    let id = save_in(&world.folders.own, d)?;
+    let id = save_in(&world.folders.own(), d)?;
     world.read_decks();
     Ok(id)
 }

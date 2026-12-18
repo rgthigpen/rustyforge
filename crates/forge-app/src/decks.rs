@@ -201,21 +201,33 @@ impl Source {
 }
 
 /// The folders decks are read from.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Folders {
     pub res: PathBuf,
-    pub own: PathBuf,
+    /// The player's own decks; it can be moved (the settings).
+    own: std::sync::RwLock<PathBuf>,
     pub forge_user: Option<PathBuf>,
 }
 
 impl Folders {
     pub fn new(res: &Path) -> Self {
-        Self { res: res.to_owned(), own: own_dir(), forge_user: forge_decks_dir(res) }
+        Self { res: res.to_owned(), own: std::sync::RwLock::new(own_dir()), forge_user: forge_decks_dir(res) }
+    }
+
+    /// The folder of the player's own decks.
+    pub fn own(&self) -> PathBuf {
+        self.own.read().map(|p| p.clone()).unwrap_or_default()
+    }
+
+    pub fn set_own(&self, dir: PathBuf) {
+        if let Ok(mut own) = self.own.write() {
+            *own = dir;
+        }
     }
 
     pub fn dir(&self, source: Source) -> Option<PathBuf> {
         match source {
-            Source::Own => Some(self.own.clone()),
+            Source::Own => Some(self.own()),
             Source::ForgeUser => self.forge_user.clone(),
             Source::Precon => Some(self.res.join("quest").join("precons")),
             Source::CommanderPrecon => Some(self.res.join("quest").join("commanderprecons")),
@@ -271,11 +283,40 @@ pub fn app_dir() -> PathBuf {
     }
 }
 
-/// RustyForge's decks; made the first time.
+/// RustyForge's decks; made the first time. The folder the settings name, if they name one.
 pub fn own_dir() -> PathBuf {
-    let dir = app_dir().join("decks");
+    let chosen: crate::setup::Settings = crate::setup::load(&crate::setup::settings_file());
+    let dir = if chosen.decks_folder.trim().is_empty() { app_dir().join("decks") } else { PathBuf::from(chosen.decks_folder) };
     let _ = std::fs::create_dir_all(&dir);
     dir
+}
+
+/// Moves every deck file of one folder into another (the folders under it too), keeping what is already in the new
+/// folder. Returns how many were moved. Only `.dck` files are touched.
+pub fn move_decks(from: &Path, to: &Path) -> Result<usize, String> {
+    if from == to {
+        return Ok(0);
+    }
+    std::fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    let mut moved = 0;
+    let mut files = Vec::new();
+    walk(from, from, &mut files);
+    for rel in files {
+        let (src, dst) = (from.join(&rel), to.join(&rel));
+        if dst.exists() {
+            continue;
+        }
+        if let Some(dir) = dst.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
+        // across disks a rename fails: copy, then delete
+        if std::fs::rename(&src, &dst).is_err() {
+            std::fs::copy(&src, &dst).map_err(|e| format!("{}: {e}", dst.display()))?;
+            std::fs::remove_file(&src).map_err(|e| format!("{}: {e}", src.display()))?;
+        }
+        moved += 1;
+    }
+    Ok(moved)
 }
 
 /// Forge's decks folder, as `ForgeProfileProperties` finds it: `decksDir` or `userDir` in `forge.profile.properties`
@@ -347,7 +388,7 @@ mod tests {
 
     #[test]
     fn paths_stay_in_their_folder() {
-        let folders = Folders { res: PathBuf::from("/nowhere"), own: PathBuf::from("/nowhere/own"), forge_user: None };
+        let folders = Folders { res: PathBuf::from("/nowhere"), own: PathBuf::from("/nowhere/own").into(), forge_user: None };
         assert!(folders.read(Source::Own, "../secret.dck").is_err());
         assert!(folders.read(Source::ForgeUser, "a.dck").is_err());
     }

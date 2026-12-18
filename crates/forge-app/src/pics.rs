@@ -91,6 +91,8 @@ struct Edition {
     tokens: String,
     /// Java: `CardEdition.getCardsLangCode`.
     lang: String,
+    /// `Core`, `Expansion`, ...
+    kind: String,
 }
 
 /// One printing: which edition, and its collector number there.
@@ -146,7 +148,7 @@ impl Index {
     }
 
     /// The printings to try for a card, the one a deck names first.
-    fn prints(&self, name: &str, wanted: Option<&(String, String)>) -> Vec<Print> {
+    fn prints(&self, name: &str, wanted: Option<&(String, String)>, rule: crate::printings::Rule) -> Vec<Print> {
         let all = self.cards.get(&name.to_lowercase()).or_else(|| {
             // a card with two halves is listed by its whole name, or by its first half
             let first = name.split(" // ").next()?;
@@ -174,7 +176,16 @@ impl Index {
                 out.push(p.clone());
             }
         }
-        for p in all {
+        // the newest first, or the oldest; sets sold in boxes before the others unless any set will do
+        let regular = |p: &Print| {
+            let e = &self.editions[p.edition];
+            crate::printings::REGULAR.contains(&e.kind.as_str()) && !crate::printings::NOT_REGULAR.contains(&e.code.as_str())
+        };
+        let mut order: Vec<&Print> = if rule.original { all.iter().rev().collect() } else { all.iter().collect() };
+        if !rule.any_set {
+            order.sort_by_key(|p| !regular(p));
+        }
+        for p in order {
             if out.len() >= TRIES {
                 break;
             }
@@ -229,6 +240,7 @@ fn parse_edition(text: &str) -> (Edition, Vec<(String, String)>, Vec<(String, St
                     "scryfallcode" => scryfall = Some(value),
                     "tokenscode" => tokens_code = Some(value),
                     "cardlang" => lang = Some(value),
+                    "type" => edition.kind = value,
                     _ => {}
                 }
             }
@@ -322,6 +334,39 @@ pub fn cache_dir() -> PathBuf {
     base.join("rustyforge").join("pics")
 }
 
+/// How many bytes the files under a folder take.
+pub fn size_of(dir: &Path) -> u64 {
+    let Ok(read) = std::fs::read_dir(dir) else { return 0 };
+    read.flatten()
+        .map(|e| match e.file_type() {
+            Ok(t) if t.is_dir() => size_of(&e.path()),
+            Ok(t) if t.is_file() => e.metadata().map_or(0, |m| m.len()),
+            _ => 0,
+        })
+        .sum()
+}
+
+/// Deletes the pictures kept in `dir`, which must be RustyForge's own picture folder (named `pics`, in a folder named
+/// `rustyforge`): nothing else is ever touched. Returns how many bytes were freed.
+pub fn clear_cache(dir: &Path) -> Result<u64, String> {
+    let named = |p: Option<&Path>, n: &str| p.and_then(Path::file_name).is_some_and(|f| f.eq_ignore_ascii_case(n));
+    if !named(Some(dir), "pics") || !named(dir.parent(), "rustyforge") {
+        return Err(format!("{} is not RustyForge's picture folder", dir.display()));
+    }
+    let freed = size_of(dir);
+    let Ok(read) = std::fs::read_dir(dir) else { return Ok(0) };
+    for e in read.flatten() {
+        let path = e.path();
+        let gone = if e.file_type().is_ok_and(|t| t.is_dir() && !t.is_symlink()) {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
+        gone.map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    Ok(freed)
+}
+
 /// Keeps to Scryfall's pace, and backs off when it says so. Java: `ScryfallRateLimiter`.
 #[derive(Default)]
 struct Pace {
@@ -378,6 +423,8 @@ pub struct Pics {
     agent: ureq::Agent,
     /// Whether pictures that are not on the disk yet are downloaded (the settings).
     downloads: std::sync::atomic::AtomicBool,
+    /// Which printing a card gets when nobody chose one (the settings).
+    rule: Mutex<crate::printings::Rule>,
 }
 
 impl Pics {
@@ -397,12 +444,25 @@ impl Pics {
             pace: Pace::default(),
             agent: config.into(),
             downloads: std::sync::atomic::AtomicBool::new(true),
+            rule: Mutex::default(),
         }
     }
 
     /// Turns downloading pictures on or off; those on the disk are shown either way.
     pub fn set_downloads(&self, on: bool) {
         self.downloads.store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Changes which printing a card gets when nobody chose one.
+    pub fn set_rule(&self, rule: crate::printings::Rule) {
+        if let Ok(mut r) = self.rule.lock() {
+            *r = rule;
+        }
+    }
+
+    /// The folder the pictures are kept in.
+    pub fn dir(&self) -> &Path {
+        &self.dir
     }
 
     fn index(&self) -> &Index {
@@ -443,7 +503,8 @@ impl Pics {
                 .set
                 .clone()
                 .or_else(|| self.wanted.read().ok().and_then(|w| w.get(&want.name.to_lowercase()).cloned()));
-            let prints = index.prints(&want.name, wanted.as_ref());
+            let rule = self.rule.lock().map(|r| *r).unwrap_or_default();
+            let prints = index.prints(&want.name, wanted.as_ref(), rule);
             let first = prints.first()?;
             let edition = &index.editions[first.edition];
             let back = if want.face == "back" { ".back" } else { "" };
@@ -581,16 +642,16 @@ mod tests {
     #[test]
     fn the_newest_printing_unless_the_deck_names_one() {
         let index = index();
-        let newest = index.prints("Forest", None);
+        let newest = index.prints("Forest", None, crate::printings::Rule::default());
         assert_eq!(index.editions[newest[0].edition].code, "M20");
-        let named = index.prints("forest", Some(&("M10".to_owned(), "2".to_owned())));
+        let named = index.prints("forest", Some(&("M10".to_owned(), "2".to_owned())), crate::printings::Rule::default());
         assert_eq!((index.editions[named[0].edition].code.as_str(), named[0].number.as_str()), ("M10", "247"));
         // each other edition once
         assert_eq!(named.len(), 2);
         // by its other code
-        let other = index.prints("Forest", Some(&("magic10".to_owned(), "1".to_owned())));
+        let other = index.prints("Forest", Some(&("magic10".to_owned(), "1".to_owned())), crate::printings::Rule::default());
         assert_eq!(other[0].number, "246");
-        let numbered = index.prints("Forest", Some(&("M10".to_owned(), "[247]".to_owned())));
+        let numbered = index.prints("Forest", Some(&("M10".to_owned(), "[247]".to_owned())), crate::printings::Rule::default());
         assert_eq!(numbered[0].number, "247");
         assert_eq!(index.art_of("Forest", &numbered[0]), 2);
     }
@@ -599,7 +660,7 @@ mod tests {
     fn addresses_as_forge_writes_them() {
         let index = index();
         let at = |name: &str, face: &str| {
-            let p = &index.prints(name, None)[0];
+            let p = &index.prints(name, None, crate::printings::Rule::default())[0];
             address(&index.editions[p.edition], &p.number, false, face)
         };
         assert_eq!(at("Baneslayer Angel", ""), "https://api.scryfall.com/cards/m10/4/en?format=image&version=normal");
@@ -630,5 +691,40 @@ mod tests {
         );
         assert_eq!(Want::parse("x|y|"), None);
         assert_eq!(Want::parse("c|y|sideways"), None);
+    }
+
+    #[test]
+    fn the_original_printing_by_the_rule() {
+        let index = index();
+        let rule = crate::printings::Rule { original: true, any_set: true };
+        let first = index.prints("Forest", None, rule);
+        assert_eq!(index.editions[first[0].edition].code, "M10");
+    }
+
+    #[test]
+    fn clearing_the_cache_touches_only_the_pictures() {
+        let base = std::env::temp_dir().join(format!("rustyforge-clear-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("rustyforge");
+        let pics = root.join("pics");
+        std::fs::create_dir_all(pics.join("cards/M10")).expect("folders");
+        std::fs::write(pics.join("cards/M10/Forest.fullborder.jpg"), [1u8; 100]).expect("file");
+        std::fs::write(pics.join("top.jpg"), [1u8; 20]).expect("file");
+        // what lies beside the pictures is not theirs to delete
+        std::fs::create_dir_all(root.join("remote")).expect("folders");
+        std::fs::write(root.join("remote/pc"), "keep").expect("file");
+        std::fs::write(base.join("other.txt"), "keep").expect("file");
+        assert_eq!(size_of(&pics), 120);
+        // not the folder above, nor any other folder
+        assert!(clear_cache(&root).is_err());
+        assert!(clear_cache(&base).is_err());
+        assert!(clear_cache(&root.join("remote")).is_err());
+        assert!(root.join("remote/pc").exists());
+        assert_eq!(clear_cache(&pics), Ok(120));
+        assert!(pics.exists());
+        assert_eq!(size_of(&pics), 0);
+        assert!(root.join("remote/pc").exists());
+        assert!(base.join("other.txt").exists());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

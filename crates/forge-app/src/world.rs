@@ -2,6 +2,7 @@
 //! can play. The window asks it for the decks to choose from, what is wrong with them, and the decks of a game.
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 
 use forge_engine::Library;
@@ -46,6 +47,9 @@ pub struct World {
     pub printings: Arc<Printings>,
     /// The card search, built the first time it is needed.
     index: OnceLock<Index>,
+    /// From the settings: Forge's own decks are listed, and decks that are not legal may be played.
+    forge_decks: AtomicBool,
+    illegal_play: AtomicBool,
 }
 
 /// The formats that the setup table names; the others are under "more…".
@@ -66,9 +70,23 @@ impl World {
             matrix: OnceLock::new(),
             printings: Arc::new(Printings::load(res)),
             index: OnceLock::new(),
+            forge_decks: AtomicBool::new(true),
+            illegal_play: AtomicBool::new(false),
         };
         world.read_decks();
         Ok(world)
+    }
+
+    /// Takes what the settings say about decks and printings.
+    pub fn apply(&self, settings: &crate::setup::Settings) {
+        self.forge_decks.store(settings.forge_decks, Ordering::SeqCst);
+        self.illegal_play.store(settings.illegal_play, Ordering::SeqCst);
+        self.printings.set_rule(settings.rule());
+    }
+
+    /// Whether Forge's own decks are listed.
+    pub fn forge_listed(&self) -> bool {
+        self.forge_decks.load(Ordering::SeqCst)
     }
 
     /// Reads every deck file again.
@@ -138,6 +156,7 @@ impl World {
         let decks = self.decks.read().map(|d| d.clone()).unwrap_or_default();
         let list: Vec<Value> = decks
             .iter()
+            .filter(|k| self.forge_listed() || k.source != Source::ForgeUser)
             .map(|k| {
                 let mut v = decks::summary(k.source, &k.path, &k.deck, &self.cards);
                 v["format"] = json!(k.format);
@@ -165,9 +184,12 @@ impl World {
         Value::Object(out)
     }
 
-    /// What is wrong with one deck for this game.
+    /// What is wrong with one deck for this game. With "may play" for decks that are not legal, only what the engine
+    /// cannot play is wrong.
     pub fn problem(&self, kind: Kind, format: Option<&Format>, deck: &Deck) -> Option<(String, String)> {
-        if let Some(p) = formats::check(kind, format, deck, &self.cards, &self.formats) {
+        if !self.illegal_play.load(Ordering::SeqCst)
+            && let Some(p) = formats::check(kind, format, deck, &self.cards, &self.formats)
+        {
             return Some(p);
         }
         let missing: Vec<&str> =

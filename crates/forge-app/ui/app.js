@@ -36,10 +36,32 @@
     // the match the game is in: games, played, wins, names, over
     match: null,
     status: "",
+    // everyone's stops in this game, by seat, once the game has said them (src/stops.rs)
+    stops: null,
     picture: (key) => convertFileSrc(key, "card"),
+    // the stops of a player as the table draws them: this game's, else the settings'
+    stopsOf: (pid) => ui.stops?.[pid] ?? (pid === ui.board?.me ? settings().stops_yours : settings().stops_theirs),
+    // a stud is clicked: the stop is set or cleared for that player, for this game
+    onStop: (pid, step, on) => {
+      invoke("set_stop", { player: pid, step, on }).then((all) => { ui.stops = all; draw(); }).catch(() => {});
+    },
     openZone: (pid) => { ui.zone = pid; draw(); },
     closeZone: () => { ui.zone = null; draw(); },
   };
+
+  // the settings, as the menus keep them
+  const settings = () => window.Menus.state.settings ?? {};
+
+  // what the settings say about how the table looks and moves; applied as soon as one is chosen
+  function look() {
+    const s = settings();
+    document.body.dataset.sick = s.sick ?? "marked";
+    document.body.style.setProperty("--move", { "at once": "0s", slow: ".7s" }[s.moves] ?? ".25s");
+    ui.scale = { small: 0.85, large: 1.15 }[s.card_size] ?? 1;
+    ui.fill = s.shape === "fill";
+    stage.classList.toggle("fill", ui.fill);
+    if (!ui.screen) draw();
+  }
 
   function fit() {
     const scale = Math.min(window.innerWidth / 1440, window.innerHeight / 900);
@@ -1044,11 +1066,11 @@
 
   // what the menus need of the window
   const host = {
-    invoke, ui, draw: () => draw(), picture: ui.picture,
+    invoke, ui, draw: () => draw(), picture: ui.picture, look,
     back: () => { ui.screen = null; draw(); },
     // a new match: the table is cleared first, since its first question can come before the answer does
     start: (setup) => {
-      ui.board = null; ui.ask = null; ui.over = null; ui.match = null; ui.status = "";
+      ui.board = null; ui.ask = null; ui.over = null; ui.match = null; ui.status = ""; ui.stops = null;
       return invoke("start", { setup, seed: Date.now() % 1000000000 }).then(() => { ui.screen = null; draw(); });
     },
   };
@@ -1084,6 +1106,9 @@
       if (sc) stage.append(sc);
     }
     if (ui.log) stage.append(logPanel());
+    else if (settings().log === "beside" && ui.board?.log?.length) {
+      stage.append(el("div", "log-beside", null, ui.board.log.slice(-14).join("\n")));
+    }
   }
 
   // a new question: what combat starts from
@@ -1097,6 +1122,7 @@
     ui.ways = null;
     ui.query = "";
     ui.peek = false;
+    if (a.stops) ui.stops = a.stops;
     if (a.asks !== "Attack") ui.at = null;
     // the first attacker that can be blocked is picked, as Java does
     const blocked = new Set(ui.plan.map(([, at]) => at));
@@ -1142,18 +1168,49 @@
     aim.innerHTML = `<svg width="1440" height="900" viewBox="0 0 1440 900" aria-hidden="true" style="position:absolute;left:0;top:0">${window.Skin.arrow(from, bend, to, 11, "hot")}</svg>`;
   });
 
-  // Space or Enter is the molten button; Escape takes back what is tried, or closes what is open
+  // the keys of what can be done with the keyboard, as the settings bind them (settings.js has the same list)
+  const KEYS = { molten: "Space", back: "Esc", passturn: "Ctrl+E", attackall: "Ctrl+A", log: "L", peek: "Z", concede: "Ctrl+Q" };
+
+  // the name of a key press as the settings write it: `Ctrl+Q`, `Space`, `Esc`, `L`
+  function keyName(e) {
+    const base = { " ": "Space", Escape: "Esc" }[e.key] ?? (e.key.length === 1 ? e.key.toUpperCase() : e.key);
+    if (["Control", "Shift", "Alt", "Meta"].includes(e.key)) return null;
+    return [e.ctrlKey || e.metaKey ? "Ctrl" : "", e.altKey ? "Alt" : "", e.shiftKey && e.key.length > 1 ? "Shift" : "", base].filter(Boolean).join("+");
+  }
+  window.keyName = keyName;
+
+  // everyone's attack at once: each creature that can, at whom is picked (or the only one there is)
+  function attackAll() {
+    const a = ui.ask;
+    if (a?.asks !== "Attack") return;
+    const keyOf = targetKey;
+    const targets = new Map();
+    for (const c of a.choices) if (c.at) targets.set(keyOf(c.at), c.at);
+    const at = targets.size === 1 ? [...targets.keys()][0] : ui.at;
+    if (!at) { ui.status = "Pick whom to attack first."; draw(); return; }
+    const chosen = new Map();
+    for (const c of a.choices) if (c.at && keyOf(c.at) === at && !chosen.has(c.card)) chosen.set(c.card, c.i);
+    ui.picks = [...chosen.values()];
+    draw();
+  }
+
+  // the keys: the molten button, taking back, and what the settings bind
   window.addEventListener("keydown", (e) => {
     if (ui.screen) {
       if (window.Menus.key(e)) e.preventDefault();
       return;
     }
+    const typing = e.target?.tagName === "INPUT";
+    const name = keyName(e);
+    if (!name) return;
+    const bound = { ...KEYS, ...(settings().keys ?? {}) };
+    const does = (what) => name === bound[what] || (what === "molten" && e.key === "Enter") || (what === "back" && e.key === "Escape");
     // what is typed to find a name goes there, except that Escape still closes what is open
-    if (e.target?.tagName === "INPUT" && e.key !== "Escape") return;
-    if (e.key === " " || e.key === "Enter") {
+    if (typing && e.key !== "Escape") return;
+    if (does("molten")) {
       const button = stage.querySelector("#ask .act:not([disabled])");
       if (button) { e.preventDefault(); button.click(); }
-    } else if (e.key === "Escape") {
+    } else if (does("back")) {
       if (ui.many) { ui.many = null; draw(); }
       else if (ui.peek) { ui.peek = false; draw(); }
       else if (ui.ways != null) { ui.ways = null; draw(); }
@@ -1161,6 +1218,20 @@
       else if (ui.log) { ui.log = false; draw(); }
       else if (ui.ask?.trying) cancel();
       else { openMenu(); }
+    } else if (does("passturn")) {
+      if (ui.ask?.priority) { e.preventDefault(); sent("pass_turn"); }
+    } else if (does("attackall")) {
+      e.preventDefault();
+      attackAll();
+    } else if (does("log")) {
+      ui.log = !ui.log; draw();
+    } else if (does("peek")) {
+      if (ui.ask && shape(ui.ask) === "spread") { ui.peek = !ui.peek; draw(); }
+    } else if (does("concede")) {
+      e.preventDefault();
+      invoke("quit_match").catch(() => {});
+      ui.ask = null; ui.board = null; ui.stops = null;
+      openMenu();
     }
   });
 

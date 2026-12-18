@@ -1,6 +1,7 @@
 //! A game as the setup table describes it: what kind, in which format, who sits where with which deck; the
 //! settings; and making the game itself from them.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -81,7 +82,20 @@ impl Setup {
     }
 }
 
-/// What the player can set.
+/// The twelve steps of a turn that a stop can be set at, in turn order. Forge's `PhaseType` has them all
+/// (`ForgePreferences` `PHASE_HUMAN_*` and `PHASE_AI_*`).
+pub const STEPS: usize = 12;
+
+/// One set of stops: for each of the twelve steps, whether priority is asked for there.
+pub type StopSet = [bool; STEPS];
+
+/// Forge's defaults for the player's own turns: Main 1, Declare blockers, Main 2.
+pub const YOURS: StopSet = [false, false, true, false, false, true, false, false, false, true, false, false];
+/// Forge's defaults for the turns of the opponents: Beginning of combat, Declare attackers, Declare blockers, End step.
+pub const THEIRS: StopSet = [false, false, false, true, true, true, false, false, false, false, true, false];
+
+/// What the player can set. Every choice applies as soon as it is made, and is stored here; an old file that lacks
+/// some of them is read with the defaults for those.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct Settings {
@@ -90,11 +104,92 @@ pub struct Settings {
     pub pictures: bool,
     /// The folder the save and open windows were last used in.
     pub folder: String,
+    /// The skin, by its name.
+    pub skin: String,
+    /// The delay between what the computer players do: `at once`, `quick` or `slow`.
+    pub pace: String,
+    /// Where the player's own decks are kept; empty for RustyForge's own folder.
+    pub decks_folder: String,
+    /// Forge's own decks are listed (they are only read).
+    pub forge_decks: bool,
+    /// A deck that is not legal for the game may be played.
+    pub illegal_play: bool,
+    /// The printing a card is given when none was chosen: `newest` or `original`.
+    pub printing: String,
+    /// `main` for sets sold in boxes, `any` for any set.
+    pub from: String,
+    pub language: String,
+    /// The stops for the player's own turns and for the turns of the opponents, at the start of every game.
+    pub stops_yours: StopSet,
+    pub stops_theirs: StopSet,
+    /// Priority is asked for even when the only thing to do is to tap lands for mana.
+    pub mana_stop: bool,
+    /// How long to wait before priority is passed without asking, in milliseconds.
+    pub wait_ms: u32,
+    /// Passing with a spell that could still be cast asks first.
+    pub ask_pass: bool,
+    /// What is chosen is tried on a copy of the game, and shown before it is done.
+    pub try_first: bool,
+    pub mulligan: String,
+    /// Keyboard shortcuts by what they do; what is not here has its usual key.
+    pub keys: BTreeMap<String, String>,
+    /// The speed of what moves on the table: `at once`, `quick` or `slow`.
+    pub moves: String,
+    /// How a creature that is summoning sick looks: `faded`, `grey` or `marked`.
+    pub sick: String,
+    /// `keep` the shape of the table, or `fill` the window.
+    pub shape: String,
+    /// `small`, `usual` or `large`.
+    pub card_size: String,
+    /// The log is `hidden` until asked for, or lies `beside` the table.
+    pub log: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { name: "You".into(), pictures: true, folder: String::new() }
+        let text = |s: &str| s.to_owned();
+        Self {
+            name: text("You"),
+            pictures: true,
+            folder: String::new(),
+            skin: text("anvil"),
+            pace: text("quick"),
+            decks_folder: String::new(),
+            forge_decks: true,
+            illegal_play: false,
+            printing: text("newest"),
+            from: text("main"),
+            language: text("en-US"),
+            stops_yours: YOURS,
+            stops_theirs: THEIRS,
+            mana_stop: true,
+            wait_ms: 0,
+            ask_pass: true,
+            try_first: true,
+            mulligan: text("london"),
+            keys: BTreeMap::new(),
+            moves: text("quick"),
+            sick: text("marked"),
+            shape: text("keep"),
+            card_size: text("usual"),
+            log: text("hidden"),
+        }
+    }
+}
+
+impl Settings {
+    /// The delay between what the computer players do, in milliseconds.
+    pub fn pace_ms(&self) -> u64 {
+        match self.pace.as_str() {
+            "at once" => 0,
+            "slow" => 900,
+            _ => 250,
+        }
+    }
+
+    /// The default printing rule for cards and pictures.
+    pub fn rule(&self) -> crate::printings::Rule {
+        crate::printings::Rule { original: self.printing == "original", any_set: self.from == "any" }
     }
 }
 
@@ -184,4 +279,74 @@ pub fn game(
         }
     }
     Ok(game)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("rustyforge-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("folder");
+        dir
+    }
+
+    #[test]
+    fn an_old_settings_file_is_still_read() {
+        let dir = scratch("old-settings");
+        let file = dir.join("settings.json");
+        // what the first versions wrote
+        std::fs::write(&file, r#"{ "name": "Ada", "pictures": false, "folder": "/home/ada/decks" }"#).expect("file");
+        let s: Settings = load(&file);
+        assert_eq!((s.name.as_str(), s.pictures, s.folder.as_str()), ("Ada", false, "/home/ada/decks"));
+        // what it lacks has the defaults
+        assert_eq!(s.stops_yours, YOURS);
+        assert_eq!(s.stops_theirs, THEIRS);
+        assert!(s.mana_stop && s.try_first && s.ask_pass && s.forge_decks && !s.illegal_play);
+        assert_eq!((s.pace.as_str(), s.printing.as_str(), s.from.as_str()), ("quick", "newest", "main"));
+        assert_eq!((s.sick.as_str(), s.shape.as_str(), s.card_size.as_str(), s.log.as_str()), ("marked", "keep", "usual", "hidden"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn settings_are_written_and_read_back() {
+        let dir = scratch("new-settings");
+        let file = dir.join("deeper").join("settings.json");
+        let mut s = Settings { name: "Bo".into(), pace: "slow".into(), wait_ms: 1000, mana_stop: false, ..Settings::default() };
+        s.stops_theirs[0] = true;
+        s.keys.insert("log".into(), "K".into());
+        save(&file, &s).expect("saved");
+        assert_eq!(load::<Settings>(&file), s);
+        // a file that is not settings is the defaults, not an error
+        std::fs::write(&file, "not json").expect("file");
+        assert_eq!(load::<Settings>(&file), Settings::default());
+        assert_eq!(s.pace_ms(), 900);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_default_printing_rule_comes_from_the_settings() {
+        let s = Settings { printing: "original".into(), from: "any".into(), ..Settings::default() };
+        let r = s.rule();
+        assert!(r.original && r.any_set);
+        assert!(!Settings::default().rule().original && !Settings::default().rule().any_set);
+    }
+
+    #[test]
+    fn decks_are_moved_to_a_new_folder() {
+        let dir = scratch("move-decks");
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        std::fs::create_dir_all(from.join("sub")).expect("folders");
+        std::fs::create_dir_all(&to).expect("folder");
+        std::fs::write(from.join("a.dck"), "a").expect("file");
+        std::fs::write(from.join("sub/b.dck"), "b").expect("file");
+        std::fs::write(from.join("notes.txt"), "not a deck").expect("file");
+        std::fs::write(to.join("a.dck"), "already there").expect("file");
+        assert_eq!(crate::decks::move_decks(&from, &to), Ok(1));
+        assert_eq!(std::fs::read_to_string(to.join("a.dck")).expect("kept"), "already there");
+        assert!(to.join("sub/b.dck").exists() && !from.join("sub/b.dck").exists());
+        assert!(from.join("notes.txt").exists() && !to.join("notes.txt").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

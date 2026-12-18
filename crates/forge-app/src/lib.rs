@@ -12,6 +12,7 @@ pub mod printings;
 pub mod savefile;
 pub mod search;
 pub mod setup;
+pub mod stops;
 pub mod trial;
 pub mod view;
 pub mod world;

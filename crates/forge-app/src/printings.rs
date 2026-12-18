@@ -63,12 +63,22 @@ const SECTIONS: [&str; 20] = [
 ];
 
 /// The kinds of edition sold in boxes, where the printing a new deck line gets comes from.
-const REGULAR: [&str; 8] = ["Core", "Expansion", "Reprint", "Draft", "Commander", "Starter", "Duel_Deck", "Multiplayer"];
+pub const REGULAR: [&str; 8] = ["Core", "Expansion", "Reprint", "Draft", "Commander", "Starter", "Duel_Deck", "Multiplayer"];
 /// Regular by kind, but lists of cards from everywhere.
-const NOT_REGULAR: [&str; 3] = ["PLST", "MDD", "SLX"];
+pub const NOT_REGULAR: [&str; 3] = ["PLST", "MDD", "SLX"];
+
+/// How the printing of a card that nobody chose is picked: the newest or the original one, from the sets sold in boxes
+/// or from any set (the settings).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rule {
+    pub original: bool,
+    pub any_set: bool,
+}
 
 #[derive(Default)]
 pub struct Printings {
+    /// The rule for the default printing; changed while the program runs.
+    rule: std::sync::Mutex<Rule>,
     /// The newest first. Java: `CardEdition.compareTo`, by date and then by name.
     pub editions: Vec<Edition>,
     /// By lower-case card name: the newest edition first, and in one edition by collector number.
@@ -137,20 +147,37 @@ impl Printings {
             .position(|e| e.code.eq_ignore_ascii_case(code) || e.also.iter().any(|a| a.eq_ignore_ascii_case(code)))
     }
 
-    /// The printing a card gets when nobody chose one: the newest from an edition sold in boxes, as the design
-    /// chose; else the newest of all.
+    /// Changes how the default printing is picked.
+    pub fn set_rule(&self, rule: Rule) {
+        if let Ok(mut r) = self.rule.lock() {
+            *r = rule;
+        }
+    }
+
+    /// The printing a card gets when nobody chose one, by the rule of the settings.
     pub fn default_of(&self, name: &str) -> Option<&Printing> {
+        let rule = self.rule.lock().map(|r| *r).unwrap_or_default();
+        self.default_by(name, rule)
+    }
+
+    /// The printing a card gets when nobody chose one: by default the newest from an edition sold in boxes, as the
+    /// design chose; else the newest of all. `original` starts from the oldest instead, and `any_set` does not
+    /// leave out the sets that are not sold in boxes.
+    pub fn default_by(&self, name: &str, rule: Rule) -> Option<&Printing> {
         let all = self.of_card(name);
         let released = |p: &&Printing| self.editions[p.edition].date.as_str() <= self.today.as_str();
         let regular = |p: &&Printing| {
             let e = &self.editions[p.edition];
-            p.main && REGULAR.contains(&e.kind.as_str()) && !NOT_REGULAR.contains(&e.code.as_str())
+            rule.any_set || (p.main && REGULAR.contains(&e.kind.as_str()) && !NOT_REGULAR.contains(&e.code.as_str()))
         };
-        all.iter()
+        let ordered: Vec<&Printing> = if rule.original { all.iter().rev().collect() } else { all.iter().collect() };
+        ordered
+            .iter()
+            .copied()
             .filter(released)
             .find(regular)
-            .or_else(|| all.iter().filter(released).find(|p| self.editions[p.edition].kind != "Funny"))
-            .or_else(|| all.first())
+            .or_else(|| ordered.iter().copied().filter(released).find(|p| self.editions[p.edition].kind != "Funny"))
+            .or_else(|| ordered.first().copied())
     }
 
     /// The printing that a deck line names: an edition, and an art index (`2`) or a collector number (`[123]`, or a
@@ -288,6 +315,20 @@ mod tests {
         assert_eq!(p.find("Mountain", "M11", Some("[229]")).map(|x| x.art), Some(1));
         assert_eq!(p.find("Mountain", "M11", None).map(|x| x.number.as_str()), Some("229"));
         assert!(p.find("Mountain", "SLD", None).is_none());
+    }
+
+    #[test]
+    fn the_rule_picks_the_default_printing() {
+        let p = Printings::of([M11, SLD, FUT].into_iter(), "2026-12-17");
+        let code = |rule| p.default_by("lightning bolt", rule).map(|d| p.edition(d).code.clone());
+        assert_eq!(code(Rule::default()).as_deref(), Some("M11"));
+        // any set: the newest that is out
+        assert_eq!(code(Rule { original: false, any_set: true }).as_deref(), Some("SLD"));
+        // the original one
+        assert_eq!(code(Rule { original: true, any_set: false }).as_deref(), Some("M11"));
+        assert_eq!(code(Rule { original: true, any_set: true }).as_deref(), Some("M11"));
+        p.set_rule(Rule { original: false, any_set: true });
+        assert_eq!(p.default_of("lightning bolt").map(|d| p.edition(d).code.as_str()), Some("SLD"));
     }
 
     #[test]

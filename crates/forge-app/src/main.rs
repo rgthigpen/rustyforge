@@ -17,12 +17,13 @@ use forge_app::decks::Deck;
 use forge_app::formats::Kind;
 use forge_app::pics::{self, Pics, Want};
 use forge_app::savefile;
-use forge_app::setup::{self, Settings, Setup};
+use forge_app::setup::{self, Settings, Setup, StopSet};
+use forge_app::stops::GameStops;
 use forge_app::view;
 use forge_app::world::World;
 use forge_engine::agents::Simple;
 use forge_engine::rng::JavaRandom;
-use forge_engine::{Agent, Outcome, PlayerId};
+use forge_engine::{Agent, Decision, Game, Outcome, PlayerId, Question};
 use serde_json::{Value, json};
 use tauri::http::Response;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -40,6 +41,32 @@ struct Table {
     pics: Arc<Pics>,
     /// The games of a match: best of one, three or five.
     matchup: Arc<Mutex<Option<Match>>>,
+    /// The stops of every player in the game that is being played.
+    stops: Arc<Mutex<GameStops>>,
+    /// The settings as they are now, for the game that is being played to see.
+    live: Arc<Mutex<Settings>>,
+}
+
+/// The computer player with a pause before what it does, so that it can be followed (the settings' pace).
+struct Paced {
+    inner: Simple,
+    live: Arc<Mutex<Settings>>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Agent for Paced {
+    fn decide(&mut self, game: &Game, d: &Decision) -> Vec<usize> {
+        let answer = self.inner.decide(game, d);
+        // only what it does is worth a pause: not passing, and not what it is asked in between
+        if d.question == Question::Priority && answer.first().is_some_and(|i| *i != 0) {
+            let ms = self.live.lock().map_or(250, |s| s.pace_ms());
+            let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+            while std::time::Instant::now() < end && !self.stop.load(Ordering::SeqCst) {
+                thread::sleep(std::time::Duration::from_millis(25));
+            }
+        }
+        answer
+    }
 }
 
 /// A game being played: where answers go, and the flag that ends it.
@@ -88,11 +115,14 @@ fn world(table: &Table) -> Result<Arc<World>, String> {
 #[tauri::command(async)]
 fn catalog(table: State<'_, Table>) -> Result<Value, String> {
     let world = world(&table)?;
+    let settings: Settings = setup::load(&setup::settings_file());
+    world.apply(&settings);
     let mut out = world.catalog();
-    out["settings"] = json!(setup::load::<Settings>(&setup::settings_file()));
+    out["settings"] = json!(settings);
+    out["version"] = json!(env!("CARGO_PKG_VERSION"));
     let file = setup::setup_file();
     out["setup"] = if file.exists() { json!(setup::load::<Setup>(&file)) } else { json!(Setup::default()) };
-    out["own"] = json!(world.folders.own.display().to_string());
+    out["own"] = json!(world.folders.own().display().to_string());
     out["forge"] = json!(world.folders.forge_user.as_ref().map(|p| p.display().to_string()));
     Ok(out)
 }
@@ -109,12 +139,63 @@ fn save_setup(setup: Setup) -> Result<(), String> {
     setup::save(&setup::setup_file(), &setup)
 }
 
+/// Stores the settings, and lets what depends on them know. What the page cannot change (the folders) stays as it was.
 #[tauri::command]
 fn save_settings(table: State<'_, Table>, settings: Settings) -> Result<(), String> {
-    table.pics.set_downloads(settings.pictures);
-    // the page does not know the folder of the save window; it stays as it was
     let old: Settings = setup::load(&setup::settings_file());
-    setup::save(&setup::settings_file(), &Settings { folder: old.folder, ..settings })
+    let settings = Settings { folder: old.folder, decks_folder: old.decks_folder, ..settings };
+    table.pics.set_downloads(settings.pictures);
+    table.pics.set_rule(settings.rule());
+    if let Some(Ok(world)) = table.world.get() {
+        world.apply(&settings);
+    }
+    if let Ok(mut live) = table.live.lock() {
+        *live = settings.clone();
+    }
+    setup::save(&setup::settings_file(), &settings)
+}
+
+/// Turns a stop on or off for one player, for this game only. Everyone's stops, by seat.
+#[tauri::command]
+fn set_stop(table: State<'_, Table>, player: usize, step: usize, on: bool) -> Result<Vec<StopSet>, String> {
+    let mut stops = table.stops.lock().map_err(error)?;
+    if !stops.set(player, step, on) {
+        return Err("No such stop.".into());
+    }
+    Ok(stops.players.clone())
+}
+
+/// How much room the pictures take, and where they are.
+#[tauri::command(async)]
+fn cache_info(table: State<'_, Table>) -> Value {
+    json!({ "bytes": pics::size_of(table.pics.dir()), "dir": table.pics.dir().display().to_string() })
+}
+
+/// Deletes the pictures that RustyForge keeps, and nothing else; they come again from Scryfall when they are needed.
+#[tauri::command(async)]
+fn clear_cache(table: State<'_, Table>) -> Result<Value, String> {
+    let freed = pics::clear_cache(table.pics.dir())?;
+    Ok(json!({ "freed": freed, "bytes": pics::size_of(table.pics.dir()) }))
+}
+
+/// Moves the player's decks to another folder, chosen in a native window, and keeps them there from now on. The
+/// folder, or None if the player cancels.
+#[tauri::command(async)]
+fn move_decks(app: AppHandle, table: State<'_, Table>) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let world = world(&table)?;
+    let from = world.folders.own();
+    let Some(to) = app.dialog().file().set_directory(&from).blocking_pick_folder().and_then(|p| p.into_path().ok())
+    else {
+        return Ok(None);
+    };
+    forge_app::decks::move_decks(&from, &to)?;
+    let mut settings: Settings = setup::load(&setup::settings_file());
+    settings.decks_folder = to.display().to_string();
+    setup::save(&setup::settings_file(), &settings)?;
+    world.folders.set_own(to.clone());
+    world.read_decks();
+    Ok(Some(to.display().to_string()))
 }
 
 /// Starts a match as the setup table says: the decks are read or made, checked as Forge checks them, and the first
@@ -126,6 +207,7 @@ fn start(app: AppHandle, table: State<'_, Table>, setup: Setup, seed: i64) -> Re
     let world = world(&table)?;
     let kind = setup.kind();
     let settings: Settings = setup::load(&setup::settings_file());
+    world.apply(&settings);
     let rng = JavaRandom::new(seed);
     let mut seats = vec![(settings.name.clone(), &setup.you, false)];
     seats.extend(setup.opponents().into_iter().map(|s| (s.name.clone(), s, true)));
@@ -182,6 +264,11 @@ fn play_next(app: &AppHandle, table: &Table, world: &Arc<World>) -> Result<(), S
     let (tx, rx) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
     *table.game.lock().map_err(error)? = Some(Running { answers: tx, stop: Arc::clone(&stop) });
+    if let Ok(mut stops) = table.stops.lock() {
+        let settings = table.live.lock().map(|s| s.clone()).unwrap_or_default();
+        *stops = GameStops::start(opponents + 1, &settings);
+    }
+    let (stops, live) = (Arc::clone(&table.stops), Arc::clone(&table.live));
     let asked = Arc::clone(&table.asked);
     let asked_after = Arc::clone(&table.asked);
     let matchup = Arc::clone(&table.matchup);
@@ -190,10 +277,13 @@ fn play_next(app: &AppHandle, table: &Table, world: &Arc<World>) -> Result<(), S
         .name("game".into())
         .stack_size(64 << 20)
         .spawn(move || {
-            let seat = Seat::new(app.clone(), rx, Arc::clone(&stop), asked);
+            let seat = Seat::new(app.clone(), rx, Arc::clone(&stop), asked, stops, Arc::clone(&live));
             let mut agents: Vec<Box<dyn Agent>> = vec![Box::new(seat)];
             // every computer player is the engine's simple one, whatever its seat chose: there is no other yet
-            agents.extend((0..opponents).map(|_| Box::new(Simple::default()) as Box<dyn Agent>));
+            agents.extend((0..opponents).map(|_| {
+                Box::new(Paced { inner: Simple::default(), live: Arc::clone(&live), stop: Arc::clone(&stop) })
+                    as Box<dyn Agent>
+            }));
             let result = game.play(&mut agents, u32::MAX);
             if stop.load(Ordering::SeqCst) {
                 return;
@@ -482,6 +572,8 @@ fn main() {
     let pics = Arc::new(Pics::new(res.clone(), pics::cache_dir()));
     let settings: Settings = setup::load(&setup::settings_file());
     pics.set_downloads(settings.pictures);
+    pics.set_rule(settings.rule());
+    let live = Arc::new(Mutex::new(settings));
     // the cards and decks load while the menu is drawn, and then what the engine can play
     let world: Arc<OnceLock<Result<Arc<World>, String>>> = Arc::default();
     let (loading, from) = (Arc::clone(&world), res.clone());
@@ -516,6 +608,8 @@ fn main() {
                 asked: Arc::new(Mutex::new(None)),
                 pics,
                 matchup: Arc::default(),
+                stops: Arc::default(),
+                live,
             });
             Ok(())
         })
@@ -524,6 +618,10 @@ fn main() {
             problems,
             save_setup,
             save_settings,
+            set_stop,
+            cache_info,
+            clear_cache,
+            move_decks,
             start,
             next_game,
             answer,

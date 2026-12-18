@@ -14,18 +14,9 @@ use serde_json::{Map, Value, json};
 /// How many lines of the game's log the window gets.
 const LOG_LINES: usize = 60;
 
-/// The steps on the turn line, and which one each phase belongs to.
+/// The steps on the turn line (`crate::stops::NAMES`), and which one each phase is: the untap step shows as the first.
 fn step(phase: Phase) -> usize {
-    match phase {
-        Phase::Untap | Phase::Upkeep => 0,
-        Phase::Draw => 1,
-        Phase::Main1 => 2,
-        Phase::BeginCombat | Phase::DeclareAttackers => 3,
-        Phase::DeclareBlockers => 4,
-        Phase::CombatDamage | Phase::EndCombat => 5,
-        Phase::Main2 => 6,
-        Phase::End | Phase::Cleanup => 7,
-    }
+    crate::stops::step_of(phase).unwrap_or(0)
 }
 
 /// What one player knows about the cards of a game.

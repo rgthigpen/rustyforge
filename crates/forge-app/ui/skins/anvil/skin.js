@@ -8,12 +8,12 @@ window.Skin = (() => {
     `<path d="${d}" stroke="${stroke}" stroke-width="${w}" opacity="${o}"></path>`;
 
   // the steel's grain and the heat's blur, shared by the table and the menus
-  function filters(W, H) {
+  function filters(W, H, pad = 0) {
     return `<defs>
 <filter id="hammered" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB"><feTurbulence type="turbulence" baseFrequency="0.011 0.013" numOctaves="1" seed="23" result="n"/><feGaussianBlur in="n" stdDeviation="2.5" result="b"/><feColorMatrix in="b" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  1.6 0 0 0 0" result="h"/><feSpecularLighting in="h" surfaceScale="17" specularConstant="0.85" specularExponent="11" lighting-color="#c9cdd0" result="l"><feDistantLight azimuth="240" elevation="52"/></feSpecularLighting><feGaussianBlur in="l" stdDeviation="3.2"/></filter>
 <filter id="scratched" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="0.9 0.006" numOctaves="2" seed="4"/><feColorMatrix type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.9 -0.48"/></filter>
-<filter id="rough" filterUnits="userSpaceOnUse" x="-40" y="-40" width="${W + 80}" height="${H + 80}"><feTurbulence type="fractalNoise" baseFrequency="0.035 0.05" numOctaves="3" seed="3" result="r"/><feDisplacementMap in="SourceGraphic" in2="r" scale="20" xChannelSelector="R" yChannelSelector="G"/></filter>
-<filter id="soft" filterUnits="userSpaceOnUse" x="-40" y="-40" width="${W + 80}" height="${H + 80}"><feGaussianBlur stdDeviation="20"/></filter>
+<filter id="rough" filterUnits="userSpaceOnUse" x="${-40 - pad}" y="${-40 - pad}" width="${W + 80 + 2 * pad}" height="${H + 80 + 2 * pad}"><feTurbulence type="fractalNoise" baseFrequency="0.035 0.05" numOctaves="3" seed="3" result="r"/><feDisplacementMap in="SourceGraphic" in2="r" scale="20" xChannelSelector="R" yChannelSelector="G"/></filter>
+<filter id="soft" filterUnits="userSpaceOnUse" x="${-40 - pad}" y="${-40 - pad}" width="${W + 80 + 2 * pad}" height="${H + 80 + 2 * pad}"><feGaussianBlur stdDeviation="20"/></filter>
 <linearGradient id="dusk" x1="0" y1="0" x2="0.25" y2="1"><stop offset="0" stop-color="#08090a" stop-opacity="0.6"/><stop offset="0.42" stop-color="#101213" stop-opacity="0.35"/><stop offset="1" stop-color="#0a0b0c" stop-opacity="0.6"/></linearGradient>
 </defs>`;
   }
@@ -22,7 +22,15 @@ window.Skin = (() => {
   // the step the turn is in
   function table(g) {
     const W = g.W, H = g.H;
-    const defs = filters(W, H);
+    // "fill window": the steel and its crack run far past the table, so that a window of any shape is covered while
+    // the table itself keeps its shape
+    const pad = g.fill ? 1800 : 0;
+    const defs = filters(W, H, pad);
+    if (pad) {
+      const first = g.crack[0], last = g.crack[g.crack.length - 1];
+      const slope = (last[1] - first[1]) / (last[0] - first[0]);
+      g.crack = [[first[0] - pad, first[1] - slope * pad], ...g.crack, [last[0] + pad, last[1] + slope * pad]];
+    }
     const tints = [0.26, 0.1, 0.34, 0.18];
     const plates = g.plates.map((p, i) =>
       `<path d="${line(p.pts)}Z" fill="${p.active ? "#ff7a2a" : "#000000"}" opacity="${p.active ? 0.07 : tints[i % tints.length]}"></path>`).join("");
@@ -41,11 +49,12 @@ window.Skin = (() => {
     strokes.push(path(line(upTo(g.warm)), "#c2340c", 12));
     strokes.push(path(line(from(Math.max(-20, g.warm - 90), g.hot)), "#ff7d1c", 13));
     strokes.push(path(line(from(g.warm, g.hot - 6)), "#ffe3a0", 6));
-    return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true">${defs}
-<rect width="${W}" height="${H}" fill="#25282a"></rect>
-<rect width="${W}" height="${H}" filter="url(#hammered)" opacity="0.42"></rect>
-<rect width="${W}" height="${H}" filter="url(#scratched)" opacity="0.13"></rect>
-<rect width="${W}" height="${H}" fill="url(#dusk)"></rect>
+    const all = `x="${-pad}" y="${-pad}" width="${W + 2 * pad}" height="${H + 2 * pad}"`;
+    return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true"${pad ? ' style="overflow:visible"' : ""}>${defs}
+<rect ${all} fill="#25282a"></rect>
+<rect ${all} filter="url(#hammered)" opacity="0.42"></rect>
+<rect ${all} filter="url(#scratched)" opacity="0.13"></rect>
+<rect ${all} fill="url(#dusk)"></rect>
 ${plates}
 <g fill="none" stroke-linecap="round" stroke-linejoin="round" filter="url(#soft)">${glows.join("")}</g>
 <g fill="none" stroke-linecap="round" stroke-linejoin="round" filter="url(#rough)">${strokes.join("")}</g>
@@ -77,13 +86,15 @@ ${plates}
     const plates = (s.plates ?? []).map((p) => `<path d="${line(p.pts)}Z" fill="#000000" opacity="${p.shade}"></path>`).join("");
     const glows = (s.glows ?? []).map((g) => path(line(g.pts), "#ff5a14", g.w, g.o)).join("");
     const cut = s.cut ?? 18;
+    // `warm`, `hot` and `white` are one line, or several apart
+    const many = (x) => (!x ? [] : Array.isArray(x[0][0]) ? x : [x]);
     const strokes = [
       ...(s.forks ?? []).map((f) => path(line(f), "#040405", cut)),
       path(line(s.crack), "#040405", cut),
       path(line(s.crack.map(([x, y]) => [x, y + 7])), "#6c747d", 2, 0.5),
-      ...(s.warm ? [path(line(s.warm), "#c2340c", 12)] : []),
-      ...(s.hot ? [path(line(s.hot), "#ff7d1c", 13)] : []),
-      ...(s.white ? [path(line(s.white), "#ffe3a0", 6)] : []),
+      ...many(s.warm).map((l) => path(line(l), "#c2340c", 12)),
+      ...many(s.hot).map((l) => path(line(l), "#ff7d1c", 13)),
+      ...many(s.white).map((l) => path(line(l), "#ffe3a0", 6)),
     ];
     const sparks = (s.sparks ?? []).map(([x, y, r, hot]) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${hot ? "#ffe3a0" : "#ff9d4d"}"></circle>`).join("");
     return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true">${filters(W, H)}

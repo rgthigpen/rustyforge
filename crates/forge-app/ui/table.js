@@ -10,7 +10,20 @@ window.Table = (() => {
   const GLYPH = { W: "\ue600", U: "\ue601", B: "\ue602", R: "\ue603", G: "\ue604", C: "\ue904", S: "\ue619", X: "\ue615",
     Y: "\ue616", Z: "\ue617", P: "\ue618", E: "\ue907", T: "\ue61a", Q: "\ue61b", CMD: "\ue9c6", ADV: "\ue948", FB: "\ue629" };
   const NUMBER = (n) => n >= 0 && n <= 15 ? String.fromCharCode(0xe605 + n) : n >= 16 && n <= 20 ? String.fromCharCode(0xe62a + n - 16) : null;
-  const STEPS = ["Upkeep", "Draw", "Main 1", "Attack", "Block", "Damage", "Main 2", "End"];
+  // the twelve steps of a turn: the short name on the turn line, whether it is one of the big ones, and the full name
+  // (src/stops.rs NAMES in the same order)
+  const STEPS = [
+    ["Upkeep", 1, "Upkeep"], ["Draw", 1, "Draw"], ["Main 1", 1, "First main phase"], ["Combat", 0, "Beginning of combat"],
+    ["Attack", 1, "Declare attackers"], ["Block", 1, "Declare blockers"], ["First strike", 0, "First-strike damage"],
+    ["Damage", 1, "Combat damage"], ["End combat", 0, "End of combat"], ["Main 2", 1, "Second main phase"],
+    ["End", 1, "End step"], ["Cleanup", 0, "Cleanup"],
+  ];
+  // Forge's default stops (ForgePreferences PHASE_HUMAN_*, PHASE_AI_*)
+  const STOPS_YOURS = [2, 5, 9], STOPS_THEIRS = [3, 4, 5, 10];
+  const defaultStops = (mine) => STEPS.map((_, i) => (mine ? STOPS_YOURS : STOPS_THEIRS).includes(i));
+  // how big a step's word is written: the one the turn is in, the big steps, the small ones
+  const stepSize = (i, now) => (i === now ? 44 : STEPS[i][1] ? 25 : 17);
+  const stepWidth = (i, now) => 22 + STEPS[i][0].length * stepSize(i, now) * 0.43 + 6;
 
   function el(tag, cls, style, text) {
     const e = document.createElement(tag);
@@ -105,6 +118,7 @@ window.Table = (() => {
     return box;
   }
 
+  const HOURGLASS = `<svg viewBox="0 0 30 30" width="100%" height="100%" aria-hidden="true"><path d="M10 8h10M10 22h10M11 8c0 5 8 5 8 7s-8 2-8 7M19 8c0 5-8 5-8 7s8 2 8 7" fill="none" stroke="#d9d2c6" stroke-width="2" stroke-linecap="round"></path></svg>`;
   const SHORT = { P1P1: null, M1M1: null, LOYALTY: null, DEFENSE: null };
 
   // what is notable about a permanent, on the card itself
@@ -130,6 +144,14 @@ window.Table = (() => {
         list.append(el("span", "counter", null, text));
       }
       e.append(list);
+    }
+    // came this turn: with the "marked" look, an hourglass struck in a steel stud (the other looks colour the card)
+    if (c.sick && c.id != null) {
+      const d = Math.max(18, Math.round(size * 0.29));
+      const mark = el("span", "sickmark", { width: px(d), height: px(d) });
+      mark.title = "Summoning sick";
+      mark.insertAdjacentHTML("beforeend", HOURGLASS);
+      e.append(mark);
     }
     if (c.damage) e.append(el("span", "damage", { fontSize: px(Math.max(14, size * 0.24)) }, String(c.damage)));
   }
@@ -202,13 +224,13 @@ window.Table = (() => {
     const now = board.step ?? 0;
     // each step name as wide as it is written, the one the turn is in big
     const starts = [];
-    let sx = 42;
-    STEPS.forEach((name, i) => {
+    let sx = 34;
+    STEPS.forEach((_, i) => {
       starts.push(sx);
-      sx += name.length * (i === now ? 21 : 11.5) + (multi ? 34 : 44);
+      sx += stepWidth(i, now) + (multi ? 12 : 17);
     });
-    const hot = now < 7 ? starts[now + 1] - 26 : starts[7] + 120, warm = starts[now] - 14;
-    return { W, H, me, foes, multi, crackY, crack, forks, plates: multi ? plates : [], bounds, starts, now, hot, warm, slope };
+    const hot = now < STEPS.length - 1 ? starts[now + 1] - 26 : starts[STEPS.length - 1] + 120, warm = starts[now] - 14;
+    return { W, H, me, foes, multi, crackY, crack, forks, plates: multi ? plates : [], bounds, starts, now, hot, warm, slope, fill: false };
   }
 
   // ---- what lies on the battlefield ---------------------------------------------------------------------------
@@ -250,6 +272,7 @@ window.Table = (() => {
   // every power and toughness stays in view
   function row(list, x0, x1, top, size, ctx) {
     if (!list.length) return;
+    size = Math.round(size * (ctx.scale ?? 1));
     const h = size * 1.4;
     const ps = piles(list, ctx);
     const deepOf = (n) => Math.min(n, 2 + Math.floor(Math.log2(n)));
@@ -421,6 +444,7 @@ window.Table = (() => {
       word(ctx, p.name, 936, 148, { size: 25, weight: 600, fg }).style.width = "190px";
       ctx.layer.lastChild.style.textAlign = "right";
       playerCounters(ctx, p, 1140, 40, 26);
+      stops(ctx, p, 906, 196);
       const left = p.command.length ? 330 + p.command.length * 72 : 300;
       row([...field.lands, ...field.rest], Math.max(left, 290), 900, () => 36, 72, ctx);
       row(field.front, 300, 1200, (x) => g.crackY(x + 48) - 150, 92, ctx);
@@ -441,6 +465,7 @@ window.Table = (() => {
     ctx.layer.append(lifeTotal(ctx, who, p.id));
     ctx.lives.set(p.id, [x0 + 70, ny + 70]);
     playerCounters(ctx, p, x0 + 118, ny + 34, 22);
+    stops(ctx, p, x0 + 36, ny + 116, { gap: 13, ggap: 7 });
     if (p.monarch) word(ctx, "Monarch", x0 + 26, ny + 120, { size: 17, fg: "var(--gold)" });
     commandZone(ctx, p, x1 - 74, 130, 50);
     const right = x1 - (p.command.length ? 90 : 16);
@@ -456,6 +481,7 @@ window.Table = (() => {
     ctx.layer.append(lifeTotal(ctx, life, p.id));
     ctx.lives.set(p.id, [110, multi ? 570 : 560]);
     playerCounters(ctx, p, 206, multi ? 498 : 476, 30);
+    stops(ctx, p, 34, 776, { gap: 16, ggap: 9 });
     // commander damage dealt to you, by commander
     p.commander_damage.forEach((d, i) => word(ctx, `${d.name} ${d.n} of 21`, 28, 664 + i * 24, { size: 21 }));
     if (p.monarch) word(ctx, "Monarch", 28, 640, { size: 19, fg: "var(--gold)" });
@@ -488,7 +514,7 @@ window.Table = (() => {
     const cards = p.hand_cards;
     const n = cards.length;
     if (!n) return;
-    const size = n > 8 ? 132 : 152;
+    const size = Math.round((n > 8 ? 132 : 152) * (ctx.scale ?? 1));
     const spread = Math.min(140, n > 1 ? 640 / (n - 1) : 0);
     const mid = (n - 1) / 2, center = 600;
     const choosing = ctx.ask?.priority;
@@ -558,17 +584,73 @@ window.Table = (() => {
     }
   }
 
+  // a stud: a hole in the steel, or a drop of molten metal in it where play stops
+  function stud(on, d) {
+    return el("span", "stud" + (on ? " on" : ""), { width: px(d), height: px(d) });
+  }
+
+  // the name of the step a stud stands for, shown while the pointer is on it
+  function peekName(ctx) {
+    if (!ctx.peekName) {
+      ctx.peekName = el("div", "peek-name", { display: "none", zIndex: 1700 });
+      ctx.layer.append(ctx.peekName);
+    }
+    return ctx.peekName;
+  }
+
+  // a player's own stops as a short row of studs: whose turns they are for, and the steps in turn order, grouped as
+  // beginning, main, combat, main and end
+  const GROUPS = [[0, 1], [2], [3, 4, 5, 6, 7, 8], [9], [10, 11]];
+  function stops(ctx, p, x, y, o = {}) {
+    const set = ctx.stopsOf?.(p.id) ?? defaultStops(p.id === ctx.me);
+    const gap = o.gap ?? 19, ggap = o.ggap ?? 13;
+    const who = p.id === ctx.me ? "your turns" : `${p.name ?? "their"}'s turns`;
+    let at = x;
+    const row = el("div", "stoprow", { left: px(x - gap / 2), top: px(y - 15), zIndex: 700 });
+    row.setAttribute("role", "group");
+    row.setAttribute("aria-label", `Stops on ${who}`);
+    GROUPS.forEach((group, k) => {
+      for (const i of group) {
+        const on = !!set[i];
+        const b = el("button", "stopbtn", { width: px(gap), height: "30px" });
+        b.append(stud(on, STEPS[i][1] ? 15 : 9));
+        b.setAttribute("aria-label", `${on ? "Stop" : "No stop"} at ${STEPS[i][2].toLowerCase()} on ${who}`);
+        b.setAttribute("aria-pressed", on);
+        b.onclick = (e) => { e.stopPropagation(); ctx.onStop?.(p.id, i, !on); };
+        const cx = at + gap / 2;
+        b.onmouseenter = () => {
+          const n = peekName(ctx);
+          n.textContent = STEPS[i][2];
+          Object.assign(n.style, { display: "block", left: px(cx), top: px(y + 16) });
+        };
+        b.onmouseleave = () => { peekName(ctx).style.display = "none"; };
+        row.append(b);
+        at += gap;
+      }
+      if (k < GROUPS.length - 1) { row.append(el("span", "stopgap", { width: px(ggap) })); at += ggap; }
+    });
+    ctx.layer.append(row);
+  }
+
   function turn(ctx, g, board) {
     const rot = (Math.atan(-g.slope) * 180) / Math.PI;
     const active = board.players[board.active];
     const whose = active.id === board.me ? "Your turn" : `${active.name}'s turn`;
     const w = el("div", "whose", { left: "24px", top: px(g.crackY(24) - 68), fontSize: "30px", fontWeight: 700, transform: `rotate(${rot}deg)`, zIndex: 20 }, whose);
     ctx.layer.append(w);
-    STEPS.forEach((name, i) => {
+    const set = ctx.stopsOf?.(active.id) ?? defaultStops(active.id === board.me);
+    const who = active.id === board.me ? "your turns" : `${active.name}'s turns`;
+    STEPS.forEach(([name, big, long], i) => {
       const x = g.starts[i];
       const now = i === g.now;
-      const fg = i < g.now ? "var(--done-step)" : now ? "var(--now-step)" : "var(--later-step)";
-      const e = el("div", "step", { left: px(x), top: px(g.crackY(x) + 6), color: fg, fontSize: now ? "44px" : "25px", fontWeight: now ? 700 : 500, transform: `rotate(${rot}deg)`, zIndex: now ? 460 : 20 }, name);
+      const on = !!set[i];
+      const fg = i < g.now ? "var(--done-step)" : now ? "var(--now-step)" : big ? "var(--later-step)" : "var(--later-minor)";
+      const e = el("button", "step", { left: px(x), top: px(g.crackY(x) + (now ? 4 : big ? 8 : 12)), color: fg, fontSize: px(stepSize(i, g.now)), fontWeight: now ? 700 : big ? 500 : 600, transform: `rotate(${rot}deg)`, zIndex: now ? 460 : 20 });
+      e.append(stud(on, big || now ? 15 : 10), el("span", null, null, name));
+      e.setAttribute("aria-label", `${on ? "Stop" : "No stop"} at ${long.toLowerCase()} on ${who}`);
+      e.setAttribute("aria-pressed", on);
+      e.title = long;
+      e.onclick = () => ctx.onStop?.(active.id, i, !on);
       ctx.layer.append(e);
     });
   }
@@ -725,6 +807,7 @@ window.Table = (() => {
     const board = ui.play?.board ?? ui.board;
     const blank = { players: [{ id: 0, name: "You", me: true, active: true, battlefield: [] }, { id: 1, battlefield: [] }], me: 0, step: 2, active: 0 };
     const g = geometry(board ?? blank);
+    g.fill = !!ui.fill;
     stage.insertAdjacentHTML("beforeend", window.Skin.table(g));
     stage.lastChild.classList.add("svg-layer");
     const layer = el("div", "layer");
@@ -735,6 +818,7 @@ window.Table = (() => {
       layer, at: new Map(), boxes: new Map(), lives: new Map(), stackAt: [], arrows: [], laid: 0, ask: ui.ask, picture: ui.picture, openZone: ui.openZone,
       lit: play.lit ?? lights(ui.ask), marks: play.marks, litPlayers: play.litPlayers, onCard: play.onCard, onPlayer: play.onPlayer, ghost: play.ghost, tips: play.tips,
       extraArrows: play.arrows, byId: cardsOf(board), onItem: play.onItem, litItems: play.litItems,
+      me: board?.me, stopsOf: ui.stopsOf, onStop: ui.onStop, scale: ui.scale ?? 1,
     };
     if (board) {
       g.foes.forEach((p, k) => opponent(ctx, g, p, k));
@@ -749,5 +833,5 @@ window.Table = (() => {
     return ctx;
   }
 
-  return { draw, rich, pip, card, symbols, GLYPH, el, px, pileKey, cardsOf };
+  return { draw, rich, pip, card, symbols, GLYPH, el, px, pileKey, cardsOf, STEPS, defaultStops };
 })();

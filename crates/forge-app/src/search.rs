@@ -535,9 +535,14 @@ impl Index {
         Found { cards, bad: parsed.bad, order: order.word().to_owned() }
     }
 
+    /// Which of a card's printings a new deck line gets, by the rule of the settings.
+    pub fn default_of(&self, item: &Item) -> usize {
+        self.printings.default_of(&item.name).and_then(|d| item.printings.iter().position(|p| p == d)).unwrap_or(item.default)
+    }
+
     /// What the window shows of a card in a list: `print` is the printing to show, else the default one.
     pub fn card_json(&self, item: &Item, print: Option<&Printing>) -> Value {
-        let p = print.or_else(|| item.printings.get(item.default));
+        let p = print.or_else(|| item.printings.get(self.default_of(item)));
         let (set, number, img) = match p {
             Some(p) => {
                 let code = self.printings.edition(p).code.clone();
