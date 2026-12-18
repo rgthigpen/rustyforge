@@ -591,12 +591,16 @@ impl Ai {
         let began = Instant::now();
         loop {
             if let Some(plan) = planner.plan(turn, stamp) {
+                planner.deciding(true);
                 self.following = Some(Following { plan, cursor: 0, turn });
                 return true;
             }
             if !(self.wait_for_plan && planner.pending() && began.elapsed() < Duration::from_secs(10)) {
+                planner.deciding(true);
                 return false;
             }
+            // waiting for the plan is not deciding, or it would wait for itself
+            planner.deciding(false);
             std::thread::sleep(Duration::from_micros(200));
             self.waiting = began.elapsed();
         }
