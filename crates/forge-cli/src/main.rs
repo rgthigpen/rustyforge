@@ -41,8 +41,10 @@ Usage: forge [--res DIR] COMMAND
   bench [--set A|B|C|D|all] [--games N] [--seed S] [--sprt]
                             judge the AI of forge-ai against the accepted one (forge-ai-base), see docs/AI_BUGS.md;
                             run it in the repository's folder (it reads bench/ and runs cargo test); planning is off
-                            (--playouts [--horizon K] [--budget MS] [--cap N] [--options N] [--alloc equal|ucb]: the
-                            candidate plays its options out on copies, see crates/forge-ai/src/playout.rs; also for bench)
+                            (the AI plays its options out on copies, on by default: [--no-playouts] [--horizon K] [--budget MS]
+                            [--cap N] [--options N] [--alloc equal|ucb], see crates/forge-ai/src/playout.rs; also for bench,
+                            where the candidate and the accepted AI get the same ones, and the game time limit grows
+                            with --budget)
   crowd [CARD|TOKEN]...     how long a turn takes with 50 to 500 of the same for each of two players
   ai-crowd KIND N [rush] [base]  the AI plays a turn on N of KIND for each player, and where its time went
                             (rush: the first player attacks with everything; base: the accepted AI)

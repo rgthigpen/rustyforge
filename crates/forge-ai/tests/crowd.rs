@@ -100,7 +100,7 @@ fn play(
 }
 
 fn new_ai(seed: i64) -> forge_ai::Ai {
-    forge_ai::Ai::new(seed).unplanned()
+    forge_ai::Ai::new(seed).unplanned().without_playouts()
 }
 
 fn old_ai(seed: i64) -> forge_ai_base::Ai {

@@ -69,7 +69,8 @@ fn play_as(p: &mut Position, me: usize, others: fn() -> Box<dyn Agent>, turns: u
     let mut agents: Vec<Box<dyn Agent>> = (0..n)
         .map(|i| {
             if i == me {
-                Box::new(Watched { ai: Ai::new(7).unplanned(), seen: Rc::clone(&seen) }) as Box<dyn Agent>
+                Box::new(Watched { ai: Ai::new(7).without_playouts().unplanned(), seen: Rc::clone(&seen) })
+                    as Box<dyn Agent>
             } else {
                 others()
             }
@@ -287,7 +288,7 @@ fn assigns(p: &Position, from: CardId, blockers: &[CardId], to: CardId, amounts:
         max: 1,
         about: None,
     };
-    let answer = Ai::new(1).decide(&game, &d);
+    let answer = Ai::new(1).without_playouts().decide(&game, &d);
     amounts[answer[0]]
 }
 

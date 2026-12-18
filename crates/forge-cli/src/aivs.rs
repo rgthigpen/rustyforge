@@ -13,7 +13,7 @@ use forge_engine::rng::JavaRandom;
 use forge_engine::{Agent, Library, Outcome, Stop};
 
 use crate::format::{Cards, Format};
-use crate::games::{Pool, TOO_LONG, Timed, TooSlow, companions, new_game, playable};
+use crate::games::{Pool, Timed, TooSlow, companions, new_game, playable, too_long};
 
 /// How a game of the AI ended.
 enum Ended {
@@ -24,11 +24,12 @@ enum Ended {
     Broke(String),
 }
 
-/// The play-outs of the candidate AI, as asked for on the command line (`--playouts`), for `ai-vs` and `bench`.
+/// The play-outs of the AI, as asked for on the command line, for `ai-vs` and `bench`. Unset: the AI's own default.
 pub static PLAYOUTS: std::sync::OnceLock<forge_ai::playout::Config> = std::sync::OnceLock::new();
 
-/// Takes `--playouts [--horizon K] [--budget MS] [--cap N] [--options N] [--alloc equal|ucb]` out of `args`.
-/// `Err` if one is wrong. Without `--playouts` the others do nothing.
+/// Takes `[--no-playouts] [--horizon K] [--budget MS] [--cap N] [--options N] [--alloc equal|ucb]` out of `args`
+/// (`--playouts` is still accepted and turns them on). Play-outs are on by default, as the AI has them.
+/// `Err` if one is wrong. With `--no-playouts` the others do nothing.
 pub fn take_playouts(args: &mut Vec<String>) -> Result<(), String> {
     let mut cfg = forge_ai::playout::Config::default();
     let number = |name: &str, args: &mut Vec<String>| -> Result<Option<u64>, String> {
@@ -60,6 +61,10 @@ pub fn take_playouts(args: &mut Vec<String>) -> Result<(), String> {
     if let Some(i) = args.iter().position(|a| a == "--playouts") {
         args.remove(i);
         cfg.on = true;
+    }
+    if let Some(i) = args.iter().position(|a| a == "--no-playouts") {
+        args.remove(i);
+        cfg.on = false;
     }
     // the choices are kept even when off, so that a mistake in a flag is not silently dropped
     let _ = PLAYOUTS.set(cfg);
@@ -156,7 +161,7 @@ pub fn run(res: &Path, n: i64, seed: i64, format: Format, planning: Planning) ->
             Ended::Draw => drawn += 1,
             Ended::Slow => {
                 slow += 1;
-                println!("seed {game_seed}: too slow, not over after {} s", TOO_LONG.as_secs());
+                println!("seed {game_seed}: too slow, not over after {} s", too_long().as_secs());
             }
             Ended::Broke(why) => {
                 bad += 1;

@@ -13,7 +13,7 @@ use forge_engine::state::CardId;
 use forge_engine::{Agent, Choice, Decision, Question};
 
 fn ask(p: &Position, question: Question, choices: Vec<Choice>, min: usize, max: usize) -> Vec<usize> {
-    ask_with(&mut Ai::new(1), p, question, choices, min, max)
+    ask_with(&mut Ai::new(1).without_playouts(), p, question, choices, min, max)
 }
 
 fn ask_with(ai: &mut Ai, p: &Position, question: Question, choices: Vec<Choice>, min: usize, max: usize) -> Vec<usize> {
@@ -72,7 +72,7 @@ fn keeps_a_small_hand_with_a_land_rather_than_going_down_again() {
 fn bottoms_a_land_when_it_has_too_many() {
     let mut p = Position::new();
     let hand = p.hand(ME, &["Forest", "Forest", "Island", "Mountain", "Plains", "Grizzly Bears", "Lightning Bolt"]);
-    let mut ai = Ai::new(1);
+    let mut ai = Ai::new(1).without_playouts();
     // one mulligan taken
     ask_with(&mut ai, &p, Question::Mulligan, yes_no(), 1, 1);
     let answer = ask_with(&mut ai, &p, Question::Bottom, cards(&hand), 1, 1);
@@ -161,7 +161,7 @@ fn pays_for_an_x_that_kills_what_it_aims_at() {
     p.field(ME, &["Mountain", "Mountain", "Mountain", "Mountain", "Mountain"]);
     let fireball = p.hand(ME, &["Fireball"])[0];
     let giant = p.field(YOU, &["Hill Giant"])[0];
-    let ai = Ai::new(5).unplanned();
+    let ai = Ai::new(5).without_playouts().unplanned();
     let mut agents: Vec<Box<dyn Agent>> = vec![Box::new(ai), Box::new(Simple::default())];
     p.game.resume(&mut agents, 1).expect("played");
     assert_eq!(p.zone(giant), Zone::Graveyard, "{}", p.log());
@@ -174,7 +174,8 @@ fn does_not_cast_x_spells_for_nothing() {
     p.field(ME, &["Mountain"]);
     let fireball = p.hand(ME, &["Fireball"])[0];
     p.field(YOU, &["Hill Giant"]);
-    let mut agents: Vec<Box<dyn Agent>> = vec![Box::new(Ai::new(5).unplanned()), Box::new(Simple::default())];
+    let mut agents: Vec<Box<dyn Agent>> =
+        vec![Box::new(Ai::new(5).without_playouts().unplanned()), Box::new(Simple::default())];
     p.game.resume(&mut agents, 1).expect("played");
     assert_eq!(p.zone(fireball), Zone::Hand, "{}", p.log());
 }
@@ -313,13 +314,13 @@ fn always_answers_what_it_must_choose() {
     let all: Vec<_> = hand.iter().chain(&own).copied().collect();
     for q in questions {
         let d = Decision { player: ME, question: q, source: None, choices: cards(&all), min: 1, max: 1, about: None };
-        let answer = Ai::new(1).decide(&p.game, &d);
+        let answer = Ai::new(1).without_playouts().decide(&p.game, &d);
         assert!(d.allows(&answer) && answer.len() == 1, "{:?}: {answer:?}", d.question);
     }
     // a spell that the opponent's creatures are no target for, and no good one of its own either
     let q = Question::Target { what: "creature".to_owned(), part: 0, chosen: 0, harmful: true };
     let d = Decision { player: ME, question: q, source: None, choices: cards(&own), min: 1, max: 1, about: None };
-    let answer = Ai::new(1).decide(&p.game, &d);
+    let answer = Ai::new(1).without_playouts().decide(&p.game, &d);
     assert_eq!(answer.len(), 1);
     // modes: at least one if it has to, none if it may and nothing more than it may
     let modes: Vec<_> = ["a", "b", "c"].map(|m| Choice::Mode(m.to_owned())).to_vec();
@@ -333,7 +334,7 @@ fn always_answers_what_it_must_choose() {
             max,
             about: None,
         };
-        let answer = Ai::new(1).decide(&p.game, &d);
+        let answer = Ai::new(1).without_playouts().decide(&p.game, &d);
         assert!(d.allows(&answer), "modes {min}..{max}: {answer:?}");
     }
 }

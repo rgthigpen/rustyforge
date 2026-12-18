@@ -21,7 +21,7 @@ use forge_engine::{Agent, Game, Library, Outcome, PlayerId, Stop};
 
 use crate::aivs::Planning;
 use crate::crowd;
-use crate::games::{Deck, TOO_LONG, TooSlow, new_game};
+use crate::games::{Deck, TooSlow, new_game, too_long};
 
 /// Games of set A and B when nothing else is asked.
 const GAMES_A: usize = 2000;
@@ -38,8 +38,8 @@ const CROWD_SIZES: [usize; 3] = [50, 200, 500];
 
 /// Limits of set D, in milliseconds.
 const MEDIAN_MS: f64 = 5.0;
-const P95_MS: f64 = 50.0;
-const LONGEST_MS: f64 = 500.0;
+const P95_MS: f64 = 350.0;
+const LONGEST_MS: f64 = 1000.0;
 const CROWDED_MS: f64 = 2000.0;
 /// How much slower than the accepted version a change may be unless it is clearly stronger.
 const SLOWER: f64 = 1.20;
@@ -92,7 +92,7 @@ struct Timer {
 
 impl Timer {
     fn look_at_the_clock(&self) {
-        if self.start.elapsed() > TOO_LONG {
+        if self.start.elapsed() > too_long() {
             std::panic::resume_unwind(Box::new(TooSlow));
         }
     }
@@ -489,9 +489,13 @@ pub fn run(res: &Path, args: &[&str], planning: Option<Planning>) -> io::Result<
         decks_two = load(&library, &o.dir, "decks-two.txt")?;
     }
     println!("forge bench: candidate forge-ai against the accepted forge-ai-base, planning {:?}", o.planning);
-    if let Some(c) = crate::aivs::PLAYOUTS.get().filter(|c| c.on) {
+    let c = crate::aivs::PLAYOUTS.get().copied().unwrap_or_default();
+    if c.on {
         println!("  play-outs {c:?}");
+    } else {
+        println!("  play-outs off");
     }
+    println!("  a game is ended after {} s", too_long().as_secs());
 
     if wants('A') {
         let seed = seed_of(&o.dir, 'A', o.seed)?;
@@ -741,7 +745,7 @@ fn crowded(library: &Library, r: &mut Results) {
             game.resume(&mut agents, 1).map(|_| ()).map_err(|e| format!("{e:?}"))
         };
         let outcome = match catch_unwind(AssertUnwindSafe(play)) {
-            Err(why) if why.is::<TooSlow>() => Err(format!("not over after {} s", TOO_LONG.as_secs())),
+            Err(why) if why.is::<TooSlow>() => Err(format!("not over after {} s", too_long().as_secs())),
             Err(_) => Err("panicked".to_owned()),
             Ok(result) => result,
         };

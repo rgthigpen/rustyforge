@@ -281,18 +281,28 @@ Every change is kept only if it passes, against the last accepted version (a fro
 | D. Speed | time per decision in A and B, plus boards with 50, 200 and 500 tokens | limits below |
 | E. Puzzles (later) | Forge's "win this turn" puzzles | count solved |
 
-The rule: C all pass, nothing broken or too slow, the tests pass; speed: median decision ≤ 5 ms on normal games
-(more once play-outs come in, as a budget set then), 95% ≤ 50 ms, slowest ≤ 500 ms, crowded boards ≤ 2 s, and not
-more than 20% slower than the accepted version unless clearly stronger; strength: in A more than 50% with the whole
-95% range above 50% (about 52.3% at 2,000 games), else 4,000 more games once; still unclear is rejected unless the
-change is only a fix or a speedup and stays at least 48%; B must not drop beyond its margin. A sequential test may
-stop early when the result is already clear. Each accepted version gets a rating relative to version 1.
+The rule: C all pass, nothing broken or too slow, the tests pass; speed (the budget for play-outs, which are on at 3
+turns and 300 ms a decision): median decision <= 5 ms on normal games, 95% <= 350 ms, slowest <= 1 s, crowded boards
+<= 2 s, and not more than 20% slower than the accepted version unless clearly stronger; strength: in A more than 50%
+with the whole 95% range above 50% (about 52.3% at 2,000 games), else 4,000 more games once; still unclear is rejected
+unless the change is only a fix or a speedup and stays at least 48%; B must not drop beyond its margin. A sequential
+test may stop early when the result is already clear. Each accepted version gets a rating relative to version 1.
+
+The candidate and the accepted version play with the same play-outs (the AI's default, or what `--horizon`, `--budget`,
+`--cap`, `--options`, `--alloc` or `--no-playouts` say). The limit on a whole game (60 s, to catch games that never
+end) grows with the budget: 60 s times budget/50 ms, so 6 minutes at 300 ms.
 
 How it is run: `forge bench [--set A|B|C|D|all] [--games N] [--seed S] [--sprt]`, in the repository's folder, on the PC
 (`pc forge COMMIT bench --set all`). The decks, seeds and the list of known-mistake tests are in `bench/`; the accepted
 version is the crate `forge-ai-base`, which `tools/accept-ai.sh` re-copies from `forge-ai` when a change is accepted.
 The decks were judged by the numbers at the top of `bench/decks-two.txt`. `--sprt` stops A early (H0 50%, H1 53%,
 errors 5%). Planning is off in the benchmark unless `--planning on|wait` is given.
+
+### Accepted changes
+
+- Play-outs (3 turns, 300 ms and at most 48 play-outs a decision, equal allocation): A 52.7% (50.5-54.9) against the
+  version before, B 31.6% (27.0-36.1), C 75/75. On by default.
+- The crowded-board speedup: identical decisions, a table of 500 tokens went from 17 s to 7 ms.
 
 ## Adding to this list
 

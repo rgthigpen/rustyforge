@@ -36,7 +36,7 @@ impl Agent for Watched {
 /// Plays `turns` turns with the AI for me and the simple player for you.
 fn play(p: &mut Position, turns: u32) -> Vec<(u32, Choice)> {
     let picked = Rc::default();
-    let mut ai = Ai::new(7);
+    let mut ai = Ai::new(7).without_playouts();
     ai.planning = false;
     let mut agents: Vec<Box<dyn Agent>> =
         vec![Box::new(Watched { ai, picked: Rc::clone(&picked) }), Box::new(Simple::default())];
@@ -165,7 +165,7 @@ fn what_it_decides_does_not_depend_on_what_it_may_not_know() {
             p.game.player_mut(ME).library.reverse();
             p.game.player_mut(YOU).library.reverse();
         }
-        let mut ai = Ai::new(3);
+        let mut ai = Ai::new(3).without_playouts();
         ai.keep_report = true;
         let choices = p.game.priority_choices(ME, false);
         let d = Decision {
@@ -262,7 +262,7 @@ fn plan_game(planning: bool, turns: u32) -> (Vec<(u32, Choice)>, forge_ai::Metri
     p.field(YOU, &["Forest"]);
     let metrics = Rc::default();
     let picked = Rc::default();
-    let mut ai = Ai::new(7).measured(Rc::clone(&metrics));
+    let mut ai = Ai::new(7).without_playouts().measured(Rc::clone(&metrics));
     ai.planning = planning;
     // the other player plays as fast as a program, so a plan is waited for
     ai.wait_for_plan = true;

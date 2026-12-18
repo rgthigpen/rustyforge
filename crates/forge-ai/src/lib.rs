@@ -267,7 +267,7 @@ pub struct Ai {
     declined: i32,
     /// Time spent waiting in the decision that is being made.
     waiting: Duration,
-    /// Plays options out to the end of a few turns, see [`playout`]. Off unless set.
+    /// Plays options out to the end of a few turns, see [`playout`]. On by default (3 turns, 300 ms a decision).
     pub playouts: playout::Config,
     /// What the last search of play-outs found, if asked to keep it (for the tests).
     pub found: Option<playout::Found>,
@@ -313,6 +313,12 @@ impl Ai {
     /// Without planning ahead: decides only when asked, as before stage 4.
     pub fn unplanned(mut self) -> Self {
         self.planning = false;
+        self
+    }
+
+    /// Without play-outs: decides by looking at the table as it is, as before they came in.
+    pub fn without_playouts(mut self) -> Self {
+        self.playouts.on = false;
         self
     }
 

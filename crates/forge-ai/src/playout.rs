@@ -61,10 +61,10 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            on: false,
-            horizon: 2,
-            budget: Duration::from_millis(150),
-            cap: 24,
+            on: true,
+            horizon: 3,
+            budget: Duration::from_millis(300),
+            cap: 48,
             options: 3,
             alloc: Alloc::Equal,
             least: 2,

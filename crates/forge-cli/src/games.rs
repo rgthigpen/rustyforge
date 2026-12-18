@@ -216,7 +216,7 @@ pub fn stress(res: &Path, n: i64, seed: i64, format: Format, verbose: bool) -> i
     let pool = &Pool { all, focus: Deck::new(), basics, companions, library: library.clone() };
     if verbose && n == 1 {
         match one_stress_game(pool, seed, format, true).1 {
-            None => println!("too slow, not over after {} s", TOO_LONG.as_secs()),
+            None => println!("too slow, not over after {} s", too_long().as_secs()),
             Some(result) => println!("{result:?}"),
         }
         return Ok(ExitCode::SUCCESS);
@@ -246,7 +246,7 @@ pub fn stress(res: &Path, n: i64, seed: i64, format: Format, verbose: bool) -> i
         match result {
             None => {
                 slow += 1;
-                println!("seed {game_seed}: too slow, not over after {} s", TOO_LONG.as_secs());
+                println!("seed {game_seed}: too slow, not over after {} s", too_long().as_secs());
             }
             Some(Ok(Outcome::Finished(_))) => finished += 1,
             Some(Ok(outcome)) => {
@@ -270,8 +270,19 @@ pub fn stress(res: &Path, n: i64, seed: i64, format: Format, verbose: bool) -> i
     Ok(if bad == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 
-/// A game that takes longer than this is ended.
+/// A game that takes longer than this is ended: it is meant to catch games that never end, not an AI that is slow.
 pub const TOO_LONG: Duration = Duration::from_secs(60);
+
+/// [`TOO_LONG`] for a game in which the AI plays options out: the limit grows with the time one decision may take,
+/// `TOO_LONG` times the budget in milliseconds over 50 (at least once), so 6 times as long, 6 minutes, at 300 ms.
+/// Without play-outs it is `TOO_LONG`.
+pub fn too_long() -> Duration {
+    let c = crate::aivs::PLAYOUTS.get().copied().unwrap_or_default();
+    if !c.on {
+        return TOO_LONG;
+    }
+    TOO_LONG.mul_f64((c.budget.as_secs_f64() * 1000.0 / 50.0).max(1.0))
+}
 
 /// What ends a game that takes too long.
 pub struct TooSlow;
@@ -283,7 +294,7 @@ pub struct Timed(pub Box<dyn Agent>, pub Instant);
 
 impl Timed {
     fn look_at_the_clock(&self) {
-        if self.1.elapsed() > TOO_LONG {
+        if self.1.elapsed() > too_long() {
             // a panic without the message of one
             std::panic::resume_unwind(Box::new(TooSlow));
         }
