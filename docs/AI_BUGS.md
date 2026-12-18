@@ -242,6 +242,46 @@ Not bugs of Forge, but requirements for the Rust AI, in the user's words where t
 - **No action only because it is possible.** A free action is taken only if it makes the AI's position better; the same
   action on the same thing is not repeated without a gain (the Lightning Greaves swap in section 7).
 
+## What "best" means (decided with the user, 2026-12-18)
+
+A fixed score of the position, judged right after one action, cannot decide when to hold a counterspell, how to
+order triggers, or a card that pays off later against one that pays off now: those depend on what happens next.
+So "best" is not a formula:
+
+**The best play is the one most likely to win the game.** For each option, the AI takes a copy of the game, fills in
+what it cannot see (other players' hands, the order of libraries) with a plausible guess while keeping every card it
+knows where it is, and plays the game forward quickly, every player played by a fast version of the AI, for some
+turns or to the end. It does this many times with different guesses and luck. The option that wins the most of those
+futures is the best one (Monte Carlo search over sampled hidden information; Forge has an experimental
+`FlatMonteCarloPicker`).
+
+- Holding or casting a counterspell, the order of triggers, short against long gain: each is an option played forward;
+  no special rule.
+- Cost: a time budget per decision; decisions with one sensible option skip the search; planning in the background
+  becomes useful because play-outs can run while people think.
+- Play-outs stop after a few turns. There an estimate of who is winning takes over. That estimate is a formula, but
+  its weights are fitted to who actually went on to win in many thousands of games played on the PC, never set by
+  hand. It is only a stand-in where play-outs stop, never the definition of best.
+
+## How a change to the AI is judged (the benchmark)
+
+Every change is kept only if it passes, against the last accepted version (a frozen copy of it):
+
+| Set | What | Size |
+|---|---|---|
+| A. Head-to-head, two players | 20 fixed decks from Forge's collections (5 aggro, 5 midrange, 5 control, 5 combo), every pair, both seats, fixed seeds | 2,000 games |
+| B. Commander, four players | the new AI in one seat, the accepted one in three; 4 fixed precons, seats rotating | 400 games |
+| C. Known-mistake tests | one scripted position per mistake on this page and per fix | all must pass |
+| D. Speed | time per decision in A and B, plus boards with 50, 200 and 500 tokens | limits below |
+| E. Puzzles (later) | Forge's "win this turn" puzzles | count solved |
+
+The rule: C all pass, nothing broken or too slow, the tests pass; speed: median decision ≤ 5 ms on normal games
+(more once play-outs come in, as a budget set then), 95% ≤ 50 ms, slowest ≤ 500 ms, crowded boards ≤ 2 s, and not
+more than 20% slower than the accepted version unless clearly stronger; strength: in A more than 50% with the whole
+95% range above 50% (about 52.3% at 2,000 games), else 4,000 more games once; still unclear is rejected unless the
+change is only a fix or a speedup and stays at least 48%; B must not drop beyond its margin. A sequential test may
+stop early when the result is already clear. Each accepted version gets a rating relative to version 1.
+
 ## Adding to this list
 
 Whoever adds an `AI_ODDITY` to the replayer adds a line here in the same commit: what the AI does, with
