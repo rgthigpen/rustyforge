@@ -155,7 +155,7 @@ impl Default for Settings {
             folder: String::new(),
             skin: text("anvil"),
             pace: text("quick"),
-            planning: true,
+            planning: false,
             decks_folder: String::new(),
             forge_decks: true,
             illegal_play: false,

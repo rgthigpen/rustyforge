@@ -278,7 +278,7 @@ impl Ai {
             blocks: block::Blocks::default(),
             assault: false,
             aggression: 0,
-            planning: true,
+            planning: false,
             wait_for_plan: false,
             planner: None,
             following: None,
