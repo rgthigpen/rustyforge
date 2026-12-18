@@ -96,7 +96,7 @@ impl Game {
     }
 
     /// Everything that has to be paid for this attack, if anything.
-    pub(crate) fn attack_cost(&self, id: CardId, defender: Target) -> Option<Cost> {
+    pub fn attack_cost(&self, id: CardId, defender: Target) -> Option<Cost> {
         let attacker = self.snap(id);
         self.total_cost(id, |s, ctx| match s {
             Static::AttackCost { attacker: f, defender: d, cost, conditions }
@@ -111,7 +111,7 @@ impl Game {
     }
 
     /// The same for a block.
-    pub(crate) fn block_cost(&self, blocker: CardId, attacker: CardId) -> Option<Cost> {
+    pub fn block_cost(&self, blocker: CardId, attacker: CardId) -> Option<Cost> {
         let id = blocker;
         let (blocker, attacker) = (self.snap(blocker), self.snap(attacker));
         self.total_cost(id, |s, ctx| match s {

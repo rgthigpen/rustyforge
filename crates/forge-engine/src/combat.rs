@@ -651,6 +651,25 @@ impl Game {
         Ok(())
     }
 
+    /// What each creature of `p` could block if it were asked now, and how many attackers at most: the attackers that
+    /// `ask_for_blocks` would offer it, before any other creature blocks. Only for a window that lets a person declare
+    /// all blocks at once, as Java's `InputBlock` does; nothing here changes the game.
+    pub fn block_options(&self, p: PlayerId) -> Vec<(CardId, Vec<CardId>, usize)> {
+        let Some(combat) = &self.combat else { return Vec::new() };
+        self.at_rest(|g| {
+            let mine = g.battlefield.iter().copied().filter(|id| g.card(*id).controller == p);
+            mine.filter_map(|id| {
+                let can = |a: &&Attack| {
+                    g.defends(p, combat, a) && g.on_battlefield(a.attacker) && g.can_block(id, a.attacker.id)
+                };
+                let open: Vec<_> = combat.attacks.iter().filter(can).map(|a| a.attacker.id).collect();
+                let most = g.most_blocks(id).min(open.len());
+                (!open.is_empty()).then_some((id, open, most))
+            })
+            .collect()
+        })
+    }
+
     /// How many attackers it can block.
     pub(crate) fn most_blocks(&self, id: CardId) -> usize {
         let now = &self.card(id).now;
