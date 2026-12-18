@@ -1026,6 +1026,8 @@ pub struct Game {
     pub given: Vec<(Arc<crate::rules::AbilityChange>, Obj, Obj, Arc<crate::rules::AbilityChange>)>,
     pub lasting: Vec<Lasting>,
     pub pending: Vec<PendingTrigger>,
+    /// Whose triggers are being put in order, and which, while that is asked.
+    pub ordering: Option<(PlayerId, Vec<PendingTrigger>)>,
     pub at_end_of_combat: Vec<PendingTrigger>,
     pub leave_watches: Vec<LeaveWatch>,
     pub monarch: Option<PlayerId>,
@@ -1214,6 +1216,7 @@ impl Game {
             given: Vec::new(),
             lasting: Vec::new(),
             pending: Vec::new(),
+            ordering: None,
             at_end_of_combat: Vec::new(),
             leave_watches: Vec::new(),
             monarch: None,

@@ -24,6 +24,48 @@ enum Ended {
     Broke(String),
 }
 
+/// The play-outs of the candidate AI, as asked for on the command line (`--playouts`), for `ai-vs` and `bench`.
+pub static PLAYOUTS: std::sync::OnceLock<forge_ai::playout::Config> = std::sync::OnceLock::new();
+
+/// Takes `--playouts [--horizon K] [--budget MS] [--cap N] [--options N] [--alloc equal|ucb]` out of `args`.
+/// `Err` if one is wrong. Without `--playouts` the others do nothing.
+pub fn take_playouts(args: &mut Vec<String>) -> Result<(), String> {
+    let mut cfg = forge_ai::playout::Config::default();
+    let number = |name: &str, args: &mut Vec<String>| -> Result<Option<u64>, String> {
+        let Some(i) = args.iter().position(|a| a == name) else { return Ok(None) };
+        let v = args.get(i + 1).and_then(|v| v.parse().ok()).ok_or_else(|| format!("{name} needs a number"))?;
+        args.drain(i..=i + 1);
+        Ok(Some(v))
+    };
+    if let Some(k) = number("--horizon", args)? {
+        cfg.horizon = u32::try_from(k).map_err(|e| e.to_string())?;
+    }
+    if let Some(ms) = number("--budget", args)? {
+        cfg.budget = Duration::from_millis(ms);
+    }
+    if let Some(n) = number("--cap", args)? {
+        cfg.cap = n as usize;
+    }
+    if let Some(n) = number("--options", args)? {
+        cfg.options = (n as usize).max(2);
+    }
+    if let Some(i) = args.iter().position(|a| a == "--alloc") {
+        cfg.alloc = match args.get(i + 1).map(String::as_str) {
+            Some("equal") => forge_ai::playout::Alloc::Equal,
+            Some("ucb") => forge_ai::playout::Alloc::Ucb,
+            _ => return Err("--alloc needs equal or ucb".into()),
+        };
+        args.drain(i..=i + 1);
+    }
+    if let Some(i) = args.iter().position(|a| a == "--playouts") {
+        args.remove(i);
+        cfg.on = true;
+    }
+    // the choices are kept even when off, so that a mistake in a flag is not silently dropped
+    let _ = PLAYOUTS.set(cfg);
+    Ok(())
+}
+
 /// What the AI does about planning ahead in `ai-vs`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Planning {
@@ -53,6 +95,9 @@ fn one(pool: &Pool, seed: i64, format: Format, planning: Planning) -> (Ended, Me
                 let agent: Box<dyn Agent> = if i == seat {
                     let mut ai = Ai::new(seed).measured(Rc::clone(&metrics));
                     ai.planning = planning != Planning::Off;
+                    if let Some(c) = PLAYOUTS.get() {
+                        ai.playouts = *c;
+                    }
                     ai.wait_for_plan = planning == Planning::Wait;
                     Box::new(ai)
                 } else {

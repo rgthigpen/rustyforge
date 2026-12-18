@@ -295,12 +295,22 @@ impl Game {
         let spells = self.last_active.replace(p).map(|last| casts.iter().filter(|c| **c == last).count());
         self.last_casts = casts;
         self.player_event(forge_cards::TriggerType::TurnBegin, p, 0, None);
-        // whether anything attacked in the current combat
-        let mut attacked = false;
         // it goes on after the last cleanup step. Java: `PhaseHandler.advanceToNextPhase`
-        let mut phase = self.after(Phase::Cleanup);
-        // Java: `PhaseHandler.endCombatPhaseByEffect`. What comes after it does not begin, but is just there
-        let mut quiet = false;
+        let phase = self.after(Phase::Cleanup);
+        self.run_phases(io, p, phase, false, false, spells)
+    }
+
+    /// Runs the phases of the turn from `phase` on. `attacked`: whether anything attacked in the current combat;
+    /// `quiet`: Java: `PhaseHandler.endCombatPhaseByEffect`, what comes after it does not begin, but is just there.
+    fn run_phases(
+        &mut self,
+        io: Io<'_, '_>,
+        p: PlayerId,
+        mut phase: Phase,
+        mut attacked: bool,
+        mut quiet: bool,
+        spells: Option<usize>,
+    ) -> Result<(), Stop> {
         let mut triggers = Vec::new();
         loop {
             self.phase = phase;
@@ -343,6 +353,57 @@ impl Game {
                 Some((_, next, triggers)) => (next, triggers),
                 None => (self.after(phase), Vec::new()),
             };
+        }
+    }
+
+    /// For playing ahead on a copy of the game (the AI's play-outs): from a position where `who` has priority, plays on
+    /// to the end of the turn, as [`Game::resume`] would have, with `who` getting priority first and nobody having
+    /// passed. Not for a position in the middle of a combat damage step, or in the middle of a resolution. Extra phases
+    /// added for the current phase are not taken.
+    pub fn continue_turn(&mut self, io: Io<'_, '_>, who: PlayerId) -> Result<(), Stop> {
+        let (phase, p) = (self.phase, self.active);
+        self.priority_from(io, who)?;
+        if self.winner.is_some() || phase == Phase::Cleanup {
+            return Ok(());
+        }
+        let (mut next, mut quiet) = (self.after(phase), false);
+        if std::mem::take(&mut self.combat_over) {
+            (next, quiet) = (Phase::EndCombat, true);
+        }
+        if std::mem::take(&mut self.turn_over) {
+            self.extra_phases.clear();
+            (next, quiet) = (Phase::Cleanup, false);
+        }
+        let there = |c: &crate::state::Combat| c.attacks.iter().any(|a| self.on_battlefield(a.attacker));
+        let attacked = phase >= Phase::DeclareAttackers && self.combat.as_ref().is_some_and(there);
+        self.run_phases(io, p, next, attacked, quiet, None)
+    }
+
+    /// For the AI's play-outs: [`Game::continue_turn`], and then `more` whole turns, or to the end of the game.
+    pub fn play_out(&mut self, io: Io<'_, '_>, who: PlayerId, more: u32) -> Result<Outcome, Stop> {
+        let stop = self.turn + more;
+        match self.continue_turn(io, who) {
+            Err(Stop::Endless) => return Ok(Outcome::EndlessTurn),
+            other => other?,
+        }
+        loop {
+            if let Some(winner) = self.winner {
+                return Ok(Outcome::Finished(winner));
+            }
+            let previous = self.active;
+            self.active = self.next_active(io)?;
+            self.next_turn_triggers();
+            let next = self.active;
+            self.end(|u| *u == Until::Turn(next));
+            self.start_of_turn(io, next)?;
+            self.pass_losers(previous);
+            if self.turn >= stop {
+                return Ok(Outcome::TurnLimit);
+            }
+            match self.take_turn(io) {
+                Err(Stop::Endless) => return Ok(Outcome::EndlessTurn),
+                other => other?,
+            }
         }
     }
 
@@ -674,7 +735,12 @@ impl Game {
 
     /// CR 117: players act until all of them pass with an empty stack.
     fn priority(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
-        let (mut player, mut passes) = (self.active, 0);
+        self.priority_from(io, self.active)
+    }
+
+    /// [`Game::priority`], with `who` getting priority first.
+    fn priority_from(&mut self, io: Io<'_, '_>, who: PlayerId) -> Result<(), Stop> {
+        let (mut player, mut passes) = (who, 0);
         let mut failed: Vec<Choice> = Vec::new();
         loop {
             self.may_go_on()?;

@@ -61,7 +61,15 @@ macro_rules! ai {
 
 fn make(side: Side, seed: i64, planning: Planning) -> Box<dyn Agent> {
     match side {
-        Side::Candidate => ai!(forge_ai, seed, planning),
+        Side::Candidate => {
+            let mut ai = forge_ai::Ai::new(seed);
+            ai.planning = planning != Planning::Off;
+            ai.wait_for_plan = planning == Planning::Wait;
+            if let Some(c) = crate::aivs::PLAYOUTS.get() {
+                ai.playouts = *c;
+            }
+            Box::new(ai) as Box<dyn Agent>
+        }
         Side::Base => ai!(forge_ai_base, seed, planning),
     }
 }
@@ -481,6 +489,9 @@ pub fn run(res: &Path, args: &[&str], planning: Option<Planning>) -> io::Result<
         decks_two = load(&library, &o.dir, "decks-two.txt")?;
     }
     println!("forge bench: candidate forge-ai against the accepted forge-ai-base, planning {:?}", o.planning);
+    if let Some(c) = crate::aivs::PLAYOUTS.get().filter(|c| c.on) {
+        println!("  play-outs {c:?}");
+    }
 
     if wants('A') {
         let seed = seed_of(&o.dir, 'A', o.seed)?;
@@ -696,7 +707,16 @@ fn speed_line(candidate: &[u32], base: &[u32]) -> String {
             s.median, s.p95, s.longest, s.mean, s.n
         )
     };
-    format!("decisions with something to do: candidate {}; accepted {}", one(c), one(b))
+    // the ones that looked at copies (or played out) are the slow ones
+    let slow = |t: &[u32]| speed(&t.iter().copied().filter(|t| *t >= 1000).collect::<Vec<_>>());
+    let (cs, bs) = (slow(candidate), slow(base));
+    format!(
+        "decisions with something to do: candidate {}; accepted {}\n      of those over 1 ms: candidate {}; accepted {}",
+        one(c),
+        one(b),
+        one(cs),
+        one(bs)
+    )
 }
 
 /// Plays one turn on tables of 50, 200 and 500 for each player, for both AIs, and prints how long the worst decision took.

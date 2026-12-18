@@ -2123,61 +2123,73 @@ impl Game {
             unwanted.into_iter().rev().for_each(|i| drop(mine.remove(i)));
             mine.retain(|t| !io[self.who_decides(p)].leaves_out(self, p, t.ctx.source.obj.id, &t.trigger.text));
             if mine.len() > 1 {
-                let choices = mine.iter().map(|t| t.as_choice(self));
-                let order =
-                    self.ask(io, p, Question::OrderTriggers, None, choices.collect(), mine.len(), mine.len())?;
-                mine = order.into_iter().map(|i| mine[i].clone()).collect();
+                let choices: Vec<_> = mine.iter().map(|t| t.as_choice(self)).collect();
+                // for a player who plays ahead on a copy of the game: what is being ordered, see `stack_ordered`
+                self.ordering = Some((p, mine.clone()));
+                let order = self.ask(io, p, Question::OrderTriggers, None, choices, mine.len(), mine.len());
+                self.ordering = None;
+                mine = order?.into_iter().map(|i| mine[i].clone()).collect();
             }
-            for mut t in mine {
-                self.adjust_aura(&mut t);
-                if let Some(steps) = self.choose_steps(io, p, &t.trigger.effect, &t.ctx)? {
-                    self.say(|_| format!("{} triggers: {}", t.ctx.source.rules.name, t.trigger.text));
-                    // Java: `Card.setSplitStateToPlayAbility`, which does nothing on the battlefield. Its AI does not
-                    // get there: `ComputerUtil.playStack`
-                    let card = self.card(t.ctx.source.obj.id);
-                    let people = io[self.who_decides(p)].settles_triggers(self, p);
-                    if people
-                        && card.zone == Zone::Exile
-                        && card.face == Face::FaceDown
-                        && self.is_current(t.ctx.source.obj)
-                    {
-                        self.show_face(t.ctx.source.obj.id, Face::Original);
-                    }
-                    let (text, tag) = (t.trigger.text.clone(), t.trigger.tag);
-                    let item = StackItem {
-                        spell: None,
-                        lost_card: false,
-                        ctx: t.ctx,
-                        steps,
-                        trigger: Some(t.trigger),
-                        loyalty: false,
-                        tag,
-                        exhaust: false,
-                        power_up: false,
-                        bare: false,
-                        text,
-                    };
-                    if self.ends_in_a_draw(&item) {
-                        return Ok(true);
-                    }
-                    self.stack.push(item);
-                    self.show_stacked(io, p);
-                    // Java: `MagicStack.add` does not leave out triggered abilities
-                    if self.stack.last().is_some_and(|top| !self.lined_up.contains(&top.ctx.item)) {
-                        self.number_top();
-                    }
-                    if let Some(top) = self.stack.last() {
-                        let source = Arc::clone(&top.ctx.source);
-                        let source = self.known(source.obj).unwrap_or(source);
-                        self.stacked_event(TriggerType::SpellAbilityCast, source);
-                    }
-                    self.targets_event();
-                    self.dilemma_event();
-                }
+            if self.stack_ordered(io, p, mine)? {
+                return Ok(true);
             }
         }
         // those that never got there
         self.lined_up.retain(|n| !before.contains(n));
         Ok(true)
+    }
+
+    /// Puts these triggers of `p` on the stack, the first one first. False if the game ended in a draw by that. Also
+    /// for a copy of the game that is played ahead from the question about their order, with [`Game::ordering`].
+    pub fn stack_ordered(&mut self, io: Io<'_, '_>, p: PlayerId, mine: Vec<PendingTrigger>) -> Result<bool, Stop> {
+        for mut t in mine {
+            self.adjust_aura(&mut t);
+            if let Some(steps) = self.choose_steps(io, p, &t.trigger.effect, &t.ctx)? {
+                self.say(|_| format!("{} triggers: {}", t.ctx.source.rules.name, t.trigger.text));
+                // Java: `Card.setSplitStateToPlayAbility`, which does nothing on the battlefield. Its AI does not
+                // get there: `ComputerUtil.playStack`
+                let card = self.card(t.ctx.source.obj.id);
+                let people = io[self.who_decides(p)].settles_triggers(self, p);
+                if people
+                    && card.zone == Zone::Exile
+                    && card.face == Face::FaceDown
+                    && self.is_current(t.ctx.source.obj)
+                {
+                    self.show_face(t.ctx.source.obj.id, Face::Original);
+                }
+                let (text, tag) = (t.trigger.text.clone(), t.trigger.tag);
+                let item = StackItem {
+                    spell: None,
+                    lost_card: false,
+                    ctx: t.ctx,
+                    steps,
+                    trigger: Some(t.trigger),
+                    loyalty: false,
+                    tag,
+                    exhaust: false,
+                    power_up: false,
+                    bare: false,
+                    text,
+                };
+                if self.ends_in_a_draw(&item) {
+                    return Ok(true);
+                }
+                self.stack.push(item);
+                self.show_stacked(io, p);
+                // Java: `MagicStack.add` does not leave out triggered abilities
+                if self.stack.last().is_some_and(|top| !self.lined_up.contains(&top.ctx.item)) {
+                    self.number_top();
+                }
+                if let Some(top) = self.stack.last() {
+                    let source = Arc::clone(&top.ctx.source);
+                    let source = self.known(source.obj).unwrap_or(source);
+                    self.stacked_event(TriggerType::SpellAbilityCast, source);
+                }
+                self.targets_event();
+                self.dilemma_event();
+            }
+        }
+
+        Ok(false)
     }
 }
