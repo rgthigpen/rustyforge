@@ -77,6 +77,8 @@ body { background: var(--room); color: var(--ink); font-family: var(--face); }
 /* a life total that can be picked glows like a card that can */
 .life.look-usable { color: #ffe3a0 !important; text-shadow: 0 0 14px rgba(255, 140, 26, .9), var(--engraved); }
 .life.look-target { color: #fff3d6 !important; text-shadow: 0 0 18px rgba(255, 74, 24, 1), var(--engraved); }
+.look-usable > .life { color: #ffe3a0; text-shadow: 0 0 14px rgba(255, 140, 26, .9), var(--engraved); }
+.look-target > .life { color: #fff3d6; text-shadow: 0 0 18px rgba(255, 74, 24, 1), var(--engraved); }
 /* the ways to play a card, struck into the table next to it */
 .way { font: 600 27px/1.1 var(--gothic); color: var(--gold); -webkit-text-stroke: 6px var(--black); paint-order: stroke fill; }
 .way:hover { color: #fff3d6; }
@@ -101,3 +103,11 @@ body { background: var(--room); color: var(--ink); font-family: var(--face); }
 .panel-title { font-family: var(--gothic); color: var(--ink); text-shadow: var(--shadow); }
 select.plain { background: transparent; color: var(--ink); font-family: var(--face); border: 0; border-bottom: 2px solid var(--ink-faint); }
 select.plain option { background: #1b1d20; color: var(--ink); }
+
+/* why something can't be done, struck next to the card for a moment */
+.note { font: 600 24px/1.1 var(--face); color: #ffc2a0; text-shadow: 0 0 6px #000, 0 2px 3px #000; animation: note-fade 4.5s ease-in forwards; }
+@keyframes note-fade { 0%, 75% { opacity: 1; } 100% { opacity: 0; } }
+/* how many: a number struck into the steel, with − and + beside it */
+.many .step-button { color: var(--ink); font: 700 84px/1 var(--gothic); text-shadow: var(--shadow); }
+.many .step-button:hover { color: var(--gold); }
+.many .many-n { color: #fff6e4; font: 800 96px/1 var(--gothic); border-bottom: 5px solid #ff8a2a !important; text-shadow: 0 3px 4px #000; outline: none; }

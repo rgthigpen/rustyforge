@@ -8,7 +8,9 @@
 //! One game of two players and one Commander game of four. Every player is the simple automatic one; the questions
 //! of the first player are written as the window would get them, a few of each turn. Then a position made by hand in
 //! which cards are played by clicking (`play-*`): a card with several ways to play it, a spell that is choosing its
-//! target, and what spells and abilities will tap and trigger before they are done.
+//! target, and what spells and abilities will tap and trigger before they are done. And positions for combat
+//! (`fight-*`): a crowd that attacks a player and a planeswalker, four players, blocking a crowd, a refusal, exerting,
+//! and dividing damage among blockers.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -19,8 +21,10 @@ use forge_cards::{CoreType, Supertype};
 use forge_engine::agents::Simple;
 use forge_engine::decide::Choice;
 use forge_engine::decide::{Refusal, Then};
-use forge_engine::rules::{CardRules, Phase, Zone};
+use forge_engine::rules::{CardRules, CounterKind, Phase, Zone};
+use forge_engine::state::Target;
 use forge_engine::{Agent, Decision, Game, Library, PlayerId, Question};
+use serde_json::{Value, json};
 
 /// The automatic player, whose questions are also written down.
 struct Watched {
@@ -158,6 +162,10 @@ fn main() {
         let _ = std::fs::remove_file(out.join(format!("{old}.json")));
     }
     index.extend(clicking(&library, &out));
+    for old in listed(&out, "fight") {
+        let _ = std::fs::remove_file(out.join(format!("{old}.json")));
+    }
+    index.extend(fighting(&library, &out));
 
     // boards made by hand, such as `info-four`, which shows every kind of thing a player may know, stay listed
     let mut kept: Vec<String> = std::fs::read_dir(&out)
@@ -304,4 +312,293 @@ fn clicking(library: &Library, out: &Path) -> Vec<String> {
     }
     written.sort();
     written
+}
+
+/// A position for combat, played from the start of a turn by agents that attack with everything, block with
+/// everything and pass; the first question of one kind to the first player is written, changed by `edit`, and the
+/// game ends there.
+struct Fight<'a> {
+    out: &'a Path,
+    name: &'static str,
+    kind: &'static str,
+    edit: &'a dyn Fn(&Game, &Decision, &mut Value),
+    written: &'a mut Vec<String>,
+    /// The last attack, to show while it is exerted.
+    attacked: Vec<Choice>,
+}
+
+impl Agent for Fight<'_> {
+    fn decide(&mut self, game: &Game, d: &Decision) -> Vec<usize> {
+        let kind = format!("{:?}", d.question).chars().take_while(|c| c.is_alphanumeric()).collect::<String>();
+        if d.player == PlayerId(0) && kind == self.kind {
+            let mut ask = view::ask(game, d, None);
+            if d.question == Question::Exert {
+                let declared: Vec<Value> = self
+                    .attacked
+                    .iter()
+                    .filter_map(|c| match c {
+                        Choice::Attack(id, t) => Some(json!({ "card": id.0, "at": view::target(game, d.player, *t) })),
+                        _ => None,
+                    })
+                    .collect();
+                ask["declared"] = json!(declared);
+            }
+            (self.edit)(game, d, &mut ask);
+            if std::fs::write(self.out.join(format!("{}.json", self.name)), ask.to_string()).is_ok() {
+                self.written.push(self.name.to_owned());
+            }
+            // the game ends here
+            return vec![usize::MAX];
+        }
+        let answer = fight(d);
+        if d.question == Question::Attack {
+            self.attacked = answer.iter().map(|i| d.choices[*i].clone()).collect();
+        }
+        answer
+    }
+
+    fn refused(&mut self, _: &Game, _: &Refusal) -> Then {
+        Then::Change
+    }
+}
+
+/// Attack with everything at the first it may attack, block the first attacker with everything, yes to all else.
+fn fight(d: &Decision) -> Vec<usize> {
+    match d.question {
+        Question::Priority => vec![0],
+        Question::Attack => {
+            let mut seen = Vec::new();
+            (0..d.choices.len())
+                .filter(|i| match &d.choices[*i] {
+                    Choice::Attack(id, _) if !seen.contains(id) => {
+                        seen.push(*id);
+                        true
+                    }
+                    _ => false,
+                })
+                .collect()
+        }
+        Question::Block(_) => (0..d.max.min(1).min(d.choices.len())).collect(),
+        _ => (0..d.min.max(1).min(d.choices.len())).collect(),
+    }
+}
+
+fn fighting(library: &Library, out: &Path) -> Vec<String> {
+    let me = PlayerId(0);
+    let mut written = Vec::new();
+    let Ok(mountain) = library.find("Mountain") else { return written };
+    let goblin = library.token("r_1_1_goblin").ok();
+    let soldier = library.token("w_1_1_soldier").ok();
+    let new_game = |players: &[&str]| {
+        let decks = players.iter().map(|n| ((*n).to_owned(), vec![mountain.clone(); 30])).collect();
+        let mut game = Game::new(library.clone(), decks, 7, true);
+        game.turn = 6;
+        game
+    };
+    let put = |game: &mut Game, who: PlayerId, name: &str, n: usize| -> Vec<forge_engine::state::CardId> {
+        let (rules, token) = match name.strip_prefix("token:") {
+            Some(t) => (if t == "goblin" { goblin.clone() } else { soldier.clone() }, true),
+            None => (library.find(name).ok(), false),
+        };
+        let Some(rules) = rules else {
+            eprintln!("{name}: not found");
+            return Vec::new();
+        };
+        (0..n)
+            .map(|_| {
+                let id = game.place(rules.clone(), who, Zone::Battlefield);
+                game.card_mut(id).token = token;
+                if rules.is(CoreType::Planeswalker) {
+                    game.card_mut(id).counters.push((CounterKind::Loyalty, 4));
+                }
+                id
+            })
+            .collect()
+    };
+    let lands = |game: &mut Game, who: PlayerId, n: usize| {
+        put(game, who, "Mountain", n);
+    };
+    let mut run = |game: &mut Game,
+                   active: PlayerId,
+                   name: &'static str,
+                   kind: &'static str,
+                   edit: &dyn Fn(&Game, &Decision, &mut Value)| {
+        let n = game.player_ids().count();
+        game.active = active;
+        let before = written.len();
+        {
+            let fight0 = Fight { out, name, kind, edit, written: &mut written, attacked: Vec::new() };
+            let mut agents: Vec<Box<dyn Agent + '_>> = vec![Box::new(fight0)];
+            for _ in 1..n {
+                agents.push(Box::new(Plain));
+            }
+            // it ends with the answer that is not allowed, once the question is written
+            let _ = game.resume(&mut agents, game.turn + 1);
+        }
+        if written.len() == before {
+            eprintln!("{name}: no {kind} question");
+        }
+    };
+    let none = |_: &Game, _: &Decision, _: &mut Value| {};
+    // which choices attack whom: every `step`th creature of a kind at the target named
+    let send = |who: &'static [(&'static str, usize, Option<&'static str>)]| {
+        move |game: &Game, d: &Decision, ask: &mut Value| {
+            let mut picked = Vec::new();
+            let mut done: Vec<forge_engine::state::CardId> = Vec::new();
+            for (name, n, at) in who {
+                let mut left = *n;
+                for (i, c) in d.choices.iter().enumerate() {
+                    let Choice::Attack(id, t) = c else { continue };
+                    let named = match t {
+                        Target::Player(p) => game.player(*p).name.clone(),
+                        Target::Card(o) => game.card(o.id).rules.name.clone(),
+                        Target::Ability(_) => String::new(),
+                    };
+                    if left > 0
+                        && game.card(*id).rules.name == *name
+                        && !done.contains(id)
+                        && at.is_none_or(|a| a == named)
+                    {
+                        picked.push(i);
+                        done.push(*id);
+                        left -= 1;
+                    }
+                }
+            }
+            ask["picked"] = json!(picked);
+        }
+    };
+
+    // a crowd of Goblins and a few others, against a player with a planeswalker
+    let mut game = new_game(&["You", "Opponent"]);
+    lands(&mut game, me, 5);
+    put(&mut game, me, "token:goblin", 34);
+    put(&mut game, me, "Krenko, Mob Boss", 1);
+    put(&mut game, me, "Serra Angel", 1);
+    put(&mut game, me, "Grizzly Bears", 2);
+    lands(&mut game, PlayerId(1), 4);
+    put(&mut game, PlayerId(1), "Chandra, Torch of Defiance", 1);
+    put(&mut game, PlayerId(1), "Grizzly Bears", 1);
+    let crowd = game.clone();
+    run(&mut game, me, "fight-1-crowd", "Attack", &none);
+    let mut game = crowd.clone();
+    let sent = send(&[
+        ("Goblin Token", 20, Some("Opponent")),
+        ("Goblin Token", 8, Some("Chandra, Torch of Defiance")),
+        ("Serra Angel", 1, Some("Opponent")),
+        ("Grizzly Bears", 2, Some("Chandra, Torch of Defiance")),
+    ]);
+    run(&mut game, me, "fight-2-crowd-sent", "Attack", &sent);
+
+    // four players: attacking two of them
+    let mut game = new_game(&["You", "Ada", "Ben", "Cleo"]);
+    lands(&mut game, me, 5);
+    put(&mut game, me, "token:goblin", 12);
+    put(&mut game, me, "Serra Angel", 1);
+    put(&mut game, me, "Grizzly Bears", 3);
+    for p in 1..4u8 {
+        lands(&mut game, PlayerId(p), 3);
+        put(&mut game, PlayerId(p), "Grizzly Bears", p as usize);
+    }
+    put(&mut game, PlayerId(2), "Chandra, Torch of Defiance", 1);
+    let sent = send(&[
+        ("Goblin Token", 8, Some("Ada")),
+        ("Serra Angel", 1, Some("Cleo")),
+        ("Grizzly Bears", 2, Some("Cleo")),
+        ("Goblin Token", 3, Some("Cleo")),
+    ]);
+    run(&mut game, me, "fight-3-four", "Attack", &sent);
+
+    // blocking a crowd: Soldiers, a Palace Guard that blocks any number, and others
+    let mut game = new_game(&["You", "Opponent"]);
+    lands(&mut game, me, 5);
+    put(&mut game, me, "token:soldier", 7);
+    put(&mut game, me, "Palace Guard", 1);
+    put(&mut game, me, "Serra Angel", 1);
+    put(&mut game, me, "Grizzly Bears", 1);
+    lands(&mut game, PlayerId(1), 4);
+    put(&mut game, PlayerId(1), "token:goblin", 24);
+    put(&mut game, PlayerId(1), "Krenko, Mob Boss", 1);
+    let horde = game.clone();
+    run(&mut game, PlayerId(1), "fight-4-block", "Block", &none);
+    // the same with blocks declared: the Guard takes four Goblins, five Soldiers one each, the Angel Krenko
+    let planned = |game: &Game, d: &Decision, ask: &mut Value| {
+        let Question::Block(_) = d.question else { return };
+        let mine = |name: &str| -> Vec<u32> {
+            game.battlefield
+                .iter()
+                .filter(|id| game.card(**id).controller == PlayerId(0) && game.card(**id).rules.name == name)
+                .map(|id| id.0)
+                .collect()
+        };
+        let theirs = |name: &str| -> Vec<u32> {
+            game.battlefield
+                .iter()
+                .filter(|id| game.card(**id).controller == PlayerId(1) && game.card(**id).rules.name == name)
+                .map(|id| id.0)
+                .collect()
+        };
+        let (goblins, krenko) = (theirs("Goblin Token"), theirs("Krenko, Mob Boss"));
+        let mut plan = Vec::new();
+        for (i, s) in mine("Soldier Token").into_iter().take(5).enumerate() {
+            plan.extend(goblins.get(i).map(|g| [s, *g]));
+        }
+        for g in goblins.iter().skip(5).take(4) {
+            plan.extend(mine("Palace Guard").first().map(|b| [*b, *g]));
+        }
+        plan.extend(mine("Serra Angel").first().zip(krenko.first()).map(|(b, a)| [*b, *a]));
+        ask["planned"] = json!(plan);
+    };
+    let mut game = horde.clone();
+    run(&mut game, PlayerId(1), "fight-5-blocked", "Block", &planned);
+
+    // has to attack: Juggernaut was left home
+    let mut game = new_game(&["You", "Opponent"]);
+    lands(&mut game, me, 4);
+    put(&mut game, me, "Juggernaut", 1);
+    put(&mut game, me, "Grizzly Bears", 2);
+    let refused = |game: &Game, d: &Decision, ask: &mut Value| {
+        let found = d.choices.iter().find_map(|c| match c {
+            Choice::Attack(id, t) if game.card(*id).rules.name == "Juggernaut" => Some((*id, *t)),
+            _ => None,
+        });
+        if let Some((id, t)) = found {
+            ask["refused"] = json!({ "card": id.0, "text": Refusal::MustAttack(id, t).text(game) });
+        }
+        let bears: Vec<usize> = (0..d.choices.len())
+            .filter(|i| matches!(d.choices[*i], Choice::Attack(id, _) if game.card(id).rules.name == "Grizzly Bears"))
+            .collect();
+        ask["picked"] = json!(bears);
+    };
+    run(&mut game, me, "fight-6-refused", "Attack", &refused);
+
+    // exerting as it attacks
+    let mut game = new_game(&["You", "Opponent"]);
+    lands(&mut game, me, 5);
+    put(&mut game, me, "Glorybringer", 1);
+    put(&mut game, me, "Grizzly Bears", 2);
+    lands(&mut game, PlayerId(1), 3);
+    put(&mut game, PlayerId(1), "Grizzly Bears", 2);
+    run(&mut game, me, "fight-7-exert", "Exert", &none);
+
+    // dividing a trampler's damage among three blockers
+    let mut game = new_game(&["You", "Opponent"]);
+    lands(&mut game, me, 6);
+    put(&mut game, me, "Colossal Dreadmaw", 1);
+    lands(&mut game, PlayerId(1), 3);
+    put(&mut game, PlayerId(1), "Grizzly Bears", 2);
+    put(&mut game, PlayerId(1), "Llanowar Elves", 1);
+    run(&mut game, me, "fight-8-damage", "CombatDamage", &none);
+
+    written.sort();
+    written
+}
+
+/// Another player in a combat position: blocks each attacker it can with everything, else as `fight`.
+struct Plain;
+
+impl Agent for Plain {
+    fn decide(&mut self, _: &Game, d: &Decision) -> Vec<usize> {
+        fight(d)
+    }
 }

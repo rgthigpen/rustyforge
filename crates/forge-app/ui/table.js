@@ -217,6 +217,16 @@ window.Table = (() => {
   const isLand = (c) => (c.types ?? "").includes("Land") && !isCreature(c);
   const isFront = (c) => isCreature(c) || /Planeswalker|Battle/.test(c.types ?? "");
 
+  // what a permanent is and is doing, without what it fights: identical ones share it
+  const baseKey = (c) => JSON.stringify([c.name, c.img, c.hidden, c.tapped, c.now, c.counters, c.damage, c.sick, c.attacking, c.face_down, c.token]);
+
+  // the same, with what kind of creature it blocks or is blocked by: twenty Soldiers that each block one of twenty
+  // Goblins are one pile, and so are the Goblins. `byId` finds the cards of every player.
+  function pileKey(c, byId) {
+    const kinds = (ids) => (ids ?? []).map((id) => { const o = byId.get(id); return o ? baseKey(o) : String(id); }).sort();
+    return JSON.stringify([baseKey(c), kinds(c.blocking), kinds(c.blocked_by)]);
+  }
+
   // identical permanents are one pile, split only by what they are doing
   function piles(list, ctx) {
     const attached = new Map();
@@ -229,7 +239,7 @@ window.Table = (() => {
     for (const c of list) {
       if (c.attached_to != null && hosts.has(c.attached_to)) continue;
       const on = attached.get(c.id) ?? [];
-      const key = on.length ? "#" + c.id : JSON.stringify([c.name, c.img, c.hidden, c.tapped, c.now, c.counters, c.damage, c.sick, c.attacking, c.blocking, c.face_down, c.token, ctx.lit.get(c.id)]);
+      const key = on.length ? "#" + c.id : JSON.stringify([pileKey(c, ctx.byId), ctx.lit.get(c.id)]);
       if (byKey.has(key)) byKey.get(key).cards.push(c);
       else { const p = { cards: [c], on }; byKey.set(key, p); out.push(p); }
     }
@@ -259,11 +269,16 @@ window.Table = (() => {
       // what is attached peeks out from under it
       p.on.forEach((a, j) => card(a, size, { x: cx - size / 2 - (j + 1) * 12, y: y - (j + 1) * 16, turn: lean(ctx), z: z - 5 - j }, ctx));
       const n = p.cards.length, deep = deepOf(n);
+      // the whole pile is in one place, whichever of its cards is drawn on top
+      for (const other of p.cards) ctx.at.set(other.id, [cx, y + h / 2]);
       for (let k = 0; k < deep; k++) {
         const one = k === deep - 1 ? c : p.cards[deep - 1 - k] ?? c;
         card(one, size, { x: cx - size / 2 + (deep - 1 - k) * 4, y: y - (deep - 1 - k) * 3, turn: lean(ctx), z: z + k, bare: k < deep - 1 }, ctx);
       }
-      for (const other of p.cards) if (!ctx.at.has(other.id)) ctx.at.set(other.id, [cx, y + h / 2]);
+      for (const other of p.cards) {
+        // arrows leave a pile from its edge, so that its count stays in view
+        ctx.boxes.set(other.id, c.tapped ? [h / 2, size / 2] : [size / 2, h / 2]);
+      }
       if (n > 1) {
         if (isFront(c)) {
           const fig = size * (n > 99 ? 0.52 : 0.7);
@@ -550,20 +565,59 @@ window.Table = (() => {
     });
   }
 
-  // attacks with hot arrows, blocks with steel ones
+  // how thick an arrow is for this many creatures
+  const thick = (base, n) => Math.min(base + 8, base + Math.log2(n) * 1.8);
+
+  // attacks with hot arrows, blocks with steel ones: one for each pile, not for each creature. A defender that more
+  // than three piles attack gets one thick thread from the middle of them.
   function combat(ctx, board) {
+    const attacks = new Map(), blocks = new Map();
     for (const p of board.players) for (const c of p.battlefield) {
-      const from = ctx.at.get(c.id);
-      if (!from) continue;
+      const mid = ctx.at.get(c.id);
+      if (!mid) continue;
+      // the edge of the pile that faces `to`
+      const edge = (to) => {
+        const [hw, hh] = ctx.boxes.get(c.id) ?? [0, 0];
+        const dx = to[0] - mid[0], dy = to[1] - mid[1], d = Math.hypot(dx, dy) || 1;
+        const r = Math.max(0, Math.min(hw / (Math.abs(dx) / d || 1e-9), hh / (Math.abs(dy) / d || 1e-9)) - 10);
+        return [mid[0] + (dx / d) * r, mid[1] + (dy / d) * r];
+      };
       if (c.attacking) {
         const t = c.attacking;
         const to = t.player != null ? ctx.lives.get(t.player) : ctx.at.get(t.card);
-        if (to) ctx.arrows.push([from, to, 15, "hot"]);
+        if (!to) continue;
+        const from = edge(to);
+        const k = to.join();
+        if (!attacks.has(k)) attacks.set(k, { to, from: new Map() });
+        const fk = from.join();
+        const f = attacks.get(k).from;
+        f.set(fk, { at: from, n: (f.get(fk)?.n ?? 0) + 1 });
       }
       for (const a of c.blocking ?? []) {
         const to = ctx.at.get(a);
-        if (to) ctx.arrows.push([from, to, 13, "steel"]);
+        if (!to) continue;
+        const from = edge(to);
+        const k = from.join() + ">" + to.join();
+        blocks.set(k, { from, to, n: (blocks.get(k)?.n ?? 0) + 1 });
       }
+    }
+    for (const { to, from } of attacks.values()) {
+      const list = [...from.values()];
+      if (list.length <= 3) {
+        for (const f of list) ctx.arrows.push([f.at, to, thick(15, f.n), "hot"]);
+        continue;
+      }
+      const n = list.reduce((s, f) => s + f.n, 0);
+      const mid = [0, 1].map((k) => list.reduce((s, f) => s + f.at[k] * f.n, 0) / n);
+      ctx.arrows.push([mid, to, thick(17, n), "hot"]);
+    }
+    // a steel arrow stops at the edge of the attacker, short of its count
+    const short = (from, to, by) => { const d = Math.hypot(from[0] - to[0], from[1] - to[1]) || 1; return [to[0] + ((from[0] - to[0]) * by) / d, to[1] + ((from[1] - to[1]) * by) / d]; };
+    for (const b of blocks.values()) ctx.arrows.push([b.from, short(b.from, b.to, 44), thick(13, b.n), "steel"]);
+    // what else the question is about, such as damage that an attacker deals to a blocker
+    for (const [a, b, metal] of ctx.extraArrows ?? []) {
+      const from = ctx.at.get(a), to = ctx.at.get(b);
+      if (from && to) ctx.arrows.push([from, to, 13, metal]);
     }
   }
 
@@ -592,15 +646,22 @@ window.Table = (() => {
     return lit;
   }
 
-  // a few words on what a card or a player is about to go through: how often it triggers, life to come
+  // a few words on what a card or a player is about to go through: how often it triggers, life to come; and why
+  // something can't be done, next to the card, for a moment
   function tags(ctx, play) {
-    for (const [id, text] of play.tags ?? []) {
+    for (const [id, text] of play.notes ?? []) {
       const at = ctx.at.get(id);
-      if (at) ctx.layer.append(el("div", "tag", { left: px(at[0] - 75), top: px(at[1] - 22), zIndex: 880 }, text));
+      if (at) ctx.layer.append(el("div", "note", { left: px(Math.min(W - 330, Math.max(10, at[0] - 160))), top: px(at[1] - 96), zIndex: 960 }, text));
+    }
+    for (const [id, text, cls] of play.tags ?? []) {
+      const at = ctx.at.get(id);
+      // damage coming at a planeswalker or battle is written over it, clear of the arrows
+      const dy = cls === "loss" ? -86 : -22;
+      if (at) ctx.layer.append(el("div", "tag" + (cls ? " " + cls : ""), { left: px(at[0] - 75), top: px(at[1] + dy), zIndex: 950 }, text));
     }
     for (const [pid, by] of play.lifeTags ?? []) {
       const at = ctx.lives.get(pid);
-      if (at) ctx.layer.append(el("div", "tag " + (by < 0 ? "loss" : "gain"), { left: px(at[0] - 10), top: px(at[1] - 74), zIndex: 880 }, (by < 0 ? "−" : "+") + Math.abs(by)));
+      if (at) ctx.layer.append(el("div", "tag " + (by < 0 ? "loss" : "gain"), { left: px(at[0] - 10), top: px(at[1] - 74), zIndex: 950 }, (by < 0 ? "−" : "+") + Math.abs(by)));
     }
   }
 
@@ -642,10 +703,18 @@ window.Table = (() => {
 
   // ---- all of it ------------------------------------------------------------------------------------------------
 
+  // every permanent by its id
+  function cardsOf(board) {
+    const byId = new Map();
+    for (const p of board?.players ?? []) for (const c of p.battlefield ?? []) byId.set(c.id, c);
+    return byId;
+  }
+
   // draws `board` into `stage`; `ui` has the question, what is open, and what to do when something is clicked
   function draw(stage, ui) {
     stage.replaceChildren();
-    const board = ui.board;
+    // the board as the question shows it: with the attacks or blocks that are being declared
+    const board = ui.play?.board ?? ui.board;
     const blank = { players: [{ id: 0, name: "You", me: true, active: true, battlefield: [] }, { id: 1, battlefield: [] }], me: 0, step: 2, active: 0 };
     const g = geometry(board ?? blank);
     stage.insertAdjacentHTML("beforeend", window.Skin.table(g));
@@ -655,8 +724,9 @@ window.Table = (() => {
     // what the question lets be clicked, and how it is lit: app.js
     const play = ui.play ?? {};
     const ctx = {
-      layer, at: new Map(), lives: new Map(), stackAt: [], arrows: [], laid: 0, ask: ui.ask, picture: ui.picture, openZone: ui.openZone,
+      layer, at: new Map(), boxes: new Map(), lives: new Map(), stackAt: [], arrows: [], laid: 0, ask: ui.ask, picture: ui.picture, openZone: ui.openZone,
       lit: play.lit ?? lights(ui.ask), marks: play.marks, litPlayers: play.litPlayers, onCard: play.onCard, onPlayer: play.onPlayer, ghost: play.ghost, tips: play.tips,
+      extraArrows: play.arrows, byId: cardsOf(board),
     };
     if (board) {
       g.foes.forEach((p, k) => opponent(ctx, g, p, k));
@@ -671,5 +741,5 @@ window.Table = (() => {
     return ctx;
   }
 
-  return { draw, rich, pip, GLYPH, el, px };
+  return { draw, rich, pip, GLYPH, el, px, pileKey, cardsOf };
 })();

@@ -12,6 +12,16 @@
     ask: null,
     zone: null,
     picks: [],
+    // combat: whom the creatures that are clicked attack; the blocks declared so far, as [blocker, attacker]; the
+    // attacker whose pile is picked to be blocked; an open "how many", and the number of a question about one
+    at: null,
+    plan: [],
+    sel: null,
+    many: null,
+    n: null,
+    // why the last attack or blocks were not allowed, shown by the card until then
+    noteUntil: 0,
+    flash: 0,
     // the card whose ways to be played are shown next to it
     ways: null,
     play: null,
@@ -37,6 +47,8 @@
   function sent(command, args) {
     ui.ask = null;
     ui.picks = [];
+    ui.plan = [];
+    ui.many = null;
     ui.ways = null;
     ui.zone = null;
     draw();
@@ -48,7 +60,9 @@
   const confirm = () => sent("confirm");
   const cancel = () => sent("cancel");
 
-  const NAMES = { Attack: ["Attack", "Attack nobody"], Block: ["Block", "No blocks"] };
+  const NAMES = { Attack: ["Attack", "No attack"], Block: ["Block", "No blocks"], Enlist: ["Enlist", "Don't enlist"], Band: ["Band", "No band"] };
+  // the buttons of a question that is yes or no, about a creature in combat
+  const YES = { Exert: () => ["Exert", "Don't exert"], PayAttack: (a) => [a.cost ? `Pay ${a.cost}` : "Pay", "Don't pay"] };
   // the molten button's word for doing what is tried
   const DO = { cast: "Cast", play: "Play", activate: "Use", special: "Do" };
 
@@ -57,6 +71,21 @@
     const a = ui.ask;
     const out = { lit: new Map(), marks: new Map(), litPlayers: new Map(), tags: [], lifeTags: [], tips: new Map(), onCard: () => null, onPlayer: () => null, ghost: null };
     if (!a) return out;
+    if (a.refused && Date.now() < ui.noteUntil) out.notes = [[a.refused.card, a.refused.text]];
+    if (a.asks === "Attack") return attacking(a, out);
+    if (a.asks === "Block" && a.blocks) return blocking(a, out);
+    // while an attack is exerted, paid for or banded, it shows
+    if (a.declared?.length) {
+      out.board = structuredClone(ui.board);
+      const byId = window.Table.cardsOf(out.board);
+      for (const d of a.declared) if (byId.has(d.card)) byId.get(d.card).attacking = d.at;
+    }
+    if (a.source?.id != null && ["Exert", "PayAttack", "Enlist"].includes(a.asks)) out.lit.set(a.source.id, "target");
+    if (a.from != null) out.lit.set(a.from, "target");
+    if (a.asks === "CombatDamage") {
+      out.lit.set(a.to, "pay");
+      out.arrows = [[a.from, a.to, "hot"]];
+    }
     const t = a.trying;
     if (a.priority) {
       // a card can be played or used in each of these ways; mana sources are not lit, as there would be no end to it
@@ -129,6 +158,233 @@
     return out;
   }
 
+  // ---- combat ---------------------------------------------------------------------------------------------------
+
+  const targetKey = (t) => (t.player != null ? "p" + t.player : "c" + t.card);
+  const power = (c) => Math.max(0, (c.now ?? c.pt ?? [0])[0] ?? 0);
+
+  // identical permanents of one player are one pile: the cards of each, as the table will pile them
+  function groupsOf(cards, byId) {
+    const out = new Map();
+    for (const c of cards) {
+      const k = window.Table.pileKey(c, byId);
+      if (!out.has(k)) out.set(k, []);
+      out.get(k).push(c);
+    }
+    return [...out.values()];
+  }
+
+  function nameOf(board, t) {
+    if (t.player != null) return board.players[t.player]?.name ?? "them";
+    return t.name ?? "it";
+  }
+
+  // "how many" for a pile: the stepper in the panel, and what is done with the number
+  function askMany(text, most, n, go) {
+    ui.many = { text, most, n, go };
+    draw();
+  }
+
+  // ATTACKING: whom first (a player, planeswalker or battle), then the creatures, which attack that one; clicked
+  // again they stay home, or go at another one that is picked now. One that is the only one to attack needs no picking.
+  function attacking(a, out) {
+    const board = structuredClone(ui.board);
+    out.board = board;
+    const byId = window.Table.cardsOf(board);
+    const targets = new Map();
+    const options = new Map();
+    for (const c of a.choices) {
+      if (!c.at) continue;
+      const k = targetKey(c.at);
+      targets.set(k, c.at);
+      if (!options.has(c.card)) options.set(c.card, new Map());
+      options.get(c.card).set(k, c);
+    }
+    if (!targets.has(ui.at)) ui.at = targets.size === 1 ? [...targets.keys()][0] : null;
+    const picked = new Map(ui.picks.map((i) => [a.choices[i].card, a.choices[i]]));
+    for (const [id, c] of picked) if (byId.has(id)) byId.get(id).attacking = c.at;
+    const flash = Date.now() < ui.flash;
+    for (const [k, at] of targets) {
+      const look = ui.at === k || flash ? "target" : targets.size > 1 ? "usable" : null;
+      if (!look) continue;
+      if (at.player != null) out.litPlayers.set(at.player, look);
+      else out.lit.set(at.card, look);
+    }
+    const pickTarget = (k) => {
+      // with only one there is nothing to pick
+      if (targets.size > 1) ui.at = ui.at === k ? null : k;
+      ui.many = null;
+      draw();
+    };
+    const me = board.players.find((p) => p.id === board.me);
+    const mine = me.battlefield.filter((c) => options.has(c.id));
+    const piles = new Map();
+    for (const g of groupsOf(mine, byId)) for (const c of g) piles.set(c.id, g);
+    for (const g of new Set(piles.values())) {
+      const home = !g[0].attacking;
+      if (home && ui.at && g.some((c) => options.get(c.id).has(ui.at))) for (const c of g) out.lit.set(c.id, ui.many?.pile === g[0].id ? "target" : "usable");
+    }
+    const send = (cards) => {
+      for (const c of cards) {
+        const choice = options.get(c.id).get(ui.at);
+        ui.picks = ui.picks.filter((i) => a.choices[i].card !== c.id);
+        if (choice) ui.picks.push(choice.i);
+      }
+    };
+    const home = (cards) => { ui.picks = ui.picks.filter((i) => !cards.some((c) => c.id === a.choices[i].card)); };
+    const clickPile = (g) => {
+      ui.many = null;
+      if (g[0].attacking) {
+        // home again, or over to whom is picked now
+        if (!ui.at || targetKey(g[0].attacking) === ui.at) home(g);
+        else send(g.filter((c) => options.get(c.id).has(ui.at)));
+        return draw();
+      }
+      if (!ui.at) {
+        ui.flash = Date.now() + 900;
+        setTimeout(draw, 950);
+        return draw();
+      }
+      const can = g.filter((c) => options.get(c.id).has(ui.at));
+      if (!can.length) return;
+      if (can.length === 1) { send(can); return draw(); }
+      ui.many = { text: `How many attack ${nameOf(board, targets.get(ui.at))}?`, most: can.length, n: can.length, pile: g[0].id, go: (n) => { send(can.slice(0, n)); ui.many = null; draw(); } };
+      draw();
+    };
+    out.onCard = (id) => {
+      for (const [k, at] of targets) if (at.card === id) return () => pickTarget(k);
+      const g = piles.get(id);
+      return g ? () => clickPile(g) : null;
+    };
+    out.onPlayer = (pid) => (targets.has("p" + pid) ? () => pickTarget("p" + pid) : null);
+    // the damage coming at each, if nothing is blocked
+    const coming = new Map();
+    for (const c of me.battlefield) if (c.attacking) {
+      const k = targetKey(c.attacking);
+      coming.set(k, (coming.get(k) ?? 0) + power(c));
+    }
+    for (const [k, n] of coming) {
+      if (!n) continue;
+      const t = targets.get(k);
+      if (t?.player != null) out.lifeTags.push([t.player, -n]);
+      else if (t) out.tags.push([t.card, "−" + n, "loss"]);
+    }
+    return out;
+  }
+
+  // BLOCKING: an attacker (or its pile) first, then the creatures that block it. One of the pile is taken out for
+  // each, and the rest stays; a pile of blockers, or one that blocks several, asks how many. Clicked again, a blocker
+  // blocks nothing.
+  function blocking(a, out) {
+    const board = structuredClone(ui.board);
+    out.board = board;
+    const byId = window.Table.cardsOf(board);
+    const opts = new Map(a.blocks.map((o) => [o.blocker, o]));
+    const plan = ui.plan.filter(([b, at]) => opts.get(b)?.attackers.includes(at));
+    ui.plan = plan;
+    for (const [b, at] of plan) {
+      const bc = byId.get(b), ac = byId.get(at);
+      if (bc) bc.blocking = [...(bc.blocking ?? []), at];
+      if (ac) ac.blocked_by = [...(ac.blocked_by ?? []), b];
+    }
+    const attackers = new Set(a.blocks.flatMap((o) => o.attackers));
+    const theirs = board.players.flatMap((p) => p.battlefield.filter((c) => attackers.has(c.id)));
+    const aPiles = new Map();
+    for (const g of groupsOf(theirs, byId)) for (const c of g) aPiles.set(c.id, g);
+    if (ui.sel != null && !aPiles.has(ui.sel)) ui.sel = null;
+    const sel = ui.sel != null ? aPiles.get(ui.sel) : null;
+    const me = board.players.find((p) => p.id === board.me);
+    const mine = me.battlefield.filter((c) => opts.has(c.id));
+    const bPiles = new Map();
+    for (const g of groupsOf(mine, byId)) for (const c of g) bPiles.set(c.id, g);
+    const count = (b) => plan.filter(([x]) => x === b).length;
+    for (const g of new Set(aPiles.values())) for (const c of g) out.lit.set(c.id, g === sel ? "target" : "usable");
+    if (sel) {
+      for (const g of new Set(bPiles.values())) {
+        const free = g.filter((c) => !count(c.id) || count(c.id) < opts.get(c.id).most);
+        if (free.some((c) => sel.some((x) => opts.get(c.id).attackers.includes(x.id) && !plan.some(([b, at]) => b === c.id && at === x.id)))) {
+          for (const c of g) if (!count(c.id)) out.lit.set(c.id, ui.many?.pile === g[0].id ? "target" : "usable");
+        }
+      }
+    }
+    const keepPicked = (S, used) => {
+      // the pile stays picked: the next blocker takes another of it
+      const left = S.filter((x) => !used.includes(x.id));
+      ui.sel = left.length ? left[0].id : used[0] ?? null;
+    };
+    const add = (pairs, S) => {
+      ui.plan = [...ui.plan, ...pairs];
+      ui.many = null;
+      keepPicked(S, pairs.map(([, at]) => at));
+      draw();
+    };
+    const clickBlocker = (g) => {
+      ui.many = null;
+      const first = g[0];
+      const o = opts.get(first.id);
+      const busy = g.filter((c) => count(c.id));
+      const S = sel ?? [];
+      const open = (b) => S.filter((x) => o.attackers.includes(x.id) && !plan.some(([y, at]) => y === b && at === x.id));
+      if (busy.length) {
+        const onSel = busy.some((c) => plan.some(([b, at]) => b === c.id && S.some((x) => x.id === at)));
+        if (!S.length || onSel || count(first.id) >= o.most || !open(first.id).length) {
+          ui.plan = ui.plan.filter(([b]) => !g.some((c) => c.id === b));
+          return draw();
+        }
+        // one that blocks several takes on another
+        const room = Math.min(o.most - count(first.id), open(first.id).length);
+        if (room === 1 || S.length === 1) return add([[first.id, open(first.id)[0].id]], S);
+        return askMany(`How many does it block?`, room, 1, (n) => add(open(first.id).slice(0, n).map((x) => [first.id, x.id]), S));
+      }
+      if (!S.length) return;
+      const free = open(first.id);
+      if (!free.length) return;
+      if (S.length === 1) return add([[first.id, free[0].id]], S);
+      if (g.length > 1) {
+        // each of a pile of blockers blocks one of the pile of attackers
+        const most = Math.min(g.length, free.length);
+        ui.many = { text: "How many block?", most, n: 1, pile: first.id, go: (n) => add(g.slice(0, n).map((c, i) => [c.id, free[i].id]), S) };
+        return draw();
+      }
+      const room = Math.min(o.most, free.length);
+      if (room === 1) return add([[first.id, free[0].id]], S);
+      ui.many = { text: "How many does it block?", most: room, n: 1, pile: first.id, go: (n) => add(free.slice(0, n).map((x) => [first.id, x.id]), S) };
+      draw();
+    };
+    out.onCard = (id) => {
+      if (aPiles.has(id)) return () => { ui.many = null; ui.sel = sel?.some((c) => c.id === id) ? null : id; draw(); };
+      const g = bPiles.get(id);
+      return g ? () => clickBlocker(g) : null;
+    };
+    // what reaches you unless it is blocked
+    let coming = 0;
+    for (const c of theirs) if (c.attacking?.player === board.me && !(c.blocked_by ?? []).length) coming += power(c);
+    if (coming) out.lifeTags.push([board.me, -coming]);
+    return out;
+  }
+
+  // the stepper for a number: fewer, the number, more, and all of them
+  function stepper(panel, text, least, most, n, set, all) {
+    const words = el("div", "words");
+    words.append(el("div", "question", null, text));
+    const box = el("div", "many");
+    const fewer = el("button", "step-button", null, "−");
+    fewer.onclick = () => set(Math.max(least, n - 1));
+    const input = el("input", "many-n");
+    input.value = String(n);
+    input.setAttribute("aria-label", text);
+    input.onchange = () => { const v = parseInt(input.value, 10); set(Number.isNaN(v) ? n : Math.max(least, Math.min(most, v))); };
+    const more = el("button", "step-button", null, "+");
+    more.onclick = () => set(Math.min(most, n + 1));
+    box.append(fewer, input, more);
+    if (all) {
+      const every = el("button", "second every", null, all);
+      every.onclick = () => set(most);
+      box.append(every);
+    }
+    panel.append(words, box);
+  }
+
   // the molten button, for what is done most
   function act(text, onclick, enabled = true) {
     const b = el("button", "act" + (text.length > 7 ? " small" : ""));
@@ -158,7 +414,47 @@
     const a = ui.ask;
     const panel = el("div", null, { zIndex: 1500 });
     panel.id = "ask";
-    if (!a || !a.choices.length) return panel;
+    if (!a) return panel;
+    // how many of a pile: the number, then send them or not
+    if (ui.many) {
+      const m = ui.many;
+      stepper(panel, m.text, 1, m.most, m.n, (v) => { m.n = v; draw(); }, m.most > 2 ? `All ${m.most}` : null);
+      panel.append(act(`${a.asks === "Block" ? "Block" : "Send"} ${m.n}`, () => m.go(m.n)), second("Cancel", () => { ui.many = null; draw(); }));
+      return panel;
+    }
+    if (a.asks === "Attack") {
+      panel.append(act("Attack", () => ui.picks.length && reply(ui.picks.slice()), ui.picks.length > 0), second("No attack", () => reply([])));
+      return panel;
+    }
+    if (a.asks === "Block" && a.blocks) {
+      panel.append(act("Block", () => ui.plan.length && sent("block", { pairs: ui.plan.slice() }), ui.plan.length > 0), second("No blocks", () => sent("block", { pairs: [] })));
+      return panel;
+    }
+    if (YES[a.asks] && a.choices.length === 2) {
+      const [yes, no] = YES[a.asks](a);
+      const w = el("div", "words");
+      w.append(el("div", "question", null, a.question));
+      panel.append(w, act(yes, () => reply([0])), second(no, () => reply([1])));
+      return panel;
+    }
+    // a number, such as the damage an attacker deals to one of its blockers: the first is what is usual
+    const numbers = a.choices.map((c) => c.n);
+    if (!a.priority && a.max === 1 && a.min === 1 && a.choices.length > 2 && numbers.every((n) => typeof n === "number")) {
+      const least = Math.min(...numbers), most = Math.max(...numbers);
+      if (ui.n == null || !numbers.includes(ui.n)) ui.n = numbers[0];
+      stepper(panel, a.question, least, most, ui.n, (v) => {
+        // only what may be chosen
+        const up = v > ui.n;
+        let k = v;
+        while (!numbers.includes(k) && k >= least && k <= most) k += up ? 1 : -1;
+        if (numbers.includes(k)) ui.n = k;
+        draw();
+      }, null);
+      const pick = () => reply([a.choices.find((c) => c.n === ui.n).i]);
+      panel.append(act(a.asks === "CombatDamage" ? `Deal ${ui.n}` : String(ui.n), pick));
+      return panel;
+    }
+    if (!a.choices.length) return panel;
     const t = a.trying;
     const words = el("div", "words");
     if (a.refusal) words.append(el("div", "refusal", null, a.refusal));
@@ -345,11 +641,28 @@
     if (ui.menu) stage.append(menuPanel());
   }
 
-  listen("ask", (e) => {
-    ui.ask = e.payload;
-    ui.board = e.payload.board;
-    ui.picks = [];
+  // a new question: what combat starts from
+  function asked(a) {
+    ui.ask = a;
+    ui.board = a.board;
+    ui.picks = (a.picked ?? []).slice();
+    ui.plan = (a.planned ?? []).slice();
+    ui.many = null;
+    ui.n = null;
     ui.ways = null;
+    if (a.asks !== "Attack") ui.at = null;
+    // the first attacker that can be blocked is picked, as Java does
+    const blocked = new Set(ui.plan.map(([, at]) => at));
+    const open = (a.blocks ?? []).flatMap((o) => o.attackers).sort((x, y) => x - y);
+    ui.sel = open.find((x) => !blocked.has(x)) ?? open[0] ?? null;
+    if (a.refused) {
+      ui.noteUntil = Date.now() + 4500;
+      setTimeout(draw, 4600);
+    }
+  }
+
+  listen("ask", (e) => {
+    asked(e.payload);
     ui.status = "";
     draw();
   });
@@ -383,7 +696,8 @@
       const button = stage.querySelector("#ask .act:not([disabled])");
       if (button) { e.preventDefault(); button.click(); }
     } else if (e.key === "Escape") {
-      if (ui.ways != null) { ui.ways = null; draw(); }
+      if (ui.many) { ui.many = null; draw(); }
+      else if (ui.ways != null) { ui.ways = null; draw(); }
       else if (ui.zone != null) ui.closeZone();
       else if (ui.log) { ui.log = false; draw(); }
       else if (ui.ask?.trying) cancel();
@@ -395,6 +709,6 @@
   draw();
   invoke("decks").then((names) => { ui.decks = names; draw(); }).catch((e) => { ui.status = String(e); draw(); });
   invoke("current").then((a) => {
-    if (a) { ui.ask = a; ui.board = a.board; ui.menu = false; draw(); }
+    if (a) { asked(a); ui.menu = false; draw(); }
   });
 })();

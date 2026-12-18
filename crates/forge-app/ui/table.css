@@ -69,3 +69,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; }
 .credits { position: absolute; left: 120px; bottom: 60px; width: 1100px; font-size: 18px; line-height: 1.4; white-space: normal; }
 .log { position: absolute; left: 40px; top: 90px; width: 900px; font-size: 19px; line-height: 1.35; white-space: pre-wrap; }
 .banner { position: absolute; left: 0; width: 1440px; top: 330px; text-align: center; font-size: 72px; }
+.note { position: absolute; width: 320px; text-align: center; white-space: normal; pointer-events: none; }
+#ask .many { right: 4px; bottom: 330px; width: 500px; display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
+#ask .words:has(+ .many) { bottom: 436px; }
+.many .step-button { width: 70px; height: 92px; text-align: center !important; }
+.many .many-n { width: 150px; height: 96px; border: 0; padding: 0; background: transparent; text-align: center; }
+.many .every { position: static; width: auto; height: 48px; padding: 0 12px !important; }

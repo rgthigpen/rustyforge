@@ -12,7 +12,11 @@ use forge_engine::rules::{CardRules, Face, Zone};
 use forge_engine::state::CardId;
 use forge_engine::{Game, PlayerId};
 
-use super::board;
+use forge_engine::decide::Choice;
+use forge_engine::state::{Attack, Combat, Target};
+use forge_engine::{Decision, Question};
+
+use super::{ask, board};
 
 const TYPES: &str = "[BasicTypes]\nForest\n[CreatureTypes]\nBeast\nBear\n";
 
@@ -245,4 +249,43 @@ fn commanders_carry_their_tax() {
     let card = &view["players"][1]["command"][0];
     assert_eq!(card["name"], "Bear In My Hand");
     assert_eq!(card["tax"], 4);
+}
+
+#[test]
+fn blocks_name_no_face_down_attacker() {
+    let mut game = game();
+    let blocker = put(&mut game, "Beast In My Library", Zone::Battlefield);
+    let morph = game.battlefield.iter().copied().find(|id| game.card(*id).controller == THEM).expect("their morph");
+    game.card_mut(morph).tapped = true;
+    let attack = Attack {
+        attacker: game.obj(morph),
+        defender: Target::Player(ME),
+        band: 0,
+        blocked: false,
+        blockers: Vec::new(),
+    };
+    game.combat = Some(Combat { attacks: vec![attack], ..Combat::default() });
+    let d = Decision {
+        player: ME,
+        question: Question::Block(blocker),
+        source: None,
+        choices: vec![Choice::Card(morph)],
+        min: 0,
+        max: 1,
+    };
+    let asked = ask(&game, &d, None);
+    // what each creature could block, by number only
+    assert_eq!(asked["blocks"], serde_json::json!([{ "blocker": blocker.0, "attackers": [morph.0], "most": 1 }]));
+    let text = asked.to_string();
+    assert!(!text.contains("Beast Face Down On Their Side"), "{text}");
+    // once blocked, the attacker says by what, which everybody sees
+    let o = game.obj(blocker);
+    if let Some(c) = &mut game.combat {
+        c.attacks[0].blockers.push(o);
+    }
+    let view = board(&game, ME, None);
+    let attacker = &view["players"][1]["battlefield"][0];
+    assert_eq!(attacker["attacking"], serde_json::json!({ "player": 0 }));
+    assert_eq!(attacker["blocked_by"], serde_json::json!([blocker.0]));
+    assert!(!view.to_string().contains("Beast Face Down On Their Side"));
 }

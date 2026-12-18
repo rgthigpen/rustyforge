@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, mpsc};
 
 use forge_engine::decide::{Choice, Refusal, Then};
 use forge_engine::rules::Phase;
+use forge_engine::state::CardId;
 use forge_engine::{Agent, Decision, Game, PlayerId, Question};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter};
@@ -17,6 +18,8 @@ use forge_app::{trial, view};
 /// What the window sends back.
 pub enum Reply {
     Pick(Vec<usize>),
+    /// All blocks at once: which creature blocks which attacker.
+    Blocks(Vec<(u32, u32)>),
     PassTurn,
     /// Do what is being tried.
     Confirm,
@@ -29,8 +32,16 @@ pub struct Seat {
     answers: mpsc::Receiver<Reply>,
     stop: Arc<AtomicBool>,
     asked: Arc<Mutex<Option<Value>>>,
-    /// Why the last attack or blocks were not allowed, to show with the next question.
+    /// Why the last attack or blocks were not allowed, to show with the next question, and the creature it is about.
     refusal: Option<String>,
+    refused: Option<CardId>,
+    /// The attack that was declared last, to show while it is paid for and exerted, and to start from again if it was
+    /// not allowed.
+    attacked: Vec<Choice>,
+    /// The blocks declared on the table, which answer the engine's questions about each creature in turn
+    /// (`ask_for_blocks`); and the last ones, to start from again if they were not allowed.
+    blocks: Option<Vec<(CardId, CardId)>>,
+    planned: Vec<(CardId, CardId)>,
     /// Pass without asking until this turn is over, unless something is on the stack.
     pass_turn: Option<u32>,
     /// With `RUSTYFORGE_DUMP=dir`, every question is also written there, for the page to be looked at without the
@@ -70,7 +81,21 @@ impl Seat {
         let dump = std::env::var_os("RUSTYFORGE_DUMP").map(|dir| (dir.into(), 0));
         let tries =
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |t| t.as_nanos() as i64);
-        Self { app, answers, stop, asked, refusal: None, pass_turn: None, dump, replay: VecDeque::new(), tries }
+        Self {
+            app,
+            answers,
+            stop,
+            asked,
+            refusal: None,
+            refused: None,
+            attacked: Vec::new(),
+            blocks: None,
+            planned: Vec::new(),
+            pass_turn: None,
+            dump,
+            replay: VecDeque::new(),
+            tries,
+        }
     }
 
     /// Whether priority is passed without asking: nobody wants to be asked in every upkeep.
@@ -108,6 +133,57 @@ impl Seat {
             }
         }
         let _ = self.app.emit("ask", ask);
+    }
+
+    /// The question as the window gets it, with what combat needs: where a refusal goes, the attack or blocks to start
+    /// from again after one, and the attack that is being paid for or exerted.
+    fn question(&mut self, game: &Game, d: &Decision) -> Value {
+        let refused = self.refused.take();
+        let refusal = self.refusal.take();
+        let again = refusal.is_some();
+        let mut ask = match refused {
+            Some(card) => {
+                let mut ask = view::ask(game, d, None);
+                ask["refused"] = json!({ "card": card.0, "text": refusal });
+                ask
+            }
+            None => view::ask(game, d, refusal),
+        };
+        match d.question {
+            Question::Attack if again => {
+                let picked: Vec<usize> =
+                    (0..d.choices.len()).filter(|i| self.attacked.contains(&d.choices[*i])).collect();
+                ask["picked"] = json!(picked);
+            }
+            Question::Block(_) if again => {
+                ask["planned"] = json!(self.planned.iter().map(|(b, a)| [b.0, a.0]).collect::<Vec<_>>());
+            }
+            Question::Exert | Question::PayAttack(_) | Question::Enlist(_) | Question::Band(_)
+                if game.combat.is_none() =>
+            {
+                let declared: Vec<Value> = self
+                    .attacked
+                    .iter()
+                    .filter_map(|c| match c {
+                        Choice::Attack(id, t) => Some(json!({ "card": id.0, "at": view::target(game, d.player, *t) })),
+                        _ => None,
+                    })
+                    .collect();
+                ask["declared"] = json!(declared);
+            }
+            _ => {}
+        }
+        ask
+    }
+
+    /// The answer to the engine's question about one creature, from the blocks declared on the table.
+    fn blocked(plan: &[(CardId, CardId)], d: &Decision) -> Vec<usize> {
+        let Question::Block(id) = d.question else { return Vec::new() };
+        let mut out: Vec<usize> = (0..d.choices.len())
+            .filter(|i| matches!(d.choices[*i], Choice::Card(a) if plan.contains(&(id, a))))
+            .collect();
+        out.truncate(d.max);
+        out
     }
 
     /// The answer given to this question while the action was tried, if it is the next one.
@@ -172,6 +248,12 @@ impl Seat {
 impl Agent for Seat {
     fn refused(&mut self, game: &Game, why: &Refusal) -> Then {
         self.refusal = Some(why.text(game));
+        self.refused = Some(match *why {
+            Refusal::MustAttack(id, _) | Refusal::MayNotAttack(id) => id,
+            Refusal::MustBlock { blocker, .. } | Refusal::MayNotBlock { blocker, .. } => blocker,
+        });
+        // the blocks are declared again, from what they were
+        self.blocks = None;
         Then::AskAgain
     }
 
@@ -187,10 +269,16 @@ impl Agent for Seat {
         if let Some(answer) = self.replayed(d) {
             return answer;
         }
+        // the engine asks about each creature that can block, one after the other: all of them were answered at once
+        match (&d.question, &self.blocks) {
+            (Question::Block(_), Some(plan)) => return Self::blocked(plan, d),
+            (Question::Block(_), None) => {}
+            _ => self.blocks = None,
+        }
         if d.question == Question::Priority && self.quiet(game, d) {
             return vec![0];
         }
-        let ask = view::ask(game, d, self.refusal.take());
+        let ask = self.question(game, d);
         self.show(ask.clone());
         let mut next = None;
         loop {
@@ -219,7 +307,19 @@ impl Agent for Seat {
                         Tried::Left => return give_up(),
                     }
                 }
-                Reply::Pick(answer) if d.allows(&answer) => return answer,
+                Reply::Pick(answer) if d.allows(&answer) => {
+                    if d.question == Question::Attack {
+                        self.attacked = answer.iter().map(|i| d.choices[*i].clone()).collect();
+                    }
+                    return answer;
+                }
+                Reply::Blocks(pairs) if matches!(d.question, Question::Block(_)) => {
+                    let plan: Vec<(CardId, CardId)> = pairs.into_iter().map(|(b, a)| (CardId(b), CardId(a))).collect();
+                    let answer = Self::blocked(&plan, d);
+                    self.planned.clone_from(&plan);
+                    self.blocks = Some(plan);
+                    return answer;
+                }
                 Reply::PassTurn if d.question == Question::Priority => {
                     self.pass_turn = Some(game.turn);
                     return vec![0];

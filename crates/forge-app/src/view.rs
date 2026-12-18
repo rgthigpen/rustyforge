@@ -157,6 +157,10 @@ impl<'a> Eyes<'a> {
         if let Some(combat) = &game.combat {
             if let Some(a) = combat.attacks.iter().find(|a| a.attacker.id == id) {
                 out.insert("attacking".into(), self.target(a.defender));
+                if !a.blockers.is_empty() {
+                    let by: Vec<u32> = a.blockers.iter().map(|b| b.id.0).collect();
+                    out.insert("blocked_by".into(), json!(by));
+                }
             }
             let blocked: Vec<u32> = combat
                 .attacks
@@ -495,6 +499,7 @@ fn words(name: &str) -> String {
 
 /// A question for `d.player`, with the board as that player sees it.
 pub fn ask(game: &Game, d: &Decision, refusal: Option<String>) -> Value {
+    let eyes = Eyes::new(game, d.player);
     let mut seen: Vec<String> = Vec::new();
     let choices: Vec<Value> = d
         .choices
@@ -525,6 +530,9 @@ pub fn ask(game: &Game, d: &Decision, refusal: Option<String>) -> Value {
             match c {
                 Choice::Pass => out["kind"] = json!("pass"),
                 Choice::Player(p) => out["player"] = json!(p.0),
+                // whom it attacks, to click
+                Choice::Attack(_, t) => out["at"] = eyes.target(*t),
+                Choice::Number(n) => out["n"] = json!(n),
                 _ => {}
             }
             out
@@ -532,7 +540,34 @@ pub fn ask(game: &Game, d: &Decision, refusal: Option<String>) -> Value {
         .collect();
     // what kind of question, such as `Attack`, for the window to name its buttons
     let kind: String = format!("{:?}", d.question).chars().take_while(char::is_ascii_alphanumeric).collect();
-    json!({
+    let mut extra = Map::new();
+    match d.question {
+        // all blocks are declared at once on the table: what each creature could block, and how many
+        Question::Block(id) => {
+            let options = game.block_options(game.card(id).controller);
+            let blocks: Vec<Value> = options
+                .iter()
+                .map(|(b, attackers, most)| {
+                    json!({ "blocker": b.0, "attackers": attackers.iter().map(|a| a.0).collect::<Vec<_>>(), "most": most })
+                })
+                .collect();
+            extra.insert("blocks".into(), json!(blocks));
+            extra.insert("from".into(), json!(id.0));
+        }
+        Question::PayAttack(id) => {
+            extra.insert("cost".into(), json!(combat_cost(game, id)));
+        }
+        // the attacker, and the creature it deals damage to
+        Question::CombatDamage(from, to) => {
+            extra.insert("from".into(), json!(from.0));
+            extra.insert("to".into(), json!(to.0));
+        }
+        Question::Band(id) => {
+            extra.insert("from".into(), json!(id.0));
+        }
+        _ => {}
+    }
+    let mut out = json!({
         "question": question(game, d),
         "asks": kind,
         "priority": d.question == Question::Priority,
@@ -541,9 +576,30 @@ pub fn ask(game: &Game, d: &Decision, refusal: Option<String>) -> Value {
         "choices": choices,
         "refusal": refusal,
         // the card that asks, as this player sees it: what a target is chosen for, say
-        "source": d.source.map(|id| Eyes::new(game, d.player).any(id)),
+        "source": d.source.map(|id| eyes.any(id)),
         "board": board(game, d.player, Some(d.player)),
-    })
+    });
+    if let Value::Object(m) = &mut out {
+        m.extend(extra);
+    }
+    out
+}
+
+/// The mana that attacking or blocking with this creature costs, as it is in combat now.
+fn combat_cost(game: &Game, id: CardId) -> Option<String> {
+    let attacks = game.combat.iter().flat_map(|c| &c.attacks);
+    let cost = match attacks.clone().find(|a| a.attacker.id == id) {
+        Some(a) => game.attack_cost(id, a.defender),
+        None => {
+            attacks.filter(|a| a.blockers.iter().any(|b| b.id == id)).find_map(|a| game.block_cost(id, a.attacker.id))
+        }
+    }?;
+    Some(mana_text(&cost.mana)).filter(|t| !t.is_empty())
+}
+
+/// Something attacked or targeted, as `me` may name it.
+pub fn target(game: &Game, me: PlayerId, t: Target) -> Value {
+    Eyes::new(game, me).target(t)
 }
 
 /// The card an action at priority comes from.

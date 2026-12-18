@@ -146,6 +146,12 @@ fn answer(table: State<'_, Table>, picks: Vec<usize>) -> Result<(), String> {
     send(&table, Reply::Pick(picks))
 }
 
+/// Declares all blocks at once: pairs of a blocker and the attacker it blocks.
+#[tauri::command]
+fn block(table: State<'_, Table>, pairs: Vec<[u32; 2]>) -> Result<(), String> {
+    send(&table, Reply::Blocks(pairs.into_iter().map(|[b, a]| (b, a)).collect()))
+}
+
 /// Does what is being tried.
 #[tauri::command]
 fn confirm(table: State<'_, Table>) -> Result<(), String> {
@@ -233,7 +239,9 @@ fn main() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![decks, start, answer, confirm, cancel, pass_turn, leave, current])
+        .invoke_handler(tauri::generate_handler![
+            decks, start, answer, block, confirm, cancel, pass_turn, leave, current
+        ])
         .run(tauri::generate_context!())
         .expect("the window could not be opened");
 }
