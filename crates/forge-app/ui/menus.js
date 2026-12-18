@@ -69,7 +69,7 @@ window.Menus = (() => {
       m.settings = c.settings;
       host.look?.();
       m.setup = c.setup;
-      while (m.setup.seats.length < 3) m.setup.seats.push({ name: ["Ada", "Ben", "Cleo"][m.setup.seats.length], seated: true, ai: "Simple", deck: "random:colors", bracket: 5 });
+      while (m.setup.seats.length < 3) m.setup.seats.push({ name: ["Ada", "Ben", "Cleo"][m.setup.seats.length], seated: true, ai: "Default", deck: "random:colors", bracket: 5 });
       fitDecks();
       m.loading = false;
       refresh();
@@ -351,7 +351,7 @@ window.Menus = (() => {
     layer.append(word(seat.name, sx, one ? 26 : 18, "engraved seat-name" + (one ? " one" : "")));
     const ai = el("div", "ai", { left: px(sx + 2), top: px(one ? 146 : 84) });
     ai.append(el("span", "dim", null, "AI"));
-    const profile = el("button", "underlined", null, seat.ai || "Simple");
+    const profile = el("button", "underlined", null, seat.ai || "Default");
     profile.setAttribute("aria-label", `AI: ${seat.ai}. Change it`);
     profile.onclick = () => {
       const list = m.catalog.ais;

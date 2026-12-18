@@ -823,6 +823,7 @@ dependencies = [
 name = "forge-app"
 version = "0.1.0"
 dependencies = [
+ "forge-ai",
  "forge-cards",
  "forge-engine",
  "regex",

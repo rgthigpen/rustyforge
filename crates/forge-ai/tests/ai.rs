@@ -32,7 +32,8 @@ impl Agent for Watched {
 /// Plays `turns` turns with the AI for me and the simple player for you.
 fn play(p: &mut Position, turns: u32) -> Vec<(u32, Choice)> {
     let picked = Rc::default();
-    let ai = Ai::new(7);
+    let mut ai = Ai::new(7);
+    ai.planning = false;
     let mut agents: Vec<Box<dyn Agent>> =
         vec![Box::new(Watched { ai, picked: Rc::clone(&picked) }), Box::new(Simple::default())];
     let until = p.game.turn + turns;

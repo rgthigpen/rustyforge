@@ -24,7 +24,17 @@ enum Ended {
     Broke(String),
 }
 
-fn one(pool: &Pool, seed: i64, format: Format) -> (Ended, Metrics) {
+/// What the AI does about planning ahead in `ai-vs`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Planning {
+    Off,
+    /// In the background, as the app does it; the opponent here is a program, so plans are rarely ready in time.
+    On,
+    /// The AI waits for a plan when its turn begins, as if the others took their time (the wait is not counted).
+    Wait,
+}
+
+fn one(pool: &Pool, seed: i64, format: Format, planning: Planning) -> (Ended, Metrics) {
     let metrics: Rc<RefCell<Metrics>> = Rc::default();
     let run = || {
         let mut rng = JavaRandom::new(seed);
@@ -41,7 +51,10 @@ fn one(pool: &Pool, seed: i64, format: Format) -> (Ended, Metrics) {
         let mut agents: Vec<Box<dyn Agent>> = (0..format.players)
             .map(|i| {
                 let agent: Box<dyn Agent> = if i == seat {
-                    Box::new(Ai::new(seed).measured(Rc::clone(&metrics)))
+                    let mut ai = Ai::new(seed).measured(Rc::clone(&metrics));
+                    ai.planning = planning != Planning::Off;
+                    ai.wait_for_plan = planning == Planning::Wait;
+                    Box::new(ai)
                 } else {
                     Box::new(Simple::default())
                 };
@@ -69,7 +82,7 @@ fn one(pool: &Pool, seed: i64, format: Format) -> (Ended, Metrics) {
     (ended, m)
 }
 
-pub fn run(res: &Path, n: i64, seed: i64, format: Format) -> io::Result<ExitCode> {
+pub fn run(res: &Path, n: i64, seed: i64, format: Format, planning: Planning) -> io::Result<ExitCode> {
     let library = Library::load(res)?;
     let (all, basics) = playable(&library);
     let start = Instant::now();
@@ -82,7 +95,7 @@ pub fn run(res: &Path, n: i64, seed: i64, format: Format) -> io::Result<ExitCode
                 scope.spawn(move || {
                     (t..n)
                         .step_by(threads as usize)
-                        .map(|i| (seed + i, one(pool, seed + i, format)))
+                        .map(|i| (seed + i, one(pool, seed + i, format, planning)))
                         .collect::<Vec<_>>()
                 })
             })
@@ -114,9 +127,22 @@ pub fn run(res: &Path, n: i64, seed: i64, format: Format) -> io::Result<ExitCode
         all.longest = all.longest.max(m.longest);
         all.acted += m.acted;
         all.passed += m.passed;
+        all.own += m.own;
+        all.own_total += m.own_total;
+        all.own_longest = all.own_longest.max(m.own_longest);
+        all.planned += m.planned;
+        all.weighed += m.weighed;
+        all.plan_used += m.plan_used;
+        all.plan_missed += m.plan_missed;
+        all.waited += m.waited;
+        all.plan.made += m.plan.made;
+        all.plan.kept += m.plan.kept;
+        all.plan.stopped += m.plan.stopped;
+        all.plan.rollouts += m.plan.rollouts;
+        all.plan.time += m.plan.time;
     }
     let played = won + lost + drawn;
-    println!("AI against the simple player, {} players, {n} games, seed {seed}", format.players);
+    println!("AI against the simple player, {} players, {n} games, seed {seed}, planning {planning:?}", format.players);
     println!("AI won {won}, lost {lost}, draws or too long {drawn}, too slow {slow}, broke {bad}");
     if won + lost > 0 {
         println!("win rate of the games that were decided: {:.1}%", 100.0 * f64::from(won) / f64::from(won + lost));
@@ -134,6 +160,29 @@ pub fn run(res: &Path, n: i64, seed: i64, format: Format) -> io::Result<ExitCode
         "decisions with something to do: {}, of which it did something in {} and passed after looking in {}",
         all.decisions, all.acted, all.passed
     );
+    println!(
+        "on its own turn: {} decisions with something to do, average {:.3} ms, longest {:.1} ms; {} taken from a plan without \
+         looking, {} weighed against new actions only",
+        all.own,
+        ms(all.own_total) / all.own.max(1) as f64,
+        ms(all.own_longest),
+        all.planned,
+        all.weighed
+    );
+    if planning != Planning::Off {
+        println!(
+            "plans: {} turns began with one, {} without; {} made ({} kept after looking again), {} stopped, {} turns \
+             played on copies, {:.1} s on the background thread, {:.1} s waited for (not counted)",
+            all.plan_used,
+            all.plan_missed,
+            all.plan.made,
+            all.plan.kept,
+            all.plan.stopped,
+            all.plan.rollouts,
+            all.plan.time.as_secs_f64(),
+            all.waited.as_secs_f64()
+        );
+    }
     println!("{played} games in {:.1} s", start.elapsed().as_secs_f64());
     Ok(if bad == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }

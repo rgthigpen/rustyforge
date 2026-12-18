@@ -14,9 +14,8 @@ use crate::cards::Cards;
 use crate::decks::{Deck, Line};
 use crate::formats::Kind;
 
-/// The computer players there are. Only the engine's simple player for now; the setting is kept so that the real
-/// AI and its profiles can be chosen here later.
-pub const AIS: [&str; 1] = ["Simple"];
+/// The computer players there are: the AI of `forge-ai`, and the engine's simple player (which does little).
+pub const AIS: [&str; 2] = ["Default", "Simple"];
 
 /// The decks that are made when the game starts: `random:colors`, `random:commander` and `random:cardbased`.
 pub const RANDOM: [&str; 3] = ["random:colors", "random:commander", "random:cardbased"];
@@ -108,6 +107,8 @@ pub struct Settings {
     pub skin: String,
     /// The delay between what the computer players do: `at once`, `quick` or `slow`.
     pub pace: String,
+    /// The AI plans its next turn while the others play (and never makes anybody wait for it).
+    pub planning: bool,
     /// Where the player's own decks are kept; empty for RustyForge's own folder.
     pub decks_folder: String,
     /// Forge's own decks are listed (they are only read).
@@ -154,6 +155,7 @@ impl Default for Settings {
             folder: String::new(),
             skin: text("anvil"),
             pace: text("quick"),
+            planning: true,
             decks_folder: String::new(),
             forge_decks: true,
             illegal_play: false,

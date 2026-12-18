@@ -49,7 +49,7 @@ struct Table {
 
 /// The computer player with a pause before what it does, so that it can be followed (the settings' pace).
 struct Paced {
-    inner: Simple,
+    inner: Box<dyn Agent>,
     live: Arc<Mutex<Settings>>,
     stop: Arc<AtomicBool>,
 }
@@ -67,6 +67,24 @@ impl Agent for Paced {
         }
         answer
     }
+
+    fn has_priority(&mut self, game: &Game, player: PlayerId, choices: &[forge_engine::Choice]) -> bool {
+        self.inner.has_priority(game, player, choices)
+    }
+
+    fn settled(&mut self, game: &Game, d: &Decision, answer: &[usize]) {
+        self.inner.settled(game, d, answer);
+    }
+}
+
+/// The computer player that a seat chose: the AI of `forge-ai`, or the engine's simple one.
+fn computer(ai: &str, seed: i64, planning: bool) -> Box<dyn Agent> {
+    if ai == "Simple" {
+        return Box::new(Simple::default());
+    }
+    let mut player = forge_ai::Ai::new(seed);
+    player.planning = planning;
+    Box::new(player)
 }
 
 /// A game being played: where answers go, and the flag that ends it.
@@ -79,6 +97,8 @@ struct Running {
 struct Match {
     kind: Kind,
     players: Vec<(String, Deck)>,
+    /// Which computer player sits in each seat after the window's, `Default` or `Simple`.
+    ais: Vec<String>,
     games: u32,
     played: u32,
     /// Games won, by seat; the window's player first.
@@ -215,6 +235,7 @@ fn start(app: AppHandle, table: State<'_, Table>, setup: Setup, seed: i64) -> Re
         return Err("Seat somebody across the table.".into());
     }
     let mut players = Vec::new();
+    let ais: Vec<String> = seats.iter().skip(1).map(|(_, seat, _)| seat.ai.clone()).collect();
     for (name, seat, ai) in seats {
         let deck = world.deck(&setup, seat, ai, &rng).map_err(|e| format!("{name}: {e}"))?;
         // a deck made at random is made to fit; only one that was chosen is checked
@@ -229,7 +250,7 @@ fn start(app: AppHandle, table: State<'_, Table>, setup: Setup, seed: i64) -> Re
     let games = u32::from(setup.games.clamp(1, 5)) | 1;
     let wins = vec![0; players.len()];
     let shown: Vec<Value> = players.iter().map(|(n, d)| json!({ "name": n, "deck": d.name })).collect();
-    *table.matchup.lock().map_err(error)? = Some(Match { kind, players, games, played: 0, wins, seed });
+    *table.matchup.lock().map_err(error)? = Some(Match { kind, players, ais, games, played: 0, wins, seed });
     play_next(&app, &table, &world)?;
     Ok(json!({ "players": shown }))
 }
@@ -246,10 +267,10 @@ fn next_game(app: AppHandle, table: State<'_, Table>) -> Result<(), String> {
 
 /// Plays the next game of the match in its own thread.
 fn play_next(app: &AppHandle, table: &Table, world: &Arc<World>) -> Result<(), String> {
-    let (kind, players, seed) = {
+    let (kind, players, ais, seed) = {
         let m = table.matchup.lock().map_err(error)?;
         let m = m.as_ref().ok_or("No match")?;
-        (m.kind, m.players.clone(), m.seed + i64::from(m.played))
+        (m.kind, m.players.clone(), m.ais.clone(), m.seed + i64::from(m.played))
     };
     for (_, deck) in &players {
         for l in deck.all().chain(&deck.extra) {
@@ -279,10 +300,12 @@ fn play_next(app: &AppHandle, table: &Table, world: &Arc<World>) -> Result<(), S
         .spawn(move || {
             let seat = Seat::new(app.clone(), rx, Arc::clone(&stop), asked, stops, Arc::clone(&live));
             let mut agents: Vec<Box<dyn Agent>> = vec![Box::new(seat)];
-            // every computer player is the engine's simple one, whatever its seat chose: there is no other yet
-            agents.extend((0..opponents).map(|_| {
-                Box::new(Paced { inner: Simple::default(), live: Arc::clone(&live), stop: Arc::clone(&stop) })
-                    as Box<dyn Agent>
+            // the computer players: what each seat chose, planning ahead if the settings say so
+            let planning = live.lock().map_or(true, |s| s.planning);
+            agents.extend((0..opponents).map(|i| {
+                let ai = ais.get(i).map_or("Default", String::as_str);
+                let inner = computer(ai, seed.wrapping_add(i as i64), planning);
+                Box::new(Paced { inner, live: Arc::clone(&live), stop: Arc::clone(&stop) }) as Box<dyn Agent>
             }));
             let result = game.play(&mut agents, u32::MAX);
             if stop.load(Ordering::SeqCst) {

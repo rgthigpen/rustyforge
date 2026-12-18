@@ -35,6 +35,7 @@ Usage: forge [--res DIR] COMMAND
   stress [N] [SEED]         play N games with random decks of every playable card
 
   ai-vs [N] [SEED]          play N games of the AI against the simple player with random decks
+                            (--planning off|on|wait: plan ahead in the background; wait = wait for the plan)
   crowd [CARD|TOKEN]...     how long a turn takes with 50 to 500 of the same for each of two players
 
   check [-v]      load every card and token script and count problems (-v lists them)
@@ -145,6 +146,19 @@ fn main() -> ExitCode {
         res = PathBuf::from(args.remove(i + 1));
         args.remove(i);
     }
+    let mut planning = aivs::Planning::On;
+    if let Some(i) = args.iter().position(|a| a == "--planning") {
+        planning = match args.get(i + 1).map(String::as_str) {
+            Some("off") => aivs::Planning::Off,
+            Some("on") => aivs::Planning::On,
+            Some("wait") => aivs::Planning::Wait,
+            _ => {
+                eprintln!("{USAGE}");
+                return ExitCode::from(2);
+            }
+        };
+        args.drain(i..=i + 1);
+    }
     let verbose = args.iter().any(|a| a == "-v");
     args.retain(|a| a != "-v");
     let Some(format) = Format::take(&mut args) else {
@@ -187,7 +201,7 @@ fn main() -> ExitCode {
             games::stress(&res, number(rest, 0, Some(1000)), number(rest, 1, Some(1)), format, verbose)
         }
         ["ai-vs", ref rest @ ..] if rest.len() <= 2 => {
-            aivs::run(&res, number(rest, 0, Some(100)), number(rest, 1, Some(1)), format)
+            aivs::run(&res, number(rest, 0, Some(100)), number(rest, 1, Some(1)), format, planning)
         }
         ["crowd", ref kinds @ ..] => crowd::run(&res, kinds),
         ["decks", dir, n, ref rest @ ..] if rest.len() <= 2 => {

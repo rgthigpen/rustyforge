@@ -22,6 +22,7 @@ path = "dev/fixtures.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+forge-ai = { path = "../forge-ai" }
 forge-cards = { path = "../forge-cards" }
 forge-engine = { path = "../forge-engine" }
 serde = { version = "1", features = ["derive"] }

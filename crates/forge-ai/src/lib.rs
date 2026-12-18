@@ -20,6 +20,7 @@ pub mod block;
 pub mod eval;
 pub mod fight;
 pub mod hidden;
+pub mod plan;
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -31,10 +32,14 @@ use forge_cards::CoreType;
 use forge_engine::agents::Simple;
 use forge_engine::decide::{Agent, Choice, Decision, Question};
 use forge_engine::rng::JavaRandom;
-use forge_engine::rules::Zone;
+use forge_engine::rules::{Phase, Zone};
 use forge_engine::state::{CardId, Game, PlayerId};
 
 use crate::eval::DeckStats;
+use crate::plan::{Plan, Planner};
+
+/// What equal actions are called, see [`Ai::kind`].
+pub type Kind = (u8, String, usize, bool, i32, i32);
 
 /// How much better than passing an action has to make the position (in the points of [`eval::score`], where a card
 /// in hand is worth 5 and a point of life 2).
@@ -55,11 +60,15 @@ pub struct Budget {
     pub sims: usize,
     /// No new copy is started after this long.
     pub time: Duration,
+    /// The time that planning a turn may take, in the background; no new way to begin the turn is tried after that.
+    pub plan_time: Duration,
+    /// How many other first actions than the usual one are tried when planning a turn.
+    pub plan_options: usize,
 }
 
 impl Default for Budget {
     fn default() -> Self {
-        Self { sims: 40, time: Duration::from_millis(300) }
+        Self { sims: 40, time: Duration::from_millis(300), plan_time: Duration::from_millis(2500), plan_options: 4 }
     }
 }
 
@@ -77,6 +86,21 @@ pub struct Metrics {
     /// Actions taken, and passes with something to do.
     pub acted: u64,
     pub passed: u64,
+    /// Decisions on its own turn with something to do, and how long they took, waiting for a plan left out.
+    pub own: u64,
+    pub own_total: Duration,
+    pub own_longest: Duration,
+    /// Of those, the ones that took the next step of a plan without looking at copies, and the ones that looked
+    /// only at the new actions next to it.
+    pub planned: u64,
+    pub weighed: u64,
+    /// Turns that began with a plan that fitted, and turns that began without one.
+    pub plan_used: u64,
+    pub plan_missed: u64,
+    /// Time that was spent waiting for a plan (only if asked to), not counted in the above.
+    pub waited: Duration,
+    /// What the background thread did (written when the player is dropped).
+    pub plan: plan::PlanStats,
 }
 
 impl Metrics {
@@ -170,10 +194,30 @@ struct Run {
 }
 
 /// The answer to the first choice of an action that was found best, if the same question is asked again.
-struct Pin {
-    question: Question,
-    choices: Vec<Choice>,
-    answer: Vec<usize>,
+#[derive(Clone, Debug)]
+pub struct Pin {
+    pub(crate) question: Question,
+    pub(crate) choices: Vec<Choice>,
+    pub(crate) answer: Vec<usize>,
+}
+
+/// The plan that the player is following this turn.
+struct Following {
+    plan: Plan,
+    cursor: usize,
+    turn: i32,
+}
+
+/// What a plan says about a decision.
+enum Consult {
+    /// Not planned: decide as usual.
+    Normal,
+    /// Do this, as planned.
+    Take(usize, Option<Pin>),
+    /// Nothing to do yet or any more.
+    Pass,
+    /// Look only at these (the plan's next step, if it is among them, and what is new).
+    Only(Vec<usize>, Option<usize>),
 }
 
 pub struct Ai {
@@ -200,6 +244,20 @@ pub struct Ai {
     assault: bool,
     /// What the last attack was like, for the tests.
     pub aggression: u8,
+    /// Plans its next turn in the background (the default).
+    pub planning: bool,
+    /// Waits for a plan that is being made when its turn begins, which does not count as the time of a decision: only
+    /// to find out what planning is worth when the others play as fast as a program, not as a person.
+    pub wait_for_plan: bool,
+    planner: Option<Planner>,
+    following: Option<Following>,
+    /// What the planner was last asked for: the stamp of the table and the turn.
+    watched: Option<(u64, i32)>,
+    asked: Instant,
+    /// The turn that has no plan, so that it is not looked for again.
+    declined: i32,
+    /// Time spent waiting in the decision that is being made.
+    waiting: Duration,
 }
 
 impl Ai {
@@ -220,6 +278,14 @@ impl Ai {
             blocks: block::Blocks::default(),
             assault: false,
             aggression: 0,
+            planning: true,
+            wait_for_plan: false,
+            planner: None,
+            following: None,
+            watched: None,
+            asked: Instant::now(),
+            declined: -1,
+            waiting: Duration::ZERO,
         }
     }
 
@@ -229,12 +295,18 @@ impl Ai {
         self
     }
 
+    /// Without planning ahead: decides only when asked, as before stage 4.
+    pub fn unplanned(mut self) -> Self {
+        self.planning = false;
+        self
+    }
+
     pub fn metrics(&self) -> Metrics {
         self.metrics.borrow().clone()
     }
 
     /// The copy to play ahead in: nothing in it that `me` could not know, and chance of its own.
-    fn copy(g: &Game, me: PlayerId, seed: i64) -> Game {
+    pub(crate) fn copy(g: &Game, me: PlayerId, seed: i64) -> Game {
         let mut copy = g.clone();
         copy.log = None;
         copy.guarded = true;
@@ -309,7 +381,7 @@ impl Ai {
     }
 
     /// What equal actions are called: the same card from the same place, so that only one of them is looked at.
-    fn kind(g: &Game, c: &Choice) -> Option<(u8, String, usize, bool, i32, i32)> {
+    pub(crate) fn kind(g: &Game, c: &Choice) -> Option<Kind> {
         let named = |id: &CardId| g.card(*id);
         Some(match c {
             Choice::PlayLand(id) => (0, named(id).whole.name.clone(), 0, false, 0, 0),
@@ -328,7 +400,7 @@ impl Ai {
     }
 
     /// How early to look at an action when there is no time for all: lands, then the dearest spells.
-    fn order(g: &Game, c: &Choice) -> (u8, i64) {
+    pub(crate) fn order(g: &Game, c: &Choice) -> (u8, i64) {
         let value = |id: &CardId| g.card(*id).rules.mana_cost.as_ref().map_or(0, |m| i64::from(m.mana_value()));
         match c {
             Choice::PlayLand(_) | Choice::PlayLandAs(..) => (0, 0),
@@ -358,6 +430,26 @@ impl Ai {
         self.pin = None;
         let here = Self::position(g, me);
         self.metrics.borrow_mut().decisions += 1;
+        // what the plan for this turn says, if there is one
+        let mut step: Option<usize> = None;
+        let mut only = false;
+        if self.planning && g.active == me && g.stack.is_empty() {
+            match self.consult(g, d, &candidates) {
+                Consult::Normal => {}
+                Consult::Pass => return pass,
+                Consult::Take(index, pin) => {
+                    self.actions += 1;
+                    self.pin = pin;
+                    self.metrics.borrow_mut().planned += 1;
+                    return index;
+                }
+                Consult::Only(these, next) => {
+                    candidates = these.iter().map(|i| &d.choices[*i]).collect();
+                    (step, only) = (next, true);
+                    self.metrics.borrow_mut().weighed += 1;
+                }
+            }
+        }
         if self.quiet == Some(here) {
             return pass;
         }
@@ -420,6 +512,13 @@ impl Ai {
                 }
             }
         }
+        if only {
+            // what was weighed is not new any more
+            let seen: Vec<Kind> = d.choices.iter().filter_map(|c| Self::kind(g, c)).collect();
+            if let Some(f) = self.following.as_mut() {
+                f.plan.known.extend(seen);
+            }
+        }
         let took = started.elapsed();
         {
             let mut m = self.metrics.borrow_mut();
@@ -437,6 +536,11 @@ impl Ai {
             return pass;
         };
         self.actions += 1;
+        if step == Some(index)
+            && let Some(f) = self.following.as_mut()
+        {
+            f.cursor += 1;
+        }
         if let Choice::Activate(id, n) = d.choices[index]
             && Self::is_free(g, &d.choices[index])
         {
@@ -448,8 +552,152 @@ impl Ai {
     }
 }
 
+impl Ai {
+    /// What it costs to plan, so far.
+    pub fn planning_stats(&self) -> plan::PlanStats {
+        self.planner.as_ref().map(Planner::stats).unwrap_or_default()
+    }
+
+    /// Looks at the table when its player has priority and asks for a new plan if it is not the one that the plan was
+    /// made for. Only between its own end step and its next turn: during its turn it plays.
+    fn watch(&mut self, g: &Game, me: PlayerId) {
+        if g.turn == 0 || g.winner.is_some() || (g.active == me && g.phase < Phase::End) {
+            return;
+        }
+        let turn = g.player(me).turns + 1;
+        let stamp = plan::stamp(g, me);
+        if self.watched == Some((stamp, turn)) {
+            return;
+        }
+        let planner =
+            self.planner.get_or_insert_with(|| Planner::start(self.budget.plan_time, self.budget.plan_options));
+        if planner.matches(turn, stamp) {
+            self.watched = Some((stamp, turn));
+            return;
+        }
+        // not at every little change: a copy of the game costs
+        if !self.wait_for_plan && planner.pending() && self.asked.elapsed() < Duration::from_millis(150) {
+            return;
+        }
+        let old = planner.old(turn);
+        planner.submit(g, me, stamp, turn, old, self.rng.below(1 << 30) as i64);
+        (self.watched, self.asked) = (Some((stamp, turn)), Instant::now());
+    }
+
+    /// Takes the plan for this turn if it fits the table, waiting for it if asked to.
+    fn adopt(&mut self, g: &Game, me: PlayerId, turn: i32) -> bool {
+        let Some(planner) = &self.planner else { return false };
+        let stamp = plan::stamp(g, me);
+        let began = Instant::now();
+        loop {
+            if let Some(plan) = planner.plan(turn, stamp) {
+                self.following = Some(Following { plan, cursor: 0, turn });
+                return true;
+            }
+            if !(self.wait_for_plan && planner.pending() && began.elapsed() < Duration::from_secs(10)) {
+                return false;
+            }
+            std::thread::sleep(Duration::from_micros(200));
+            self.waiting = began.elapsed();
+        }
+    }
+
+    /// What the plan for this turn says to do now, and what it leaves to be looked at.
+    fn consult(&mut self, g: &Game, d: &Decision, candidates: &[&Choice]) -> Consult {
+        let me = d.player;
+        let turn = g.player(me).turns;
+        if self.following.as_ref().is_none_or(|f| f.turn != turn) {
+            self.following = None;
+            // a plan is taken when the main phase begins, with what was drawn
+            if g.phase != Phase::Main1 || self.declined == turn {
+                return Consult::Normal;
+            }
+            if self.adopt(g, me, turn) {
+                self.metrics.borrow_mut().plan_used += 1;
+            } else {
+                self.declined = turn;
+                self.metrics.borrow_mut().plan_missed += 1;
+                return Consult::Normal;
+            }
+        }
+        let Some(f) = self.following.as_mut() else { return Consult::Normal };
+        let step = f.plan.steps.get(f.cursor);
+        let at =
+            step.and_then(|s| (s.phase == g.phase).then(|| d.choices.iter().position(|c| *c == s.choice)).flatten());
+        if let Some(s) = step
+            && (g.phase > s.phase || (g.phase == s.phase && at.is_none()))
+        {
+            // it cannot be done any more, or not in time: the plan is no good, the player decides
+            self.following = None;
+            self.declined = turn;
+            return Consult::Normal;
+        }
+        let new: Vec<usize> = candidates
+            .iter()
+            .filter(|c| Self::kind(g, c).is_some_and(|k| !f.plan.known.contains(&k)))
+            .filter_map(|c| d.choices.iter().position(|o| o == *c))
+            .collect();
+        if new.is_empty() {
+            return match at {
+                Some(i) => {
+                    let pin = f.plan.steps[f.cursor].pin.clone();
+                    f.cursor += 1;
+                    Consult::Take(i, pin)
+                }
+                None => Consult::Pass,
+            };
+        }
+        let mut these: Vec<usize> = at.into_iter().collect();
+        these.extend(new);
+        Consult::Only(these, at)
+    }
+}
+
+impl Drop for Ai {
+    fn drop(&mut self) {
+        if let Some(p) = &self.planner {
+            self.metrics.borrow_mut().plan = p.stats();
+        }
+    }
+}
+
 impl Agent for Ai {
+    fn has_priority(&mut self, g: &Game, player: PlayerId, _: &[Choice]) -> bool {
+        if self.planning {
+            self.watch(g, player);
+        }
+        false
+    }
+
     fn decide(&mut self, g: &Game, d: &Decision) -> Vec<usize> {
+        // planning waits while this goes on
+        if let Some(p) = &self.planner {
+            p.deciding(true);
+        }
+        let (started, before) = (Instant::now(), self.metrics.borrow().decisions);
+        self.waiting = Duration::ZERO;
+        let answer = self.answer(g, d);
+        if let Some(p) = &self.planner {
+            p.deciding(false);
+        }
+        let mut m = self.metrics.borrow_mut();
+        if d.question == Question::Priority && g.active == d.player && m.decisions > before {
+            let took = started.elapsed().saturating_sub(self.waiting);
+            m.own += 1;
+            m.own_total += took;
+            m.own_longest = m.own_longest.max(took);
+            m.waited += self.waiting;
+        }
+        answer
+    }
+
+    fn settled(&mut self, _: &Game, d: &Decision, _: &[usize]) {
+        self.memory.settled(d.player, &d.question);
+    }
+}
+
+impl Ai {
+    fn answer(&mut self, g: &Game, d: &Decision) -> Vec<usize> {
         // the answer that the action was found best with, if this is the same question again
         if let Some(pin) = &self.pin
             && d.question == pin.question
@@ -482,10 +730,6 @@ impl Agent for Ai {
                 None => self.simple.decide(g, d),
             },
         }
-    }
-
-    fn settled(&mut self, _: &Game, d: &Decision, _: &[usize]) {
-        self.memory.settled(d.player, &d.question);
     }
 }
 

@@ -95,6 +95,8 @@ fn a_tutor_fetches_the_land_it_is_short_of() {
     let mut p = Position::new();
     p.field(ME, &["Forest"]);
     let found = p.put(ME, Zone::Library, &["Hill Giant", "Mountain", "Lightning Bolt"]);
+    // a search looks at what it finds
+    found.iter().for_each(|id| p.game.card_mut(*id).known = 1);
     let answer = ask(&p, Question::Find("a card".to_owned()), cards(&found), 1, 1);
     assert_eq!(found[answer[0]], found[1]);
 }
@@ -104,6 +106,8 @@ fn a_tutor_fetches_a_creature_it_can_cast_when_it_has_lands() {
     let mut p = Position::new();
     p.field(ME, &["Forest", "Forest", "Mountain", "Mountain", "Island"]);
     let found = p.put(ME, Zone::Library, &["Mountain", "Grizzly Bears", "Serra Angel"]);
+    // a search looks at what it finds
+    found.iter().for_each(|id| p.game.card_mut(*id).known = 1);
     let answer = ask(&p, Question::Find("a card".to_owned()), cards(&found), 1, 1);
     assert_eq!(found[answer[0]], found[2], "{answer:?}");
 }
@@ -157,7 +161,7 @@ fn pays_for_an_x_that_kills_what_it_aims_at() {
     p.field(ME, &["Mountain", "Mountain", "Mountain", "Mountain", "Mountain"]);
     let fireball = p.hand(ME, &["Fireball"])[0];
     let giant = p.field(YOU, &["Hill Giant"])[0];
-    let ai = Ai::new(5);
+    let ai = Ai::new(5).unplanned();
     let mut agents: Vec<Box<dyn Agent>> = vec![Box::new(ai), Box::new(Simple::default())];
     p.game.resume(&mut agents, 1).expect("played");
     assert_eq!(p.zone(giant), Zone::Graveyard, "{}", p.log());
@@ -170,7 +174,7 @@ fn does_not_cast_x_spells_for_nothing() {
     p.field(ME, &["Mountain"]);
     let fireball = p.hand(ME, &["Fireball"])[0];
     p.field(YOU, &["Hill Giant"]);
-    let mut agents: Vec<Box<dyn Agent>> = vec![Box::new(Ai::new(5)), Box::new(Simple::default())];
+    let mut agents: Vec<Box<dyn Agent>> = vec![Box::new(Ai::new(5).unplanned()), Box::new(Simple::default())];
     p.game.resume(&mut agents, 1).expect("played");
     assert_eq!(p.zone(fireball), Zone::Hand, "{}", p.log());
 }

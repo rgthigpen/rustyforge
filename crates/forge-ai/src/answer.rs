@@ -78,10 +78,9 @@ fn is_free_mana_source(g: &Game, id: CardId) -> bool {
         })
 }
 
-/// Whether somebody who is not `me` could not know what this card is.
+/// Whether `me` does not know what this card is: the engine tracks what each player has seen (`Game::knows_card`).
 fn hidden(g: &Game, me: PlayerId, id: CardId) -> bool {
-    let c = g.card(id);
-    matches!(c.zone, forge_engine::rules::Zone::Hand | forge_engine::rules::Zone::Library) && c.owner != me
+    !g.knows_card(me, id)
 }
 
 /// How much a card is worth to its owner, for ranking. What `me` cannot see is worth the same as anything else.

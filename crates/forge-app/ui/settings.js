@@ -218,14 +218,15 @@ window.Settings = (() => {
 
     // opponents and decks
     title(layer, "Opponents", 510, 26);
-    row(layer, "AI", 510, 88, 110, [["Simple", true, () => change({ ai: "Simple" })]], small("more later"));
+    row(layer, "AI", 510, 88, 110, [["Default", true, () => {}]], small("per seat, at the setup table"));
     row(layer, "pace", 510, 134, 110, pick(["at once", "quick", "slow"], s.pace, "pace"));
-    title(layer, "Decks", 510, 194);
+    row(layer, "planning", 510, 180, 110, [["on", s.planning !== false, () => change({ planning: true })], ["off", s.planning === false, () => change({ planning: false })]], small("plans its turn meanwhile"));
+    title(layer, "Decks", 510, 240);
     const own = el("span", "spath", null, shorten(cat?.own));
     own.title = cat?.own ?? "";
-    row(layer, "yours", 510, 256, 110, [], [own, moveButton()]);
-    row(layer, "Forge's", 510, 302, 110, [["listed", s.forge_decks, () => change({ forge_decks: true })], ["hidden", !s.forge_decks, () => change({ forge_decks: false })]], small("only read"));
-    row(layer, "illegal", 510, 348, 110, [["can't play", !s.illegal_play, () => change({ illegal_play: false })], ["may play", s.illegal_play, () => change({ illegal_play: true })]]);
+    row(layer, "yours", 510, 302, 110, [], [own, moveButton()]);
+    row(layer, "Forge's", 510, 348, 110, [["listed", s.forge_decks, () => change({ forge_decks: true })], ["hidden", !s.forge_decks, () => change({ forge_decks: false })]], small("only read"));
+    row(layer, "illegal", 510, 394, 110, [["can't play", !s.illegal_play, () => change({ illegal_play: false })], ["may play", s.illegal_play, () => change({ illegal_play: true })]]);
 
     // cards
     title(layer, "Cards", 1012, 26);
