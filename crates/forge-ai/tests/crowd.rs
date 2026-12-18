@@ -104,7 +104,7 @@ fn new_ai(seed: i64) -> forge_ai::Ai {
 }
 
 fn old_ai(seed: i64) -> forge_ai_base::Ai {
-    forge_ai_base::Ai::new(seed).unplanned()
+    forge_ai_base::Ai::new(seed).unplanned().without_playouts()
 }
 
 /// The AI attacks at its own turn.

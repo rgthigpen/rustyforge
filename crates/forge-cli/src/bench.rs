@@ -50,15 +50,6 @@ enum Side {
     Base,
 }
 
-macro_rules! ai {
-    ($krate:ident, $seed:expr, $planning:expr) => {{
-        let mut ai = $krate::Ai::new($seed);
-        ai.planning = $planning != Planning::Off;
-        ai.wait_for_plan = $planning == Planning::Wait;
-        Box::new(ai) as Box<dyn Agent>
-    }};
-}
-
 fn make(side: Side, seed: i64, planning: Planning) -> Box<dyn Agent> {
     match side {
         Side::Candidate => {
@@ -70,7 +61,28 @@ fn make(side: Side, seed: i64, planning: Planning) -> Box<dyn Agent> {
             }
             Box::new(ai) as Box<dyn Agent>
         }
-        Side::Base => ai!(forge_ai_base, seed, planning),
+        Side::Base => {
+            let mut ai = forge_ai_base::Ai::new(seed);
+            ai.planning = planning != Planning::Off;
+            ai.wait_for_plan = planning == Planning::Wait;
+            // the same play-outs as the candidate, so that the two are compared like for like
+            if let Some(c) = crate::aivs::PLAYOUTS.get() {
+                ai.playouts = forge_ai_base::playout::Config {
+                    on: c.on,
+                    horizon: c.horizon,
+                    budget: c.budget,
+                    cap: c.cap,
+                    options: c.options,
+                    alloc: match c.alloc {
+                        forge_ai::playout::Alloc::Equal => forge_ai_base::playout::Alloc::Equal,
+                        forge_ai::playout::Alloc::Ucb => forge_ai_base::playout::Alloc::Ucb,
+                    },
+                    least: c.least,
+                    edge: c.edge,
+                };
+            }
+            Box::new(ai) as Box<dyn Agent>
+        }
     }
 }
 
