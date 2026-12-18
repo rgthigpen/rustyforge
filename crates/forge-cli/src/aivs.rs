@@ -1,0 +1,139 @@
+//! `forge ai-vs`: the AI of `forge-ai` against the simple player, on random decks.
+
+use std::cell::RefCell;
+use std::io;
+use std::path::Path;
+use std::process::ExitCode;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use forge_ai::{Ai, Metrics};
+use forge_engine::agents::Simple;
+use forge_engine::rng::JavaRandom;
+use forge_engine::{Agent, Library, Outcome, Stop};
+
+use crate::format::{Cards, Format};
+use crate::games::{Pool, TOO_LONG, Timed, TooSlow, companions, new_game, playable};
+
+/// How a game of the AI ended.
+enum Ended {
+    Won,
+    Lost,
+    Draw,
+    Slow,
+    Broke(String),
+}
+
+fn one(pool: &Pool, seed: i64, format: Format) -> (Ended, Metrics) {
+    let metrics: Rc<RefCell<Metrics>> = Rc::default();
+    let run = || {
+        let mut rng = JavaRandom::new(seed);
+        let cards: Vec<_> = (0..format.players).map(|_| format.random_cards(pool, None, &mut rng)).collect();
+        let named = |(i, c): (usize, &Cards)| (format!("Player {}", i + 1), c.main.clone(), c.sideboard.clone());
+        let mut game = new_game(&pool.library, cards.iter().enumerate().map(named).collect(), seed, false);
+        for (p, c) in game.player_ids().zip(cards) {
+            game.add_commanders(p, c.commanders);
+        }
+        game.guarded = true;
+        // the AI sits in a different place each game, so that going first counts for neither
+        let seat = usize::try_from(seed.rem_euclid(format.players as i64)).unwrap_or(0);
+        let start = Instant::now();
+        let mut agents: Vec<Box<dyn Agent>> = (0..format.players)
+            .map(|i| {
+                let agent: Box<dyn Agent> = if i == seat {
+                    Box::new(Ai::new(seed).measured(Rc::clone(&metrics)))
+                } else {
+                    Box::new(Simple::default())
+                };
+                Box::new(Timed(agent, start)) as Box<dyn Agent>
+            })
+            .collect();
+        let result = game.play(&mut agents, 200);
+        (seat, result)
+    };
+    let ended = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
+        Err(why) if why.is::<TooSlow>() => Ended::Slow,
+        Err(_) => Ended::Broke("panicked".to_owned()),
+        Ok((seat, Ok(Outcome::Finished(Some(p))))) => {
+            if usize::from(p.0) == seat {
+                Ended::Won
+            } else {
+                Ended::Lost
+            }
+        }
+        Ok((_, Ok(_))) => Ended::Draw,
+        Ok((_, Err(Stop::IllegalAnswer(m)))) => Ended::Broke(format!("illegal answer to {m}")),
+        Ok((_, Err(stop))) => Ended::Broke(format!("{stop:?}")),
+    };
+    let m = metrics.borrow().clone();
+    (ended, m)
+}
+
+pub fn run(res: &Path, n: i64, seed: i64, format: Format) -> io::Result<ExitCode> {
+    let library = Library::load(res)?;
+    let (all, basics) = playable(&library);
+    let start = Instant::now();
+    let threads = std::thread::available_parallelism().map_or(1, Into::into) as i64;
+    let companions = if format.commander { companions(&library, &all) } else { Vec::new() };
+    let pool = &Pool { all, focus: Vec::new(), basics, companions, library: library.clone() };
+    let results: Vec<_> = std::thread::scope(|scope| {
+        let jobs: Vec<_> = (0..threads)
+            .map(|t| {
+                scope.spawn(move || {
+                    (t..n)
+                        .step_by(threads as usize)
+                        .map(|i| (seed + i, one(pool, seed + i, format)))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        jobs.into_iter().flat_map(|j| j.join().expect("games report their own panics")).collect()
+    });
+    let (mut won, mut lost, mut drawn, mut slow, mut bad) = (0, 0, 0, 0, 0);
+    let mut all = Metrics::default();
+    for (game_seed, (ended, m)) in results {
+        match ended {
+            Ended::Won => won += 1,
+            Ended::Lost => lost += 1,
+            Ended::Draw => drawn += 1,
+            Ended::Slow => {
+                slow += 1;
+                println!("seed {game_seed}: too slow, not over after {} s", TOO_LONG.as_secs());
+            }
+            Ended::Broke(why) => {
+                bad += 1;
+                if bad <= 20 {
+                    println!("seed {game_seed}: {why}");
+                }
+            }
+        }
+        all.decisions += m.decisions;
+        all.searched += m.searched;
+        all.sims += m.sims;
+        all.total += m.total;
+        all.longest = all.longest.max(m.longest);
+        all.acted += m.acted;
+        all.passed += m.passed;
+    }
+    let played = won + lost + drawn;
+    println!("AI against the simple player, {} players, {n} games, seed {seed}", format.players);
+    println!("AI won {won}, lost {lost}, draws or too long {drawn}, too slow {slow}, broke {bad}");
+    if won + lost > 0 {
+        println!("win rate of the games that were decided: {:.1}%", 100.0 * f64::from(won) / f64::from(won + lost));
+    }
+    let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+    println!(
+        "time per decision that looked ahead: average {:.2} ms, longest {:.1} ms ({} of them, {} copies, {:.1} per decision)",
+        ms(all.average()),
+        ms(all.longest),
+        all.searched,
+        all.sims,
+        all.sims as f64 / all.searched.max(1) as f64
+    );
+    println!(
+        "decisions with something to do: {}, of which it did something in {} and passed after looking in {}",
+        all.decisions, all.acted, all.passed
+    );
+    println!("{played} games in {:.1} s", start.elapsed().as_secs_f64());
+    Ok(if bad == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+}

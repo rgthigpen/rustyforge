@@ -1,5 +1,6 @@
 //! Command-line tools for the card scripts.
 
+mod aivs;
 mod combats;
 mod coverage;
 mod crowd;
@@ -33,6 +34,7 @@ Usage: forge [--res DIR] COMMAND
   sim DECK DECK [N] [SEED]  let two automatic players play N games (default 100)
   stress [N] [SEED]         play N games with random decks of every playable card
 
+  ai-vs [N] [SEED]          play N games of the AI against the simple player with random decks
   crowd [CARD|TOKEN]...     how long a turn takes with 50 to 500 of the same for each of two players
 
   check [-v]      load every card and token script and count problems (-v lists them)
@@ -183,6 +185,9 @@ fn main() -> ExitCode {
         }
         ["stress", ref rest @ ..] if rest.len() <= 2 => {
             games::stress(&res, number(rest, 0, Some(1000)), number(rest, 1, Some(1)), format, verbose)
+        }
+        ["ai-vs", ref rest @ ..] if rest.len() <= 2 => {
+            aivs::run(&res, number(rest, 0, Some(100)), number(rest, 1, Some(1)), format)
         }
         ["crowd", ref kinds @ ..] => crowd::run(&res, kinds),
         ["decks", dir, n, ref rest @ ..] if rest.len() <= 2 => {
