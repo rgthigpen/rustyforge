@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use forge_cards::CoreType;
 use forge_cards::mana::Colors;
 
 use crate::decide::Question;
@@ -13,8 +14,34 @@ use crate::rules::{CardRules, Zone};
 use crate::state::{CardId, Game, PlayerId, Snap};
 use crate::turn::Stop;
 
-/// The life a player with a commander starts with.
-const LIFE: i32 = 40;
+/// Which game with commanders is played. Java: `GameType`, as `Rules.hasAppliedVariant` asks about it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Variant {
+    #[default]
+    Commander,
+    Brawl,
+    Oathbreaker,
+    TinyLeaders,
+    DuelCommander,
+}
+
+impl Variant {
+    /// What a player with a commander starts with. Java: `RegisteredPlayer.forVariants`.
+    fn life(self, players: usize) -> i32 {
+        match self {
+            Variant::Commander => 40,
+            Variant::TinyLeaders => 25,
+            Variant::DuelCommander | Variant::Oathbreaker => 20,
+            Variant::Brawl if players == 2 => 25,
+            Variant::Brawl => 30,
+        }
+    }
+}
+
+/// Java: `CardRules.canBeSignatureSpell`, which an oathbreaker deck has next to its oathbreaker.
+pub fn can_be_signature_spell(c: &CardRules) -> bool {
+    c.is(CoreType::Instant) || c.is(CoreType::Sorcery)
+}
 /// This much combat damage by one commander loses the game.
 const DAMAGE: i32 = 21;
 
@@ -41,14 +68,21 @@ pub fn identity(c: &CardRules) -> Colors {
 }
 
 impl Game {
-    /// Gives a player commanders before the game begins.
+    /// Gives a player commanders before the game begins. For an oathbreaker deck, the oathbreaker comes first and
+    /// then the signature spell. Set [`Game::variant`] first.
     pub fn add_commanders(&mut self, p: PlayerId, commanders: Vec<Arc<CardRules>>) {
         for rules in commanders {
+            let signature = self.variant == Variant::Oathbreaker && can_be_signature_spell(&rules);
             let id = self.create(rules, p, Zone::Command, false);
-            // each goes in front of what is there
-            self.player_mut(p).command.insert(0, id);
+            // each goes in front of what is there, a signature spell behind the oathbreaker (Java: `Zone.add`)
+            let at = usize::from(signature && self.card_in_command_is_commander(p));
+            self.player_mut(p).command.insert(at, id);
             self.make_commander(id);
         }
+    }
+
+    fn card_in_command_is_commander(&self, p: PlayerId) -> bool {
+        self.player(p).command.first().is_some_and(|id| self.card(*id).commander)
     }
 
     /// Makes a card its owner's commander before the game begins.
@@ -56,9 +90,10 @@ impl Game {
         let card = self.card_mut(id);
         card.commander = true;
         let owner = card.owner;
+        let life = self.variant.life(self.players.len());
         let player = self.player_mut(owner);
         player.commanders.push(id);
-        (player.life, player.starting_life) = (LIFE, LIFE);
+        (player.life, player.starting_life) = (life, life);
         self.allow_commanders(owner);
     }
 
@@ -96,6 +131,15 @@ impl Game {
         own.map(|(i, _)| CardId(i as u32)).collect()
     }
 
+    /// Java: `Player.isCommanderLockedInCommandZone`, which only Duel Commander lets matter: once another of the
+    /// player's commanders was cast from the command zone, this one can't be.
+    pub fn locked_in_command_zone(&self, id: CardId) -> bool {
+        let owner = self.card(id).owner;
+        self.variant == Variant::DuelCommander
+            && self.commanders_of(owner).iter().map(|c| self.card(*c).commander_casts).sum::<i32>()
+                > self.card(id).commander_casts
+    }
+
     pub(crate) fn commander_tax(&self, id: CardId) -> i32 {
         let c = self.card(id);
         if c.commander { 2 * c.commander_casts } else { 0 }
@@ -103,7 +147,8 @@ impl Game {
 
     /// CR 903.10a
     pub(crate) fn commander_damage(&mut self, source: &Snap, p: PlayerId, n: i32) {
-        if source.commander {
+        // Java: `Player.addDamage`; only Commander has commander damage
+        if source.commander && self.variant == Variant::Commander {
             let dealt = &mut self.player_mut(p).commander_damage;
             match dealt.iter_mut().find(|(id, _)| *id == source.obj.id) {
                 Some((_, sum)) => *sum += n,
@@ -119,6 +164,10 @@ impl Game {
     /// CR 903.9a: a commander that has just gone to a graveyard or to exile can go back to the
     /// command zone. True if one did.
     pub(crate) fn return_commanders(&mut self, io: Io<'_, '_>) -> Result<bool, Stop> {
+        // Java: `GameAction.checkStateEffects`; the others do it with a replacement effect
+        if !matches!(self.variant, Variant::Commander | Variant::Brawl | Variant::DuelCommander) {
+            return Ok(false);
+        }
         for p in self.player_ids().filter(|p| !self.player(*p).lost).collect::<Vec<_>>() {
             let player = self.player(p);
             let there = player.graveyard.iter().chain(&player.exile).copied();

@@ -7,6 +7,7 @@ use forge_cards::compile::compile;
 use forge_cards::script::RawCard;
 use forge_cards::types::TypeLists;
 
+use crate::commander::Variant;
 use crate::effects::{Act, named};
 use crate::lower::{Lower, Lowered, Tokens, simple};
 use crate::poison::rad;
@@ -44,13 +45,6 @@ controller sacrifices it at the end of combat.";
 /// Its trigger is gone at the highest speed.
 const SPEED: &str = "Name:Start Your Engines!";
 const MAX_SPEED: &str = "Name:Max Speed!";
-const COMMANDER: &str = "Name:Commander Effect
-R:Event$ Moved | ValidCard$ Card.IsCommander+YouOwn | Destination$ Hand,Library | Optional$ True | OptionalDecider$ You \
-| ReplaceWith$ Back | Description$ If a commander would be put into its owner's hand or library from anywhere, its \
-owner may put it into the command zone instead.
-SVar:Back:DB$ ChangeZone | Origin$ Battlefield,Graveyard,Exile,Library,Hand | Destination$ Command \
-| Defined$ ReplacedCard
-";
 const FASTER: &str = "Mode$ LifeLostAll | ValidPlayer$ Opponent | TriggerZones$ Command | ActivationLimit$ 1 \
 | PlayerTurn$ True | CheckSVar$ Count$YourSpeed | SVarCompare$ LT4 | TriggerDescription$ Whenever one or more \
 opponents lose life during your turn, if your speed is less than 4, your speed increases by 1. This ability triggers \
@@ -138,7 +132,7 @@ fn ring(level: usize) -> Arc<CardRules> {
 
 /// Made once each: an ability that triggers once each turn has to stay the same one.
 fn fixed(kind: Fixed) -> Arc<CardRules> {
-    static RULES: OnceLock<[Arc<CardRules>; 8]> = OnceLock::new();
+    static RULES: OnceLock<[Arc<CardRules>; 7]> = OnceLock::new();
     let all = RULES.get_or_init(|| {
         [
             rules(MONARCH, None),
@@ -147,11 +141,67 @@ fn fixed(kind: Fixed) -> Arc<CardRules> {
             rules(MAX_SPEED, None),
             rules(RADIATION, Some((IRRADIATED, named::irradiate()))),
             rules(SPROCKETS, None),
-            rules(COMMANDER, None),
             rules(STORY, None),
         ]
     });
     Arc::clone(&all[kind as usize])
+}
+
+const VARIANTS: [Variant; 5] =
+    [Variant::Commander, Variant::Brawl, Variant::Oathbreaker, Variant::TinyLeaders, Variant::DuelCommander];
+
+/// What the commanders of a game say. Java: `Player.createCommanderEffect`.
+fn commander_rules(variant: Variant) -> Arc<CardRules> {
+    static RULES: OnceLock<Vec<Arc<CardRules>>> = OnceLock::new();
+    let all = RULES.get_or_init(|| VARIANTS.iter().map(|v| rules(&commander_script(*v), None)).collect());
+    let at = VARIANTS.iter().position(|v| *v == variant).unwrap_or(0);
+    Arc::clone(&all[at])
+}
+
+fn commander_script(variant: Variant) -> String {
+    let mut script = String::from("Name:Commander Effect\n");
+    let mut valid = "Card.IsCommander+YouOwn";
+    if variant == Variant::Oathbreaker {
+        // signature spells can only reside on the stack or in the command zone. Java's `Spell` is a matter of the
+        // type, so it is an instant or a sorcery here (the oathbreaker is a spell on the stack too)
+        let spell = "Instant.IsCommander+YouOwn,Sorcery.IsCommander+YouOwn";
+        script += &format!(
+            "R:Event$ Moved | ValidCard$ {spell} | Secondary$ True | Destination$ Graveyard,Exile,Hand,Library \
+| ReplaceWith$ Signature | Description$ If a signature spell would be put into another zone from the stack, put it \
+into the command zone instead.
+SVar:Signature:DB$ ChangeZone | Origin$ Stack | Destination$ Command | Defined$ ReplacedCard
+S:Mode$ CantBeCast | ValidCard$ {spell} | EffectZone$ Command \
+| IsPresent$ Permanent.IsCommander+YouOwn+YouCtrl | PresentZone$ Battlefield | PresentCompare$ EQ0 \
+| Description$ Signature spell can only be cast if your oathbreaker is on the battlefield under your control.
+"
+        );
+        valid = "Permanent.IsCommander+YouOwn";
+    }
+    let (to, text) = match variant {
+        Variant::TinyLeaders => (
+            "Graveyard,Exile",
+            "If a commander would be put into its owner's graveyard or exile from anywhere, that player may put it \
+into the command zone instead.",
+        ),
+        Variant::Oathbreaker => (
+            "Graveyard,Exile,Hand,Library",
+            "If a commander would be exiled or put into hand, graveyard, or library from anywhere, that player may \
+put it into the command zone instead.",
+        ),
+        _ => (
+            "Hand,Library",
+            "If a commander would be put into its owner's hand or library from anywhere, its owner may put it into \
+the command zone instead.",
+        ),
+    };
+    script += &format!(
+        "R:Event$ Moved | ValidCard$ {valid} | Destination$ {to} | Optional$ True | OptionalDecider$ You \
+| ReplaceWith$ Back | Description$ {text}
+SVar:Back:DB$ ChangeZone | Origin$ Battlefield,Graveyard,Exile,Library,Hand | Destination$ Command \
+| Defined$ ReplacedCard
+"
+    );
+    script
 }
 
 /// In the order of the list above.
@@ -163,7 +213,6 @@ enum Fixed {
     MaxSpeed,
     Radiation,
     Sprockets,
-    Commander,
     Story,
 }
 
@@ -172,7 +221,7 @@ impl Game {
     ///
     /// Java: `Player.createCommanderEffect`.
     pub(crate) fn allow_commanders(&mut self, p: PlayerId) {
-        self.designate(p, Kind::Commander, fixed(Fixed::Commander));
+        self.designate(p, Kind::Commander, commander_rules(self.variant));
     }
 
     /// Puts an object with these rules into a player's command zone, always the same one for the

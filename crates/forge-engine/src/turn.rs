@@ -149,6 +149,8 @@ impl Game {
 
     /// Hands out opening hands. The libraries may have been shuffled already.
     fn opening_hands(&mut self, io: Io<'_, '_>, shuffle: bool) -> Result<(), Stop> {
+        // Java: `MulliganService.initializeMulligans`: the first mulligan costs no card
+        let free = self.players.len() > 2 || self.variant == crate::commander::Variant::Brawl;
         for p in self.alive() {
             let mut mulligans = 0;
             let hand_size = usize::try_from(self.player(p).hand_size).unwrap_or(0);
@@ -166,7 +168,8 @@ impl Game {
                 mulligans += 1;
             }
             let choices: Vec<_> = self.player(p).hand.iter().copied().map(Choice::Card).collect();
-            let n = mulligans.min(choices.len());
+            // Java: `LondonMulligan.tuckCardsDuringMulligan`
+            let n = mulligans.saturating_sub(usize::from(free)).min(choices.len());
             let bottom = self.ask_cards(io, p, Question::Bottom, None, choices, n, n)?;
             for id in bottom {
                 let how = crate::events::Arrival { position: -1, ..Default::default() };

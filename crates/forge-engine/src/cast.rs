@@ -162,7 +162,7 @@ impl Game {
             return out;
         }
         let warped = c.zone == Zone::Exile && c.warped && c.owner == p && c.entered_turn < self.turn;
-        let waits = c.commander && c.zone == Zone::Command && c.owner == p;
+        let waits = c.commander && c.zone == Zone::Command && c.owner == p && !self.locked_in_command_zone(id);
         let allowed = waits || warped || c.zone == Zone::Exile && c.adventurer == Some(p);
         for face in faces {
             if c.whole.face(face).is_none() {

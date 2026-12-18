@@ -637,3 +637,131 @@ fn a_face_down_card_stays_down_if_nobody_wants_to_cast_it() {
     let (p, keeper, bears) = hatching(&["no"]);
     assert_eq!((p.zone(keeper), p.game.card(bears).face.is_down()), (Zone::Graveyard, true), "{}", p.log());
 }
+
+// --- the games with commanders other than Commander. Java: `RegisteredPlayer.forVariants` and the rest ---
+
+use forge_engine::commander::Variant;
+
+#[test]
+fn each_variant_starts_with_its_own_life() {
+    for (variant, players, life) in [
+        (Variant::Commander, 2, 40),
+        (Variant::TinyLeaders, 2, 25),
+        (Variant::DuelCommander, 2, 20),
+        (Variant::Oathbreaker, 2, 20),
+        (Variant::Brawl, 2, 25),
+        (Variant::Brawl, 4, 30),
+    ] {
+        let mut p = Position::with_players(players);
+        p.game.variant = variant;
+        p.game.add_commanders(ME, vec![rules("Isamaru, Hound of Konda")]);
+        assert_eq!((p.life(ME), p.game.player(ME).starting_life), (life, life), "{variant:?} with {players}");
+    }
+}
+
+#[test]
+fn only_commander_has_commander_damage() {
+    for (variant, lost) in [(Variant::Commander, true), (Variant::Brawl, false), (Variant::TinyLeaders, false)] {
+        let mut p = Position::new();
+        p.game.variant = variant;
+        p.game.add_commanders(ME, vec![rules("Isamaru, Hound of Konda")]);
+        p.game.add_commanders(YOU, vec![rules("Isamaru, Hound of Konda")]);
+        let dog = p.game.player(ME).command[0];
+        p.field(ME, PLAINS);
+        p.game.player_mut(YOU).commander_damage.push((dog, 19));
+        p.moves(ME, &["cast Isamaru, Hound of Konda", "attack Isamaru, Hound of Konda"]);
+        let outcome = p.run(3);
+        assert_eq!(outcome == Outcome::Finished(Some(ME)), lost, "{variant:?}\n{}", p.log());
+        // the damage is not even counted
+        if !lost {
+            assert_eq!(p.game.player(YOU).commander_damage, vec![(dog, 19)], "{variant:?}");
+        }
+    }
+}
+
+#[test]
+fn in_tiny_leaders_the_graveyard_is_replaced() {
+    let mut p = Position::new();
+    p.game.variant = Variant::TinyLeaders;
+    p.field(ME, PLAINS);
+    p.game.add_commanders(ME, vec![rules("Isamaru, Hound of Konda")]);
+    let dog = p.game.player(ME).command[0];
+    p.hand(YOU, &["Murder"]);
+    p.field(YOU, &["Swamp"; 3]);
+    // the replacement asks, and nothing asks about a state-based action afterwards
+    p.moves(ME, &["cast Isamaru, Hound of Konda"]);
+    p.moves(YOU, &["main2", "cast Murder", "Isamaru, Hound of Konda"]);
+    p.moves(ME, &["yes"]);
+    p.run(3);
+    assert_eq!(p.zone(dog), Zone::Command, "{}", p.log());
+    assert!(p.game.player(ME).graveyard.is_empty());
+}
+
+#[test]
+fn in_tiny_leaders_it_can_stay_where_it_went() {
+    let mut p = Position::new();
+    p.game.variant = Variant::TinyLeaders;
+    p.field(ME, PLAINS);
+    p.game.add_commanders(ME, vec![rules("Isamaru, Hound of Konda")]);
+    let dog = p.game.player(ME).command[0];
+    p.hand(YOU, &["Murder"]);
+    p.field(YOU, &["Swamp"; 3]);
+    p.moves(ME, &["cast Isamaru, Hound of Konda"]);
+    p.moves(YOU, &["main2", "cast Murder", "Isamaru, Hound of Konda"]);
+    p.moves(ME, &["no"]);
+    p.run(3);
+    assert_eq!(p.zone(dog), Zone::Graveyard, "{}", p.log());
+}
+
+#[test]
+fn in_duel_commander_one_cast_locks_the_others() {
+    let mut p = Position::new();
+    p.game.variant = Variant::DuelCommander;
+    p.field(ME, PLAINS);
+    p.game.add_commanders(ME, vec![rules("Isamaru, Hound of Konda"), rules("Serra Angel")]);
+    let (a, b) = (p.game.player(ME).command[0], p.game.player(ME).command[1]);
+    assert!(!p.game.locked_in_command_zone(a) && !p.game.locked_in_command_zone(b));
+    p.game.card_mut(a).commander_casts += 1;
+    assert!(!p.game.locked_in_command_zone(a) && p.game.locked_in_command_zone(b));
+    // in Commander nothing is locked
+    let mut p = Position::new();
+    p.game.add_commanders(ME, vec![rules("Isamaru, Hound of Konda"), rules("Serra Angel")]);
+    let (a, b) = (p.game.player(ME).command[0], p.game.player(ME).command[1]);
+    p.game.card_mut(a).commander_casts += 1;
+    assert!(!p.game.locked_in_command_zone(b));
+}
+
+#[test]
+fn a_signature_spell_needs_its_oathbreaker_and_comes_back() {
+    let mut p = Position::new();
+    p.game.variant = Variant::Oathbreaker;
+    p.field(ME, &["Island", "Island", "Island", "Swamp", "Swamp", "Swamp"]);
+    let bears = p.field(YOU, &["Grizzly Bears"])[0];
+    p.game.add_commanders(ME, vec![rules("Jace Beleren"), rules("Murder")]);
+    let (jace, murder) = (p.game.player(ME).command[0], p.game.player(ME).command[1]);
+    assert_eq!((p.game.name(jace), p.game.name(murder)), ("Jace Beleren", "Murder"));
+    assert_eq!(p.life(ME), 20);
+    // without the oathbreaker out it can't be cast
+    assert!(p.game.barred_from_casting(ME, murder));
+    p.moves(ME, &["cast Jace Beleren", "main2", "cast Murder", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.zone(jace), Zone::Battlefield, "{}", p.log());
+    assert_eq!((p.zone(bears), p.zone(murder)), (Zone::Graveyard, Zone::Command), "{}", p.log());
+    assert_eq!(p.game.card(murder).commander_casts, 1);
+}
+
+#[test]
+fn the_first_mulligan_is_free_with_three_players_and_in_brawl() {
+    for (players, variant, free) in
+        [(2, Variant::Commander, false), (3, Variant::Commander, true), (2, Variant::Brawl, true)]
+    {
+        let mut p = Position::with_players(players);
+        p.game.variant = variant;
+        p.moves(ME, &["yes", "no"]);
+        p.from_start = true;
+        p.run(1);
+        // only the first turn was played, and it was not mine
+        let hand = p.game.player(ME).hand.len();
+        assert_eq!(hand, if free { 7 } else { 6 }, "{variant:?} with {players}\n{}", p.log());
+    }
+}
