@@ -321,26 +321,13 @@ impl<'a> Eyes<'a> {
             .collect()
     }
 
-    /// The lines of the game's log that name no card hidden from this player. The log is written for everybody,
-    /// so a line about a card that goes from a library into a hand would give it away.
+    /// The last lines of the game's log. Like Java's `GameLog`, the engine writes it for everybody: it never names a
+    /// card in a hidden zone (a draw is "draws a card", a foretold card "a card", a face-down permanent "a face-down
+    /// card"), and the cards it does name are public or being revealed. So every player gets all of it.
     fn log(&self) -> Vec<String> {
         let game = self.game;
         let Some(log) = game.log.as_deref() else { return Vec::new() };
-        let mut hidden: Vec<&str> = Vec::new();
-        for p in game.player_ids().filter(|p| *p != self.me) {
-            let player = game.player(p);
-            hidden.extend(player.hand.iter().chain(&player.library).map(|id| game.card(*id).whole.name.as_str()));
-        }
-        for id in game.battlefield.iter().chain(&game.cards_in(Zone::Exile)) {
-            if !self.knows(*id) {
-                hidden.push(game.card(*id).whole.name.as_str());
-            }
-        }
-        hidden.retain(|n| !n.is_empty());
-        hidden.sort_unstable();
-        hidden.dedup();
-        let fine = log.iter().filter(|line| !hidden.iter().any(|n| line.contains(n)));
-        let lines: Vec<&String> = fine.collect();
+        let lines: Vec<&String> = log.iter().collect();
         let you = game.player(self.me).name == "You";
         lines[lines.len().saturating_sub(LOG_LINES)..]
             .iter()

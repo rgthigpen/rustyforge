@@ -159,12 +159,8 @@ fn game() -> Game {
     game.card_mut(both).seen_by = vec![THEM, ME];
     let morph = put(&mut game, "Beast Face Down On Their Side", Zone::Battlefield);
     face_down(&mut game, morph);
-    // the log is written for everybody
-    game.log = Some(vec![
-        "Them takes Beast In Their Hand into the hand".to_owned(),
-        "Me draws a card".to_owned(),
-        "Beast Face Down On Their Side is turned face up".to_owned(),
-    ]);
+    // the log is written for everybody: it names no hidden card
+    game.log = Some(vec!["Them draws a card".to_owned(), "Me draws a card".to_owned()]);
     game
 }
 
@@ -400,4 +396,23 @@ fn piles_are_named_card_by_card() {
     let asked = ask(&game, &d, None);
     assert_eq!(asked["choices"][0]["pile"], serde_json::json!(["Beast In Their Hand", "Bear In My Hand"]));
     assert_eq!(asked["choices"][1]["pile"], serde_json::json!([]));
+}
+
+/// A line about a card that is public is kept, although another card of that name is hidden: the log names no hidden
+/// card, so the name alone gives nothing away.
+#[test]
+fn the_log_keeps_what_was_played_although_a_card_of_that_name_is_hidden() {
+    let library = library();
+    let deck = vec![rules(&library, "Beast In My Library"); 3];
+    let mut game = Game::new(library, vec![("You".into(), deck.clone()), ("Them".into(), deck)], 7, false);
+    // one of theirs in their hand, hidden from me, and one on the battlefield
+    let theirs = game.player(THEM).library.clone();
+    game.player_mut(THEM).library.retain(|c| !theirs[..2].contains(c));
+    game.player_mut(THEM).hand.push(theirs[0]);
+    game.card_mut(theirs[0]).zone = Zone::Hand;
+    game.battlefield.push(theirs[1]);
+    game.card_mut(theirs[1]).zone = Zone::Battlefield;
+    game.log = Some(vec!["Them plays Beast In My Library".to_owned()]);
+    let log = board(&game, ME, None)["log"].clone();
+    assert_eq!(log, serde_json::json!(["Them plays Beast In My Library"]));
 }
