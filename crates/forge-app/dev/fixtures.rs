@@ -6,17 +6,20 @@
 //! ```
 //!
 //! One game of two players and one Commander game of four. Every player is the simple automatic one; the questions
-//! of the first player are written as the window would get them, a few of each turn.
+//! of the first player are written as the window would get them, a few of each turn. Then a position made by hand in
+//! which cards are played by clicking (`play-*`): a card with several ways to play it, a spell that is choosing its
+//! target, and what spells and abilities will tap and trigger before they are done.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use forge_app::view;
+use forge_app::{trial, view};
 use forge_cards::{CoreType, Supertype};
 use forge_engine::agents::Simple;
+use forge_engine::decide::Choice;
 use forge_engine::decide::{Refusal, Then};
-use forge_engine::rules::{CardRules, Phase};
+use forge_engine::rules::{CardRules, Phase, Zone};
 use forge_engine::{Agent, Decision, Game, Library, PlayerId, Question};
 
 /// The automatic player, whose questions are also written down.
@@ -151,6 +154,11 @@ fn main() {
     let written = run(&mut game, &out, "four", 4, 14);
     index.extend(written);
 
+    for old in listed(&out, "play") {
+        let _ = std::fs::remove_file(out.join(format!("{old}.json")));
+    }
+    index.extend(clicking(&library, &out));
+
     // boards made by hand, such as `info-four`, which shows every kind of thing a player may know, stay listed
     let mut kept: Vec<String> = std::fs::read_dir(&out)
         .map(|dir| {
@@ -188,4 +196,112 @@ fn listed(out: &Path, name: &str) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Writes a question while something is tried, and answers it as `aim` says: the first choice that is that player,
+/// else what it must.
+struct Writer<'a> {
+    out: &'a Path,
+    name: String,
+    picked: Choice,
+    aim: PlayerId,
+    written: &'a mut Vec<String>,
+}
+
+impl Agent for Writer<'_> {
+    fn decide(&mut self, game: &Game, d: &Decision) -> Vec<usize> {
+        // only the first question
+        if !self.written.contains(&self.name) {
+            let mut ask = view::ask(game, d, None);
+            ask["trying"] = view::trying(game, PlayerId(0), &self.picked, &[]);
+            if std::fs::write(self.out.join(format!("{}.json", self.name)), ask.to_string()).is_ok() {
+                self.written.push(self.name.clone());
+            }
+        }
+        let at = d.choices.iter().position(|c| *c == Choice::Player(self.aim));
+        match at {
+            Some(i) => vec![i],
+            None => (0..d.min.max(1).min(d.choices.len())).collect(),
+        }
+    }
+}
+
+/// A position for playing by clicking: my first main phase, with creatures that trigger on spells, mana, a burn spell,
+/// a card with an adventure, one with flashback in the graveyard and a creature with a targeted ability.
+fn clicking(library: &Library, out: &Path) -> Vec<String> {
+    let me = PlayerId(0);
+    let them = PlayerId(1);
+    let Ok(mountain) = library.find("Mountain") else { return Vec::new() };
+    let deck = vec![mountain; 20];
+    let mut game = Game::new(library.clone(), vec![("You".into(), deck.clone()), ("Opponent".into(), deck)], 3, true);
+    (game.turn, game.phase, game.active) = (5, Phase::Main1, me);
+    let mut placed = std::collections::HashMap::new();
+    let mut put = |game: &mut Game, who: PlayerId, name: &str, zone: Zone| match library.find(name) {
+        Ok(rules) => {
+            let id = game.place(rules, who, zone);
+            placed.entry(name.to_owned()).or_insert(id);
+            Some(id)
+        }
+        Err(e) => {
+            eprintln!("{name}: {e:?}");
+            None
+        }
+    };
+    for name in ["Mountain", "Mountain", "Mountain", "Mountain", "Forest"] {
+        put(&mut game, me, name, Zone::Battlefield);
+    }
+    for name in ["Monastery Swiftspear", "Young Pyromancer", "Prodigal Pyromancer", "Llanowar Elves"] {
+        put(&mut game, me, name, Zone::Battlefield);
+    }
+    for name in ["Lightning Bolt", "Bonecrusher Giant", "Mountain", "Shock", "Grizzly Bears"] {
+        put(&mut game, me, name, Zone::Hand);
+    }
+    put(&mut game, me, "Faithless Looting", Zone::Graveyard);
+    for name in ["Plains", "Plains", "Swamp", "Swamp", "Kambal, Consul of Allocation", "Serra Angel", "Grizzly Bears"] {
+        put(&mut game, them, name, Zone::Battlefield);
+    }
+    for name in ["Mountain", "Mountain", "Mountain"] {
+        put(&mut game, them, name, Zone::Hand);
+    }
+    let choices = game.priority_choices(me, true);
+    let d = Decision { player: me, question: Question::Priority, source: None, choices, min: 1, max: 1 };
+    let mut written = Vec::new();
+    let write = |name: &str, ask: serde_json::Value, written: &mut Vec<String>| {
+        if std::fs::write(out.join(format!("{name}.json")), ask.to_string()).is_ok() {
+            written.push(name.to_owned());
+        }
+    };
+    write("play-1-ways", view::ask(&game, &d, None), &mut written);
+    // tried, with the question about the target written as the window gets it, and then what it will do
+    let tries = [
+        ("Lightning Bolt", "play-2-target", "play-3-bolt", them),
+        ("Prodigal Pyromancer", "play-4-target", "play-5-ping", them),
+        ("Bonecrusher Giant", "play-6-target", "play-7-stomp", them),
+        ("Grizzly Bears", "play-8-none", "play-9-bears", them),
+    ];
+    for (card, asking, done, aim) in tries {
+        let Some(id) = placed.get(card).copied() else { continue };
+        // Bonecrusher Giant as Stomp, its adventure
+        let mut found = d.choices.iter().enumerate().filter(|(_, c)| match c {
+            Choice::Cast(c) | Choice::Activate(c, _) => *c == id,
+            Choice::CastAs(c, way) => *c == id && way.face != forge_engine::rules::Face::Original,
+            _ => false,
+        });
+        let Some((i, picked)) = found.next_back() else {
+            eprintln!("{card} cannot be played");
+            continue;
+        };
+        let writer = Writer { out, name: asking.to_owned(), picked: picked.clone(), aim, written: &mut written };
+        match trial::try_choice(&game, me, picked, Box::new(writer), 1) {
+            Ok((copy, true)) => {
+                let mut ask = view::ask(&game, &d, None);
+                ask["trying"] = serde_json::json!({ "confirm": true, "choice": i, "preview": view::preview(&game, &copy, me, picked) });
+                write(done, ask, &mut written);
+            }
+            Ok((_, false)) => eprintln!("{card} could not be done"),
+            Err(e) => eprintln!("{card}: {e:?}"),
+        }
+    }
+    written.sort();
+    written
 }

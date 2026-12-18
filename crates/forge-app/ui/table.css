@@ -9,7 +9,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; }
 .layer > * { pointer-events: auto; }
 .svg-layer { pointer-events: none; }
 
-.card { position: absolute; box-sizing: border-box; overflow: visible; cursor: pointer; }
+.card { position: absolute; box-sizing: border-box; overflow: visible; cursor: default; }
+.card.can, .life.can, button.can { cursor: pointer; }
 .card > .face { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; }
 .card > .face > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
 .card .frame { position: absolute; inset: 0; box-sizing: border-box; display: flex; flex-direction: column; overflow: hidden;
@@ -26,6 +27,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; }
 .card .counter { border-radius: 3px; padding: 0 3px; font-weight: 700; white-space: nowrap; }
 .card .eye { position: absolute; left: -8px; top: -10px; filter: drop-shadow(0 2px 2px #000); }
 .card .mark { position: absolute; right: -6px; top: -12px; font-family: Mana; filter: drop-shadow(0 2px 2px #000); }
+.card .mark.middle { right: auto; left: 50%; top: 42%; transform: translate(-50%, -50%); line-height: 1; pointer-events: none; }
 .pipglyph { display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; font-family: Mana;
   line-height: 1; flex: none; color: #14120d; }
 .pipglyph.digit { font-family: var(--face); font-weight: 700; }
@@ -37,11 +39,15 @@ html, body { margin: 0; height: 100%; overflow: hidden; }
 .life { position: absolute; line-height: .92; white-space: nowrap; }
 .pip { position: absolute; border-radius: 50%; display: flex; align-items: center; justify-content: center; pointer-events: none; }
 .step { position: absolute; height: 44px; padding: 0 10px; white-space: nowrap; transform-origin: left center; }
+.tag { position: absolute; width: 150px; text-align: center; white-space: nowrap; pointer-events: none; }
+.ways { position: absolute; display: flex; flex-direction: column; gap: 2px; pointer-events: auto; }
+.way { white-space: nowrap; text-align: left; padding: 0 6px !important; }
+.aim { position: absolute; left: 0; top: 0; pointer-events: none; }
 .whose { position: absolute; white-space: nowrap; transform-origin: left center; }
 
 #ask { position: absolute; right: 4px; bottom: 0; width: 520px; height: 900px; pointer-events: none; }
 #ask > * { pointer-events: auto; position: absolute; }
-#ask .words { right: 16px; bottom: 214px; width: 500px; max-height: 330px; overflow-y: auto; display: flex;
+#ask .words { right: 16px; bottom: 214px; width: 500px; max-height: 300px; overflow-y: auto; display: flex;
   flex-direction: column; align-items: flex-end; gap: 2px; }
 #ask .question { font-size: 22px; font-weight: 500; text-align: right; }
 #ask .refusal { font-size: 20px; text-align: right; }

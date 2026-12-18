@@ -2,4 +2,5 @@
 //! the tests and the fixture maker use it as it is.
 
 pub mod pics;
+pub mod trial;
 pub mod view;

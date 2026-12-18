@@ -56,6 +56,15 @@ fn decks(table: State<'_, Table>) -> Result<Vec<String>, String> {
         .filter_map(|n| n.strip_suffix(".dck").map(str::to_owned))
         .collect();
     names.sort();
+    // `RUSTYFORGE_DECKS=yours,theirs` lists those first, which the menu starts with: to try out a deck quickly
+    if let Ok(first) = std::env::var("RUSTYFORGE_DECKS") {
+        for name in first.split(',').rev() {
+            if let Some(i) = names.iter().position(|n| n == name.trim()) {
+                let name = names.remove(i);
+                names.insert(0, name);
+            }
+        }
+    }
     Ok(names)
 }
 
@@ -137,6 +146,18 @@ fn answer(table: State<'_, Table>, picks: Vec<usize>) -> Result<(), String> {
     send(&table, Reply::Pick(picks))
 }
 
+/// Does what is being tried.
+#[tauri::command]
+fn confirm(table: State<'_, Table>) -> Result<(), String> {
+    send(&table, Reply::Confirm)
+}
+
+/// Takes back what is being tried.
+#[tauri::command]
+fn cancel(table: State<'_, Table>) -> Result<(), String> {
+    send(&table, Reply::Cancel)
+}
+
 /// Passes until the next turn, unless something is on the stack.
 #[tauri::command]
 fn pass_turn(table: State<'_, Table>) -> Result<(), String> {
@@ -212,7 +233,7 @@ fn main() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![decks, start, answer, pass_turn, leave, current])
+        .invoke_handler(tauri::generate_handler![decks, start, answer, confirm, cancel, pass_turn, leave, current])
         .run(tauri::generate_context!())
         .expect("the window could not be opened");
 }

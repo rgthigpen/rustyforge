@@ -47,5 +47,11 @@ window.__TAURI__ = {
 <script src="../ui/skins/anvil/skin.js"></script>
 <script src="../ui/table.js"></script>
 <script src="../ui/app.js"></script>
+<script>
+// ?click=<card id> clicks that card once the board is drawn, to see what clicking it shows
+if (params.get("click")) {
+  setTimeout(() => document.querySelector(`.card[data-id="${params.get("click")}"]`)?.click(), 700);
+}
+</script>
 </body>
 </html>

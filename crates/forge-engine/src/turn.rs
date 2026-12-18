@@ -754,6 +754,36 @@ impl Game {
         }
     }
 
+    /// Everything `p` could pick with priority now, passing first, as [`Game::priority`] offers it. Mana abilities only
+    /// if `offer_mana`.
+    pub fn priority_choices(&self, p: PlayerId, offer_mana: bool) -> Vec<Choice> {
+        self.actions(p, offer_mana)
+    }
+
+    /// Does what `p` picked with priority, as [`Game::priority`] does it, and then puts on the stack what that
+    /// triggered, as happens before anybody gets priority again. Nothing resolves. False if it could not be done.
+    ///
+    /// For a window that shows a person what an action will do before it is taken, and lets them take it back while
+    /// they choose its targets and costs, as Java's `PlaySpellAbility.playAbility` does with `rollbackAbility`. That
+    /// is done on a copy of the game, which is thrown away: the action itself is taken by answering the question about
+    /// priority as usual.
+    pub fn try_action(&mut self, io: Io<'_, '_>, p: PlayerId, choice: &Choice) -> Result<bool, Stop> {
+        let done = match *choice {
+            Choice::PlayLand(id) => self.play_land(io, p, id, Way::default()).map(|()| true)?,
+            Choice::PlayLandAs(id, way) => self.play_land(io, p, id, way).map(|()| true)?,
+            Choice::Cast(id) => self.cast(io, p, id, Way::default(), None)?,
+            Choice::CastAs(id, way) => self.cast(io, p, id, way, None)?,
+            Choice::Activate(id, i) => self.activate(io, p, id, i)?,
+            Choice::Special(id, kind) => self.special(io, p, id, kind)?,
+            Choice::MakeMana(id, i) => self.make_mana(io, p, id, i)?,
+            _ => false,
+        };
+        if done {
+            self.settle(io)?;
+        }
+        Ok(done)
+    }
+
     /// Applies state-based actions and stacks triggers until nothing changes.
     fn settle(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
         loop {

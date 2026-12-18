@@ -147,10 +147,17 @@ window.Table = (() => {
     e.append(face(c, size, ctx.picture));
     if (!o.bare) marks(e, c, size);
     if (o.eye || c.seen) e.insertAdjacentHTML("beforeend", window.Skin.eye);
+    // what is about to be done to it, such as tapping it to pay
+    const mark = c.id != null && !o.bare && !o.still ? ctx.marks?.get(c.id) : null;
+    if (mark) e.append(el("span", "mark middle" + (GLYPH[mark] ? "" : " used"), { fontSize: px(Math.max(26, size * 0.5)) }, GLYPH[mark] ?? mark));
     if (c.hidden && !c.name) e.setAttribute("aria-label", "a hidden card");
     else e.setAttribute("aria-label", c.name ?? "");
-    e.title = c.name ?? "";
-    if (o.onclick) e.onclick = o.onclick;
+    e.title = [c.name, ...(ctx.tips?.get(c.id) ?? [])].filter(Boolean).join("\n");
+    const act = c.id != null && !o.still ? ctx.onCard?.(c.id) : null;
+    if (act) {
+      e.classList.add("can");
+      e.onclick = (ev) => { ev.stopPropagation(); act(c.id, ev); };
+    } else if (o.onclick) e.onclick = o.onclick;
     ctx.layer.append(e);
     if (c.id != null && !ctx.at.has(c.id)) ctx.at.set(c.id, [o.x + size / 2, o.y + h / 2]);
     return e;
@@ -211,7 +218,7 @@ window.Table = (() => {
   const isFront = (c) => isCreature(c) || /Planeswalker|Battle/.test(c.types ?? "");
 
   // identical permanents are one pile, split only by what they are doing
-  function piles(list) {
+  function piles(list, ctx) {
     const attached = new Map();
     for (const c of list) if (c.attached_to != null) {
       if (!attached.has(c.attached_to)) attached.set(c.attached_to, []);
@@ -222,7 +229,7 @@ window.Table = (() => {
     for (const c of list) {
       if (c.attached_to != null && hosts.has(c.attached_to)) continue;
       const on = attached.get(c.id) ?? [];
-      const key = on.length ? "#" + c.id : JSON.stringify([c.name, c.img, c.hidden, c.tapped, c.now, c.counters, c.damage, c.sick, c.attacking, c.blocking, c.face_down, c.token]);
+      const key = on.length ? "#" + c.id : JSON.stringify([c.name, c.img, c.hidden, c.tapped, c.now, c.counters, c.damage, c.sick, c.attacking, c.blocking, c.face_down, c.token, ctx.lit.get(c.id)]);
       if (byKey.has(key)) byKey.get(key).cards.push(c);
       else { const p = { cards: [c], on }; byKey.set(key, p); out.push(p); }
     }
@@ -234,7 +241,7 @@ window.Table = (() => {
   function row(list, x0, x1, top, size, ctx) {
     if (!list.length) return;
     const h = size * 1.4;
-    const ps = piles(list);
+    const ps = piles(list, ctx);
     const deepOf = (n) => Math.min(n, 2 + Math.floor(Math.log2(n)));
     const width = (p) => (p.cards[0].tapped ? h : size) + (deepOf(p.cards.length) - 1) * 4 + p.on.length * 12;
     const widths = ps.map(width);
@@ -298,6 +305,19 @@ window.Table = (() => {
   function glyph(ctx, key, x, y, size, fg) {
     const e = word(ctx, GLYPH[key], x, y, { size, fg, z: 400 });
     e.style.fontFamily = "Mana";
+    return e;
+  }
+
+  // a life total, which a question can let be picked: a player to target, say
+  function lifeTotal(ctx, e, pid) {
+    e.dataset.player = pid;
+    const look = ctx.litPlayers?.get(pid);
+    if (look) e.classList.add("look-" + look);
+    const act = ctx.onPlayer?.(pid);
+    if (act) {
+      e.classList.add("can");
+      e.onclick = (ev) => { ev.stopPropagation(); act(pid, ev); };
+    }
     return e;
   }
 
@@ -381,7 +401,7 @@ window.Table = (() => {
       const after = backs(ctx, p.hand, 560, -52, 62, 34, 7);
       p.shown.forEach((c, i) => card(c, 72, { x: after + 10 + i * 64, y: -20, turn: -3 + i * 2.5, z: 48, eye: true }, ctx));
       const life = el("div", "life", { left: px(936), top: px(-14), width: px(190), textAlign: "right", fontSize: "150px", fontWeight: 700, color: p.lost ? "#6f6a63" : "var(--ink-dim)", zIndex: 30 }, String(p.life));
-      ctx.layer.append(life);
+      ctx.layer.append(lifeTotal(ctx, life, p.id));
       ctx.lives.set(p.id, [1080, 80]);
       word(ctx, p.name, 936, 148, { size: 25, weight: 600, fg }).style.width = "190px";
       ctx.layer.lastChild.style.textAlign = "right";
@@ -403,7 +423,7 @@ window.Table = (() => {
     who.append(el("span", "word", { position: "static", display: "block", font: "600 25px/1 var(--face)" }, p.name));
     who.append(el("span", "life", { position: "static", display: "block", marginTop: "-10px", fontSize: "96px", fontWeight: 700, letterSpacing: "-2px" }, String(p.life)));
     who.setAttribute("aria-label", `${p.name}, ${p.life} life`);
-    ctx.layer.append(who);
+    ctx.layer.append(lifeTotal(ctx, who, p.id));
     ctx.lives.set(p.id, [x0 + 70, ny + 70]);
     playerCounters(ctx, p, x0 + 118, ny + 34, 22);
     if (p.monarch) word(ctx, "Monarch", x0 + 26, ny + 120, { size: 17, fg: "var(--gold)" });
@@ -418,7 +438,7 @@ window.Table = (() => {
     const open = () => ctx.openZone(p.id);
     const multi = g.multi;
     const life = el("div", "life", { left: px(22), top: px(multi ? 474 : 452), fontSize: px(multi ? 200 : 232), fontWeight: 800, letterSpacing: "-5px", color: p.lost ? "#6f6a63" : "#f4efe6", zIndex: 30 }, String(p.life));
-    ctx.layer.append(life);
+    ctx.layer.append(lifeTotal(ctx, life, p.id));
     ctx.lives.set(p.id, [110, multi ? 570 : 560]);
     playerCounters(ctx, p, 206, multi ? 498 : 476, 30);
     // commander damage dealt to you, by commander
@@ -460,36 +480,59 @@ window.Table = (() => {
     cards.forEach((c, i) => {
       const lit = ctx.lit.get(c.id);
       const look = lit ?? (choosing ? "dim" : undefined);
-      const y = (lit === "usable" ? 690 : 712) + (i - mid) * (i - mid) * (n > 6 ? 3 : 6);
-      card(c, size, { x: center - size / 2 + (i - mid) * spread, y, turn: (i - mid) * (n > 6 ? 2.5 : 4.5), look, z: 600 + i }, ctx);
+      const y = (lit === "target" ? 660 : lit === "usable" ? 690 : 712) + (i - mid) * (i - mid) * (n > 6 ? 3 : 6);
+      card(c, size, { x: center - size / 2 + (i - mid) * spread, y, turn: (i - mid) * (n > 6 ? 2.5 : 4.5), look, z: lit === "target" ? 690 : 600 + i }, ctx);
     });
     void board;
   }
 
   // ---- the stack and the turn ---------------------------------------------------------------------------------
 
+  // what a spell or ability aims at, where it is on the table
+  function aimAt(ctx, t) {
+    return t.player != null ? ctx.lives.get(t.player) : t.card != null ? ctx.at.get(t.card) : t.item != null ? ctx.stackAt[t.item] : null;
+  }
+
+  // the stack, oldest first; what is being tried lies on top of it, as it would once done
   function stack(ctx, g, board) {
     const items = board.stack;
-    if (!items.length) return;
+    const ghost = ctx.ghost;
+    if (!items.length && !ghost) return;
     const name = (pid) => (pid === board.me ? "You" : board.players[pid]?.name ?? "");
+    const aimName = (t) => (t.player != null ? name(t.player) : t.item != null ? (board.stack[t.item]?.card?.name ?? "a spell") : t.name ?? "a hidden card");
     const first = g.multi ? 348 : 196;
-    const step = Math.min(35, items.length > 1 ? 300 / (items.length - 1) : 35);
+    const n = items.length + (ghost ? 1 : 0);
+    const step = Math.min(35, n > 1 ? 300 / (n - 1) : 35);
+    const label = (y, who, what) => {
+      const e = el("div", "word", { right: px(208), left: "auto", top: px(y + 3), height: "30px", display: "flex", gap: "9px", fontSize: "21px", fontWeight: 600, zIndex: 760 });
+      e.append(el("span", null, { color: "var(--ink-dim)" }, who), el("span", null, { color: "var(--gold)" }, what));
+      ctx.layer.append(e);
+    };
     items.forEach((it, i) => {
       const y = first + i * step;
       const isTop = i === items.length - 1;
-      card(it.card, 150, { x: 1246, y, turn: [1.2, -0.8, 0.6, -1.2, 0.8][i % 5], look: isTop ? "target" : it.trigger ? "trigger" : undefined, z: 700 + i, upright: true }, ctx);
-      const aims = it.targets.map((t) => (t.player != null ? name(t.player) : t.item != null ? (board.stack[t.item]?.card?.name ?? "a spell") : t.name ?? "a hidden card"));
-      const what = aims.length ? "at " + aims.join(", ") : it.spell ? "" : it.trigger ? "trigger" : "ability";
-      const label = el("div", "word", { right: px(208), left: "auto", top: px(y + 3), height: "30px", display: "flex", gap: "9px", fontSize: "21px", fontWeight: 600, zIndex: 760 });
-      label.append(el("span", null, { color: "var(--ink-dim)" }, name(it.who)), el("span", null, { color: "var(--gold)" }, what));
-      ctx.layer.append(label);
-      if (isTop) {
+      ctx.stackAt[i] = [1320, y + 60];
+      card(it.card, 150, { x: 1246, y, turn: [1.2, -0.8, 0.6, -1.2, 0.8][i % 5], look: isTop && !ghost ? "target" : it.trigger ? "trigger" : undefined, z: 700 + i, upright: true }, ctx);
+      const aims = it.targets.map(aimName);
+      label(y, name(it.who), aims.length ? "at " + aims.join(", ") : it.spell ? "" : it.trigger ? "trigger" : "ability");
+      if (isTop && !ghost) {
         for (const t of it.targets) {
-          const to = t.player != null ? ctx.lives.get(t.player) : t.card != null ? ctx.at.get(t.card) : null;
+          const to = aimAt(ctx, t);
           if (to) ctx.arrows.push([[1250, y + 60], to, 11, "hot"]);
         }
       }
     });
+    if (ghost) {
+      const y = first + items.length * step;
+      if (ghost.card) card(ghost.card, 150, { x: 1246, y, turn: 0, look: "target", z: 760, upright: true, still: true }, ctx);
+      ctx.ghostAt = [1250, y + 60];
+      const aims = (ghost.targets ?? []).map(aimName);
+      label(y, "You", aims.length ? "at " + aims.join(", ") : "");
+      for (const t of ghost.targets ?? []) {
+        const to = aimAt(ctx, t);
+        if (to) ctx.arrows.push([ctx.ghostAt, to, 11, "hot"]);
+      }
+    }
   }
 
   function turn(ctx, g, board) {
@@ -549,6 +592,18 @@ window.Table = (() => {
     return lit;
   }
 
+  // a few words on what a card or a player is about to go through: how often it triggers, life to come
+  function tags(ctx, play) {
+    for (const [id, text] of play.tags ?? []) {
+      const at = ctx.at.get(id);
+      if (at) ctx.layer.append(el("div", "tag", { left: px(at[0] - 75), top: px(at[1] - 22), zIndex: 880 }, text));
+    }
+    for (const [pid, by] of play.lifeTags ?? []) {
+      const at = ctx.lives.get(pid);
+      if (at) ctx.layer.append(el("div", "tag " + (by < 0 ? "loss" : "gain"), { left: px(at[0] - 10), top: px(at[1] - 74), zIndex: 880 }, (by < 0 ? "−" : "+") + Math.abs(by)));
+    }
+  }
+
   // ---- looking through a zone -----------------------------------------------------------------------------------
 
   function zoneViewer(ctx, board, pid, close) {
@@ -597,13 +652,19 @@ window.Table = (() => {
     stage.lastChild.classList.add("svg-layer");
     const layer = el("div", "layer");
     stage.append(layer);
-    const ctx = { layer, at: new Map(), lives: new Map(), arrows: [], laid: 0, ask: ui.ask, lit: lights(ui.ask), picture: ui.picture, openZone: ui.openZone };
+    // what the question lets be clicked, and how it is lit: app.js
+    const play = ui.play ?? {};
+    const ctx = {
+      layer, at: new Map(), lives: new Map(), stackAt: [], arrows: [], laid: 0, ask: ui.ask, picture: ui.picture, openZone: ui.openZone,
+      lit: play.lit ?? lights(ui.ask), marks: play.marks, litPlayers: play.litPlayers, onCard: play.onCard, onPlayer: play.onPlayer, ghost: play.ghost, tips: play.tips,
+    };
     if (board) {
       g.foes.forEach((p, k) => opponent(ctx, g, p, k));
       mine(ctx, g, g.me, board);
       turn(ctx, g, board);
       stack(ctx, g, board);
       combat(ctx, board);
+      tags(ctx, play);
       arrows(ctx);
       if (ui.zone != null && board.players[ui.zone]) stage.append(zoneViewer(ctx, board, ui.zone, ui.closeZone));
     }

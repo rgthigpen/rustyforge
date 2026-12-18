@@ -6,8 +6,8 @@ use forge_cards::CoreType;
 use forge_cards::mana::Colors;
 use forge_engine::decide::Choice;
 use forge_engine::describe::{choice, question};
-use forge_engine::rules::{CounterKind, Kw, Phase, Zone};
-use forge_engine::state::{CardId, Target};
+use forge_engine::rules::{CounterKind, Face, Kw, Phase, Special, Way, Zone};
+use forge_engine::state::{CardId, StackItem, Target};
 use forge_engine::{Decision, Game, PlayerId, Question};
 use serde_json::{Map, Value, json};
 
@@ -246,16 +246,7 @@ impl<'a> Eyes<'a> {
             .filter(|id| game.card(**id).controller == p)
             .map(|id| self.permanent(*id))
             .collect();
-        let mut pool = [0i32; 6];
-        for m in &player.pool {
-            pool[m.kind.min(5)] += 1;
-        }
-        let pool: Vec<Value> = ["W", "U", "B", "R", "G", "C"]
-            .iter()
-            .zip(pool)
-            .filter(|(_, n)| *n > 0)
-            .map(|(c, n)| json!({ "c": c, "n": n }))
-            .collect();
+        let pool = pool(&kinds(player));
         let damage: Vec<Value> = player
             .commander_damage
             .iter()
@@ -301,7 +292,7 @@ impl<'a> Eyes<'a> {
                     // an ability shows the card it comes from as it was then
                     None => self.card(source).unwrap_or_else(|| self.back(source)),
                 };
-                let targets: Vec<Value> = item.ctx.targets.iter().map(|t| self.target(*t)).collect();
+                let targets: Vec<Value> = targets_of(item).map(|t| self.target(t)).collect();
                 let text = (item.spell.is_none() && self.knows(source)).then(|| item.text.clone());
                 json!({
                     "i": i,
@@ -338,6 +329,32 @@ impl<'a> Eyes<'a> {
         let lines: Vec<&String> = fine.collect();
         lines[lines.len().saturating_sub(LOG_LINES)..].iter().map(|l| (*l).clone()).collect()
     }
+}
+
+/// How much mana of each kind is in a pool: W, U, B, R, G and colourless.
+fn kinds(player: &forge_engine::state::Player) -> [i32; 6] {
+    let mut pool = [0i32; 6];
+    for m in &player.pool {
+        pool[m.kind.min(5)] += 1;
+    }
+    pool
+}
+
+/// Mana by kind, for the window: the kinds there are some of.
+fn pool(kinds: &[i32; 6]) -> Vec<Value> {
+    ["W", "U", "B", "R", "G", "C"]
+        .iter()
+        .zip(kinds)
+        .filter(|(_, n)| **n > 0)
+        .map(|(c, n)| json!({ "c": c, "n": n }))
+        .collect()
+}
+
+/// What a spell or ability on the stack targets: what its parts target, which is settled once it is on the stack.
+fn targets_of(item: &StackItem) -> impl Iterator<Item = Target> + '_ {
+    let steps = item.steps.iter().flat_map(|s| s.targets.iter().copied());
+    // while it resolves, the targets of the part that does are also these
+    steps.chain(item.ctx.targets.iter().copied().filter(|t| !item.steps.iter().any(|s| s.targets.contains(t))))
 }
 
 /// The picture of a card for the window to ask for: `c|name|face` for a card, `t|script|face` for a token.
@@ -395,30 +412,120 @@ fn about(c: &Choice) -> Option<(CardId, &'static str)> {
     })
 }
 
-/// A question for `d.player`, with the board as that player sees it.
-pub fn ask(game: &Game, d: &Decision, refusal: Option<String>) -> Value {
-    // playing one of several identical cards is one choice, not several
-    let mut choices: Vec<(usize, String)> = Vec::new();
-    for (i, c) in d.choices.iter().enumerate() {
-        let mut text = choice(game, c);
-        // with several to attack, say which
-        if let Choice::Attack(_, t) = c {
-            text = format!("{text} at {}", game.target_name(*t));
+/// Words that are too many for a card are cut.
+fn short(text: &str, most: usize) -> String {
+    let text = text.trim().trim_end_matches('.');
+    if text.chars().count() <= most {
+        return text.to_owned();
+    }
+    let cut: String = text.chars().take(most - 1).collect();
+    format!("{}…", cut.trim_end())
+}
+
+/// Mana as pips, or nothing for none.
+fn mana_text(m: &forge_cards::mana::ManaCost) -> String {
+    if m.symbols.is_empty() && m.generic <= 0 { String::new() } else { m.to_string() }
+}
+
+/// A word or two for one of several ways to play a card or use it, to show next to it, with what it costs.
+fn way(game: &Game, c: &Choice) -> Option<String> {
+    let cast = |id: CardId, w: Way| {
+        let rules = &game.as_face(id, w.face).rules;
+        let other = (w.face != Face::Original).then(|| rules.name.clone());
+        let listed = w.alt.and_then(|i| rules.ways.get(i));
+        let alt = listed.map(|a| words(&format!("{:?}", a.alt)));
+        let cost = match listed {
+            Some(a) => mana_text(&a.cost.mana),
+            None => rules.mana_cost.as_ref().map(mana_text).unwrap_or_default(),
+        };
+        let name = match (other, alt) {
+            (Some(name), Some(alt)) => format!("{name}, {alt}"),
+            (Some(name), None) => name,
+            (None, Some(alt)) => alt,
+            (None, None) => "Cast".to_owned(),
+        };
+        format!("{name} {cost}").trim().to_owned()
+    };
+    let ability =
+        |id: CardId, i: usize| game.card(id).rules.activated.get(i).map(|a| a.text.clone()).unwrap_or_default();
+    Some(match c {
+        Choice::PlayLand(_) => "Play".to_owned(),
+        Choice::Cast(id) => cast(*id, Way::default()),
+        Choice::PlayLandAs(id, w) => format!("Play {}", game.as_face(*id, w.face).rules.name),
+        Choice::CastAs(id, w) => cast(*id, *w),
+        Choice::Special(_, kind) => match kind {
+            Special::TurnUp | Special::Unmanifest => "Turn face up".to_owned(),
+            Special::UnlockLeft | Special::UnlockRight => "Unlock".to_owned(),
+            other => words(&format!("{other:?}")),
+        },
+        // what it costs in mana and taps, and then what it does
+        Choice::Activate(id, i) => match game.card(*id).rules.activated.get(*i) {
+            Some(a) => {
+                let mut cost = mana_text(&a.cost.mana);
+                if a.cost.parts.iter().any(|p| matches!(p.pay, forge_engine::rules::Pay::Tap)) {
+                    cost.push_str("{T}");
+                }
+                let what = short(&a.text, 30);
+                if cost.is_empty() { what } else { format!("{cost} {what}") }
+            }
+            None => "Use".to_owned(),
+        },
+        // what it makes is what matters
+        Choice::MakeMana(id, i) => {
+            let text = ability(*id, *i);
+            short(text.split_once(": ").map_or(&text[..], |(_, made)| made), 26)
         }
-        if d.question != Question::Priority || choices.iter().all(|(_, t)| *t != text) {
-            choices.push((i, text));
+        _ => return None,
+    })
+}
+
+/// `JumpStart` as `Jump start`.
+fn words(name: &str) -> String {
+    let mut out = String::new();
+    for (i, ch) in name.chars().enumerate() {
+        if i > 0 && ch.is_uppercase() {
+            out.push(' ');
+            out.extend(ch.to_lowercase());
+        } else {
+            out.push(ch);
         }
     }
-    let choices: Vec<Value> = choices
-        .into_iter()
-        .map(|(i, text)| {
+    out
+}
+
+/// A question for `d.player`, with the board as that player sees it.
+pub fn ask(game: &Game, d: &Decision, refusal: Option<String>) -> Value {
+    let mut seen: Vec<String> = Vec::new();
+    let choices: Vec<Value> = d
+        .choices
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let mut text = choice(game, c);
+            // with several to attack, say which
+            if let Choice::Attack(_, t) = c {
+                text = format!("{text} at {}", game.target_name(*t));
+            }
             let mut out = json!({ "i": i, "text": text });
-            if let Some((id, kind)) = about(&d.choices[i]) {
+            // playing one of several identical cards is one word in the panel, but each card is a choice of its own
+            if d.question == Question::Priority {
+                if seen.contains(&text) {
+                    out["same"] = json!(true);
+                } else {
+                    seen.push(text);
+                }
+            }
+            if let Some((id, kind)) = about(c) {
                 out["card"] = json!(id.0);
                 out["kind"] = json!(kind);
             }
-            if matches!(d.choices[i], Choice::Pass) {
-                out["kind"] = json!("pass");
+            if let Some(way) = way(game, c) {
+                out["way"] = json!(way);
+            }
+            match c {
+                Choice::Pass => out["kind"] = json!("pass"),
+                Choice::Player(p) => out["player"] = json!(p.0),
+                _ => {}
             }
             out
         })
@@ -433,7 +540,116 @@ pub fn ask(game: &Game, d: &Decision, refusal: Option<String>) -> Value {
         "max": d.max,
         "choices": choices,
         "refusal": refusal,
+        // the card that asks, as this player sees it: what a target is chosen for, say
+        "source": d.source.map(|id| Eyes::new(game, d.player).any(id)),
         "board": board(game, d.player, Some(d.player)),
+    })
+}
+
+/// The card an action at priority comes from.
+fn source_of(c: &Choice) -> Option<CardId> {
+    about(c).map(|(id, _)| id)
+}
+
+/// What is being tried, for a question asked while it is (`src/trial.rs`): the card it comes from as `me` sees it,
+/// what it was picked as, and what was chosen to target so far.
+pub fn trying(game: &Game, me: PlayerId, picked: &Choice, aims: &[Choice]) -> Value {
+    let eyes = Eyes::new(game, me);
+    let card = source_of(picked).map(|id| eyes.any(id));
+    let aims: Vec<Value> = aims
+        .iter()
+        .filter_map(|c| match c {
+            Choice::Player(p) => Some(eyes.target(Target::Player(*p))),
+            Choice::Card(id) => {
+                Some(json!({ "card": id.0, "name": eyes.card(*id).and_then(|c| c.get("name").cloned()) }))
+            }
+            _ => None,
+        })
+        .collect();
+    json!({
+        "card": card,
+        "kind": about(picked).map(|(_, kind)| kind),
+        "text": source_of(picked).is_none_or(|id| eyes.knows(id)).then(|| choice(game, picked)),
+        "aims": aims,
+    })
+}
+
+/// What an action that was tried on `copy` will do, compared with `game` as it is, as `me` may know it: what it taps,
+/// which cards it uses up to pay (sacrificed, discarded, exiled…), the mana it takes from the pool, life it costs, what
+/// it puts on the stack with its targets, and the permanents and cards whose abilities it triggers. Nothing that `me`
+/// may not see: a card is named only if `me` knows it now, or will once it is done.
+pub fn preview(game: &Game, copy: &Game, me: PlayerId, picked: &Choice) -> Value {
+    let now = Eyes::new(game, me);
+    let later = Eyes::new(copy, me);
+    let source = source_of(picked);
+    let old = |id: &&CardId| (id.0 as usize) < game.cards.len();
+    // permanents are there for all to see, if not what they are
+    let tapped: Vec<u32> = game
+        .battlefield
+        .iter()
+        .filter(|id| !game.card(**id).tapped && copy.card(**id).tapped && copy.card(**id).zone == Zone::Battlefield)
+        .map(|id| id.0)
+        .collect();
+    let mut used: Vec<u32> = Vec::new();
+    for p in game.player_ids() {
+        let player = game.player(p);
+        let places = [&player.hand, &player.graveyard, &player.exile, &player.command];
+        for id in places.into_iter().flatten().chain(game.battlefield.iter().filter(|id| game.card(**id).owner == p)) {
+            let (was, is) = (game.card(*id).zone, copy.card(*id).zone);
+            let public = was == Zone::Battlefield || now.knows(*id);
+            if Some(*id) != source && was != is && public && !used.contains(&id.0) {
+                used.push(id.0);
+            }
+        }
+    }
+    let before = kinds(game.player(me));
+    let after = kinds(copy.player(me));
+    let mut spent = [0i32; 6];
+    for (k, n) in spent.iter_mut().enumerate() {
+        *n = (before[k] - after[k]).max(0);
+    }
+    let life: Vec<Value> = game
+        .player_ids()
+        .filter(|p| game.player(*p).life != copy.player(*p).life)
+        .map(|p| json!({ "player": p.0, "by": copy.player(p).life - game.player(p).life }))
+        .collect();
+    let new = &copy.stack[game.stack.len().min(copy.stack.len())..];
+    let item = new.iter().find(|i| i.trigger.is_none()).map(|i| {
+        let card = i.spell.unwrap_or(i.ctx.source.obj.id);
+        let targets: Vec<Value> = targets_of(i).map(|t| later.target(t)).collect();
+        json!({ "card": later.any(card), "spell": i.spell.is_some(), "targets": targets })
+    });
+    // what triggers, by the card it comes from: one that is not known now or later stays out, as nobody may see that
+    // it is there
+    let mut triggers: Vec<(CardId, PlayerId, Vec<String>)> = Vec::new();
+    for t in new.iter().filter(|i| i.trigger.is_some()) {
+        let from = t.ctx.source.obj.id;
+        let known = old(&&from) && now.knows(from) || later.knows(from);
+        if !known {
+            continue;
+        }
+        match triggers.iter_mut().find(|(id, ..)| *id == from) {
+            Some((_, _, texts)) => texts.push(t.text.clone()),
+            None => triggers.push((from, t.ctx.you, vec![t.text.clone()])),
+        }
+    }
+    let triggers: Vec<Value> = triggers
+        .into_iter()
+        .map(|(id, you, texts)| {
+            let face = if old(&&id) { now.card(id) } else { None }.or_else(|| later.card(id));
+            json!({ "card": id.0, "who": you.0, "n": texts.len(), "texts": texts, "face": face })
+        })
+        .collect();
+    json!({
+        "kind": about(picked).map(|(_, kind)| kind),
+        "card": source.map(|id| id.0),
+        "text": source.is_none_or(|id| now.knows(id)).then(|| choice(game, picked)),
+        "tapped": tapped,
+        "used": used,
+        "spent": pool(&spent),
+        "life": life,
+        "item": item,
+        "triggers": triggers,
     })
 }
 
