@@ -1183,7 +1183,23 @@ impl Game {
         min: usize,
         max: usize,
     ) -> Result<Vec<usize>, Stop> {
-        let decision = Decision { player, question, source, choices, min, max };
+        self.ask_about(io, player, question, source, choices, min, max, None)
+    }
+
+    /// Like [`Game::ask`], with words about what it is about.
+    #[expect(clippy::too_many_arguments, reason = "these are the fields of a decision")]
+    pub(crate) fn ask_about(
+        &self,
+        io: Io<'_, '_>,
+        player: PlayerId,
+        question: Question,
+        source: Option<CardId>,
+        choices: Vec<Choice>,
+        min: usize,
+        max: usize,
+        about: Option<String>,
+    ) -> Result<Vec<usize>, Stop> {
+        let decision = Decision { player, question, source, choices, min, max, about };
         if let Some(answer) = decision.forced() {
             io[self.who_decides(player)].settled(self, &decision, &answer);
             return Ok(answer);

@@ -230,6 +230,9 @@ impl Agent for Scripted {
     }
 
     fn decide(&mut self, g: &Game, d: &Decision) -> Vec<usize> {
+        if let Some(about) = &d.about {
+            ABOUT.with(|a| a.borrow_mut().push(about.clone()));
+        }
         let mut moves = self.1.borrow_mut();
         if matches!(d.question, Question::Priority | Question::Attack | Question::Block(_)) {
             while moves.front().is_some_and(|m| !is_move(m)) {
@@ -279,6 +282,11 @@ impl Agent for Scripted {
         }
         picked
     }
+}
+
+thread_local! {
+    /// What the questions that came with words said they were about.
+    pub static ABOUT: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
 pub struct Position {

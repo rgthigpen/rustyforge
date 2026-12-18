@@ -432,7 +432,8 @@ impl Game {
                 source: c.host.obj.id,
                 text: c.effect.text.replace("CARDNAME", &c.host.rules.name),
             });
-            let picked = self.ask(io, decider, Question::Replacement, None, choices.collect(), 1, 1)?;
+            let about = lists[seat].first().map(|c| self.about_event(&blows[c.blows[0]].event, decider));
+            let picked = self.ask_about(io, decider, Question::Replacement, None, choices.collect(), 1, 1, about)?;
             let chosen = &lists[seat][picked.first().copied().unwrap_or(0)];
             let (host, r, mut mine) = (Arc::clone(&chosen.host), Arc::clone(&chosen.effect), chosen.blows.clone());
             let key = applied_as(&host, &r);

@@ -261,6 +261,9 @@ pub struct Decision {
     /// How many different choices to pick.
     pub min: usize,
     pub max: usize,
+    /// A short plain description of what the question is about, from the point of view of the one who is
+    /// asked. Never names a card that player cannot see. For words only: it changes no rule.
+    pub about: Option<String>,
 }
 
 impl Decision {
