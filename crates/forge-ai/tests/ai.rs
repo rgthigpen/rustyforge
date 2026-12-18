@@ -20,6 +20,10 @@ struct Watched {
 }
 
 impl Agent for Watched {
+    fn has_priority(&mut self, g: &Game, p: forge_engine::PlayerId, c: &[Choice]) -> bool {
+        self.ai.has_priority(g, p, c)
+    }
+
     fn decide(&mut self, g: &Game, d: &Decision) -> Vec<usize> {
         let answer = self.ai.decide(g, d);
         if d.question == forge_engine::Question::Priority {
@@ -241,4 +245,38 @@ fn it_keeps_only_the_known_places_of_its_own_library() {
     }
     let tails: Vec<_> = hidden_by_seed(&p.game, 0..8).iter().map(|g| g.player(ME).library.clone()).collect();
     assert!(tails.iter().any(|l| *l != tails[0]));
+}
+
+/// Plays `turns` turns of mine with the AI (planning, or not) against the simple player; what it did and how it went.
+fn plan_game(planning: bool, turns: u32) -> (Vec<(u32, Choice)>, forge_ai::Metrics, Position) {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain", "Mountain"]);
+    p.hand(ME, &["Mountain", "Mountain", "Grizzly Bears", "Hill Giant", "Lightning Bolt", "Mountain"]);
+    p.field(YOU, &["Forest"]);
+    let metrics = Rc::default();
+    let picked = Rc::default();
+    let mut ai = Ai::new(7).measured(Rc::clone(&metrics));
+    ai.planning = planning;
+    // the other player plays as fast as a program, so a plan is waited for
+    ai.wait_for_plan = true;
+    let mut agents: Vec<Box<dyn Agent>> =
+        vec![Box::new(Watched { ai, picked: Rc::clone(&picked) }), Box::new(Simple::default())];
+    let until = p.game.turn + turns;
+    p.game.resume(&mut agents, until).expect("played");
+    p.game.check().expect("a sound game");
+    drop(agents);
+    let (picked, metrics) = (std::mem::take(&mut *picked.borrow_mut()), metrics.borrow().clone());
+    (picked, metrics, p)
+}
+
+#[test]
+fn a_plan_made_in_the_background_is_followed_on_the_next_turn() {
+    let (with, m, p) = plan_game(true, 6);
+    assert!(m.plan_used > 0, "no turn began with a plan: {m:?}\n{}", p.log());
+    assert!(m.planned > 0, "no step was taken from a plan: {m:?}");
+    let (without, _, q) = plan_game(false, 6);
+    // the same things are done, whether it planned or not
+    assert_eq!(p.board(ME), q.board(ME), "{}\n----\n{}", p.log(), q.log());
+    let acts = |v: &[(u32, Choice)]| v.iter().filter(|(_, c)| *c != Choice::Pass).count();
+    assert_eq!(acts(&with), acts(&without));
 }

@@ -67,7 +67,10 @@ pub fn stamp(g: &Game, me: PlayerId) -> u64 {
         let counters: i32 = c.counters.iter().map(|(_, n)| *n).sum();
         (id.0, c.controller.0, c.now.power, c.now.toughness, c.attached_to.map(|a| a.0), counters).hash(&mut h);
     }
-    for q in g.alive() {
+    // the order of the players follows whose turn it is
+    let mut alive = g.alive();
+    alive.sort_unstable();
+    for q in alive {
         let p = g.player(q);
         (q.0, p.life, p.graveyard.len(), p.exile.len(), p.command.len()).hash(&mut h);
     }
