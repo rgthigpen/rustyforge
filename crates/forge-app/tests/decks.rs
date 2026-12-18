@@ -55,7 +55,11 @@ fn search_in_scryfall_syntax() {
     assert!(has(&minus, "Rift Bolt") && !has(&minus, "Lightning Bolt"));
     // exact names match any face: Emeritus of Conflict's back is also called Lightning Bolt
     let exact = found(ix, "!\"lightning bolt\"");
-    assert!(has(&exact, "Lightning Bolt") && exact.iter().all(|n| n == "Lightning Bolt" || n.contains("Lightning Bolt") || ix.get(n).is_some()) && exact.len() <= 2);
+    assert!(
+        has(&exact, "Lightning Bolt")
+            && exact.iter().all(|n| n == "Lightning Bolt" || n.contains("Lightning Bolt") || ix.get(n).is_some())
+            && exact.len() <= 2
+    );
     assert_eq!(found(ix, "!fire"), ["Fire // Ice"]);
     assert!(has(&found(ix, "\"lightning bolt\""), "Lightning Bolt"));
     // types, partial words
@@ -68,7 +72,10 @@ fn search_in_scryfall_syntax() {
     assert!(rg.iter().all(|n| ix.get(n).unwrap().colors & 0b11000 == 0b11000) && rg.len() > 100);
     assert!(found(ix, "c=rg").iter().all(|n| ix.get(n).unwrap().colors == 0b11000));
     assert!(found(ix, "c<=rw").iter().all(|n| ix.get(n).unwrap().colors & !0b01001 == 0));
-    assert!(found(ix, "color>=uw -c:red").iter().all(|n| { let c = ix.get(n).unwrap().colors; c & 3 == 3 && c & 8 == 0 }));
+    assert!(found(ix, "color>=uw -c:red").iter().all(|n| {
+        let c = ix.get(n).unwrap().colors;
+        c & 3 == 3 && c & 8 == 0
+    }));
     let esper = found(ix, "id<=esper t:instant");
     assert!(has(&esper, "Counterspell") && !has(&esper, "Lightning Bolt"));
     assert_eq!(found(ix, "id:esper t:instant"), esper, "id: is at most");
@@ -82,7 +89,11 @@ fn search_in_scryfall_syntax() {
     assert!(found(ix, "mv:odd t:instant").iter().all(|n| ix.get(n).unwrap().mv % 2 == 1));
     assert!(has(&found(ix, "pow>=8"), "Emrakul, the Aeons Torn"));
     let top = found(ix, "pow>tou c:w t:creature");
-    assert!(top.iter().all(|n| { let pt = ix.get(n).unwrap().pt.clone().unwrap(); let v: Vec<i32> = pt.split('/').map(|x| x.parse().unwrap_or(0)).collect(); v[0] > v[1] }));
+    assert!(top.iter().all(|n| {
+        let pt = ix.get(n).unwrap().pt.clone().unwrap();
+        let v: Vec<i32> = pt.split('/').map(|x| x.parse().unwrap_or(0)).collect();
+        v[0] > v[1]
+    }));
     assert!(has(&found(ix, "t:planeswalker loy=3"), "Jace Beleren"));
     // rules text, with ~ for the card's name, and regular expressions
     assert!(has(&found(ix, "o:\"~ enters tapped\" t:land"), "Scoured Barrens"));
@@ -91,10 +102,21 @@ fn search_in_scryfall_syntax() {
     assert!(has(&found(ix, "name:/^lightning b/"), "Lightning Bolt"));
     // or and brackets
     let fish = found(ix, "t:fish or t:bird");
-    assert!(has(&fish, "Birds of Paradise") && has(&fish, "Fugitive Codebreaker") == has(&found(ix, "t:fish"), "Fugitive Codebreaker"));
-    assert_eq!(fish.len(), { let mut both = found(ix, "t:fish"); both.extend(found(ix, "t:bird")); both.sort(); both.dedup(); both.len() });
+    assert!(
+        has(&fish, "Birds of Paradise")
+            && has(&fish, "Fugitive Codebreaker") == has(&found(ix, "t:fish"), "Fugitive Codebreaker")
+    );
+    assert_eq!(fish.len(), {
+        let mut both = found(ix, "t:fish");
+        both.extend(found(ix, "t:bird"));
+        both.sort();
+        both.dedup();
+        both.len()
+    });
     let legends = found(ix, "t:legendary (t:goblin or t:elf)");
-    assert!(has(&legends, "Krenko, Mob Boss") && has(&legends, "Ezuri, Renegade Leader") && !has(&legends, "Goblin Guide"));
+    assert!(
+        has(&legends, "Krenko, Mob Boss") && has(&legends, "Ezuri, Renegade Leader") && !has(&legends, "Goblin Guide")
+    );
     let not_red = found(ix, "bolt -(c:r)");
     assert!(!has(&not_red, "Lightning Bolt"));
     assert!(!has(&found(ix, "through (depths or sands or mists)"), "Through the Breach"));
@@ -121,7 +143,10 @@ fn search_in_scryfall_syntax() {
     assert!(has(&found(ix, "is:vanilla"), "Grizzly Bears"));
     assert!(has(&found(ix, "is:bear"), "Grizzly Bears"));
     assert!(!has(&found(ix, "not:vanilla bears"), "Grizzly Bears"));
-    assert!(has(&found(ix, "is:mdfc"), "Valakut Awakening // Valakut Stoneforge") || has(&found(ix, "is:mdfc"), "Valakut Awakening"));
+    assert!(
+        has(&found(ix, "is:mdfc"), "Valakut Awakening // Valakut Stoneforge")
+            || has(&found(ix, "is:mdfc"), "Valakut Awakening")
+    );
     // sorted
     let by_mv = found(ix, "t:goblin order:cmc");
     let mvs: Vec<i32> = by_mv.iter().map(|n| ix.get(n).unwrap().mv).collect();
@@ -140,7 +165,14 @@ fn search_in_scryfall_syntax() {
 fn search_is_fast() {
     let Some(w) = world() else { return };
     let ix = w.index();
-    for q in ["bolt", "f:modern c<=rw", "t:creature id:bg mv<=3 -o:sacrifice", "o:/draw (a|two) cards?/", "f:commander id:wubrg order:cmc", ""] {
+    for q in [
+        "bolt",
+        "f:modern c<=rw",
+        "t:creature id:bg mv<=3 -o:sacrifice",
+        "o:/draw (a|two) cards?/",
+        "f:commander id:wubrg order:cmc",
+        "",
+    ] {
         // the second time is answered from the last search; a different query is timed
         let t = Instant::now();
         let n = ix.search(q).cards.len();
@@ -160,7 +192,10 @@ fn imports_every_format() {
     assert_eq!((typo.what, typo.fix.as_deref()), ("unknown", Some("Lightning Bolt")));
     assert_eq!(a.deck.main.len(), 3);
     let guide = &a.deck.main[0];
-    assert_eq!((guide.name.as_str(), guide.set.as_deref(), guide.art.as_deref()), ("Goblin Guide", Some("ZEN"), Some("[126]")));
+    assert_eq!(
+        (guide.name.as_str(), guide.set.as_deref(), guide.art.as_deref()),
+        ("Goblin Guide", Some("ZEN"), Some("[126]"))
+    );
     assert_eq!(a.deck.sideboard[0].name, "Path to Exile");
     // fixed, it reads
     let fixed = ARENA.replace("Lightening Bolt", "Lightning Bolt");
@@ -179,11 +214,19 @@ fn imports_every_format() {
     // an MTGO commander list: the commander alone in the sideboard
     let cmd = deckio::import("1 Sol Ring\n99 Swamp\n\n1 Edgar Markov\n", ix, true);
     assert_eq!(cmd.deck.commander[0].name, "Edgar Markov");
-    let dek = deckio::import("<?xml version=\"1.0\"?>\n<Deck>\n<Cards CatID=\"1\" Quantity=\"4\" Sideboard=\"false\" Name=\"Lightning Bolt\" />\n<Cards CatID=\"2\" Quantity=\"1\" Sideboard=\"true\" Name=\"Fire/Ice\" />\n</Deck>\n", ix, false);
+    let dek = deckio::import(
+        "<?xml version=\"1.0\"?>\n<Deck>\n<Cards CatID=\"1\" Quantity=\"4\" Sideboard=\"false\" Name=\"Lightning Bolt\" />\n<Cards CatID=\"2\" Quantity=\"1\" Sideboard=\"true\" Name=\"Fire/Ice\" />\n</Deck>\n",
+        ix,
+        false,
+    );
     assert_eq!(dek.style, Style::MtgoDek);
     assert_eq!((dek.deck.main[0].count, dek.deck.sideboard[0].name.as_str()), (4, "Fire // Ice"));
-    let dck = deckio::import("[metadata]\nName=Burn\n[Main]\n4 Lightning Bolt|M11|1\n[Sideboard]\n1 Duress\n", ix, false);
-    assert_eq!((dck.style, dck.name.as_deref(), dck.deck.main[0].set.as_deref()), (Style::ForgeDck, Some("Burn"), Some("M11")));
+    let dck =
+        deckio::import("[metadata]\nName=Burn\n[Main]\n4 Lightning Bolt|M11|1\n[Sideboard]\n1 Duress\n", ix, false);
+    assert_eq!(
+        (dck.style, dck.name.as_deref(), dck.deck.main[0].set.as_deref()),
+        (Style::ForgeDck, Some("Burn"), Some("M11"))
+    );
     // XMage and MTGGoldfish lines, as Forge's DeckRecognizer takes them
     let x = deckio::import("4 [M11:149] Lightning Bolt\nSB: 1 Duress\n4 Rift Bolt <176> [TSP]\n", ix, false);
     assert_eq!(x.deck.main.len(), 2);
@@ -196,7 +239,11 @@ fn exports_read_back() {
     let Some(w) = world() else { return };
     let ix = w.index();
     let mut deck = Deck { name: "Round trip".into(), ..Deck::default() };
-    deck.main = vec![Line { set: Some("M11".into()), art: Some("[149]".into()), ..Line::new(4, "Lightning Bolt") }, Line::new(4, "Rift Bolt"), Line::new(20, "Mountain")];
+    deck.main = vec![
+        Line { set: Some("M11".into()), art: Some("[149]".into()), ..Line::new(4, "Lightning Bolt") },
+        Line::new(4, "Rift Bolt"),
+        Line::new(20, "Mountain"),
+    ];
     deck.sideboard = vec![Line::new(2, "Fire // Ice")];
     for style in [Style::ForgeDck, Style::Arena, Style::Moxfield, Style::MtgoText] {
         let text = deckio::export(&deck, style, ix);
@@ -232,9 +279,17 @@ fn saves_and_reads_decks() {
     let id = builder::save_in(&dir, &d).unwrap();
     assert_eq!(id, "own:Modern/Boros Burn.dck", "saved in the folder of its format");
     let text = std::fs::read_to_string(dir.join("Modern/Boros Burn.dck")).unwrap();
-    assert!(text.contains("4 Lightning Bolt|M11|[149]") && text.contains("Deck Type=Constructed") && text.contains("Format=Modern"), "{text}");
+    assert!(
+        text.contains("4 Lightning Bolt|M11|[149]")
+            && text.contains("Deck Type=Constructed")
+            && text.contains("Format=Modern"),
+        "{text}"
+    );
     let back = Draft::of(Deck::parse(&text, "x"), Some(id.clone()));
-    assert_eq!((back.kind.as_str(), back.format.as_str(), &back.main, &back.side), ("duel", "Modern", &d.main, &d.side));
+    assert_eq!(
+        (back.kind.as_str(), back.format.as_str(), &back.main, &back.side),
+        ("duel", "Modern", &d.main, &d.side)
+    );
     // saved again: over itself; a deck from elsewhere: a new file beside it
     let again = builder::save_in(&dir, &back).unwrap();
     assert_eq!(again, id);
@@ -248,10 +303,16 @@ fn saves_and_reads_decks() {
     // a folder the player made keeps its decks
     std::fs::create_dir_all(dir.join("Mine")).unwrap();
     std::fs::write(dir.join("Mine/X.dck"), "[metadata]\nName=X\n[Main]\n4 Lightning Bolt\n").unwrap();
-    let mine = Draft { id: Some("own:Mine/X.dck".into()), ..Draft::of(Deck::parse("[metadata]\nName=X\n[Main]\n4 Lightning Bolt\n", "x"), None) };
+    let mine = Draft {
+        id: Some("own:Mine/X.dck".into()),
+        ..Draft::of(Deck::parse("[metadata]\nName=X\n[Main]\n4 Lightning Bolt\n", "x"), None)
+    };
     assert_eq!(builder::save_in(&dir, &mine).unwrap(), "own:Mine/X.dck");
     // a Commander deck read from Forge's commander folder is a Commander deck
-    let forge = Draft::of(Deck::parse("[metadata]\nName=X\n[Main]\n1 Sol Ring\n", "x"), Some("forge-user:commander/X.dck".into()));
+    let forge = Draft::of(
+        Deck::parse("[metadata]\nName=X\n[Main]\n1 Sol Ring\n", "x"),
+        Some("forge-user:commander/X.dck".into()),
+    );
     assert_eq!(forge.kind, "commander");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -276,7 +337,14 @@ fn marks_what_the_game_forbids() {
     let Some(w) = world() else { return };
     let ix = w.index();
     let mut d = Draft::new(forge_app::formats::Kind::Duel, "Modern");
-    d.main = vec![Line::new(4, "Lightning Bolt"), Line::new(2, "Fury"), Line::new(4, "Rift Bolt"), Line::new(1, "Rift Bolt"), Line::new(30, "Mountain"), Line::new(1, "Black Lotus")];
+    d.main = vec![
+        Line::new(4, "Lightning Bolt"),
+        Line::new(2, "Fury"),
+        Line::new(4, "Rift Bolt"),
+        Line::new(1, "Rift Bolt"),
+        Line::new(30, "Mountain"),
+        Line::new(1, "Black Lotus"),
+    ];
     let v = builder::check(&w, ix, &d);
     let bad = |name: &str| v["main"].as_array().unwrap().iter().find(|c| c["name"] == name).unwrap()["bad"].clone();
     assert!(bad("Lightning Bolt").is_null());
@@ -288,7 +356,13 @@ fn marks_what_the_game_forbids() {
     assert_eq!(v["target"], 60);
     let mut c = Draft::new(forge_app::formats::Kind::Commander, "");
     c.commander = vec![Line::new(1, "Edgar Markov")];
-    c.main = vec![Line::new(1, "Sol Ring"), Line::new(1, "Demonic Tutor"), Line::new(2, "Doom Blade"), Line::new(1, "Counterspell"), Line::new(30, "Swamp")];
+    c.main = vec![
+        Line::new(1, "Sol Ring"),
+        Line::new(1, "Demonic Tutor"),
+        Line::new(2, "Doom Blade"),
+        Line::new(1, "Counterspell"),
+        Line::new(30, "Swamp"),
+    ];
     let v = builder::check(&w, ix, &c);
     let bad = |name: &str| v["main"].as_array().unwrap().iter().find(|x| x["name"] == name).unwrap()["bad"].clone();
     assert!(bad("Sol Ring").is_null() && bad("Swamp").is_null());

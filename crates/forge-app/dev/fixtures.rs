@@ -859,21 +859,44 @@ fn builder(world: &forge_app::world::World, out: &Path) {
     burn.name = "Boros Burn".into();
     let line = |n: usize, name: &str| Line::new(n, name);
     burn.main = vec![
-        line(4, "Goblin Guide"), line(4, "Monastery Swiftspear"), line(4, "Eidolon of the Great Revel"), line(2, "Fury"),
-        line(4, "Lightning Bolt"), line(4, "Boros Charm"), line(4, "Lightning Helix"), line(2, "Skullcrack"),
-        line(4, "Lava Spike"), line(4, "Rift Bolt"), line(4, "Skewer the Critics"),
-        line(4, "Inspiring Vantage"), line(2, "Sacred Foundry"), line(4, "Bloodstained Mire"), line(6, "Mountain"),
+        line(4, "Goblin Guide"),
+        line(4, "Monastery Swiftspear"),
+        line(4, "Eidolon of the Great Revel"),
+        line(2, "Fury"),
+        line(4, "Lightning Bolt"),
+        line(4, "Boros Charm"),
+        line(4, "Lightning Helix"),
+        line(2, "Skullcrack"),
+        line(4, "Lava Spike"),
+        line(4, "Rift Bolt"),
+        line(4, "Skewer the Critics"),
+        line(4, "Inspiring Vantage"),
+        line(2, "Sacred Foundry"),
+        line(4, "Bloodstained Mire"),
+        line(6, "Mountain"),
     ];
-    burn.side = vec![line(3, "Kor Firewalker"), line(3, "Path to Exile"), line(2, "Deflecting Palm"), line(2, "Rest in Peace")];
+    burn.side =
+        vec![line(3, "Kor Firewalker"), line(3, "Path to Exile"), line(2, "Deflecting Palm"), line(2, "Rest in Peace")];
     let mut cmd = Draft::new(Kind::Commander, "");
     cmd.name = "Vampires".into();
     cmd.commander = vec![line(1, "Edgar Markov")];
-    cmd.main = ["Sol Ring", "Demonic Tutor", "Bloodline Keeper", "Captivating Vampire", "Lightning Helix", "Counterspell", "Swamp"]
-        .iter()
-        .map(|n| line(if *n == "Swamp" { 30 } else { 1 }, n))
-        .collect();
+    cmd.main = [
+        "Sol Ring",
+        "Demonic Tutor",
+        "Bloodline Keeper",
+        "Captivating Vampire",
+        "Lightning Helix",
+        "Counterspell",
+        "Swamp",
+    ]
+    .iter()
+    .map(|n| line(if *n == "Swamp" { 30 } else { 1 }, n))
+    .collect();
     write("open.json", &json!({ "duel": burn, "commander": cmd }));
-    write("check.json", &json!({ "duel": builder::check(world, ix, &burn), "commander": builder::check(world, ix, &cmd) }));
+    write(
+        "check.json",
+        &json!({ "duel": builder::check(world, ix, &burn), "commander": builder::check(world, ix, &cmd) }),
+    );
     let arena = "Deck\n4 Goblin Guide (ZEN) 126\n4 Monastery Swiftspear (KTK) 118\n4 Lightening Bolt (M11) 149\n4 Lava Spike (CHK) 178\n\
                  2 Fury (MH2) 126\n4 Inspiring Vantage (KLD) 246\n8 Mountain (ZEN) 242\n\nSideboard\n3 Path to Exile (CMD) 25\n";
     let read = forge_app::deckio::import(arena, ix, false);

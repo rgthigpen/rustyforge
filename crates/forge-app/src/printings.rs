@@ -63,7 +63,8 @@ const SECTIONS: [&str; 20] = [
 ];
 
 /// The kinds of edition sold in boxes, where the printing a new deck line gets comes from.
-pub const REGULAR: [&str; 8] = ["Core", "Expansion", "Reprint", "Draft", "Commander", "Starter", "Duel_Deck", "Multiplayer"];
+pub const REGULAR: [&str; 8] =
+    ["Core", "Expansion", "Reprint", "Draft", "Commander", "Starter", "Duel_Deck", "Multiplayer"];
 /// Regular by kind, but lists of cards from everywhere.
 pub const NOT_REGULAR: [&str; 3] = ["PLST", "MDD", "SLX"];
 
@@ -298,7 +299,8 @@ mod tests {
                        229 L Mountain @Nils Hamm\n";
     const SLD: &str = "[metadata]\nCode=SLD\nDate=2021-01-01\nName=Secret Lair Drop\nType=Collector_Edition\n\
                        [cards]\n63 R Lightning Bolt @Ink\n";
-    const FUT: &str = "[metadata]\nCode=ZZZ\nDate=2099-01-01\nName=Later\nType=Expansion\n[cards]\n1 C Lightning Bolt\n";
+    const FUT: &str =
+        "[metadata]\nCode=ZZZ\nDate=2099-01-01\nName=Later\nType=Expansion\n[cards]\n1 C Lightning Bolt\n";
 
     #[test]
     fn printings_newest_first_and_the_default() {
@@ -308,7 +310,10 @@ mod tests {
         assert_eq!(codes, ["ZZZ", "SLD", "M11"]);
         // not released yet, and not a regular set: the core set's
         let d = p.default_of("lightning bolt").expect("a printing");
-        assert_eq!((p.edition(d).code.as_str(), d.number.as_str(), d.artist.as_str()), ("M11", "149", "Christopher Moeller"));
+        assert_eq!(
+            (p.edition(d).code.as_str(), d.number.as_str(), d.artist.as_str()),
+            ("M11", "149", "Christopher Moeller")
+        );
         // art index by collector number in the edition
         let m = p.find("Mountain", "m11", Some("2")).expect("second Mountain");
         assert_eq!(m.number, "230");

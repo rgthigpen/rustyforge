@@ -179,7 +179,8 @@ impl Index {
         // the newest first, or the oldest; sets sold in boxes before the others unless any set will do
         let regular = |p: &Print| {
             let e = &self.editions[p.edition];
-            crate::printings::REGULAR.contains(&e.kind.as_str()) && !crate::printings::NOT_REGULAR.contains(&e.code.as_str())
+            crate::printings::REGULAR.contains(&e.kind.as_str())
+                && !crate::printings::NOT_REGULAR.contains(&e.code.as_str())
         };
         let mut order: Vec<&Print> = if rule.original { all.iter().rev().collect() } else { all.iter().collect() };
         if !rule.any_set {
@@ -200,7 +201,8 @@ impl Index {
 impl Index {
     /// Which of the card's entries in its edition a printing is, by collector number, from 1.
     fn art_of(&self, name: &str, print: &Print) -> usize {
-        let all = self.cards.get(&name.to_lowercase()).or_else(|| self.cards.get(&name.split(" // ").next()?.to_lowercase()));
+        let all =
+            self.cards.get(&name.to_lowercase()).or_else(|| self.cards.get(&name.split(" // ").next()?.to_lowercase()));
         let Some(all) = all else { return 1 };
         let mut same: Vec<&Print> = all.iter().filter(|p| p.edition == print.edition).collect();
         same.sort_by_key(|p| natural(&p.number));
@@ -644,14 +646,17 @@ mod tests {
         let index = index();
         let newest = index.prints("Forest", None, crate::printings::Rule::default());
         assert_eq!(index.editions[newest[0].edition].code, "M20");
-        let named = index.prints("forest", Some(&("M10".to_owned(), "2".to_owned())), crate::printings::Rule::default());
+        let named =
+            index.prints("forest", Some(&("M10".to_owned(), "2".to_owned())), crate::printings::Rule::default());
         assert_eq!((index.editions[named[0].edition].code.as_str(), named[0].number.as_str()), ("M10", "247"));
         // each other edition once
         assert_eq!(named.len(), 2);
         // by its other code
-        let other = index.prints("Forest", Some(&("magic10".to_owned(), "1".to_owned())), crate::printings::Rule::default());
+        let other =
+            index.prints("Forest", Some(&("magic10".to_owned(), "1".to_owned())), crate::printings::Rule::default());
         assert_eq!(other[0].number, "246");
-        let numbered = index.prints("Forest", Some(&("M10".to_owned(), "[247]".to_owned())), crate::printings::Rule::default());
+        let numbered =
+            index.prints("Forest", Some(&("M10".to_owned(), "[247]".to_owned())), crate::printings::Rule::default());
         assert_eq!(numbered[0].number, "247");
         assert_eq!(index.art_of("Forest", &numbered[0]), 2);
     }

@@ -43,7 +43,9 @@ impl Style {
     }
 
     pub fn from_key(key: &str) -> Option<Self> {
-        [Self::Arena, Self::Moxfield, Self::MtgoText, Self::MtgoDek, Self::ForgeDck].into_iter().find(|s| s.key() == key)
+        [Self::Arena, Self::Moxfield, Self::MtgoText, Self::MtgoDek, Self::ForgeDck]
+            .into_iter()
+            .find(|s| s.key() == key)
     }
 }
 
@@ -86,12 +88,15 @@ pub fn detect(text: &str) -> Style {
         return Style::ForgeDck;
     }
     let moxfield_head = |l: &&str| {
-        ["SIDEBOARD:", "COMMANDER:", "COMPANION:", "MAYBEBOARD:", "COMMANDERS:", "TOKENS:"].contains(&l.to_ascii_uppercase().as_str())
+        ["SIDEBOARD:", "COMMANDER:", "COMPANION:", "MAYBEBOARD:", "COMMANDERS:", "TOKENS:"]
+            .contains(&l.to_ascii_uppercase().as_str())
             && l.ends_with(':')
             && l.chars().any(|c| c.is_ascii_uppercase())
             && !l.chars().any(|c| c.is_ascii_lowercase())
     };
-    if lines.iter().any(moxfield_head) || lines.iter().any(|l| l.ends_with("*F*") || l.ends_with("*E*") || l.contains(" *F* ")) {
+    if lines.iter().any(moxfield_head)
+        || lines.iter().any(|l| l.ends_with("*F*") || l.ends_with("*E*") || l.contains(" *F* "))
+    {
         return Style::Moxfield;
     }
     let arena_head = |l: &&str| ["Deck", "Sideboard", "Commander", "Companion", "About"].contains(l);
@@ -125,9 +130,28 @@ fn type_heading(line: &str) -> bool {
     let l = l.split(" (").next().unwrap_or(l).split(':').next().unwrap_or(l);
     let l = l.trim().to_lowercase();
     [
-        "creature", "creatures", "land", "lands", "instant", "instants", "sorcery", "sorceries", "artifact", "artifacts",
-        "enchantment", "enchantments", "planeswalker", "planeswalkers", "spell", "spells", "other spells", "battle",
-        "battles", "mana", "aura", "auras",
+        "creature",
+        "creatures",
+        "land",
+        "lands",
+        "instant",
+        "instants",
+        "sorcery",
+        "sorceries",
+        "artifact",
+        "artifacts",
+        "enchantment",
+        "enchantments",
+        "planeswalker",
+        "planeswalkers",
+        "spell",
+        "spells",
+        "other spells",
+        "battle",
+        "battles",
+        "mana",
+        "aura",
+        "auras",
     ]
     .contains(&l.as_str())
 }
@@ -189,9 +213,7 @@ fn card_line(line: &str) -> Option<CardLine> {
     }
     let (name, set, number) = if let Some(c) = re(&XMAGE, r"^\[([A-Za-z0-9_]{2,7}):([^\]]+)\]\s+(.+)$").captures(rest) {
         (c[3].to_owned(), Some(c[1].to_owned()), Some(c[2].to_owned()))
-    } else if let Some(c) =
-        re(&GOLDFISH, r"^(.+?)\s+<([^>]+)>\s*[\[\(\{]([A-Za-z0-9_]{2,7})[\]\)\}]$").captures(rest)
-    {
+    } else if let Some(c) = re(&GOLDFISH, r"^(.+?)\s+<([^>]+)>\s*[\[\(\{]([A-Za-z0-9_]{2,7})[\]\)\}]$").captures(rest) {
         (c[1].to_owned(), Some(c[3].to_owned()), Some(c[2].to_owned()))
     } else if let Some(c) = re(&ARENA, r"^(.+?)\s+[\(\[\{]([A-Za-z0-9_]{2,7})[\)\]\}](?:\s+(\S+))?$").captures(rest) {
         (c[1].to_owned(), Some(c[2].to_owned()), c.get(3).map(|m| m.as_str().to_owned()))
@@ -291,7 +313,9 @@ pub fn read(text: &str, style: Style) -> Vec<(String, What)> {
 fn read_dek(text: &str) -> Vec<(String, What)> {
     static ATTR: OnceLock<Regex> = OnceLock::new();
     let attr = re(&ATTR, r#"(\w+)="([^"]*)""#);
-    let unescape = |s: &str| s.replace("&amp;", "&").replace("&quot;", "\"").replace("&apos;", "'").replace("&lt;", "<").replace("&gt;", ">");
+    let unescape = |s: &str| {
+        s.replace("&amp;", "&").replace("&quot;", "\"").replace("&apos;", "'").replace("&lt;", "<").replace("&gt;", ">")
+    };
     text.lines()
         .map(|raw| {
             let line = raw.trim();
@@ -376,7 +400,8 @@ pub fn import(text: &str, ix: &Index, commander_game: bool) -> Imported {
                                 // an art index, or a number the edition writes otherwise
                                 number.as_deref().and_then(|n| ix.printings.find(&card, set, Some(n)))
                             });
-                            let p = p.or_else(|| number.is_none().then(|| ix.printings.find(&card, set, None)).flatten());
+                            let p =
+                                p.or_else(|| number.is_none().then(|| ix.printings.find(&card, set, None)).flatten());
                             if let Some(p) = p {
                                 line.set = Some(ix.printings.edition(p).code.clone());
                                 line.art = Some(format!("[{}]", p.number));
@@ -506,14 +531,16 @@ mod tests {
             .collect()
     }
 
-    const ARENA: &str = "Deck\n4 Goblin Guide (ZEN) 126\n4 Lightening Bolt (M11) 149\n\nSideboard\n3 Path to Exile (CMD) 25\n";
+    const ARENA: &str =
+        "Deck\n4 Goblin Guide (ZEN) 126\n4 Lightening Bolt (M11) 149\n\nSideboard\n3 Path to Exile (CMD) 25\n";
     const ARENA_CMD: &str = "Commander\n1 Edgar Markov (C17) 36\n\nDeck\n1 Sol Ring (C21) 263\n";
     const MOXFIELD: &str = "4 Lightning Bolt (2X2) 117 *F*\n4 Rift Bolt (TSP) 176\n\nSIDEBOARD:\n2 Rest in Peace (RTR) 18\n\nCOMMANDER:\n1 Edgar Markov (C17) 36\n";
     const MTGO: &str = "4 Goblin Guide\n4 Monastary Swiftspear\n20 Mountain\n\n3 Kor Firewalker\n";
     const DEK: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<Deck xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\">\n  <NetDeckID>0</NetDeckID>\n  <PreconstructedDeckID>0</PreconstructedDeckID>\n  <Cards CatID=\"34465\" Quantity=\"4\" Sideboard=\"false\" Name=\"Lightning Bolt\" Annotation=\"0\" />\n  <Cards CatID=\"1\" Quantity=\"2\" Sideboard=\"true\" Name=\"Fire/Ice\" />\n</Deck>\n";
     const DCK: &str = "[metadata]\nName=Boros Burn\n[Main]\n4 Lightning Bolt|M11|1\n4 Lava Spike|XYZ|1\n[Sideboard]\n2 Rest in Peace|RTR|[18]\n";
     const XMAGE: &str = "4 [M11:149] Lightning Bolt\nSB: 2 [RTR:18] Rest in Peace\n";
-    const GOLDFISH: &str = "4 Lightning Bolt <149> [M11]\n4x Lava Spike\n// a comment\nCreatures (4)\n4 Goblin Guide (F)\n";
+    const GOLDFISH: &str =
+        "4 Lightning Bolt <149> [M11]\n4x Lava Spike\n// a comment\nCreatures (4)\n4 Goblin Guide (F)\n";
 
     #[test]
     fn finds_the_style() {
@@ -540,7 +567,10 @@ mod tests {
         assert_eq!(m[0], (4, "Lightning Bolt".into(), Some("2X2".into()), Some("117".into()), Section::Main));
         assert_eq!((m[2].4, m[3].4), (Section::Side, Section::Commander));
         let o = cards(MTGO, Style::MtgoText);
-        assert_eq!(o.iter().map(|c| c.4).collect::<Vec<_>>(), [Section::Main, Section::Main, Section::Main, Section::Side]);
+        assert_eq!(
+            o.iter().map(|c| c.4).collect::<Vec<_>>(),
+            [Section::Main, Section::Main, Section::Main, Section::Side]
+        );
         let d = cards(DEK, Style::MtgoDek);
         assert_eq!(d[0], (4, "Lightning Bolt".into(), None, None, Section::Main));
         assert_eq!((d[1].1.as_str(), d[1].4), ("Fire // Ice", Section::Side));

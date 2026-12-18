@@ -403,7 +403,9 @@ fn search_cards(table: State<'_, Table>, query: String, page: usize, per: usize)
     let page = page % pages;
     let cards: Vec<Value> =
         found.cards.iter().skip(page * per).take(per).map(|i| ix.card_json(&ix.items[*i], None)).collect();
-    Ok(json!({ "count": found.cards.len(), "cards": cards, "bad": found.bad, "order": found.order, "page": page, "pages": pages, "ms": ms }))
+    Ok(
+        json!({ "count": found.cards.len(), "cards": cards, "bad": found.bad, "order": found.order, "page": page, "pages": pages, "ms": ms }),
+    )
 }
 
 /// What the search panel steps through: recent sets.
@@ -447,11 +449,8 @@ fn deck_save(table: State<'_, Table>, draft: Draft) -> Result<Value, String> {
 fn deck_import(table: State<'_, Table>, text: String, commander: bool) -> Result<Value, String> {
     let world = world(&table)?;
     let read = deckio::import(&text, world.index(), commander);
-    let lines: Vec<Value> = read
-        .lines
-        .iter()
-        .map(|l| json!({ "text": l.text, "what": l.what, "card": l.card, "fix": l.fix }))
-        .collect();
+    let lines: Vec<Value> =
+        read.lines.iter().map(|l| json!({ "text": l.text, "what": l.what, "card": l.card, "fix": l.fix })).collect();
     let d = &read.deck;
     Ok(json!({
         "style": read.style.key(),
@@ -476,13 +475,8 @@ fn ask_where(app: &AppHandle, name: &str, ext: &str) -> Option<PathBuf> {
     use tauri_plugin_dialog::DialogExt;
     let settings: Settings = setup::load(&setup::settings_file());
     let start = savefile::start_folder(&settings.folder, &savefile::home());
-    let chosen = app
-        .dialog()
-        .file()
-        .set_directory(start)
-        .set_file_name(name)
-        .add_filter("Deck", &[ext])
-        .blocking_save_file()?;
+    let chosen =
+        app.dialog().file().set_directory(start).set_file_name(name).add_filter("Deck", &[ext]).blocking_save_file()?;
     let mut path = chosen.into_path().ok()?;
     if path.extension().is_none() {
         path.set_extension(ext);

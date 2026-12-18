@@ -86,7 +86,8 @@ impl Draft {
         });
         let kind = if kind == Kind::FreeForAll { Kind::Duel } else { kind };
         let format = if kind.commander() { String::new() } else { deck.meta("Format").unwrap_or("Any").to_owned() };
-        let meta = deck.meta.into_iter().filter(|(k, _)| !["Game", "Format", "Deck Type"].contains(&k.as_str())).collect();
+        let meta =
+            deck.meta.into_iter().filter(|(k, _)| !["Game", "Format", "Deck Type"].contains(&k.as_str())).collect();
         Self {
             id,
             name: deck.name,
@@ -120,7 +121,8 @@ impl Draft {
         };
         deck.set_meta("Deck Type", Some(forge_type));
         deck.set_meta("Game", Some(kind.key()));
-        let format = (!kind.commander() && !self.format.is_empty() && self.format != "Any").then_some(self.format.as_str());
+        let format =
+            (!kind.commander() && !self.format.is_empty() && self.format != "Any").then_some(self.format.as_str());
         deck.set_meta("Format", format);
         deck
     }
@@ -205,7 +207,15 @@ fn slots(world: &World, d: &Draft) -> Vec<&'static str> {
 }
 
 /// What is wrong with a card of the deck for its game, in a few words; `None` if nothing.
-fn mark(world: &World, ix: &Index, d: &Draft, line: &Line, place: &str, copies: &HashMap<String, usize>, identity: Option<u8>) -> Option<String> {
+fn mark(
+    world: &World,
+    ix: &Index,
+    d: &Draft,
+    line: &Line,
+    place: &str,
+    copies: &HashMap<String, usize>,
+    identity: Option<u8>,
+) -> Option<String> {
     let kind = d.kind();
     let Some(card) = world.cards.get(&line.name) else { return Some("no such card".into()) };
     let item = ix.get(&line.name)?;
@@ -220,7 +230,10 @@ fn mark(world: &World, ix: &Index, d: &Draft, line: &Line, place: &str, copies: 
                 _ => rules.legal_commander(card, &world.formats),
             };
             if !ok {
-                return Some(if kind == Kind::Oathbreaker && slot > 0 { "not a signature spell" } else { "can't lead the deck" }.into());
+                return Some(
+                    if kind == Kind::Oathbreaker && slot > 0 { "not a signature spell" } else { "can't lead the deck" }
+                        .into(),
+                );
             }
         }
         if !rules.legal_card(card, &world.cards, &world.formats) {
@@ -242,7 +255,13 @@ fn mark(world: &World, ix: &Index, d: &Draft, line: &Line, place: &str, copies: 
     if d.format != "Any" && !d.format.is_empty() {
         match ix.legality(item, &d.format).or_else(|| {
             let f = world.formats.get(&d.format)?;
-            Some(if f.banned.contains(&card.name) { Legal::Banned } else if f.allows(&world.cards, &card.name) { Legal::Yes } else { Legal::No })
+            Some(if f.banned.contains(&card.name) {
+                Legal::Banned
+            } else if f.allows(&world.cards, &card.name) {
+                Legal::Yes
+            } else {
+                Legal::No
+            })
         }) {
             Some(Legal::Banned) => return Some(format!("banned in {}", d.format)),
             Some(Legal::No) => return Some(format!("not legal in {}", d.format)),
@@ -296,7 +315,8 @@ pub fn check(world: &World, ix: &Index, d: &Draft) -> Value {
             }
         }
     }
-    let shards: Vec<Value> = "WUBRG".chars().filter_map(|c| shards.get(&c).map(|n| json!([c.to_string(), n]))).collect();
+    let shards: Vec<Value> =
+        "WUBRG".chars().filter_map(|c| shards.get(&c).map(|n| json!([c.to_string(), n]))).collect();
     let deck = d.deck();
     let format = if kind.commander() { None } else { world.format(&d.format) };
     let problem = formats::check(kind, format, &deck, &world.cards, &world.formats);
@@ -308,7 +328,8 @@ pub fn check(world: &World, ix: &Index, d: &Draft) -> Value {
             k if k.commander() => 1,
             _ => 0,
         };
-    let count = d.main.iter().map(|l| l.count).sum::<usize>() + if kind.commander() { d.commander.iter().map(|l| l.count).sum() } else { 0 };
+    let count = d.main.iter().map(|l| l.count).sum::<usize>()
+        + if kind.commander() { d.commander.iter().map(|l| l.count).sum() } else { 0 };
     let bracket = (kind == Kind::Commander).then(|| {
         let names: HashSet<String> = d
             .main
@@ -321,7 +342,10 @@ pub fn check(world: &World, ix: &Index, d: &Draft) -> Value {
             })
             .collect();
         let proper = |n: &str| -> String {
-            n.split(" + ").map(|x| ix.get(x).map_or_else(|| x.to_owned(), |it| it.name.clone())).collect::<Vec<_>>().join(" + ")
+            n.split(" + ")
+                .map(|x| ix.get(x).map_or_else(|| x.to_owned(), |it| it.name.clone()))
+                .collect::<Vec<_>>()
+                .join(" + ")
         };
         let why: Vec<String> = world.brackets.reasons(&names).iter().map(|n| proper(n)).collect();
         json!({ "n": world.brackets.bracket(&names), "why": why })
@@ -364,14 +388,16 @@ pub fn detail(ix: &Index, name: &str) -> Option<Value> {
         .collect();
     v["printings"] = json!(printings);
     v["default"] = json!(ix.default_of(item));
-    let formats: Vec<Value> = ix.shown_formats(item).into_iter().map(|(f, l)| json!({ "name": f, "legal": l.word() })).collect();
+    let formats: Vec<Value> =
+        ix.shown_formats(item).into_iter().map(|(f, l)| json!({ "name": f, "legal": l.word() })).collect();
     v["formats"] = json!(formats);
     Some(v)
 }
 
 /// A file name for a deck name, in RustyForge's folder, that no other deck has.
 fn file_for(dir: &Path, name: &str) -> String {
-    let base: String = name.chars().filter(|c| c.is_alphanumeric() || " -_'(),".contains(*c)).collect::<String>().trim().to_owned();
+    let base: String =
+        name.chars().filter(|c| c.is_alphanumeric() || " -_'(),".contains(*c)).collect::<String>().trim().to_owned();
     let base = if base.is_empty() { "Deck".to_owned() } else { base };
     let mut file = format!("{base}.dck");
     let mut n = 2;
@@ -392,12 +418,11 @@ pub fn save(world: &World, d: &Draft) -> Result<String, String> {
 /// Saves a deck into a folder, as `save` does: in the subfolder of its format (`Modern/Burn.dck`). A deck of
 /// RustyForge's that changed format moves to the new subfolder; a subfolder the player made stays where it is.
 pub fn save_in(dir: &Path, d: &Draft) -> Result<String, String> {
-    let own = d
-        .id
-        .as_deref()
-        .and_then(|id| id.strip_prefix("own:"))
-        .filter(|p| !p.split(['/', '\\']).any(|x| x == ".." || x.is_empty()))
-        .filter(|p| dir.join(p).exists());
+    let own =
+        d.id.as_deref()
+            .and_then(|id| id.strip_prefix("own:"))
+            .filter(|p| !p.split(['/', '\\']).any(|x| x == ".." || x.is_empty()))
+            .filter(|p| dir.join(p).exists());
     let folder = folder_of(d);
     let known = ["Constructed", "Commander", "Brawl", "Oathbreaker", "Tiny Leaders", "Duel Commander"];
     let path = match own {

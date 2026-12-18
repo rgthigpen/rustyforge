@@ -123,7 +123,14 @@ impl World {
         self.index.get_or_init(|| {
             let playable = |name: &str| self.can_play(name);
             let gamechanger = |name: &str| self.brackets.gamechanger(&name.to_lowercase());
-            Index::build(&self.library.cards, &self.cards, Arc::clone(&self.printings), &self.formats, &playable, &gamechanger)
+            Index::build(
+                &self.library.cards,
+                &self.cards,
+                Arc::clone(&self.printings),
+                &self.formats,
+                &playable,
+                &gamechanger,
+            )
         })
     }
 

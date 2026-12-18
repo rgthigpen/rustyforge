@@ -286,7 +286,11 @@ pub fn app_dir() -> PathBuf {
 /// RustyForge's decks; made the first time. The folder the settings name, if they name one.
 pub fn own_dir() -> PathBuf {
     let chosen: crate::setup::Settings = crate::setup::load(&crate::setup::settings_file());
-    let dir = if chosen.decks_folder.trim().is_empty() { app_dir().join("decks") } else { PathBuf::from(chosen.decks_folder) };
+    let dir = if chosen.decks_folder.trim().is_empty() {
+        app_dir().join("decks")
+    } else {
+        PathBuf::from(chosen.decks_folder)
+    };
     let _ = std::fs::create_dir_all(&dir);
     dir
 }
@@ -376,7 +380,10 @@ mod tests {
                     2 Plains\n[Sideboard]\n1 Duress\n[shop]\nCredits=1\n";
         let deck = Deck::parse(text, "file");
         assert_eq!(deck.name, "Test Deck");
-        assert_eq!(deck.commander, vec![Line { count: 1, name: "Edgar Markov".into(), set: Some("C17".into()), art: None }]);
+        assert_eq!(
+            deck.commander,
+            vec![Line { count: 1, name: "Edgar Markov".into(), set: Some("C17".into()), art: None }]
+        );
         assert_eq!(deck.main[0].art.as_deref(), Some("1"));
         assert_eq!(deck.main.len(), 2);
         assert_eq!(deck.main_count(), 6);
@@ -388,7 +395,8 @@ mod tests {
 
     #[test]
     fn paths_stay_in_their_folder() {
-        let folders = Folders { res: PathBuf::from("/nowhere"), own: PathBuf::from("/nowhere/own").into(), forge_user: None };
+        let folders =
+            Folders { res: PathBuf::from("/nowhere"), own: PathBuf::from("/nowhere/own").into(), forge_user: None };
         assert!(folders.read(Source::Own, "../secret.dck").is_err());
         assert!(folders.read(Source::ForgeUser, "a.dck").is_err());
     }

@@ -309,8 +309,7 @@ impl Index {
             let mut artists: Vec<String> = all.iter().map(|p| p.artist.to_lowercase()).collect();
             artists.sort();
             artists.dedup();
-            let default =
-                printings.default_of(&name).and_then(|d| all.iter().position(|p| p == d)).unwrap_or_default();
+            let default = printings.default_of(&name).and_then(|d| all.iter().position(|p| p == d)).unwrap_or_default();
             let funny = !editions.is_empty() && editions.iter().all(|e| printings.editions[*e].kind == "Funny");
             let core = &front.types.core;
             let subs = &front.types.subtypes;
@@ -537,7 +536,10 @@ impl Index {
 
     /// Which of a card's printings a new deck line gets, by the rule of the settings.
     pub fn default_of(&self, item: &Item) -> usize {
-        self.printings.default_of(&item.name).and_then(|d| item.printings.iter().position(|p| p == d)).unwrap_or(item.default)
+        self.printings
+            .default_of(&item.name)
+            .and_then(|d| item.printings.iter().position(|p| p == d))
+            .unwrap_or(item.default)
     }
 
     /// What the window shows of a card in a list: `print` is the printing to show, else the default one.
@@ -747,9 +749,17 @@ enum Term {
     Word(String, String),
     Exact(String),
     Text(Field, Pat),
-    Color { identity: bool, cmp: Cmp, val: ColorVal },
+    Color {
+        identity: bool,
+        cmp: Cmp,
+        val: ColorVal,
+    },
     Num(Stat, Cmp, NumVal),
-    Mana { cmp: Cmp, generic: i32, symbols: Vec<String> },
+    Mana {
+        cmp: Cmp,
+        generic: i32,
+        symbols: Vec<String>,
+    },
     Is(u64),
     Rarity(Cmp, u8),
     EverRarity(u8),
@@ -827,7 +837,13 @@ fn colors_match(have: u8, identity: bool, cmp: Cmp, val: &ColorVal) -> bool {
             let sup = q & !have == 0;
             if cmp == Cmp::Colon {
                 // colour: at least these; identity: within these. `c` alone: no colour at all
-                if identity { sub } else if *q == 0 { have == 0 } else { sup }
+                if identity {
+                    sub
+                } else if *q == 0 {
+                    have == 0
+                } else {
+                    sup
+                }
             } else {
                 cmp.sets(sub, sup)
             }
@@ -1493,7 +1509,10 @@ mod tests {
         assert_eq!(split_term("c!=rg"), Some(("c", "!=", "rg")));
         assert_eq!(split_term("bolt"), None);
         assert_eq!(split_term("!fire"), None);
-        assert_eq!(split_pieces("f:modern (t:elf or t:goblin) -c:r bolt"), ["f:modern", "(t:elf or t:goblin)", "-c:r", "bolt"]);
+        assert_eq!(
+            split_pieces("f:modern (t:elf or t:goblin) -c:r bolt"),
+            ["f:modern", "(t:elf or t:goblin)", "-c:r", "bolt"]
+        );
     }
 
     #[test]

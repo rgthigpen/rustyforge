@@ -305,7 +305,10 @@ mod tests {
         assert_eq!(s.stops_theirs, THEIRS);
         assert!(s.mana_stop && s.try_first && s.ask_pass && s.forge_decks && !s.illegal_play);
         assert_eq!((s.pace.as_str(), s.printing.as_str(), s.from.as_str()), ("quick", "newest", "main"));
-        assert_eq!((s.sick.as_str(), s.shape.as_str(), s.card_size.as_str(), s.log.as_str()), ("marked", "keep", "usual", "hidden"));
+        assert_eq!(
+            (s.sick.as_str(), s.shape.as_str(), s.card_size.as_str(), s.log.as_str()),
+            ("marked", "keep", "usual", "hidden")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -313,7 +316,8 @@ mod tests {
     fn settings_are_written_and_read_back() {
         let dir = scratch("new-settings");
         let file = dir.join("deeper").join("settings.json");
-        let mut s = Settings { name: "Bo".into(), pace: "slow".into(), wait_ms: 1000, mana_stop: false, ..Settings::default() };
+        let mut s =
+            Settings { name: "Bo".into(), pace: "slow".into(), wait_ms: 1000, mana_stop: false, ..Settings::default() };
         s.stops_theirs[0] = true;
         s.keys.insert("log".into(), "K".into());
         save(&file, &s).expect("saved");
