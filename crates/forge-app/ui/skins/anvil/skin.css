@@ -411,3 +411,43 @@ body[data-sick=grey] .card.sick > .face { filter: grayscale(1) brightness(.62); 
 .order-window .order-card { box-shadow: -6px 0 14px rgba(0, 0, 0, .6); }
 .order-window .order-card.held { box-shadow: 0 14px 30px rgba(0, 0, 0, .85), 0 0 18px rgba(255, 140, 26, .5); }
 .order-window .order-plain { background: #23272b; color: var(--ink); font-family: var(--gothic); border: 2px solid #050506; border-radius: 8px; }
+
+/* ---- what is under the mouse can be clicked: it shows (motion.js sets --tt, 100 ms, or 0s for "at once") ----
+   One way for each kind: words lift, turn gold and have a molten line grow under them; round marks grow; the molten
+   buttons grow and go down when pressed; blocks (piles, life totals, spots) lift and brighten. A word that is chosen
+   only lifts. Only the keyboard's focus shows the same. `.is-hover` is `:hover` for pictures from a script. The
+   lift is `translate` and the growth `scale`, which add to the `transform` that some of these carry (tilted words). */
+:where(#stage button) { position: relative; }
+#stage button:disabled, #stage button[aria-disabled="true"], #stage button.later { cursor: default; }
+
+/* words and links: menu items, corner words, underlined words, choices, tabs, steps, set codes, ways, formats */
+#stage button:not(:disabled, [aria-disabled="true"], .billet, .act, .step-button, .dk-step, .dk-next, .dk-mark, .dk-handle, .dk-nub, .color, .die, .dk-slot, .deck-spot, .hollow, .shape, .sbox, .library, .caps, .later, .can:not(.way)) { transition: color var(--tt, 100ms) ease-out, translate var(--tt, 100ms) ease-out; }
+#stage button:not(:disabled, [aria-disabled="true"], .billet, .act, .step-button, .dk-step, .dk-next, .dk-mark, .dk-handle, .dk-nub, .color, .die, .dk-slot, .deck-spot, .hollow, .shape, .sbox, .library, .caps, .later, .can:not(.way))::before { content: ""; position: absolute; inset: -2px -2px -4px; }
+#stage button:not(:disabled, [aria-disabled="true"], .billet, .act, .step-button, .dk-step, .dk-next, .dk-mark, .dk-handle, .dk-nub, .color, .die, .dk-slot, .deck-spot, .hollow, .shape, .sbox, .library, .caps, .later, .can:not(.way))::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; border-radius: 1px; pointer-events: none;
+  background: linear-gradient(90deg, #ff7d1c, #ffe3a0); transform: scaleX(0); transform-origin: 0 50%; transition: transform var(--tt, 100ms) ease-out; }
+#stage button:not(:disabled, [aria-disabled="true"], .billet, .act, .step-button, .dk-step, .dk-next, .dk-mark, .dk-handle, .dk-nub, .color, .die, .dk-slot, .deck-spot, .hollow, .shape, .sbox, .library, .caps, .later, .can:not(.way)):is(:hover, .is-hover, :focus-visible) { translate: 0 -2px; outline: none; }
+#stage button:not(:disabled, [aria-disabled="true"], .billet, .act, .step-button, .dk-step, .dk-next, .dk-mark, .dk-handle, .dk-nub, .color, .die, .dk-slot, .deck-spot, .hollow, .shape, .sbox, .library, .caps, .later, .can:not(.way), .on, [aria-pressed="true"], [aria-checked="true"]):is(:hover, .is-hover, :focus-visible) { color: var(--gold); }
+#stage button:not(:disabled, [aria-disabled="true"], .billet, .act, .step-button, .dk-step, .dk-next, .dk-mark, .dk-handle, .dk-nub, .color, .die, .dk-slot, .deck-spot, .hollow, .shape, .sbox, .library, .caps, .later, .can:not(.way), .on, [aria-pressed="true"], [aria-checked="true"]):is(:hover, .is-hover, :focus-visible)::after { transform: scaleX(1); }
+#stage button:not(:disabled, [aria-disabled="true"], .billet, .act, .step-button, .dk-step, .dk-next, .dk-mark, .dk-handle, .dk-nub, .color, .die, .dk-slot, .deck-spot, .hollow, .shape, .sbox, .library, .caps, .later, .can:not(.way)):active { translate: 0 1px; }
+
+/* round marks, pips, gems, steppers, arrows, the handle on the crack, the scroll nub, slots, dice: they grow */
+#stage :is(.step-button, .dk-step, .dk-next, .dk-mark, .dk-handle, .dk-nub, .color, .die, .dk-slot):not(:disabled) { transition: scale var(--tt, 100ms) ease-out, color var(--tt, 100ms) ease-out; }
+#stage :is(.step-button, .dk-step, .dk-next, .dk-mark, .dk-handle, .dk-nub, .color, .die, .dk-slot):not(:disabled):is(:hover, .is-hover, :focus-visible) { scale: 1.1; outline: none; filter: brightness(1.25); }
+#stage :is(.step-button, .dk-step, .dk-next):not(:disabled):is(:hover, .is-hover, :focus-visible) { color: var(--gold); filter: none; }
+#stage :is(.step-button, .dk-step, .dk-next, .dk-mark, .dk-handle, .dk-nub, .color, .die, .dk-slot):not(:disabled):active { scale: 1.03; }
+
+/* the molten buttons: a little bigger under the mouse, and down while pressed */
+#stage :is(.billet, .act):not(:disabled) { transition: scale var(--tt, 100ms) ease-out, translate var(--tt, 100ms) ease-out; }
+#stage :is(.billet, .act):not(:disabled):is(:hover, .is-hover, :focus-visible) { scale: 1.04; outline: none; }
+#stage :is(.billet, .act):not(:disabled):active { scale: .98; translate: 0 2px; }
+
+/* blocks that are buttons: piles, spots, fields, life totals and players that can be picked */
+#stage :is(.deck-spot, .hollow, .shape, .sbox, .library, .caps, .can:not(.card, .way)):not(:disabled, .later) { transition: translate var(--tt, 100ms) ease-out, scale var(--tt, 100ms) ease-out; }
+#stage :is(.deck-spot, .hollow, .shape, .sbox, .library, .caps, .can:not(.card, .way)):not(:disabled, .later):is(:hover, .is-hover, :focus-visible) { translate: 0 -2px; scale: 1.03; filter: brightness(1.18); outline: none; }
+#stage :is(.deck-spot, .hollow, .shape, .sbox, .library, .caps, .can:not(.card, .way)):not(:disabled, .later):active { translate: 0 1px; scale: 1; }
+#stage .life.can:is(:hover, .is-hover) { color: #fff3d6; }
+
+/* the line under a field brightens */
+#stage :is(input, textarea, select):not(:disabled):is(:hover, .is-hover, :focus-visible) { background-image: linear-gradient(var(--ember), var(--ember)); background-size: 100% 2px; background-repeat: no-repeat; background-position: 0 100%; }
+#stage :is(input, textarea, select) { cursor: text; }
+#stage select { cursor: pointer; }

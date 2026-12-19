@@ -142,9 +142,6 @@
 
 /* the stats, a steel plate pulled up over the piles: its steel is the whole page's, clipped to the plate */
 .dk-stats { left: 0; top: 0; width: 1440px; height: 900px; z-index: 12; }
-.dk-stats.rise { animation: dk-rise 180ms ease-out; }
-@keyframes dk-rise { from { transform: translateY(40px); } }
-@media (prefers-reduced-motion: reduce) { .dk-stats.rise { animation: none; } }
 .dk-stats > * { position: absolute; pointer-events: none; }
 .dk-stats > .dk-stats-shadow { left: 0; top: 0; width: 1440px; height: 900px; pointer-events: none; }
 .dk-stats-steel { left: 0; top: 0; width: 1440px; height: 900px; pointer-events: auto; position: absolute; }

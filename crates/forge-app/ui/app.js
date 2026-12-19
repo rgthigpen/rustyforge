@@ -61,6 +61,7 @@
     const s = settings();
     document.body.dataset.sick = s.sick ?? "marked";
     document.body.style.setProperty("--move", { "at once": "0s", slow: ".7s" }[s.moves] ?? ".25s");
+    window.Motion.use(s.moves);
     ui.scale = { small: 0.85, large: 1.15 }[s.card_size] ?? 1;
     ui.fill = s.shape === "fill";
     stage.classList.toggle("fill", ui.fill);
@@ -1054,7 +1055,7 @@
   }
 
   function logPanel() {
-    return overlay((inner) => {
+    const veil = overlay((inner) => {
       inner.append(el("div", "panel-title", { position: "absolute", left: "40px", top: "24px", fontSize: "40px" }, "Log"));
       const lines = ui.board?.log ?? [];
       inner.append(el("div", "log word", { position: "absolute", color: "var(--ink-soft)" }, lines.join("\n")));
@@ -1062,6 +1063,8 @@
       Object.assign(shut.style, { position: "absolute", right: "40px", top: "24px", left: "auto", bottom: "auto", width: "auto" });
       inner.append(shut);
     });
+    veil.dataset.win = "log";
+    return veil;
   }
 
   let drawn = null;
@@ -1101,11 +1104,29 @@
     return el("div", "score whose", { zIndex: 1700 }, text);
   }
 
+  // what the table showed at the last drawing, for the cards to move from (motion.js)
+  let before = null;
+
+  // where the cards of a board belong, for the table's motion: whose each is, whose graveyard it lies in, which are tokens
+  function belonging(board) {
+    const owner = new Map(), yards = new Map(), tokens = new Set();
+    for (const p of board?.players ?? []) {
+      for (const c of [...(p.battlefield ?? []), ...(p.me ? p.hand_cards ?? [] : [])]) { owner.set(c.id, p.id); if (c.token) tokens.add(c.id); }
+      for (const c of p.graveyard ?? []) yards.set(c.id, p.id);
+    }
+    for (const it of board?.stack ?? []) if (it.card?.id != null && it.who != null) owner.set(it.card.id, it.who);
+    return { owner, yards, tokens };
+  }
+
   function draw() {
     if (ui.screen) {
+      before = null;
+      ui.arrowsSeen = null;
       window.Menus.draw(stage, host);
+      window.Motion.screen(stage, window.Menus.state.screen);
       return;
     }
+    window.Motion.table();
     ui.play = play();
     drawn = window.Table.draw(stage, ui);
     aim.replaceChildren();
@@ -1121,6 +1142,11 @@
     else if (settings().log === "beside" && ui.board?.log?.length) {
       stage.append(el("div", "log-beside", null, ui.board.log.slice(-14).join("\n")));
     }
+    // the motion: only what changed since the last drawing looks as if it came from elsewhere
+    ui.arrowsSeen = drawn.arrowKeys;
+    window.Motion.arrows(stage);
+    window.Motion.windows(stage);
+    before = window.Motion.glide(stage, before, belonging(ui.play?.board ?? ui.board));
   }
 
   // a new question: what combat starts from

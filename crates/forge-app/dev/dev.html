@@ -76,11 +76,13 @@ window.__TAURI__ = {
       return null;
     },
   },
-  event: { listen: () => Promise.resolve(() => {}) },
+  // the handlers are kept, so that a script can send the page an event (window.__listen.ask({ payload }))
+  event: { listen: (name, f) => { (window.__listen ??= {})[name] = f; return Promise.resolve(() => {}); } },
 };
 </script>
 <script src="../ui/skins/anvil/skin.js"></script>
 <script src="../ui/steel.js"></script>
+<script src="../ui/motion.js"></script>
 <script src="../ui/table.js"></script>
 <script src="../ui/settings.js"></script>
 <script src="../ui/update.js"></script>

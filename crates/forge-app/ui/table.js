@@ -377,6 +377,8 @@ window.Table = (() => {
   function library(ctx, p, x, y, w, turn) {
     const e = el("button", "library", { left: px(x), top: px(y), width: px(w), height: px(w * 1.4), fontSize: px(w * 0.52), transform: `rotate(${turn}deg)`, zIndex: 50 }, String(p.library));
     e.setAttribute("aria-label", `${p.me ? "Your" : p.name + "'s"} library, ${p.library} cards`);
+    // where a card that is drawn from it, or put on the table from it, comes from (motion.js)
+    e.dataset.library = p.id;
     ctx.layer.append(e);
   }
 
@@ -388,7 +390,7 @@ window.Table = (() => {
   }
 
   // a pile in a zone: its top card, if any, and how many there are
-  function zonePile(ctx, cards, x, y, size, label, open) {
+  function zonePile(ctx, cards, x, y, size, label, open, pid) {
     // what may be cast from there lies on top, else the newest
     const last = cards.find((c) => ctx.lit.get(c.id) === "usable") ?? cards[cards.length - 1];
     if (last) {
@@ -396,7 +398,8 @@ window.Table = (() => {
       e.classList.add("zone-top");
     }
     if (cards.length || label.startsWith("Graveyard")) {
-      word(ctx, `${label} ${cards.length}`, x - 14, y + size * 1.4 + 8, { size: 19, button: true, onclick: open, label: label });
+      const w = word(ctx, `${label} ${cards.length}`, x - 14, y + size * 1.4 + 8, { size: 19, button: true, onclick: open, label: label });
+      if (pid != null && label === "Graveyard") w.dataset.yard = pid;
     }
   }
 
@@ -435,7 +438,7 @@ window.Table = (() => {
     if (!g.multi) {
       library(ctx, p, 34, 30, 78, 2);
       top(ctx, p, 34, 30, 78);
-      zonePile(ctx, p.graveyard, 150, 52, 72, "Graveyard", open);
+      zonePile(ctx, p.graveyard, 150, 52, 72, "Graveyard", open, p.id);
       if (p.exile.length) zonePile(ctx, p.exile, 150, 236, 60, "Exile", open);
       commandZone(ctx, p, 250, 30, 60);
       const after = backs(ctx, p.hand - (p.seen?.length ?? 0), 560, -52, 62, 34, 7);
@@ -456,7 +459,7 @@ window.Table = (() => {
     // a plate of its own: the library and who it is on the left, their cards to the right
     library(ctx, p, x0 + 30, 26, 54, 1.5 - k);
     top(ctx, p, x0 + 30, 26, 54);
-    word(ctx, `Graveyard ${p.graveyard.length}`, x0 + 26, 112, { button: true, onclick: open, label: `${p.name}'s graveyard` });
+    word(ctx, `Graveyard ${p.graveyard.length}`, x0 + 26, 112, { button: true, onclick: open, label: `${p.name}'s graveyard` }).dataset.yard = p.id;
     if (p.exile.length) word(ctx, `Exile ${p.exile.length}`, x0 + 26, 136, { button: true, onclick: open, label: `${p.name}'s exile` });
     const after = backs(ctx, p.hand - (p.seen?.length ?? 0), x0 + 150, -34, 44, 20, 4);
     [...(p.seen ?? []), ...p.shown].forEach((c, i) => card(c, 58, { x: after + 8 + i * 52, y: -10, turn: -3 + i * 2.5, z: 48, eye: true }, ctx));
@@ -512,7 +515,7 @@ window.Table = (() => {
       glyph(ctx, "CMD", 868, 700, 24, "var(--ink)");
       word(ctx, casts + "×", 898, 696, { size: 26, weight: 600, big: true });
     }
-    zonePile(ctx, p.graveyard, 976, 580, 72, "Graveyard", open);
+    zonePile(ctx, p.graveyard, 976, 580, 72, "Graveyard", open, p.id);
     library(ctx, p, 1078, 590, 72, -2);
     top(ctx, p, 1078, 590, 72);
     if (p.exile.length) zonePile(ctx, p.exile, 1176, 592, 72, "Exile", open);
@@ -729,15 +732,21 @@ window.Table = (() => {
   }
 
   function arrows(ctx) {
+    ctx.arrowKeys = new Set();
     if (!ctx.arrows.length) return;
-    const parts = ctx.arrows.map(([from, to, w, metal]) => {
+    const drawn = [], fresh = [];
+    for (const [from, to, w, metal] of ctx.arrows) {
       const mx = (from[0] + to[0]) / 2, my = (from[1] + to[1]) / 2;
       const dx = to[0] - from[0], dy = to[1] - from[1];
       const bend = [mx - dy * 0.18, my + dx * 0.18];
-      return window.Skin.arrow(from, bend, to, w, metal);
-    });
-    const svg = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true" style="position:absolute;left:0;top:0;pointer-events:none;z-index:900">${parts.join("")}</svg>`;
-    ctx.layer.insertAdjacentHTML("beforeend", svg);
+      const key = JSON.stringify([from, to]);
+      ctx.arrowKeys.add(key);
+      // an arrow that was not there at the last drawing is a picture of its own, so that it can grow from its source
+      (ctx.arrowsSeen && !ctx.arrowsSeen.has(key) ? fresh : drawn).push([window.Skin.arrow(from, bend, to, w, metal), from]);
+    }
+    const svg = (parts, extra = "") => `<svg ${extra} width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true" style="position:absolute;left:0;top:0;pointer-events:none;z-index:900">${parts}</svg>`;
+    if (drawn.length) ctx.layer.insertAdjacentHTML("beforeend", svg(drawn.map((a) => a[0]).join("")));
+    for (const [part, from] of fresh) ctx.layer.insertAdjacentHTML("beforeend", svg(part, `class="fresh" data-from="${Math.round(from[0])} ${Math.round(from[1])}"`));
   }
 
   // which cards the question is about, to light them
@@ -817,6 +826,9 @@ window.Table = (() => {
     return byId;
   }
 
+  // a window over the table: motion.js lets it fade in when it opens
+  const win = (e, name) => { e.dataset.win = name; return e; };
+
   // draws `board` into `stage`; `ui` has the question, what is open, and what to do when something is clicked
   function draw(stage, ui) {
     stage.replaceChildren();
@@ -838,7 +850,7 @@ window.Table = (() => {
     const ctx = {
       layer, at: new Map(), boxes: new Map(), lives: new Map(), stackAt: [], arrows: [], laid: 0, ask: ui.ask, picture: ui.picture, openZone: ui.openZone,
       lit: play.lit ?? lights(ui.ask), marks: play.marks, litPlayers: play.litPlayers, onCard: play.onCard, onPlayer: play.onPlayer, ghost: play.ghost, tips: play.tips,
-      extraArrows: play.arrows, byId: cardsOf(board), onItem: play.onItem, litItems: play.litItems,
+      extraArrows: play.arrows, arrowsSeen: ui.arrowsSeen, byId: cardsOf(board), onItem: play.onItem, litItems: play.litItems,
       me: board?.me, stopsOf: ui.stopsOf, onStop: ui.onStop, onStopWindow: ui.openStops, scale: ui.scale ?? 1,
     };
     if (board) {
@@ -849,8 +861,8 @@ window.Table = (() => {
       combat(ctx, board);
       tags(ctx, play);
       arrows(ctx);
-      if (ui.zone != null && board.players[ui.zone]) stage.append(zoneViewer(ctx, board, ui.zone, ui.closeZone));
-      if (ui.stopWin != null && board.players[ui.stopWin]) stage.append(stopWindow(ctx, board, ui.stopWin, ui.closeStops));
+      if (ui.zone != null && board.players[ui.zone]) stage.append(win(zoneViewer(ctx, board, ui.zone, ui.closeZone), "zone"));
+      if (ui.stopWin != null && board.players[ui.stopWin]) stage.append(win(stopWindow(ctx, board, ui.stopWin, ui.closeStops), "stops"));
     }
     return ctx;
   }

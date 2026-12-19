@@ -70,7 +70,7 @@ window.Steel = (() => {
     box.className = "steel";
     Object.assign(box.style, { width: d.W + "px", height: d.H + "px" });
     const at = (c) => Object.assign(c.style, { left: -px + "px", top: -py + "px", width: w + "px", height: h + "px" });
-    at(place(box, picture(d.base, w, h)));
+    if (d.base) at(place(box, picture(d.base, w, h)));
     if (d.over) {
       const k = picture(d.over, w, h);
       const before = kind ? last[kind] : null;

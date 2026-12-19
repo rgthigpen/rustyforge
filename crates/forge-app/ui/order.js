@@ -48,6 +48,7 @@ window.Order = (() => {
     const x0 = PLATE.x + (PLATE.w - G.total) / 2, y0 = PLATE.y + 180;
     const H = Math.round(G.size * 1.4);
     const veil = el("div", "order-window", { position: "absolute", left: "0px", top: "0px", width: px(W), height: "900px", zIndex: 1300 });
+    veil.dataset.win = "order";
     veil.append(el("div", "dk-scrim", { position: "absolute", left: "0px", top: "0px", width: px(W), height: "900px" }));
     const plate = el("div", "dk-plate", { position: "absolute", left: px(PLATE.x), top: px(PLATE.y), width: px(PLATE.w), height: px(PLATE.h), overflow: "hidden", borderRadius: "6px" });
     plate.append(window.Steel(window.Skin.slab()));

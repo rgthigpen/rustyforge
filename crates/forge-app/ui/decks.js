@@ -256,24 +256,34 @@ window.Decks = (() => {
     return pts[i - 1][1] + ((pts[i][1] - pts[i - 1][1]) * (x - pts[i - 1][0])) / (pts[i][0] - pts[i - 1][0]);
   }
 
-  function slab(y0) {
+  // the slab is four pictures, over each other as `Skin.slab` draws them in one: the steel with the plate, the heat of the
+  // horizontal crack, the vertical crack, and the horizontal crack. The heat and the crack slide to their new height when
+  // the results are pulled down or pushed up (see setBrowse); the others stay.
+  const PARTS = ["metal", "glow", "forks", "crack"];
+  function slabPart(y0, part) {
     const V = [];
     for (let y = -20, i = 0; y <= 930; y += 70, i += 1) V.push([346 + (i ? JAG[i % JAG.length] * 0.7 : 0), y]);
     const H = [[346, y0 - 2], ...crackPts(y0, 6).filter((p) => p[0] > 380)];
     const hot = H.slice(0, 4);
     const steel = window.Steel(window.Skin.slab({
-      crack: H, forks: [V], plates: [{ pts: [[-20, -20], ...V, [-20, 930]], shade: 0.2 }],
+      part, crack: H, forks: [V], plates: [{ pts: [[-20, -20], ...V, [-20, 930]], shade: 0.2 }],
       glows: [{ pts: hot, w: 40, o: 0.55 }], warm: hot, hot: hot.slice(0, -1), white: hot.slice(0, -2),
     }));
-    steel.classList.add("svg-layer");
+    if (part !== "metal") steel.classList.add("bare");
     return steel;
+  }
+
+  function slab(y0) {
+    const both = el("div", "svg-layer");
+    both.append(...PARTS.map((k) => slabPart(y0, k)));
+    return both;
   }
 
   // the other crack is drawn once in the background, so that pulling the results down or up has it at once
   const warmed = new Set();
   function warm() {
     const y = crackY(!s.browse);
-    if (!warmed.has(y)) { warmed.add(y); setTimeout(() => slab(y), 600); }
+    if (!warmed.has(y)) { warmed.add(y); setTimeout(() => { slabPart(y, "glow"); slabPart(y, "crack"); }, 600); }
   }
 
   function draw(stage, h) {
@@ -453,7 +463,7 @@ window.Decks = (() => {
     card(L, c, size, x, y, TILT[i % TILT.length], {
       op: full ? 0.42 : 1, look: later ? "dim" : s.armed != null ? "usable" : undefined,
       title: c.name + (later ? "\ncan't be played yet" : ""),
-      onclick: () => (later ? lookAt(c.name) : pick(c)),
+      onclick: (ev) => (later ? lookAt(c.name, ev?.currentTarget) : pick(c, ev?.currentTarget)),
       look2: () => lookAt(c.name),
     });
     if (inDeck) badge(L, inDeck, x - 9, y + Math.round(size * 1.4) - 29);
@@ -559,7 +569,10 @@ window.Decks = (() => {
   }
 
   // a card clicked in the results: into the deck, or into the command zone while a place there is open
-  function pick(c) {
+  function pick(c, from) {
+    const M = window.Motion;
+    // the card flies on, as a copy, to its pile (or to the count while the deck is a strip); measured before it is redrawn
+    const a = from && M.on() ? M.rect(from) : null;
     if (s.armed != null) {
       const p = c.set ? { set: c.set, number: c.number } : null;
       s.draft.commander[s.armed] = { name: c.name, count: 1, set: p?.set ?? null, art: p ? `[${p.number}]` : null };
@@ -571,6 +584,11 @@ window.Decks = (() => {
     }
     bump(c.name, 1, "main");
     paintResults(c.name);
+    if (a) {
+      const to = nodes.deck.querySelector(`:scope > .card[data-k="main|${c.name.replace(/"/g, '\\"')}"]`);
+      const b = to ? M.place(to) : s.browse && nodes.deck.querySelector(".dk-count-n") ? M.rect(nodes.deck.querySelector(".dk-count-n")) : null;
+      if (b) M.flight(from, a, to ? b : { ...b, x: b.x - 10, y: b.y - 10, w: a.w * 0.35 }, { time: 200 });
+    }
   }
 
   // ---- the deck under the crack ---------------------------------------------------------------------------------
@@ -617,18 +635,57 @@ window.Decks = (() => {
     // the deck waits as it is; what is only open over it is closed
     if (down) { s.stats.on = false; s.types = false; }
     grid = null;
-    nodes.layer.parentNode.firstChild.replaceWith(slab(crackY()));
+    // everything is at its new place at once; the crack, the handle, the results and the piles only look as if they
+    // came from the old height (the steel that stays is not touched)
+    const M = window.Motion, dy = crackY(!down) - crackY(down);
+    const was = M.on() && nodes.deck.firstChild ? M.copy(nodes.deck) : null;
+    const top0 = parseFloat(nodes.handle.style.top);
+    const both = nodes.layer.parentNode.firstChild;
+    const moving = ["glow", "crack"].map((k) => slabPart(crackY(), k));
+    both.children[1].replaceWith(moving[0]);
+    both.children[3].replaceWith(moving[1]);
     warm();
     headAt();
     handleAt();
     nodes.results.replaceChildren();
+    quiet = true;
     paintDeck();
+    quiet = false;
     search();
+    for (const e of moving) M.go(e, [{ transform: `translateY(${dy}px)` }, { transform: "none" }], 220, { kind: "slab" });
+    M.go(nodes.handle, [{ transform: `translateY(${top0 - parseFloat(nodes.handle.style.top)}px)` }, { transform: "none" }], 220, { kind: "slab" });
+    M.go(nodes.results, [{ transform: `translateY(${dy}px)`, opacity: 0.4 }, { transform: "none", opacity: 1 }], 220, { kind: "slab" });
+    if (down) {
+      // the piles go down and fade, as a copy over the strip that takes their place
+      if (was) fadeAway(was, -dy, 220);
+    } else M.go(nodes.deck, [{ transform: `translateY(${dy}px)`, opacity: 0 }, { transform: "none", opacity: 1 }], 220, { kind: "slab" });
+  }
+
+  // the cards of the piles by section and name, as they lie now (motion.js): the layout, a card added or taken out moves
+  // the others, which slide from where they were; and the count pulses when it changed
+  let quiet = false, counted = null;
+  const pileCards = (L) => new Map([...L.querySelectorAll(":scope > .card[data-k]")].map((e) => [e.dataset.k, { e, ...window.Motion.place(e) }]));
+  function glide(L, before) {
+    const M = window.Motion, now = pileCards(L);
+    if (!M.on() || !before || quiet || !before.size || !now.size) return;
+    const p = M.plan(before, now);
+    if (!p) return;
+    for (const [k, sh] of p.moved) M.slide(now.get(k).e, sh);
+    for (const k of p.came) M.slide(now.get(k).e, { dx: 0, dy: 0, from: 0, to: 0, k: 0.9, fade: 0 }, 160);
+    for (const k of p.gone) M.ghost(before.get(k).e, before.get(k), null, 160, true);
+  }
+
+  // the count of cards pulses when it changes
+  function tally(L) {
+    const n = L.querySelector(".dk-count-n");
+    if (n && counted != null && n.textContent !== counted && !quiet) window.Motion.pulse(n, 1.2, 220);
+    counted = n ? n.textContent : counted;
   }
 
   function paintDeck() {
     const L = nodes.deck;
     if (!L) return;
+    const was = pileCards(L);
     L.replaceChildren();
     const d = s.draft;
     const v = s.view;
@@ -636,7 +693,7 @@ window.Decks = (() => {
     if (nodes.name && document.activeElement !== nodes.name) nodes.name.value = d.name;
     nodes.statsButton?.classList.toggle("on", s.stats.on);
     nodes.statsButton?.setAttribute("aria-pressed", s.stats.on ? "true" : "false");
-    if (s.browse) { deckStrip(L); return; }
+    if (s.browse) { deckStrip(L); tally(L); return; }
     // the format, or the Commander variants along the crack
     if (cmd) {
       const row = el("div", "dk-variants", { left: "376px", top: "208px" });
@@ -698,6 +755,8 @@ window.Decks = (() => {
     piles(L);
     if (s.stats.on) statsPlate(L);
     if (s.types) typeList(L, cmd);
+    glide(L, was);
+    tally(L);
   }
 
   // the deck while the results are pulled down: how many cards, how many in each group of the piles, and Save if it is not
@@ -725,11 +784,25 @@ window.Decks = (() => {
 
   // ---- the stats: a steel plate pulled up over the piles -------------------------------------------------------------
 
+  // a copy of something that was drawn, over the screen, goes `dy` down while it fades, and is gone
+  function fadeAway(node, dy, time = 180) {
+    const M = window.Motion;
+    const wrap = el("div", "layer menus decks flying");
+    const part = el("div", "dk-part");
+    part.append(node);
+    wrap.append(part);
+    M.layer().append(wrap);
+    M.go(wrap, [{ transform: "none", opacity: 1 }, { transform: `translateY(${dy}px)`, opacity: 0 }], time, { kind: "away", done: () => wrap.remove() }) ?? wrap.remove();
+  }
+
   // a new hand each time it is pulled up
   function toggleStats() {
+    // closed, the plate goes down again as a copy while the piles are there at once
+    const was = s.stats.on && window.Motion.on() ? nodes.deck.querySelector(":scope > .dk-stats") : null;
+    if (was) fadeAway(window.Motion.copy(was), 40);
     s.stats.on = !s.stats.on;
     s.stats.rise = s.stats.on;
-    if (s.stats.on) { s.stats.seed = Math.floor(Math.random() * 1e9); s.stats.drawn = 0; }
+    if (s.stats.on) { s.stats.seed = Math.floor(Math.random() * 1e9); s.stats.drawn = 0; s.stats.deal = "all"; }
     // the stats are over the piles: the results go up first
     if (s.browse) setBrowse(false);
     else paintDeck();
@@ -753,7 +826,8 @@ window.Decks = (() => {
     const right = rim(x1, y0, x1, 930, 5).slice(1);
     const left = rim(x0, y0, x0, 930, 9);
     const hot = top.slice(0, 2);
-    const body = el("div", "dk-stats" + (s.stats.rise ? " rise" : ""));
+    const body = el("div", "dk-stats");
+    const rose = s.stats.rise;
     s.stats.rise = false;
     const steel = el("div", "dk-stats-steel", { clipPath: `inset(${y0 - 14}px ${1440 - x1 - 12}px 0 ${x0 - 12}px)` });
     steel.append(window.Steel(window.Skin.slab({
@@ -771,6 +845,16 @@ window.Decks = (() => {
     statsCurve(body, t, g);
     statsColors(body, t, g);
     statsHand(body, g, cmd);
+    if (rose) {
+      // the plate rises and its bars grow from their base
+      const M = window.Motion;
+      M.go(body, [{ transform: "translateY(40px)", opacity: 0.4 }, { transform: "none", opacity: 1 }], 180, { kind: "rise" });
+      for (const bar of body.querySelectorAll(".dk-st-bar")) {
+        const side = bar.classList.contains("color");
+        bar.style.transformOrigin = !side ? "50% 100%" : parseFloat(bar.style.left) < g.axis ? "100% 50%" : "0 50%";
+        M.go(bar, [{ transform: side ? "scaleX(0)" : "scaleY(0)" }, { transform: "none" }], 240, { kind: "grow", delay: 60 });
+      }
+    }
   }
 
   // a word of the plate; the plate's pieces do not take clicks except the hand's
@@ -843,16 +927,23 @@ window.Decks = (() => {
     s.stats.drawn = Math.max(0, cards.length - 7);
     const size = g.card;
     const apart = Math.min(size + 12, cards.length > 1 ? (g.right - g.x - size) / (cards.length - 1) : 0);
+    const deal = s.stats.deal;
+    s.stats.deal = null;
     cards.forEach((c, i) => {
-      card(layer, c, size, g.x + i * apart, g.hand + [2, 0, 3, 1, 0, 2, 1][i % 7], [-1, 0.5, -0.4, 0.8, -0.6, 0.4, -0.8][i % 7], { look2: () => lookAt(c.name), title: c.name });
+      const e = card(layer, c, size, g.x + i * apart, g.hand + [2, 0, 3, 1, 0, 2, 1][i % 7], [-1, 0.5, -0.4, 0.8, -0.6, 0.4, -0.8][i % 7], { look2: () => lookAt(c.name), title: c.name });
+      // dealt one after the other: a whole new hand, or the one card that was drawn
+      if (deal === "all" || (deal === "one" && i === cards.length - 1)) {
+        const t = e.style.transform;
+        window.Motion.go(e, [{ transform: `translateY(-16px) ${t}`, opacity: 0 }, { transform: t, opacity: 1 }], 160, { kind: "deal", delay: deal === "all" ? i * 25 : 0 });
+      }
     });
     const y = g.hand + Math.round(size * 1.4) + 14;
     const row = el("div", "dk-stats-hand", { left: px(g.x - 4), top: px(y) });
     const again = el("button", "dk-st-button", null, "New hand");
-    again.onclick = () => { s.stats.seed += 1; s.stats.drawn = 0; paintDeck(); };
+    again.onclick = () => { s.stats.seed += 1; s.stats.drawn = 0; s.stats.deal = "all"; paintDeck(); };
     const draw = el("button", "dk-st-button", null, "Draw");
     draw.disabled = left <= 0;
-    draw.onclick = () => { s.stats.drawn += 1; paintDeck(); };
+    draw.onclick = () => { s.stats.drawn += 1; s.stats.deal = "one"; paintDeck(); };
     row.append(again, draw);
     layer.append(row);
   }
@@ -913,7 +1004,7 @@ window.Decks = (() => {
       if (line && c) {
         card(L, c, size, x, y, turn, {
           title: `${c.name}${c.bad ? "\n" + c.bad : ""}`,
-          onclick: () => lookOrTake(`zone ${i}`, c.name, () => { s.draft.commander.splice(i, 1); changed(); }),
+          onclick: (ev) => lookOrTake(`zone ${i}`, c.name, () => { s.draft.commander.splice(i, 1); changed(); }, ev),
           look2: () => lookAt(c.name),
           look: s.armed === i ? "target" : undefined,
         });
@@ -1022,18 +1113,19 @@ window.Decks = (() => {
         const y = top + j * strip;
         const last = j === col.es.length - 1;
         const bad = c.bad;
-        card(L, c, size, x, y, 0, {
+        const ce = card(L, c, size, x, y, 0, {
           look: c.playable === false ? "dim" : undefined,
           title: `${c.name}${c.count > 1 ? " ×" + c.count : ""}${bad ? "\n" + bad : ""}${c.playable === false ? "\ncan't be played yet" : ""}`,
-          onclick: () => lookOrTake(`${e.which} ${c.name}`, c.name, () => bump(c.name, -1, e.which)),
+          onclick: (ev) => lookOrTake(`${e.which} ${c.name}`, c.name, () => bump(c.name, -1, e.which), ev),
           look2: () => lookAt(c.name),
         });
+        ce.dataset.k = `${e.which}|${c.name}`;
         if (bad) ember(L, x + 4, y + 2, size - 8, last ? cardH - 4 : strip - 2);
         if (c.count > 1 || bad) badge(L, c.count, x - (cmd ? 15 : 22), y - (cmd ? 2 : 1), cmd ? 23 : 26, !!bad);
         if (step >= size + 40) {
           const code = el("button", "dk-code", { left: px(x + size + 2), top: px(y + 2) }, c.set ?? "");
           code.setAttribute("aria-label", `${c.name}: printing ${c.set}. Choose another`);
-          code.onclick = () => lookAt(c.name);
+          code.onclick = (ev) => lookAt(c.name, ev.currentTarget);
           if (c.set) L.append(code);
         }
       });
@@ -1115,11 +1207,11 @@ window.Decks = (() => {
   // close look is over the card by then, so that click lands there
   const DOUBLE = 350;
   let first = null;
-  function lookOrTake(key, name, take) {
+  function lookOrTake(key, name, take, ev) {
     const now = performance.now();
     if (first && first.key === key && now - first.at < DOUBLE) { second(); return; }
     first = { key, at: now, take };
-    lookAt(name);
+    lookAt(name, ev?.currentTarget);
   }
 
   // the second of two quick clicks
@@ -1138,8 +1230,10 @@ window.Decks = (() => {
 
 
   let looking = 0;
-  function lookAt(name) {
+  function lookAt(name, from) {
     const n = ++looking;
+    // where the card was that is looked at: the big one grows from there
+    const where = from && window.Motion.on() && !s.look ? window.Motion.rect(from) : null;
     host.invoke("card_detail", { name }).then((c) => {
       if (n !== looking) return;
       const line = [...s.draft.main, ...s.draft.side, ...s.draft.commander].find((l) => l.name === name);
@@ -1152,17 +1246,20 @@ window.Decks = (() => {
         pick = at >= 0 ? at : anyInSet >= 0 ? anyInSet : pick;
       }
       s.look = { card: c, pick, page: Math.floor(pick / 16) };
-      paintLook();
+      paintLook(where ?? true);
     }).catch((e) => { s.status = String(e); paintPanel(); });
   }
 
   function closeLook() {
     s.look = null;
+    // it fades out as a copy; the rest is at its place at once
+    if (nodes.over?.firstChild && window.Motion.on()) fadeAway(window.Motion.copy(nodes.over), 0, 110);
     if (nodes.over) nodes.over.replaceChildren();
     paintResults();
   }
 
-  function paintLook() {
+  // `opening`: the look was just asked for, and the card grows from `opening` (where it was, if that is known)
+  function paintLook(opening) {
     const L = nodes.over;
     if (!L || !s.look) return;
     L.replaceChildren();
@@ -1175,6 +1272,14 @@ window.Decks = (() => {
     const big = { ...c, img: chosen ? chosen.img : c.img };
     const e = card(L, big, 300, 60, 56, -1.5, { look: c.playable ? undefined : "dim" });
     e.classList.add("dk-big");
+    if (opening) {
+      const M = window.Motion;
+      M.go(L, [{ opacity: 0 }, { opacity: 1 }], 140, { kind: "open" });
+      if (opening.w) {
+        const k = opening.w / 300, t = "rotate(-1.5deg)";
+        M.go(e, [{ transform: `translate(${opening.x + opening.w / 2 - 210}px, ${opening.y + opening.h / 2 - 266}px) ${t} scale(${k})` }, { transform: `translate(0px, 0px) ${t} scale(1)` }], 200, { kind: "grow" });
+      }
+    }
     L.append(el("div", "dk-credit", { left: "62px", top: "492px", width: "340px" }, [chosen?.artist, chosen ? `${chosen.set} ${chosen.number}` : ""].filter(Boolean).join(" · ")));
     const count = (which) => section(which).filter((l) => l.name === c.name).reduce((n, l) => n + l.count, 0);
     const print = chosen ? { set: chosen.set, number: chosen.number } : null;
@@ -1336,6 +1441,8 @@ window.Decks = (() => {
     refresh();
     L.append(billet("Search", 1168, 706, 268, 66, applyAdvanced));
     L.append(button("Cancel", 1168, 836, "underlined", closeAdvanced, { width: "268px", textAlign: "center" }));
+    // it fades in with its plate rising the first time, not at every change in it
+    if (!a.shown) { a.shown = true; window.Motion.open(L); }
   }
 
   function applyAdvanced() {

@@ -88,12 +88,15 @@ window.Skin = (() => {
   // the slab of the menus: the same steel, with its crack and plates and the heat in it, from what the layout says:
   // `crack` (the line), `forks` (more cracks), `plates` ({pts, shade}), `warm`, `hot` and `white` (the parts of the
   // crack that burn, ever hotter), `glows` ({pts, w, o}: heat under the steel), `sparks` ([x, y, r, hot]); without
-  // anything, plain steel
+  // anything, plain steel. `part` draws only some of it, as pictures that lie over each other, in this order: "metal" is
+  // the steel with its plates, "glow" the heat under the steel, "forks" the other cracks, "crack" the crack itself with
+  // its sparks. All but the first are on nothing, so that those that belong to one crack can slide together
   function slab(s = {}) {
     const W = 1440, H = s.h ?? 900, pad = [0, 0];
-    const base = metal(W, H, pad);
+    const only = s.part, has = (k) => !only || only === k;
+    const base = has("metal") ? metal(W, H, pad) : null;
     if (!s.crack) return { W, H, pad, base };
-    const plates = (s.plates ?? []).map((p) => `<path d="${line(p.pts)}Z" fill="#000000" opacity="${p.shade}"></path>`).join("");
+    const plates = !has("metal") ? [] : (s.plates ?? []).map((p) => `<path d="${line(p.pts)}Z" fill="#000000" opacity="${p.shade}"></path>`).join("");
     const cut = s.cut ?? 18;
     // `warm`, `hot` and `white` are one line, or several apart
     const each = (x) => (!x?.length ? [] : Array.isArray(x[0][0]) ? x : [x]);
@@ -104,10 +107,10 @@ window.Skin = (() => {
       ...each(s.hot).map((l) => [l, "#ff7d1c", 13]),
       ...each(s.white).map((l) => [l, "#ffe3a0", 6]),
     ];
-    const sparks = (s.sparks ?? []).map(([x, y, r, hot]) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${hot ? "#ffe3a0" : "#ff9d4d"}"></circle>`).join("");
-    const glows = (s.glows ?? []).map((g) => soft([[g.pts, "#ff5a14", g.w, g.o]])).join("");
-    const forks = (s.forks ?? []).map((f) => rough([[f, "#040405", cut]])).join("");
-    const over = `${open(W, H, pad)}${plates}${glows}${forks}${rough(crack)}${sparks}</svg>`;
+    const sparks = !has("crack") ? "" : (s.sparks ?? []).map(([x, y, r, hot]) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${hot ? "#ffe3a0" : "#ff9d4d"}"></circle>`).join("");
+    const glows = !has("glow") ? "" : (s.glows ?? []).map((g) => soft([[g.pts, "#ff5a14", g.w, g.o]])).join("");
+    const forks = !has("forks") ? "" : (s.forks ?? []).map((f) => rough([[f, "#040405", cut]])).join("");
+    const over = `${open(W, H, pad)}${plates}${glows}${forks}${has("crack") ? rough(crack) : ""}${sparks}</svg>`;
     many = 0;
     return { W, H, pad, base, over };
   }

@@ -41,6 +41,11 @@ html, body { margin: 0; height: 100%; overflow: hidden; }
 /* the card under the mouse, over everything (raise.js) */
 #raised { left: 0; top: 0; width: 1440px; height: 900px; pointer-events: none; z-index: 5000; }
 #raised * { pointer-events: none; }
+/* copies that fly, ghosts that fade (motion.js): over the table, never under the mouse, and not found by anything */
+#fly { left: 0; top: 0; width: 1440px; height: 900px; z-index: 4500; }
+#fly, #fly * { pointer-events: none !important; }
+#fly > .layer { position: absolute; }
+.steel.bare { background: none; }
 .count { position: absolute; text-align: center; font-weight: 800; line-height: 1; pointer-events: none; }
 .word { position: absolute; white-space: nowrap; }
 .life { position: absolute; line-height: .92; white-space: nowrap; }
@@ -124,3 +129,7 @@ body[data-sick=marked] .card .sickmark { display: block; }
 .order-window .order-plain { display: flex; align-items: center; justify-content: center; text-align: center; }
 .order-window .order-rule { height: 0; border-top: 3px solid; }
 .order-window.dragging { cursor: grabbing; }
+
+/* how long what the mouse points at takes to react: motion.js (the setting "moves"); none for reduced motion */
+body { --tt: 100ms; }
+@media (prefers-reduced-motion: reduce) { body { --tt: 0s !important; } }
