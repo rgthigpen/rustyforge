@@ -1065,7 +1065,8 @@
   }
 
   let drawn = null;
-  const aim = el("div", "aim", { zIndex: 950 });
+  // over the raised card too (raise.js), so that its point shows
+  const aim = el("div", "aim", { zIndex: 5001 });
 
   // the main menu in front of the table
   function openMenu() {

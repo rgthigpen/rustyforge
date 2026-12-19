@@ -38,6 +38,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; }
 
 .back, .library { position: absolute; box-sizing: border-box; }
 .library { display: flex; align-items: center; justify-content: center; }
+/* the card under the mouse, over everything (raise.js) */
+#raised { left: 0; top: 0; width: 1440px; height: 900px; pointer-events: none; z-index: 5000; }
+#raised * { pointer-events: none; }
 .count { position: absolute; text-align: center; font-weight: 800; line-height: 1; pointer-events: none; }
 .word { position: absolute; white-space: nowrap; }
 .life { position: absolute; line-height: .92; white-space: nowrap; }

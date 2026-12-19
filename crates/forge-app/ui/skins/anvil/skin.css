@@ -59,6 +59,8 @@ body { background: var(--room); color: var(--ink); font-family: var(--face); }
 .card.look-pay { box-shadow: var(--look-pay); }
 .card.look-dim { filter: brightness(.62); }
 .card .frame { color: #14120d; }
+/* the card under the mouse: a ring of bright cold steel, apart from the heat of what can be done with it */
+#raised > .card { outline: 4px solid #eef6fb; outline-offset: 3px; filter: drop-shadow(0 0 3px #000) drop-shadow(0 0 14px rgba(206, 226, 240, .75)); }
 .card .art { background: linear-gradient(160deg, rgba(255,255,255,.35), rgba(0,0,0,.35)), var(--frame); }
 .card .rules { background: #f6f1e4; color: #1b1811; }
 .card .pt { background: var(--pt-paper); color: #14120d; border: 1.5px solid var(--black); border-radius: 1px; }
