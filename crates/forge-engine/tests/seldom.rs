@@ -934,6 +934,19 @@ fn an_isochron_scepter_copies_its_card_every_turn() {
     assert_eq!((p.zone(shock), p.life(YOU)), (Zone::Exile, 16), "{}", p.log());
 }
 
+/// The copies are cast, but they are no cards, so they do not start it again.
+#[test]
+fn an_eye_of_the_storm_does_not_see_the_copies_that_it_makes() {
+    let mut p = with_lands();
+    p.field(ME, &["Eye of the Storm"]);
+    let shock = p.hand(ME, &["Shock"])[0];
+    p.moves(ME, &["cast Shock", "you", "cast Shock", "you"]);
+    p.run(1);
+    assert_eq!(p.log().matches("Eye of the Storm triggers").count(), 1, "{}", p.log());
+    // the card itself is exiled before it resolves, and one copy of it is cast
+    assert_eq!((p.zone(shock), p.life(YOU)), (Zone::Exile, 18), "{}", p.log());
+}
+
 #[test]
 fn swampwalk_does_not_help_in_a_quagmire() {
     for (land, life) in [(&["Quagmire"][..], 20), (&[][..], 17)] {

@@ -11,7 +11,7 @@ use crate::decide::{Choice, Question, Wanted};
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{Amount, Condition, Defined, Effect, Filter, Op, Zone};
 use crate::state::{CardId, Cause, Ctx, Game, PlayerId, StackItem, Step, Target};
-use crate::turn::{LONGEST_TURN, Stop};
+use crate::turn::Stop;
 use crate::watched::Spell;
 
 /// Java: `BranchEffect`.
@@ -510,7 +510,7 @@ impl Act for Repeat {
                 return Ok(());
             }
             g.may_go_on()?;
-            if g.guarded && times > LONGEST_TURN as i32 {
+            if g.guarded && times > g.longest_turn as i32 {
                 return Err(Stop::Endless);
             }
             if let Some((of, filter, cmp, n)) = &self.present {

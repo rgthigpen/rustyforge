@@ -978,6 +978,8 @@ pub struct Game {
     /// Whether a turn that looks as if it would never end is ended: [`crate::Outcome::EndlessTurn`]. For games that
     /// nobody watches. The rules know no such limit, and a person may want to go on.
     pub guarded: bool,
+    /// After how many resolutions in one turn that is, if it is [`Game::guarded`]. Less for a copy that an AI plays on.
+    pub longest_turn: u32,
     /// Which commander game this is. Set it right after [`Game::new`], before [`Game::add_commanders`].
     pub variant: crate::commander::Variant,
     /// How many replacement effects are being applied to what the one before has made of an event.
@@ -1188,6 +1190,7 @@ impl Game {
         let mut game = Self {
             library,
             guarded: false,
+            longest_turn: crate::turn::LONGEST_TURN,
             variant: crate::commander::Variant::default(),
             nested: 0,
             leave: Arc::default(),
@@ -1635,8 +1638,9 @@ impl Game {
             owner: c.owner,
             controller: c.controller,
             zone: c.zone,
-            // a copy of a spell only becomes a token on the battlefield
-            token: c.token && c.zone != Zone::Stack,
+            // a copy of a spell only becomes a token on the battlefield, but a copy of a card that was cast is one on
+            // the stack too. Java: `GamePieceType.COPIED_SPELL`, and `TOKEN` in `PlayEffect` with `CopyCard$`
+            token: c.token && (c.zone != Zone::Stack || c.cast.is_some_and(|c| !c.copied)),
             effect: c.effect_of.is_some(),
             now: c.now,
             tapped: c.tapped,

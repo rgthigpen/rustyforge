@@ -38,7 +38,7 @@ pub enum Outcome {
     /// `None` is a draw.
     Finished(Winner),
     TurnLimit,
-    /// One turn went on for [`LONGEST_TURN`] resolutions, or made [`MOST_PERMANENTS`]. Only if [`Game::guarded`].
+    /// One turn went on for [`Game::longest_turn`] resolutions, or made [`MOST_PERMANENTS`]. Only if [`Game::guarded`].
     EndlessTurn,
 }
 
@@ -779,7 +779,7 @@ impl Game {
                         return Ok(());
                     }
                     self.resolved += 1;
-                    if self.guarded && self.resolved > LONGEST_TURN {
+                    if self.guarded && self.resolved > self.longest_turn {
                         return Err(Stop::Endless);
                     }
                     self.resolve_top(io)?;

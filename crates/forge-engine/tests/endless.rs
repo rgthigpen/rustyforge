@@ -65,6 +65,20 @@ fn a_game_that_nobody_watches_ends_by_itself() {
     }
 }
 
+/// What an AI plays on a copy ends sooner than a real game would.
+#[test]
+fn a_guarded_game_can_have_a_lower_limit() {
+    for mut game in loops() {
+        game.longest_turn = 50;
+        assert_eq!(play(game.clone(), true), Ok(Outcome::EndlessTurn));
+        game.guarded = true;
+        let leave = Arc::clone(&game.leave);
+        let agent = || Box::new(Stubborn { times: 0, leave: Arc::clone(&leave) }) as Box<dyn Agent>;
+        let _ = game.resume(&mut [agent(), agent()], 1);
+        assert!(game.resolved <= 51, "{}", game.resolved);
+    }
+}
+
 /// The rules know no limit, so only a guarded game has one.
 #[test]
 fn there_can_be_more_than_a_thousand_permanents() {
