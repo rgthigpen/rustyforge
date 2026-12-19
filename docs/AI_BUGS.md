@@ -279,10 +279,9 @@ card by name. Two known mistakes showed what the units hide:
 - **Lightning Greaves** (equip for nothing, then swap): the scoring knew nothing of shroud, so equipping changed
   nothing, which is right for a free action that only moves something. Shroud now counts like hexproof (1 point).
 - **A Bolt kept in hand** (thrown at a player with 20 life): a card in hand was only worth 0.4 x mana value (plus 1 if it
-  can be cast), so 3 damage to the face (3 points) beat it. A spell that deals fixed damage to a player is now worth
-  at least that damage (as life points of the opponent with the least life) while it is in the hand, so casting it at
-  the face is a swap of equals, unless it kills, or the opponent is low enough that the next point is worth double.
-  The same number keeps a Bolt or a Doom Blade from a 0/2 that is worth less than the card.
+  can be held), less than 3 damage. A burn spell is now worth at least its damage, at face value: at a healthy player it
+  waits for a better use, and it goes to the face once the player is low, where each point of life counts double (two
+  Bolts at 6 life win). The same worth of a card keeps a Bolt or a Doom Blade from a 0/2 that is worth less than it.
 
 No claim of strength: this has not been through the benchmark.
 

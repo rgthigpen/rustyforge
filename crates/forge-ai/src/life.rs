@@ -9,8 +9,9 @@
 //!   pool of ten, each remaining counter being [`Rates::poison`] life, with the same extra weight when low.
 //! - **Hand**: each card is worth [`Rates::card_mv`] (0.4) x its mana value, at least [`Rates::card_min`]; an instant or a
 //!   card with flash that can be paid for with the mana at hand is worth [`Rates::hold`] more; only as many cards as
-//!   the maximum hand size count. A spell that says it deals damage to a player is worth at least the life that it
-//!   could still take from the opponent with the least (so burn waits for a use that is worth more than the card). For an opponent only the number of cards is known: each is worth the average of
+//!   the maximum hand size count. A spell that says it deals damage to a player is worth at least
+//!   that damage (so burn waits for a use that is worth more, such as a player whose life has got low). For an
+//!   opponent only the number of cards is known: each is worth the average of
 //!   what is left in their hand and library together (their decklist is public; where those cards are is not looked at).
 //! - **Creatures**: [`Rates::threat_turns`] x the damage they would deal, which is their power (twice with double
 //!   strike) x the share that gets through (all of it if the other side has nothing that could block it, otherwise
@@ -301,8 +302,6 @@ fn hand_value(g: &Game, me: PlayerId, p: PlayerId, r: &Rates) -> f64 {
     let pl = g.player(p);
     if p == me {
         let mana = mana_at_hand(g, p);
-        // the opponent that burn would be aimed at: the one with the least life
-        let target = g.alive().into_iter().filter(|q| *q != p).map(|q| g.player(q).life).min();
         let mut worth: Vec<f64> = pl
             .hand
             .iter()
@@ -311,13 +310,10 @@ fn hand_value(g: &Game, me: PlayerId, p: PlayerId, r: &Rates) -> f64 {
                 let mv = whole_mv(g, *id);
                 let quick = c.whole.is(CoreType::Instant) || c.whole.kws.has(Kw::Flash);
                 let held = card_worth(mv, r) + if quick && mv > 0.0 && mv <= mana { r.hold } else { 0.0 };
-                // a burn spell is worth at least the life it could still take: casting it at the face of someone
-                // who is not near death only turns the card into the same points, so it waits for a better use
-                let damage = target.map_or(0.0, |life| {
-                    let n = burn(&c.whole) as f64;
-                    life_points(f64::from(life), r) - life_points(f64::from(life) - n, r)
-                });
-                held.max(damage)
+                // a burn spell is worth at least the damage it could still do: against somebody far from dead, casting it
+                // at their face only turns the card into the same points, so it waits for a better use; against somebody
+                // whose life counts more ([`Rates::low_life`]) it is worth casting
+                held.max(burn(&c.whole) as f64)
             })
             .collect();
         worth.sort_by(|a, b| b.total_cmp(a));

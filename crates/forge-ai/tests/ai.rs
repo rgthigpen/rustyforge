@@ -120,6 +120,17 @@ fn burns_the_face_with_a_spell_that_kills() {
     assert!(p.game.winner.is_some(), "{}", p.log());
 }
 
+/// No single one of them kills, so it has to start without seeing the end.
+#[test]
+fn burns_out_a_player_who_is_low_with_two_spells() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain", "Mountain"]);
+    p.hand(ME, &["Lightning Bolt", "Lightning Bolt"]);
+    p.game.player_mut(YOU).life = 6;
+    play(&mut p, 1);
+    assert!(p.game.winner.is_some(), "{}", p.log());
+}
+
 #[test]
 fn keeps_removal_when_the_only_creature_is_not_worth_it() {
     for (card, lands) in [("Lightning Bolt", "Mountain"), ("Doom Blade", "Swamp")] {
