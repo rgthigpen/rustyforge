@@ -1,0 +1,240 @@
+//! The draft and sealed screens' side: an event goes from its first pick to its three rounds, is kept in every state,
+//! and the matches between computers are played in the background. They need Forge's `res` folder (`FORGE_RES`, else the
+//! checkout next to this one); without it they pass without checking anything.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
+
+use forge_app::builder::Draft;
+use forge_app::limited::Limited;
+use forge_app::limited::events;
+use forge_app::limited::hub::{self, Hub};
+use forge_app::limited::rounds::ROUNDS;
+use forge_app::world::World;
+use serde_json::Value;
+
+fn limited() -> Option<Arc<Limited>> {
+    static L: OnceLock<Option<Arc<Limited>>> = OnceLock::new();
+    L.get_or_init(|| {
+        let res = std::env::var_os("FORGE_RES").map(PathBuf::from).unwrap_or_else(|| {
+            let above = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors();
+            above.map(|d| d.join("forge/forge-gui/res")).find(|p| p.is_dir()).unwrap_or_default()
+        });
+        if !res.join("cardsfolder").is_dir() {
+            eprintln!("no Forge res at {}: nothing checked", res.display());
+            return None;
+        }
+        let world = Arc::new(World::load(&res).expect("Forge's cards"));
+        Some(Arc::new(Limited::load(world, &res)))
+    })
+    .clone()
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("rustyforge-hub-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("folder");
+    dir
+}
+
+fn hub_in(dir: &Path, told: Arc<AtomicUsize>) -> Option<Arc<Hub>> {
+    let l = limited()?;
+    Some(Hub::new(
+        l,
+        dir.to_owned(),
+        Box::new(move || {
+            told.fetch_add(1, Ordering::SeqCst);
+        }),
+    ))
+}
+
+fn draft_of(view: &Value) -> Draft {
+    serde_json::from_value(view["draft"].clone()).expect("a deck being built")
+}
+
+/// A sealed event for `pod` players with the deck the computers would build: ready for rounds.
+fn sealed_ready(hub: &Arc<Hub>, pod: usize) -> Value {
+    let view = hub.start(false, "set:BLB", pod, 7).expect("sealed");
+    assert_eq!(view["phase"], "build");
+    let id = view["id"].as_str().expect("an id").to_owned();
+    let deck = hub.suggest(&id).expect("a deck");
+    let count: usize = deck.main.iter().map(|l| l.count).sum();
+    assert!(count >= hub::MIN_DECK, "{count} cards");
+    hub.ready(&id, &deck).expect("ready")
+}
+
+#[test]
+fn a_draft_is_kept_at_every_pick_and_goes_to_the_rounds() {
+    let dir = scratch("draft");
+    let Some(hub) = hub_in(&dir, Arc::default()) else { return };
+    let mut view = hub.start(true, "set:BLB", 4, 11).expect("a draft");
+    let id = view["id"].as_str().expect("an id").to_owned();
+    let mut picks = 0;
+    while view["phase"] == "draft" {
+        let pack = view["pack"].as_array().expect("a pack");
+        assert!(!pack.is_empty());
+        assert_eq!(view["picks"].as_array().map(Vec::len), Some(picks));
+        // kept as it is now: taking it up again shows the same
+        let again = hub.open(&id).expect("kept");
+        assert_eq!(again["pack"], view["pack"]);
+        assert_eq!(again["pick"], view["pick"]);
+        // the last card of a pack, then the first, then any
+        let at = [pack.len() - 1, 0, pack.len() / 2][picks % 3];
+        view = hub.pick(&id, at).expect("a pick");
+        picks += 1;
+    }
+    assert_eq!(picks, 42, "three packs of 14");
+    assert_eq!(view["phase"], "build");
+    // the deck: the pool is 42 cards, nothing in the deck yet
+    let built = hub.build(&id).expect("the deck");
+    let d = draft_of(&built);
+    assert!(d.limited && d.main.is_empty());
+    assert_eq!(d.side.iter().map(|l| l.count).sum::<usize>(), 42);
+    // a deck of fewer than 40 cards is not ready; more is fine, and lands are free
+    let mut deck = hub.suggest(&id).expect("a deck");
+    let mut short = deck.clone();
+    short.main.truncate(2);
+    assert!(hub.ready(&id, &short).is_err());
+    deck.main.push(forge_app::decks::Line::new(30, "Mountain"));
+    let kept = hub.save_deck(&id, &deck);
+    assert!(kept.is_ok());
+    let rebuilt = draft_of(&hub.build(&id).expect("again"));
+    assert_eq!(rebuilt.main.iter().map(|l| l.count).sum::<usize>(), deck.main.iter().map(|l| l.count).sum::<usize>());
+    // the cards left out stay in the pool
+    let pool_after = rebuilt.side.iter().map(|l| l.count).sum::<usize>();
+    let pool_before = d.side.iter().map(|l| l.count).sum::<usize>();
+    let taken = rebuilt.main.iter().filter(|l| l.name != "Mountain").map(|l| l.count).sum::<usize>();
+    assert!(pool_after + taken >= pool_before - 1, "{pool_after} + {taken} of {pool_before}");
+    let rounds = hub.ready(&id, &deck).expect("ready");
+    assert_eq!(rounds["phase"], "rounds");
+    assert_eq!(rounds["round"], 1);
+    assert_eq!(rounds["seats"].as_array().map(Vec::len), Some(4));
+    assert_eq!(hub.open(&id).expect("open")["phase"], "rounds");
+    hub.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_event_is_kept_in_every_state() {
+    let dir = scratch("states");
+    let Some(hub) = hub_in(&dir, Arc::default()) else { return };
+    let draft = hub.start(true, "set:BLB", 3, 5).expect("a draft");
+    let sealed = hub.start(false, "set:BLB", 3, 5).expect("sealed");
+    // a draft not over, a sealed pool with no deck, and (after Ready) one with rounds: all are listed as open
+    let ready = {
+        let id = sealed["id"].as_str().expect("id").to_owned();
+        let deck = hub.suggest(&id).expect("deck");
+        hub.ready(&id, &deck).expect("ready")
+    };
+    hub.stop();
+    let home = hub.home();
+    let open = home["events"].as_array().expect("events");
+    assert_eq!(open.len(), 2, "{open:?}");
+    let phases: Vec<&str> = open.iter().filter_map(|e| e["phase"].as_str()).collect();
+    assert!(phases.contains(&"draft") && phases.contains(&"rounds"), "{phases:?}");
+    for e in events::list(&dir) {
+        let ev = events::load(&dir, &e.id).expect("loads");
+        ev.save(&dir).expect("saves again");
+        assert_eq!(events::load(&dir, &e.id).expect("again").seats.len(), ev.seats.len());
+    }
+    assert_eq!(hub.open(draft["id"].as_str().expect("id")).expect("open")["phase"], "draft");
+    assert_eq!(hub.open(ready["id"].as_str().expect("id")).expect("open")["phase"], "rounds");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_result_of_a_match_reaches_the_event_and_the_rounds_go_on() {
+    let dir = scratch("result");
+    let told = Arc::new(AtomicUsize::new(0));
+    let Some(hub) = hub_in(&dir, Arc::clone(&told)) else { return };
+    // two players: the person plays the other one all three rounds
+    let view = sealed_ready(&hub, 2);
+    hub.stop();
+    let id = view["id"].as_str().expect("id").to_owned();
+    assert_eq!(view["mine"]["foe"], 1);
+    assert_eq!(view["allDone"], false);
+    assert!(hub.next_round(&id).is_err(), "the round is not over");
+    for round in 0..ROUNDS {
+        let setup = hub.match_setup(&id).expect("a match");
+        assert_eq!((setup.round, setup.pairing), (round, 0));
+        assert!(setup.you.1.main.iter().map(|l| l.count).sum::<usize>() >= 40);
+        hub.record(&id, round, 0, [2, round as u8 % 2]).expect("recorded");
+        let view = hub.rounds(&id).expect("rounds");
+        assert_eq!(view["mine"]["done"], true);
+        assert_eq!(view["mine"]["wins"][0], 2);
+        assert_eq!(view["allDone"], true);
+        if round + 1 < ROUNDS {
+            assert!(hub.match_setup(&id).is_err(), "played");
+            let next = hub.next_round(&id).expect("next round");
+            assert_eq!(next["round"], round + 2);
+        } else {
+            assert_eq!(view["over"], true);
+            assert!(hub.next_round(&id).is_err());
+        }
+    }
+    let end = hub.rounds(&id).expect("rounds");
+    let first = &end["standings"][0];
+    assert_eq!((first["name"].as_str(), first["won"].as_u64()), (Some("You"), Some(3)));
+    assert!(told.load(Ordering::SeqCst) >= 3);
+    // an event that is over is not offered to go on with
+    assert!(hub.home()["events"].as_array().is_some_and(Vec::is_empty));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn computers_play_the_other_matches_of_a_small_pod_in_the_background() {
+    let Some(l) = limited() else { return };
+    let dir = scratch("sim");
+    let told = Arc::new(AtomicUsize::new(0));
+    let hub = Hub::new(l, dir.clone(), {
+        let told = Arc::clone(&told);
+        Box::new(move || {
+            told.fetch_add(1, Ordering::SeqCst);
+        })
+    });
+    // four players: the person plays one, two computers play each other
+    let view = sealed_ready(&hub, 4);
+    let id = view["id"].as_str().expect("id").to_owned();
+    assert_eq!(view["waiting"], 1);
+    let started = Instant::now();
+    let mut waiting = 1;
+    while waiting > 0 && started.elapsed() < Duration::from_secs(300) {
+        std::thread::sleep(Duration::from_millis(200));
+        waiting = hub.rounds(&id).expect("rounds")["waiting"].as_u64().unwrap_or(1);
+    }
+    eprintln!("the computers' match took {:?}", started.elapsed());
+    assert_eq!(waiting, 0, "the match between computers was played");
+    let view = hub.rounds(&id).expect("rounds");
+    let round = view["rounds"][0]["matches"].as_array().expect("matches");
+    let played = round.iter().find(|m| m["a"] != 0 && m["b"] != 0).expect("a match between computers");
+    assert_eq!(played["done"], true);
+    let wins = [played["wins"][0].as_u64().unwrap_or(0), played["wins"][1].as_u64().unwrap_or(0)];
+    assert!(wins.contains(&2) && wins[0] != wins[1], "{wins:?}");
+    assert!(told.load(Ordering::SeqCst) >= 1, "the window is told");
+    hub.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[ignore = "plays a whole match of the AI against itself"]
+fn a_match_between_computers_is_played() {
+    let Some(l) = limited() else { return };
+    let sealed = l
+        .start_sealed(
+            &l.product("set:BLB").expect("BLB"),
+            &vec![forge_app::limited::products::PackSource::Set("BLB".into()); 6],
+            2,
+            true,
+            3,
+        )
+        .expect("sealed");
+    let stop = AtomicBool::new(false);
+    let started = Instant::now();
+    let wins =
+        hub::simulate(&l.world, ["Ada", "Ben"], [&sealed.opponents[0].deck, &sealed.opponents[1].deck], 9, &stop)
+            .expect("a match");
+    eprintln!("{wins:?} in {:?}", started.elapsed());
+    assert!(wins.contains(&2));
+}

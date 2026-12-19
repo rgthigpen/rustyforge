@@ -16,6 +16,9 @@ use forge_app::builder::{self, Draft};
 use forge_app::deckio;
 use forge_app::decks::Deck;
 use forge_app::formats::Kind;
+use forge_app::limited::Limited;
+use forge_app::limited::events;
+use forge_app::limited::hub::Hub;
 use forge_app::pics::{self, Pics, Want};
 use forge_app::savefile;
 use forge_app::setup::{self, Settings, Setup, StopSet};
@@ -46,6 +49,8 @@ struct Table {
     stops: Arc<Mutex<GameStops>>,
     /// The settings as they are now, for the game that is being played to see.
     live: Arc<Mutex<Settings>>,
+    /// Draft and sealed, loaded when first asked for.
+    hub: OnceLock<Arc<Hub>>,
 }
 
 /// The computer player with a pause before what it does, so that it can be followed (the settings' pace).
@@ -105,13 +110,26 @@ struct Match {
     /// Games won, by seat; the window's player first.
     wins: Vec<u32>,
     seed: i64,
+    /// The match of a draft or sealed event, whose result goes into the event when it is over.
+    link: Option<Link>,
+}
+
+/// Where the result of a match of an event goes.
+#[derive(Clone)]
+struct Link {
+    event: String,
+    round: usize,
+    pairing: usize,
 }
 
 impl Match {
     /// The score as the window shows it.
     fn json(&self) -> Value {
         let names: Vec<&str> = self.players.iter().map(|(n, _)| n.as_str()).collect();
-        json!({ "games": self.games, "played": self.played, "wins": self.wins, "names": names, "over": self.over() })
+        json!({
+            "games": self.games, "played": self.played, "wins": self.wins, "names": names, "over": self.over(),
+            "limited": self.link.as_ref().map(|l| l.event.clone()),
+        })
     }
 
     /// Over once somebody has won more than half of the games, or all were played.
@@ -259,7 +277,8 @@ fn start(app: AppHandle, table: State<'_, Table>, setup: Setup, seed: i64) -> Re
     let games = u32::from(setup.games.clamp(1, 5)) | 1;
     let wins = vec![0; players.len()];
     let shown: Vec<Value> = players.iter().map(|(n, d)| json!({ "name": n, "deck": d.name })).collect();
-    *table.matchup.lock().map_err(error)? = Some(Match { kind, players, ais, games, played: 0, wins, seed });
+    *table.matchup.lock().map_err(error)? =
+        Some(Match { kind, players, ais, games, played: 0, wins, seed, link: None });
     play_next(&app, &table, &world)?;
     Ok(json!({ "players": shown }))
 }
@@ -302,6 +321,7 @@ fn play_next(app: &AppHandle, table: &Table, world: &Arc<World>) -> Result<(), S
     let asked = Arc::clone(&table.asked);
     let asked_after = Arc::clone(&table.asked);
     let matchup = Arc::clone(&table.matchup);
+    let hub = table.hub.get().cloned();
     let app = app.clone();
     thread::Builder::new()
         .name("game".into())
@@ -332,6 +352,15 @@ fn play_next(app: &AppHandle, table: &Table, world: &Arc<World>) -> Result<(), S
                 m.played += 1;
                 if let Some(w) = winner.and_then(|p| m.wins.get_mut(usize::from(p.0))) {
                     *w += 1;
+                }
+                // a match of an event that is over goes into the event
+                if m.over()
+                    && let (Some(link), Some(hub)) = (&m.link, &hub)
+                {
+                    let wins = [m.wins[0], m.wins.get(1).copied().unwrap_or(0)].map(|w| u8::try_from(w).unwrap_or(2));
+                    if let Err(e) = hub.record(&link.event, link.round, link.pairing, wins) {
+                        eprintln!("The result of the match could not be kept: {e}");
+                    }
                 }
                 Some(m.json())
             });
@@ -410,6 +439,9 @@ fn update_restart(app: AppHandle, table: State<'_, Table>, updates: State<'_, up
 /// Closes the app.
 #[tauri::command]
 fn quit(app: AppHandle, table: State<'_, Table>) {
+    if let Some(hub) = table.hub.get() {
+        hub.stop();
+    }
     leave(table);
     app.exit(0);
 }
@@ -433,27 +465,174 @@ fn quit_match(table: State<'_, Table>) {
     }
 }
 
+// ---- draft and sealed -----------------------------------------------------------------------------------------
+
+/// The draft and sealed side of the app, loaded the first time it is asked for.
+fn hub(app: &AppHandle, table: &Table) -> Result<Arc<Hub>, String> {
+    if let Some(h) = table.hub.get() {
+        return Ok(Arc::clone(h));
+    }
+    let limited = Arc::new(Limited::load(world(table)?, &table.res));
+    let handle = app.clone();
+    let hub = Hub::new(
+        limited,
+        events::dir(),
+        Box::new(move || {
+            let _ = handle.emit("limited", ());
+        }),
+    );
+    Ok(Arc::clone(table.hub.get_or_init(|| hub)))
+}
+
+fn fresh_seed() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(1, |d| i64::from(d.subsec_nanos()) + d.as_secs() as i64 % 1_000_000 * 1000)
+}
+
+/// What can be opened, and the events that are not over.
+#[tauri::command(async)]
+fn limited_home(app: AppHandle, table: State<'_, Table>) -> Result<Value, String> {
+    Ok(hub(&app, &table)?.home())
+}
+
+/// Opens packs: a draft or a sealed pool of a set, a cube or the like, for so many players.
+#[tauri::command(async)]
+fn limited_start(
+    app: AppHandle,
+    table: State<'_, Table>,
+    draft: bool,
+    product: String,
+    pod: usize,
+) -> Result<Value, String> {
+    hub(&app, &table)?.start(draft, &product, pod, fresh_seed())
+}
+
+/// An event as it is: its draft, deck or rounds.
+#[tauri::command(async)]
+fn limited_open(app: AppHandle, table: State<'_, Table>, id: String) -> Result<Value, String> {
+    hub(&app, &table)?.open(&id)
+}
+
+#[tauri::command(async)]
+fn limited_pick(app: AppHandle, table: State<'_, Table>, id: String, index: usize) -> Result<Value, String> {
+    hub(&app, &table)?.pick(&id, index)
+}
+
+#[tauri::command(async)]
+fn limited_delete(app: AppHandle, table: State<'_, Table>, id: String) -> Result<(), String> {
+    hub(&app, &table)?.delete(&id)
+}
+
+/// The deck to build from the pool of an event.
+#[tauri::command(async)]
+fn limited_build(app: AppHandle, table: State<'_, Table>, id: String) -> Result<Value, String> {
+    hub(&app, &table)?.build(&id)
+}
+
+#[tauri::command(async)]
+fn limited_suggest(app: AppHandle, table: State<'_, Table>, id: String) -> Result<Draft, String> {
+    hub(&app, &table)?.suggest(&id)
+}
+
+/// Keeps the deck as it is while it is built.
+#[tauri::command(async)]
+fn limited_deck(app: AppHandle, table: State<'_, Table>, id: String, draft: Draft) -> Result<(), String> {
+    hub(&app, &table)?.save_deck(&id, &draft)
+}
+
+/// The deck is chosen; the rounds begin (or go on).
+#[tauri::command(async)]
+fn limited_ready(app: AppHandle, table: State<'_, Table>, id: String, draft: Draft) -> Result<Value, String> {
+    let view = hub(&app, &table)?.ready(&id, &draft)?;
+    Ok(with_pause(&table, view))
+}
+
+/// Whether the match of this event is paused at the table, for the rounds to say.
+fn with_pause(table: &Table, mut view: Value) -> Value {
+    let id = view["id"].as_str().unwrap_or_default().to_owned();
+    let paused = table.game.lock().is_ok_and(|g| g.is_some())
+        && table
+            .matchup
+            .lock()
+            .is_ok_and(|m| m.as_ref().is_some_and(|m| !m.over() && m.link.as_ref().is_some_and(|l| l.event == id)));
+    view["paused"] = json!(paused);
+    view
+}
+
+#[tauri::command(async)]
+fn limited_rounds(app: AppHandle, table: State<'_, Table>, id: String) -> Result<Value, String> {
+    let view = hub(&app, &table)?.rounds(&id)?;
+    Ok(with_pause(&table, view))
+}
+
+/// Pairs the next round, once the other matches are in.
+#[tauri::command(async)]
+fn limited_next(app: AppHandle, table: State<'_, Table>, id: String) -> Result<Value, String> {
+    let view = hub(&app, &table)?.next_round(&id)?;
+    Ok(with_pause(&table, view))
+}
+
+/// Plays the person's match of this round: three games against the seat they are paired with. Leaving it before it
+/// is over leaves it at the table as any game is; a match that is not finished is played again from its start.
+#[tauri::command(async)]
+fn limited_play(app: AppHandle, table: State<'_, Table>, id: String) -> Result<(), String> {
+    leave(table.clone());
+    let hub = hub(&app, &table)?;
+    let world = world(&table)?;
+    let setup = hub.match_setup(&id)?;
+    let seed = fresh_seed();
+    let link = Link { event: id, round: setup.round, pairing: setup.pairing };
+    *table.matchup.lock().map_err(error)? = Some(Match {
+        kind: Kind::Duel,
+        players: vec![setup.you, setup.foe],
+        ais: vec!["Default".to_owned()],
+        games: 3,
+        played: 0,
+        wins: vec![0, 0],
+        seed,
+        link: Some(link),
+    });
+    play_next(&app, &table, &world)
+}
+
+/// Saves the deck of an event among the person's own decks.
+#[tauri::command(async)]
+fn limited_keep(app: AppHandle, table: State<'_, Table>, id: String) -> Result<String, String> {
+    hub(&app, &table)?.keep(&id)
+}
+
 // ---- the deck builder ---------------------------------------------------------------------------------------
 
 /// A page of the cards a query in Scryfall's syntax finds, one per name, and the words it could not read.
 #[tauri::command(async)]
-fn search_cards(table: State<'_, Table>, query: String, page: usize, per: usize) -> Result<Value, String> {
+fn search_cards(
+    table: State<'_, Table>,
+    query: String,
+    page: usize,
+    per: usize,
+    within: Option<Vec<String>>,
+) -> Result<Value, String> {
     let world = world(&table)?;
     let ix = world.index();
     let started = std::time::Instant::now();
     let found = ix.search(&query);
+    // only among some cards (the pool of a draft): by name
+    let kept: Option<Vec<usize>> = within.map(|names| {
+        let names: std::collections::HashSet<String> = names.iter().map(|n| n.to_lowercase()).collect();
+        found.cards.iter().copied().filter(|i| names.contains(&ix.items[*i].name.to_lowercase())).collect()
+    });
+    let all: &[usize] = kept.as_deref().unwrap_or(&found.cards);
     let ms = started.elapsed().as_secs_f64() * 1000.0;
     let per = per.clamp(1, 60);
-    let pages = found.cards.len().div_ceil(per).max(1);
+    let pages = all.len().div_ceil(per).max(1);
     let page = page % pages;
-    let cards: Vec<Value> =
-        found.cards.iter().skip(page * per).take(per).map(|i| ix.card_json(&ix.items[*i], None)).collect();
+    let cards: Vec<Value> = all.iter().skip(page * per).take(per).map(|i| ix.card_json(&ix.items[*i], None)).collect();
     Ok(
-        json!({ "count": found.cards.len(), "cards": cards, "bad": found.bad, "order": found.order, "page": page, "pages": pages, "ms": ms }),
+        json!({ "count": all.len(), "cards": cards, "bad": found.bad, "order": found.order, "page": page, "pages": pages, "ms": ms }),
     )
 }
 
-/// What the search panel steps through: recent sets.
 #[tauri::command(async)]
 fn builder_lists(table: State<'_, Table>) -> Result<Value, String> {
     let world = world(&table)?;
@@ -668,6 +847,7 @@ fn main() {
                 matchup: Arc::default(),
                 stops: Arc::default(),
                 live,
+                hub: OnceLock::new(),
             });
             Ok(())
         })
@@ -704,7 +884,20 @@ fn main() {
             deck_export_file,
             deck_save_as,
             deck_open_file,
-            read_deck_file
+            read_deck_file,
+            limited_home,
+            limited_start,
+            limited_open,
+            limited_pick,
+            limited_delete,
+            limited_build,
+            limited_suggest,
+            limited_deck,
+            limited_ready,
+            limited_rounds,
+            limited_next,
+            limited_play,
+            limited_keep
         ])
         .run(context)
         .expect("the window could not be opened");

@@ -39,6 +39,10 @@ pub struct Draft {
     pub meta: Vec<(String, String)>,
     #[serde(default)]
     pub extra: Vec<Line>,
+    /// A deck built from a draft or sealed pool: `side` is the pool, any number of a card may be played, and 40
+    /// cards are enough.
+    #[serde(default)]
+    pub limited: bool,
 }
 
 impl Draft {
@@ -98,6 +102,7 @@ impl Draft {
             commander: deck.commander,
             meta,
             extra: deck.extra,
+            limited: false,
         }
     }
 
@@ -219,6 +224,9 @@ fn mark(
     let kind = d.kind();
     let Some(card) = world.cards.get(&line.name) else { return Some("no such card".into()) };
     let item = ix.get(&line.name)?;
+    if d.limited {
+        return None;
+    }
     let n = copies.get(&line.name.to_lowercase()).copied().unwrap_or(0);
     let rules = kind.rules();
     if kind.commander() {
@@ -320,10 +328,10 @@ pub fn check(world: &World, ix: &Index, d: &Draft) -> Value {
         "WUBRG".chars().filter_map(|c| shards.get(&c).map(|n| json!([c.to_string(), n]))).collect();
     let deck = d.deck();
     let format = if kind.commander() { None } else { world.format(&d.format) };
-    let problem = formats::check(kind, format, &deck, &world.cards, &world.formats);
+    let problem = if d.limited { None } else { formats::check(kind, format, &deck, &world.cards, &world.formats) };
     let rules = kind.rules();
     let places = slots(world, d);
-    let target = rules.main.0
+    let target = if d.limited { 40 } else { rules.main.0 }
         + match kind {
             Kind::Oathbreaker => 2,
             k if k.commander() => 1,

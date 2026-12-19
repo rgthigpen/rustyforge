@@ -51,6 +51,8 @@ const SECTIONS: [&str; 21] = [
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Want {
     pub token: bool,
+    /// Only the picture's art, cropped by Scryfall (`art_crop`), for the fronts of booster packs.
+    pub art: bool,
     /// The name of a card, or the script of a token.
     pub name: String,
     /// `""` for a card with one face, else `front` or `back`.
@@ -60,12 +62,14 @@ pub struct Want {
 }
 
 impl Want {
-    /// `c|name|face` or `t|script|face`, as the window writes it; `c|name|face|SET|[123]` for one printing.
+    /// `c|name|face` or `t|script|face`, as the window writes it; `c|name|face|SET|[123]` for one printing. `a|` asks
+    /// for the art of a card only.
     pub fn parse(key: &str) -> Option<Self> {
         let mut parts = key.splitn(5, '|');
-        let token = match parts.next()? {
-            "c" => false,
-            "t" => true,
+        let (token, art) = match parts.next()? {
+            "c" => (false, false),
+            "a" => (false, true),
+            "t" => (true, false),
             _ => return None,
         };
         let name = parts.next()?.to_owned();
@@ -74,7 +78,7 @@ impl Want {
             return None;
         }
         let set = parts.next().filter(|s| !s.is_empty()).map(|s| (s.to_owned(), parts.next().unwrap_or("").to_owned()));
-        Some(Self { token, name, face, set })
+        Some(Self { token, art, name, face, set })
     }
 }
 
@@ -277,7 +281,7 @@ fn numbered(line: &str) -> Option<(&str, &str)> {
 }
 
 /// The address of one printing's picture. Java: `ImageUtil.getScryfallDownloadUrl` and `getScryfallTokenDownloadUrl`.
-fn address(edition: &Edition, number: &str, token: bool, face: &str) -> String {
+fn address(edition: &Edition, number: &str, token: bool, face: &str, art: bool) -> String {
     let mut set = if token { edition.tokens.clone() } else { edition.scryfall.clone() };
     let mut number = number.to_owned();
     // old Planechase cards are kept in sets of their own on Scryfall
@@ -303,7 +307,12 @@ fn address(edition: &Edition, number: &str, token: bool, face: &str) -> String {
         number = n.to_owned();
         face = "&face=back";
     }
-    format!("{API}{set}/{}/{}?format=image&version=normal{face}", encode(&number), edition.lang)
+    format!(
+        "{API}{set}/{}/{}?format=image&version={}{face}",
+        encode(&number),
+        edition.lang,
+        if art { "art_crop" } else { "normal" }
+    )
 }
 
 fn encode(text: &str) -> String {
@@ -513,11 +522,14 @@ impl Pics {
             // a second art in the same edition is kept apart, as Forge names it (`Forest2`)
             let art = index.art_of(&want.name, first);
             let art = if art > 1 { art.to_string() } else { String::new() };
-            let name = format!("{}{art}{back}.fullborder.jpg", file_name(&want.name));
-            (self.dir.join("cards").join(file_name(&edition.code)).join(name), prints)
+            let (folder, ending) = if want.art { ("art", "art_crop.jpg") } else { ("cards", "fullborder.jpg") };
+            let name = format!("{}{art}{back}.{ending}", file_name(&want.name));
+            (self.dir.join(folder).join(file_name(&edition.code)).join(name), prints)
         };
-        let urls =
-            prints.iter().map(|p| address(&index.editions[p.edition], &p.number, want.token, &want.face)).collect();
+        let urls = prints
+            .iter()
+            .map(|p| address(&index.editions[p.edition], &p.number, want.token, &want.face, want.art))
+            .collect();
         Some((file, urls))
     }
 
@@ -666,16 +678,22 @@ mod tests {
         let index = index();
         let at = |name: &str, face: &str| {
             let p = &index.prints(name, None, crate::printings::Rule::default())[0];
-            address(&index.editions[p.edition], &p.number, false, face)
+            address(&index.editions[p.edition], &p.number, false, face, false)
         };
         assert_eq!(at("Baneslayer Angel", ""), "https://api.scryfall.com/cards/m10/4/en?format=image&version=normal");
         assert_eq!(
             at("Funny Card", "front"),
             "https://api.scryfall.com/cards/unh/12/en?format=image&version=normal&face=front"
         );
+        // the art of a card only, for the front of a pack
+        let p = &index.prints("Baneslayer Angel", None, crate::printings::Rule::default())[0];
+        assert_eq!(
+            address(&index.editions[p.edition], &p.number, false, "", true),
+            "https://api.scryfall.com/cards/m10/4/en?format=image&version=art_crop"
+        );
         let soldier = &index.tokens["w_1_1_soldier"][0];
         assert_eq!(
-            address(&index.editions[soldier.edition], &soldier.number, true, ""),
+            address(&index.editions[soldier.edition], &soldier.number, true, "", false),
             "https://api.scryfall.com/cards/tm20x/1/en?format=image&version=normal&face=back"
         );
     }
@@ -684,11 +702,12 @@ mod tests {
     fn what_the_window_asks_for() {
         assert_eq!(
             Want::parse(&decode("c%7CFire%20%2F%2F%20Ice%7Cfront")),
-            Some(Want { token: false, name: "Fire // Ice".into(), face: "front".into(), set: None })
+            Some(Want { token: false, art: false, name: "Fire // Ice".into(), face: "front".into(), set: None })
         );
+        assert_eq!(Want::parse("a|Lightning Bolt||M11|[149]").map(|w| (w.art, w.token)), Some((true, false)));
         assert_eq!(
             Want::parse("t|w_1_1_soldier|"),
-            Some(Want { token: true, name: "w_1_1_soldier".into(), face: String::new(), set: None })
+            Some(Want { token: true, art: false, name: "w_1_1_soldier".into(), face: String::new(), set: None })
         );
         assert_eq!(
             Want::parse("c|Lightning Bolt||M11|[149]").and_then(|w| w.set),

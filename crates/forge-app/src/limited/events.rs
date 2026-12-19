@@ -1,18 +1,17 @@
 //! Events kept on disk: a sealed pool or a draft, with what everybody has and the decks, as one JSON file each in the
-//! folder `limited` of the application's data. An unfinished draft keeps its state and can be taken up again.
-//! Nothing is kept of matches yet; `rounds` is where they will go.
+//! folder `limited` of the application's data. An unfinished draft keeps its state and can be taken up again, and
+//! so does an event whose deck is not chosen yet or whose rounds are not all played.
 
 use std::path::{Path, PathBuf};
-
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use super::Limited;
 use super::build::Built;
 use super::draft::Draft;
 use super::packs::Card;
 use super::products::Product;
+use super::rounds::{ROUNDS, Round};
 use super::sealed::Sealed;
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EventKind {
@@ -43,8 +42,12 @@ pub struct Event {
     /// The sealed pools as they were made.
     pub sealed: Option<Sealed>,
     pub seats: Vec<SeatRecord>,
-    /// The matches played, when there are any.
-    pub rounds: Vec<Value>,
+    /// The name of the person's deck.
+    #[serde(default)]
+    pub deck_name: String,
+    /// The rounds that were paired, the last one the round being played; none while the deck is not chosen.
+    #[serde(default)]
+    pub rounds: Vec<Round>,
 }
 
 /// What a list of events shows.
@@ -54,6 +57,7 @@ pub struct Summary {
     pub kind: EventKind,
     pub name: String,
     pub date: String,
+    /// Not over: a draft to go on with, a deck to choose, or rounds to play.
     pub unfinished: bool,
 }
 
@@ -80,6 +84,7 @@ impl Event {
             draft: Some(draft.clone()),
             sealed: None,
             seats: Vec::new(),
+            deck_name: String::new(),
             rounds: Vec::new(),
         };
         event.update_draft(l, draft, only_playable)?;
@@ -122,8 +127,14 @@ impl Event {
             draft: None,
             sealed: Some(sealed.clone()),
             seats,
+            deck_name: String::new(),
             rounds: Vec::new(),
         }
+    }
+
+    /// Whether all the rounds are paired and played.
+    pub fn is_over(&self) -> bool {
+        self.draft.is_none() && self.rounds.len() >= ROUNDS && self.rounds.last().is_some_and(Round::all_done)
     }
 
     /// Writes the event as `<id>.json` in `folder` (`dir()`).
@@ -167,7 +178,7 @@ pub fn list(folder: &Path) -> Vec<Summary> {
             let when = e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
             out.push((
                 when,
-                Summary { id, kind: ev.kind, name: ev.name, date: ev.date, unfinished: ev.draft.is_some() },
+                Summary { id, kind: ev.kind, name: ev.name.clone(), date: ev.date.clone(), unfinished: !ev.is_over() },
             ));
         }
     }
