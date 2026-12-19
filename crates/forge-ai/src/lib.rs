@@ -258,6 +258,8 @@ pub struct Ai {
     actions: usize,
     /// The position in which passing was found best, so that it is not looked at again.
     quiet: Option<u64>,
+    /// Whether its decisions go to the log of [`decisions`]: not those of an imagined game, see `plan::rollout`.
+    logged: bool,
     /// What the first choice of the action just chosen was found best with: for the question that asks it again.
     pin: Option<Pin>,
     /// What it has to remember for the questions outside priority.
@@ -303,6 +305,7 @@ impl Ai {
             taken: Vec::new(),
             actions: 0,
             quiet: None,
+            logged: true,
             pin: None,
             memory: answer::Memory::default(),
             blocks: block::Blocks::default(),
@@ -517,7 +520,7 @@ impl Ai {
         let mut sims = 1;
         let Some(base) = self.run(g, me, seed, &stats, None, &Pick::Usual) else { return pass };
         let mut report = Report { pass: base.score, tried: Vec::new() };
-        let logging = decisions::on();
+        let logging = self.logged && decisions::on();
         // for the log: what each way of acting was worth, and whether it kills an opponent
         let mut shown: Vec<(usize, i64, bool, Option<Choice>)> = Vec::new();
         // the best so far: its score, where it is in `d.choices`, and what its first choice was found best with
@@ -647,7 +650,9 @@ impl Ai {
 impl Ai {
     /// What a choice is, in a few words.
     fn name(g: &Game, c: &Choice) -> String {
-        let n = |id: &CardId| g.card(*id).whole.name.clone();
+        // an option's target can be a token that only exists in the copy of the game where the option was tried
+        let n =
+            |id: &CardId| g.cards.get(id.0 as usize).map_or_else(|| "a new token".to_owned(), |c| c.whole.name.clone());
         match c {
             Choice::Pass => "pass".to_owned(),
             Choice::PlayLand(id) | Choice::PlayLandAs(id, _) => format!("play land {}", n(id)),
@@ -1146,7 +1151,7 @@ impl Ai {
                 let attacks = attack::declare(g, d, &self.rng);
                 (self.assault, self.aggression) = (attacks.assault, attacks.aggression);
                 let picks = self.choose_attack(g, d, attacks.picks, attacks.assault);
-                if decisions::on() {
+                if self.logged && decisions::on() {
                     self.log_attack(g, d, &picks, attacks.assault, attacks.aggression);
                 }
                 picks
@@ -1167,7 +1172,7 @@ impl Ai {
                 }
                 let _t = prof::span("block::answer");
                 let picks = block::answer(g, d, *id, &self.blocks);
-                if decisions::on() {
+                if self.logged && decisions::on() {
                     self.log_block(g, d, *id, &picks);
                 }
                 picks
