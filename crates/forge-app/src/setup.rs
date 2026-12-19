@@ -101,6 +101,8 @@ pub struct Settings {
     pub name: String,
     /// Card pictures are downloaded from Scryfall when they are first shown.
     pub pictures: bool,
+    /// A newer version of RustyForge is looked for at the start and downloaded in the background.
+    pub auto_update: bool,
     /// The folder the save and open windows were last used in.
     pub folder: String,
     /// The skin, by its name.
@@ -152,6 +154,7 @@ impl Default for Settings {
         Self {
             name: text("You"),
             pictures: true,
+            auto_update: true,
             folder: String::new(),
             skin: text("anvil"),
             pace: text("quick"),

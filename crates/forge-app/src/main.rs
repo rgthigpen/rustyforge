@@ -5,6 +5,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod seat;
+mod update;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -119,8 +120,16 @@ impl Match {
     }
 }
 
-fn res() -> PathBuf {
-    std::env::var_os("FORGE_RES").map_or_else(|| PathBuf::from("../forge/forge-gui/res"), PathBuf::from)
+/// What the window says when there are no cards to play with.
+const NO_CARDS: &str = "The cards are missing. Reinstall RustyForge.";
+
+/// Where the cards are (`forge_app::world::find_res`); the app's own folder is in its bundle.
+fn res(context: &tauri::Context) -> Option<PathBuf> {
+    let bundled = tauri::utils::platform::resource_dir(context.package_info(), &tauri::utils::Env::default())
+        .ok()
+        .map(|dir| dir.join("res"));
+    let from_env = std::env::var_os("FORGE_RES").map(PathBuf::from);
+    forge_app::world::find_res(from_env, bundled, PathBuf::from("../forge/forge-gui/res"), |p| p.exists())
 }
 
 fn error(e: impl std::fmt::Display) -> String {
@@ -385,6 +394,19 @@ fn leave(table: State<'_, Table>) {
     }
 }
 
+/// The number of the newer version that was downloaded and waits for a restart, if there is one.
+#[tauri::command]
+fn update_ready(updates: State<'_, update::Updates>) -> Option<String> {
+    updates.version()
+}
+
+/// Installs the version that waits and starts the app again. Whatever game is played is left.
+#[tauri::command]
+fn update_restart(app: AppHandle, table: State<'_, Table>, updates: State<'_, update::Updates>) -> Result<(), String> {
+    leave(table);
+    updates.restart(&app)
+}
+
 /// Closes the app.
 #[tauri::command]
 fn quit(app: AppHandle, table: State<'_, Table>) {
@@ -585,8 +607,9 @@ fn picture(pics: &Pics, path: &str) -> Response<Vec<u8>> {
 }
 
 fn main() {
-    let res = res();
-    let pics = Arc::new(Pics::new(res.clone(), pics::cache_dir()));
+    let context = tauri::generate_context!();
+    let res = res(&context);
+    let pics = Arc::new(Pics::new(res.clone().unwrap_or_default(), pics::cache_dir()));
     let settings: Settings = setup::load(&setup::settings_file());
     pics.set_downloads(settings.pictures);
     pics.set_rule(settings.rule());
@@ -595,7 +618,18 @@ fn main() {
     let world: Arc<OnceLock<Result<Arc<World>, String>>> = Arc::default();
     let (loading, from) = (Arc::clone(&world), res.clone());
     let spawned = thread::Builder::new().name("load".into()).spawn(move || {
+        let Some(from) = from else {
+            eprintln!("No cards: neither FORGE_RES nor the app's own folder has them");
+            let _ = loading.set(Err(NO_CARDS.to_owned()));
+            return;
+        };
         if let Ok(w) = forge_app::world::shared(&loading, &from) {
+            eprintln!(
+                "RustyForge {}: {} cards from {}",
+                env!("CARGO_PKG_VERSION"),
+                w.library.cards.entries.len(),
+                from.display()
+            );
             w.playable();
             w.index();
         }
@@ -604,8 +638,13 @@ fn main() {
         eprintln!("No thread to load the cards: {e}");
     }
     let served = Arc::clone(&pics);
-    tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
+    // only a build that was given the updater's keys and address (tauri.ship.json) can look for updates
+    let updating = update::configured(context.config());
+    let mut builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
+    if updating {
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    }
+    builder
         .register_asynchronous_uri_scheme_protocol("card", move |_ctx, request, responder| {
             let pics = Arc::clone(&served);
             let path = request.uri().path().to_owned();
@@ -618,8 +657,10 @@ fn main() {
             }
         })
         .setup(move |app| {
+            app.manage(update::Updates::default());
+            update::watch(app.handle(), updating);
             app.manage(Table {
-                res,
+                res: res.unwrap_or_default(),
                 world,
                 game: Mutex::new(None),
                 asked: Arc::new(Mutex::new(None)),
@@ -648,6 +689,8 @@ fn main() {
             pass_turn,
             leave,
             quit_match,
+            update_ready,
+            update_restart,
             quit,
             current,
             search_cards,
@@ -663,6 +706,6 @@ fn main() {
             deck_open_file,
             read_deck_file
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("the window could not be opened");
 }

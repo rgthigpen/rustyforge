@@ -1156,6 +1156,8 @@
   listen("tauri://drag-drop", (e) => {
     if (ui.screen && window.Menus.state.screen === "decks") window.Decks.dropped(e.payload?.paths);
   });
+  // a newer version was downloaded in the background
+  listen("update", (e) => window.Menus.updated(e.payload));
   listen("over", (e) => {
     ui.ask = null;
     ui.board = e.payload.view;

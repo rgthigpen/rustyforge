@@ -24,6 +24,8 @@ window.Menus = (() => {
     ask: null,
     status: "",
     loading: true,
+    // the version that was downloaded and waits for a restart, if any
+    update: null,
   };
   let host = null;
 
@@ -64,6 +66,7 @@ window.Menus = (() => {
 
   function load(h) {
     host = h;
+    host.invoke("update_ready").then((v) => { m.update = v; host.draw(); }).catch(() => {});
     host.invoke("catalog").then((c) => {
       m.catalog = c;
       m.settings = c.settings;
@@ -178,6 +181,15 @@ window.Menus = (() => {
     layer.append(button("Quit", 24, 838, "corner", () => leaveFirst("Leave the game and quit?", () => host.invoke("quit"))));
     layer.append(button("Credits", 104, 838, "corner dim", () => { m.screen = "credits"; host.draw(); }));
     if (m.status) layer.append(word(m.status, 260, 846, "ember small"));
+    const ready = window.Update.line(m.update);
+    if (ready) {
+      const bar = el("div", "update", { left: "700px", top: "838px" });
+      const go = el("button", "mbutton underlined", null, "Restart");
+      go.onclick = () => leaveFirst("Leave the game and restart?", () => host.invoke("update_restart").catch((e) => { m.status = String(e); host.draw(); }));
+      bar.append(el("span", "mword ember small", null, ready), go);
+      layer.append(bar);
+    }
+    layer.append(word(window.Update.running(m.catalog?.version), 1300, 848, "dim small"));
   }
 
   // the paused game lies on the steel: whose turn, the life totals, yours big, your commander
@@ -700,5 +712,8 @@ window.Menus = (() => {
 
   // what the settings screens use of the menus
   const api = { word, button, el, px, along, state: m, get host() { return host; }, refreshDecks, refresh };
-  return { draw, key, load, state: m, openSetup, tryDeck, build };
+  // a newer version was downloaded: its number
+  const updated = (version) => { m.update = version; host?.draw(); };
+
+  return { draw, key, load, updated, state: m, openSetup, tryDeck, build };
 })();

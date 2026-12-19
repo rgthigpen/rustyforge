@@ -44,6 +44,9 @@
 .from { font-size: 21px; }
 .ember { font-size: 22px; }
 .ember.small { font-size: 19px; }
+.mword.small { font-size: 19px; }
+.update { display: flex; align-items: center; gap: 14px; white-space: nowrap; }
+.update .underlined { height: 40px; padding: 0 6px !important; font-size: 22px; }
 .bracket { display: flex; align-items: center; gap: 2px; font-size: 21px; white-space: nowrap; }
 .bracket .underlined { height: 40px; padding: 0 6px !important; font-size: 26px; }
 .hollow { border-radius: 6px; font-size: 64px; line-height: 1; text-align: center !important; }
