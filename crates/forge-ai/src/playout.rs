@@ -77,7 +77,7 @@ impl Default for Config {
             edge: 0.01,
             combat: true,
             combat_options: 5,
-            combat_edge: 0.01,
+            combat_edge: 0.03,
         }
     }
 }
