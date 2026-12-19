@@ -1,9 +1,17 @@
-//! `forge limited`: opens packs, drafts and builds sealed pools with the code of `forge_app::limited`, and prints them
-//! as `tools/limited/Limited.java` prints what Forge does, so that the two can be compared (`tools/limited/compare.sh`).
+//! Draft and sealed without a window: opens packs, drafts and builds sealed pools with `forge_app::limited`, and prints
+//! them as `tools/limited/Limited.java` prints what Forge does, so that the two can be compared
+//! (`tools/limited/compare.sh`). `FORGE_RES` names Forge's res folder.
+//!
+//!   cargo run --release -p forge-app --example limited -- packs SET [N] [SEED]   packs, a line each
+//!   ... draft SET [SEED] [--any]    eight computer drafters: each seat's colours and deck
+//!   ... sealed SET [SEED] [--any]   a pool for each of eight players and the deck each builds
+//!   ... check [N]                   N drafts and N pools of several sets: are the decks sensible?
+//!
+//! `--any` lets decks have cards that the engine cannot play. `sheet` and `make` print what a slot can hold.
 
 use std::collections::BTreeMap;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -13,7 +21,14 @@ use forge_app::limited::packs::Card;
 use forge_app::world::World;
 use forge_engine::rng::JavaRandom;
 
-pub fn run(res: &Path, args: &[&str]) -> io::Result<ExitCode> {
+fn main() -> io::Result<ExitCode> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let res = std::env::var_os("FORGE_RES").map_or_else(|| PathBuf::from("../forge/forge-gui/res"), PathBuf::from);
+    run(&res, &args)
+}
+
+fn run(res: &Path, args: &[&str]) -> io::Result<ExitCode> {
     let any = args.contains(&"--any");
     let args: Vec<&str> = args.iter().copied().filter(|a| *a != "--any").collect();
     let world = World::load(res).map_err(io::Error::other)?;
@@ -45,9 +60,7 @@ pub fn run(res: &Path, args: &[&str]) -> io::Result<ExitCode> {
             println!("[S] sheet {}: {}", key.replace(' ', "_"), cards.join(" "));
         }
         _ => {
-            eprintln!(
-                "usage: forge limited packs SET [N] [SEED] | draft SET [SEED] [--any] | sealed SET [SEED] [--any]"
-            );
+            eprintln!("usage: limited packs SET [N] [SEED] | draft SET [SEED] [--any] | sealed SET [SEED] [--any]");
             return Ok(ExitCode::from(2));
         }
     }

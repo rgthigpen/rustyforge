@@ -21,6 +21,11 @@ path = "src/main.rs"
 name = "fixtures"
 path = "dev/fixtures.rs"
 
+# opens packs, drafts and builds decks without a window (dev/limited.rs)
+[[example]]
+name = "limited"
+path = "dev/limited.rs"
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

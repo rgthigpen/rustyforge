@@ -10,7 +10,6 @@ mod dump;
 mod format;
 mod games;
 mod idle;
-mod limited;
 mod lockstep;
 mod offered;
 mod pack;
@@ -73,10 +72,6 @@ Usage: forge [--res DIR] COMMAND
   lockstep DIR [KNOWN] [-v] replay games recorded from Java and compare every state. With KNOWN, also
                             says how many of the cards that are not on that list were used
   combats FILE... [-v]      compare which attacks and blocks are allowed on boards from tools/combats.sh
-  limited packs SET [N] [SEED]  open N booster packs (default 1) of a set and print them, one line each, as
-                            tools/limited/Limited.java prints them, for comparing: `Name|SET|number|foil;`
-  limited draft SET [SEED]  draft SET with eight computer drafters and print each seat's colours and deck
-  limited sealed SET [SEED] a sealed pool for each of eight players and the deck each builds
   --commander, --players N  for stress and decks: give everybody commanders; how many players there are
 
   exercised [--used|--random|--only-ai|--unused] DIR...
@@ -251,7 +246,6 @@ fn main() -> ExitCode {
         ["exercised", ref dirs @ ..] if !dirs.is_empty() => lockstep::exercised(&res, None, dirs),
         ["dump"] => dump_all(&res),
         ["pack", out] => pack::run(&res, Path::new(out)),
-        ["limited", ref rest @ ..] => limited::run(&res, rest),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);

@@ -10,7 +10,6 @@ name = "forge"
 path = "src/main.rs"
 
 [dependencies]
-forge-app = { path = "../forge-app" }
 forge-cards = { path = "../forge-cards" }
 forge-ai = { path = "../forge-ai" }
 forge-ai-base = { path = "../forge-ai-base" }

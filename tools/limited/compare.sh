@@ -1,5 +1,5 @@
 #!/bin/sh
-# Compares what `forge limited` prints with what Forge's own classes print, for the same sets and seeds.
+# Compares what the example `limited` of forge-app prints with what Forge's own classes print, for the same sets and seeds.
 #
 # Usage: tools/limited/compare.sh MODE SETS_FILE ARGS...    MODE is packs (ARGS: N SEED), draft or sealed (ARGS: SEED)
 #
@@ -18,6 +18,6 @@ list=$(paste -sd, "$sets")
 (cd "$(dirname "$FORGE_RES")/../forge-gui-desktop" 2> /dev/null || true
     "${jdk}java" -Xmx2g -Djava.awt.headless=true -Duser.home="$OLDPWD/$out/home" -cp "$OLDPWD/$out/classes:$FORGE_CLASSES:$FORGE_JAR" \
         Limited "$mode" "$list" "$@" 2> /dev/null | grep '^\[S\]' > "$OLDPWD/$out/java.txt")
-cargo build --release --quiet -p forge-cli
-target/release/forge limited "$mode" "$list" "$@" 2> /dev/null | grep '^\[S\]' > "$out/rust.txt" || true
+cargo build --release --quiet -p forge-app --example limited
+target/release/examples/limited "$mode" "$list" "$@" 2> /dev/null | grep '^\[S\]' > "$out/rust.txt" || true
 echo "java: $(wc -l < "$out/java.txt") lines, rust: $(wc -l < "$out/rust.txt") lines, equal: $(comm -12 "$out/java.txt" "$out/rust.txt" | wc -l)"
