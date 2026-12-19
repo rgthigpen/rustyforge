@@ -95,7 +95,7 @@ body[data-sick=marked] .card .sickmark { display: block; }
 #ask .words:has(+ .many) { bottom: 436px; }
 .many .step-button { width: 70px; height: 92px; text-align: center !important; }
 .many .many-n { width: 150px; height: 96px; border: 0; padding: 0; background: transparent; text-align: center; }
-.many .every { position: static; width: auto; height: 48px; padding: 0 12px !important; }
+.many .every { position: relative; inset: auto; width: auto; height: 48px; padding: 0 12px !important; }
 .many .many-pip { width: 120px; height: 96px; display: flex; align-items: center; justify-content: center; }
 
 /* colours as mana symbols, dice as dice */

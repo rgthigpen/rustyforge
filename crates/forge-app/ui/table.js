@@ -670,7 +670,7 @@ window.Table = (() => {
       const now = i === g.now;
       const on = !!set[i];
       const fg = i < g.now ? "var(--done-step)" : now ? "var(--now-step)" : big ? "var(--later-step)" : "var(--later-minor)";
-      const e = el("button", "step", { left: px(x), top: px(g.crackY(x) + (now ? 4 : big ? 8 : 12)), color: fg, fontSize: px(stepSize(i, g.now)), fontWeight: now ? 700 : big ? 500 : 600, transform: `rotate(${rot}deg)`, zIndex: now ? 460 : 20 });
+      const e = el("button", "step", { left: px(x), top: px(g.crackY(x) + (now ? 4 : big ? 8 : 12)), color: fg, fontSize: px(stepSize(i, g.now)), fontWeight: now ? 700 : big ? 500 : 600, transform: `rotate(${rot}deg)`, zIndex: now ? 460 : 40 });
       e.append(stud(on, big || now ? 15 : 10), el("span", null, null, name));
       e.setAttribute("aria-label", `${on ? "Stop" : "No stop"} at ${long.toLowerCase()} on ${who}`);
       e.setAttribute("aria-pressed", on);
