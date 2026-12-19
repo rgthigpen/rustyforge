@@ -1,0 +1,176 @@
+# Builds the installers and makes a DRAFT release; the owner publishes it by hand (docs/RELEASING.md).
+# Started by hand only.
+name: Release
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  cards:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The commit of Forge that the cards come from
+        id: forge
+        run: echo "commit=$(tr -d '[:space:]' < crates/forge-app/FORGE_COMMIT)" >> "$GITHUB_OUTPUT"
+
+      # the scripts must arrive as they are, line endings and all
+      - name: No line ending conversion
+        run: git config --global core.autocrlf false
+
+      - name: Forge's res folder, and nothing else of Forge
+        uses: actions/checkout@v4
+        with:
+          repository: Card-Forge/forge
+          ref: ${{ steps.forge.outputs.commit }}
+          path: forge
+          sparse-checkout: /forge-gui/res/
+          sparse-checkout-cone-mode: false
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      # the default members of the workspace: everything but the app, which needs a display and a web view to build
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Tests
+        run: cargo test
+        env:
+          FORGE_RES: ${{ github.workspace }}/forge/forge-gui/res
+
+      - name: Pack the cards
+        run: tools/ship.sh pack
+        env:
+          FORGE_RES: ${{ github.workspace }}/forge/forge-gui/res
+
+      - name: The version
+        id: version
+        run: echo "version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "forge-app") | .version')" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cards
+          path: ship/res
+          retention-days: 1
+          if-no-files-found: error
+
+  installers:
+    needs: cards
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos-arm
+            os: macos-latest
+            target: aarch64-apple-darwin
+            arch: aarch64
+          - name: macos-intel
+            os: macos-latest
+            target: x86_64-apple-darwin
+            arch: x64
+          - name: windows
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            arch: x64
+          - name: linux
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            arch: x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The updater's public key is in place
+        shell: bash
+        run: |
+          if grep -q 'REPLACE-WITH-PUBLIC-KEY' crates/forge-app/tauri.ship.json; then
+            echo "tauri.ship.json still has the placeholder for the public key (docs/RELEASING.md)" >&2
+            exit 1
+          fi
+
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: cargo-tauri
+        run: cargo install tauri-cli --locked --version "^2"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: cards
+          path: ship/res
+
+      - name: Build
+        shell: bash
+        working-directory: crates/forge-app
+        run: cargo tauri build --config tauri.ship.json --target "$TARGET" -- --profile ship
+        env:
+          TARGET: ${{ matrix.target }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
+      - name: Collect the installers
+        shell: bash
+        run: tools/release.sh collect "target/$TARGET/ship/bundle" dist "$VERSION" "$ARCH"
+        env:
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ needs.cards.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ matrix.name }}
+          path: dist
+          retention-days: 1
+          if-no-files-found: error
+
+  release:
+    needs: [cards, installers]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installers-*
+          path: dist
+          merge-multiple: true
+
+      - name: latest.json for the updater
+        run: tools/release.sh latest dist "v$VERSION"
+        env:
+          VERSION: ${{ needs.cards.outputs.version }}
+
+      # a draft: nobody gets it, and no installed app is offered it, until the owner publishes it
+      - name: Draft release
+        run: gh release create "v$VERSION" dist/* --draft --target "$GITHUB_SHA" --title "RustyForge $VERSION" --notes "The cards are from Forge commit $(cat crates/forge-app/FORGE_COMMIT)."
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.cards.outputs.version }}

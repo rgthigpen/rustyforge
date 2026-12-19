@@ -3,8 +3,8 @@
 A Rust rewrite of [Forge](https://github.com/Card-Forge/forge), the open-source Magic: The Gathering
 rules engine. It reads Forge's card scripts as they are.
 
-You can play two-player games in the terminal, against a simple automatic player. The engine can
-play about 10,000 of Forge's 34,482 cards so far.
+The engine can play 34,041 of Forge's 34,482 cards. The desktop app plays games of 2 to 4 or more
+players, and Commander, against the computer; the terminal plays two-player games.
 
 ## Scope
 
@@ -29,12 +29,22 @@ has to do what the Java code does, and `tools/lockstep.sh` checks that it does.
 4. **Breadth**: everything `forge playable` lists, each batch checked by the comparison. Then a
    stronger AI, then the UI.
 
+## Install
+
+The first release is not out yet. When it is, it will be on the
+[releases page](https://github.com/rgthigpen/rustyforge/releases): a `.dmg` for macOS, a setup
+program for Windows and an AppImage or `.deb` for Linux. The app brings its cards, and looks for a
+newer version when it starts (it can be turned off in Settings). The installers are not signed with
+a paid certificate, so macOS and Windows ask you to confirm the first time: see
+[docs/RELEASING.md](docs/RELEASING.md).
+
 ## Use
 
 You need Rust and a Forge checkout. By default the checkout is expected next to this folder, at
 `../forge`; otherwise set `FORGE_RES` to its `forge-gui/res` folder.
 
 ```
+cargo run --release -p forge-app --bin rustyforge             # the desktop app
 cargo run --release -- play decks/red.dck decks/green.dck     # you play the first deck
 cargo run --release -- sim decks/red.dck decks/green.dck 1000 # automatic games
 cargo run --release -- playable                               # what works, and what is missing
@@ -81,6 +91,8 @@ tools/gen_enums.py ../forge > crates/forge-cards/src/generated.rs && cargo fmt
   it does not know. `state.rs` is a whole game as plain data, so cloning it gives a copy to search.
   Players answer every question by picking from a list (`decide.rs`).
 - `crates/forge-cli`: the `forge` command.
+- `crates/forge-app`: the desktop app (Tauri). `tools/ship.sh` builds its installers, `docs/RELEASING.md` says how
+  a release is made.
 
 ## License
 

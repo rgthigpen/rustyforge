@@ -1,0 +1,58 @@
+# Releasing
+
+The installers are built by the workflow `Release` on GitHub (`.github/workflows/release.yml`), which you start by
+hand. It makes a draft release; you test it and publish it. Apps that are installed look at
+`https://github.com/rgthigpen/rustyforge/releases/latest/download/latest.json` when they start, so publishing is what
+sends an update to everybody.
+
+## Once: the key for updates
+
+An update is installed only if it is signed with your key. Make it, with no password if you like:
+
+```
+cargo install tauri-cli --locked --version "^2"
+cargo tauri signer generate -w ~/rustyforge-updater.key
+```
+
+- Put the **public** key (`~/rustyforge-updater.key.pub`, one line) in `crates/forge-app/tauri.ship.json` in place of
+  `REPLACE-WITH-PUBLIC-KEY: see docs/RELEASING.md`, and commit that.
+- Store the **private** key and its password as secrets of the repository:
+
+  ```
+  gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/rustyforge-updater.key
+  gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD     # type the password; leave it empty if there is none
+  ```
+- **Keep a backup of the private key** somewhere safe and apart from this computer. If it is lost, every app that is
+  installed can never be updated again: people would have to install a new version by hand. Never commit it.
+
+## Each release
+
+1. Raise `version` in `[workspace.package]` of `Cargo.toml` (the app, its installers and `latest.json` all take it
+   from there), and commit. An app only updates to a version that is higher than its own.
+2. For new cards: put the new Forge commit in `crates/forge-app/FORGE_COMMIT`, in a checkout of Forge at that commit
+   run `forge playable` here to see what the engine plays now (and `cargo test` with `FORGE_RES` pointing to it), and
+   commit. The workflow takes the cards from that commit.
+3. Push, then run the workflow: `gh workflow run release.yml` (or Actions, Release, Run workflow). It checks the
+   code and tests, packs the cards, builds the installers on macOS (Apple silicon and Intel), Windows and Linux, and
+   makes the draft release `vX.Y.Z` with the installers and `latest.json`.
+4. Download the installers from the draft and try them on a computer you have. Check that the main menu shows the
+   version, that cards load, and that a game starts. To test an update, install the previous release first, then
+   publish the new one and start the old app: after a few seconds a line "Version X.Y.Z is ready" and "Restart" show
+   in the main menu.
+5. Publish the draft. Nobody gets the update before that.
+
+To try an installer on this computer without the key: `tools/ship.sh --local-trial` (FORGE_RES set as usual). The
+installers are in `target/ship/bundle`. That build cannot update itself.
+
+## Opening the app: it is not signed by Apple or Microsoft
+
+The installers are not signed with a paid certificate (the updates are signed with your own key, which is a different
+thing), so the systems warn the first time.
+
+- **macOS**: the app is signed ad hoc. When it is opened for the first time, macOS says that it cannot check it for
+  malicious software. Open System Settings, Privacy & Security, scroll down to the message about RustyForge and
+  choose "Open Anyway". Or, in a terminal: `xattr -dr com.apple.quarantine /Applications/RustyForge.app`. This is
+  needed once; updates that the app installs for itself do not ask again.
+- **Windows**: SmartScreen says "Windows protected your PC". Choose "More info", then "Run anyway". The installer is
+  for the current user only and needs no administrator rights.
+- **Linux**: make the AppImage executable (`chmod +x RustyForge_*.AppImage`) and run it, or install the `.deb`.
