@@ -12,6 +12,7 @@ mod games;
 mod idle;
 mod lockstep;
 mod offered;
+mod pack;
 mod playable;
 mod silent;
 mod terminal;
@@ -81,6 +82,9 @@ Usage: forge [--res DIR] COMMAND
                             those that were a commander in one
   fewest FILE DIR...        list the fewest recorded games that still use every card, after those in FILE
   dump            write every parsed value as text, for tools/parity.sh
+  pack OUT        write the folder that ships with the app into OUT (empty or new): the card scripts in
+                  two packs (cardsfolder.pack, tokenscripts.pack, which the loader reads in place of the
+                  folders) and the rest of DIR that the app reads, as it is
 
 DIR is Forge's `res` folder. Default: $FORGE_RES, or ../forge/forge-gui/res";
 
@@ -241,6 +245,7 @@ fn main() -> ExitCode {
         ["fewest", kept, ref dirs @ ..] if !dirs.is_empty() => lockstep::fewest(&res, Path::new(kept), dirs),
         ["exercised", ref dirs @ ..] if !dirs.is_empty() => lockstep::exercised(&res, None, dirs),
         ["dump"] => dump_all(&res),
+        ["pack", out] => pack::run(&res, Path::new(out)),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);

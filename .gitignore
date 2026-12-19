@@ -3,3 +3,5 @@
 .DS_Store
 /.claude/
 /crates/forge-app/gen/
+# the cards packed for the installers (tools/ship.sh)
+/ship/
