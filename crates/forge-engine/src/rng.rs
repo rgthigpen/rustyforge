@@ -16,6 +16,15 @@ impl JavaRandom {
         Self(Cell::new((seed.cast_unsigned() ^ 0x5DEE_CE66D) & MASK))
     }
 
+    /// The 48 bits it is at, to go on from the same place later with [`JavaRandom::from_state`].
+    pub fn state(&self) -> u64 {
+        self.0.get()
+    }
+
+    pub fn from_state(state: u64) -> Self {
+        Self(Cell::new(state & MASK))
+    }
+
     fn next(&self, bits: u32) -> i32 {
         let seed = self.0.get().wrapping_mul(0x5DEE_CE66D).wrapping_add(0xB) & MASK;
         self.0.set(seed);
@@ -26,6 +35,11 @@ impl JavaRandom {
     /// `nextInt(bound)`: uniform in `0..bound`.
     pub fn below(&self, bound: usize) -> usize {
         below(bound, || self.next(31))
+    }
+
+    /// `nextBoolean()`.
+    pub fn flip(&self) -> bool {
+        self.next(1) != 0
     }
 
     /// `nextFloat()`: `next(24)` divided by 2^24.

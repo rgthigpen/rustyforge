@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
-use super::java::{combine, sortable_number, str_hash};
+use super::java::{bool_hash, combine, sortable_number, str_hash};
 
 /// Sections that list cards with a collector number. Java: `CardEdition.EditionSectionWithCollectorNumbers`.
 const NUMBERED: [&str; 21] = [
@@ -354,17 +354,23 @@ impl Data {
     /// `PaperCard.hashCode`, which orders the cards of a sheet. A foil card hashes differently.
     pub fn hash(&self, pc: Pc) -> i32 {
         let r = self.rec(pc);
-        let number = if r.number.is_empty() { "N.A." } else { r.number.as_str() };
-        // the last part is `PaperCardFlags.hashCode` of the flags that nothing sets
-        combine(&[
-            str_hash(&r.name),
-            str_hash(&self.editions[r.edition].code),
-            str_hash(number),
-            i32::try_from(r.art).unwrap_or(0),
-            super::java::bool_hash(pc.foil),
-            combine(&[0, super::java::bool_hash(false)]),
-        ])
+        card_hash(&r.name, &self.editions[r.edition].code, &r.number, r.art, pc.foil)
     }
+}
+
+/// `PaperCard.hashCode`: `Objects.hash(name, edition, collectorNumber, artIndex, foil, flags)`, where nothing sets the
+/// flags.
+pub fn card_hash(name: &str, set: &str, number: &str, art: usize, foil: bool) -> i32 {
+    let number = if number.is_empty() { "N.A." } else { number };
+    combine(&[
+        str_hash(name),
+        str_hash(set),
+        str_hash(number),
+        i32::try_from(art).unwrap_or(0),
+        bool_hash(foil),
+        // `PaperCardFlags.hashCode`
+        combine(&[0, bool_hash(false)]),
+    ])
 }
 
 #[cfg(test)]

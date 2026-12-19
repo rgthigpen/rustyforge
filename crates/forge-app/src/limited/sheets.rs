@@ -30,6 +30,19 @@ impl Sheet {
         self.items.iter().flat_map(|(pc, n)| std::iter::repeat_n(*pc, *n as usize)).collect()
     }
 
+    /// `removeAll`: one of each of these goes from the sheet (and the card with it when none is left).
+    pub fn remove_all(&mut self, cards: &[Pc]) {
+        for pc in cards {
+            if let Some(at) = self.items.iter().position(|(p, _)| p == pc) {
+                if self.items[at].1 > 1 {
+                    self.items[at].1 -= 1;
+                } else {
+                    self.items.remove(at);
+                }
+            }
+        }
+    }
+
     pub fn contains(&self, pc: Pc) -> bool {
         self.items.iter().any(|(p, _)| *p == pc)
     }
@@ -180,9 +193,22 @@ impl Limited {
     }
 
     /// `new PrintSheet(name, CardPool.fromCardList(lines))`: the cards are first put in a pool, in the order of lines,
-    /// and then the pool's cards in the sheet. A request that finds no card is put in the pool as a placeholder that
-    /// Forge makes ("unsupported", of the edition `???`), which the sheet leaves out but which has its place in the pool.
+    /// and then the pool's cards in the sheet; the placeholders (see `pool`) are left out.
     fn pool_sheet(&self, lines: &[String]) -> Sheet {
+        let pool = self.pool(lines);
+        let mut sheet = Chm::new();
+        for (card, n) in pool.iter() {
+            if let Ok(pc) = card {
+                sheet.add(*pc, self.data.hash(*pc), n);
+            }
+        }
+        Sheet::of(&sheet)
+    }
+
+    /// `CardPool.fromCardList(lines)`: `2 Name|SET|[12]` per line. A request that finds no card is put in the pool as
+    /// the placeholder that Forge makes ("unsupported", of the edition `???`), which is the card's name here: it takes
+    /// its place in the pool, and so changes the order of the cards, but a sheet leaves it out.
+    pub(crate) fn pool(&self, lines: &[String]) -> Chm<Result<Pc, String>> {
         let mut pool: Chm<Result<Pc, String>> = Chm::new();
         for line in lines {
             if line.starts_with(';') || line.starts_with('#') {
@@ -200,25 +226,12 @@ impl Limited {
                 None => {
                     let name = split_with(request, '|', usize::MAX, None).first().cloned().unwrap_or_default();
                     let name = name.strip_suffix('+').unwrap_or(&name).to_owned();
-                    let hash = super::java::combine(&[
-                        super::java::str_hash(&name),
-                        super::java::str_hash("???"),
-                        super::java::str_hash("N.A."),
-                        1,
-                        super::java::bool_hash(false),
-                        super::java::combine(&[0, super::java::bool_hash(false)]),
-                    ]);
+                    let hash = super::data::card_hash(&name, "???", "N.A.", 1, false);
                     pool.add(Err(name), hash, count);
                 }
             }
         }
-        let mut sheet = Chm::new();
-        for (card, n) in pool.iter() {
-            if let Ok(pc) = card {
-                sheet.add(*pc, self.data.hash(*pc), n);
-            }
-        }
-        Sheet::of(&sheet)
+        pool
     }
 
     /// `Name|SET|[12]`, `Name|SET|2` or just `Name`: the printing a card request names, foil if the name ends in `+`.

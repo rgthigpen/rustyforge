@@ -6,17 +6,24 @@
 //! The same seed opens the same packs here as in Forge (`tools/limited`), since the random numbers are drawn in the
 //! order Java draws them and the cards of a sheet are put in the order Java's hash maps have them.
 
+pub mod build;
 pub mod data;
+pub mod draft;
+pub mod events;
 pub mod java;
 pub mod packs;
+pub mod products;
+pub mod rank;
 pub mod rules;
+pub mod sealed;
 pub mod sheets;
 
 use std::collections::HashMap;
-use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use self::data::Data;
+use self::rank::Rankings;
 use self::rules::Rules;
 use self::sheets::Sheet;
 use crate::world::World;
@@ -33,12 +40,17 @@ pub struct Limited {
     /// one of that name).
     cache: Mutex<HashMap<String, Arc<Sheet>>>,
     statics: Mutex<HashMap<String, Option<Arc<Sheet>>>>,
+    res: PathBuf,
+    /// `res/draft/rankings`, read when first asked.
+    rankings: OnceLock<Rankings>,
+    cubes: OnceLock<Vec<products::Cube>>,
+    custom: Mutex<HashMap<String, Arc<Rankings>>>,
 }
 
 impl Limited {
     /// Reads what boosters need from Forge's `res` folder. The cards come from `world`.
     pub fn load(world: Arc<World>, res: &Path) -> Self {
-        let rules = Rules::new(&world.library.cards, &world.cards);
+        let rules = Rules::new(&world.library.cards, &world.library.tokens);
         let data = Data::load(res, &|name| {
             rules.get(name).map(|r| data::Known {
                 name: r.name.clone(),
@@ -64,6 +76,55 @@ impl Limited {
             specials,
             cache: Mutex::new(HashMap::new()),
             statics: Mutex::new(HashMap::new()),
+            res: res.to_owned(),
+            rankings: OnceLock::new(),
+            cubes: OnceLock::new(),
+            custom: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Forge's own draft rankings.
+    pub(crate) fn rankings(&self) -> &Rankings {
+        self.rankings.get_or_init(|| Rankings::load_dir(&self.res.join("draft/rankings")))
+    }
+
+    /// A cube's own rankings, a file of `res/draft`. Java: `DraftRankCache.getCustomRanking`.
+    pub(crate) fn custom_rankings(&self, file: &str) -> Option<Arc<Rankings>> {
+        let mut cache = self.custom.lock().ok()?;
+        if let Some(found) = cache.get(file) {
+            return Some(Arc::clone(found));
+        }
+        let text = std::fs::read_to_string(self.res.join("draft").join(file)).ok()?;
+        let mut rankings = Rankings::default();
+        rankings.read(&text);
+        let rankings = Arc::new(rankings);
+        cache.insert(file.to_owned(), Arc::clone(&rankings));
+        Some(rankings)
+    }
+
+    /// Whether an edition has all five basic lands. Java: `CardEdition.Predicates.hasBasicLands`.
+    pub(crate) fn has_basic_lands(&self, set: &str) -> bool {
+        let Some(e) = self.data.find_edition(set) else { return false };
+        ["Plains", "Island", "Swamp", "Mountain", "Forest"].iter().all(|n| !self.data.of_card(e, n).is_empty())
+    }
+
+    /// A basic land of an edition, the first of its art, as `getCard(name, set)` gives it.
+    pub(crate) fn basic_land(&self, name: &str, set: &str) -> packs::Card {
+        let rec = self
+            .data
+            .request(name, set, None)
+            .or_else(|| self.data.newest(name))
+            .map(|rec| data::Pc { rec, foil: false });
+        match rec {
+            Some(pc) => self.card_of(pc),
+            None => packs::Card {
+                name: name.to_owned(),
+                set: set.to_owned(),
+                number: String::new(),
+                foil: false,
+                rarity: 'L',
+                art: 1,
+            },
         }
     }
 }

@@ -24,12 +24,15 @@ pub enum HintType {
 #[derive(Clone, Debug, Default)]
 pub struct Hints {
     filters: Vec<(HintType, String)>,
+    /// Whether a card also counts when a token it makes matches (off with `Modifier$NoToken`).
+    tokens: bool,
 }
 
 impl Hints {
     /// `new DeckHints(text)`, which is `Type$Elf & Ability$Token`.
     fn parse(text: &str) -> Option<Self> {
         let mut filters = Vec::new();
+        let mut tokens = true;
         for piece in text.split('&') {
             let parts: Vec<&str> = piece.trim().split('$').collect();
             let [kind, what] = parts[..] else { continue };
@@ -39,12 +42,15 @@ impl Hints {
                 "KEYWORD" => HintType::Keyword,
                 "NAME" => HintType::Name,
                 "TYPE" => HintType::Type,
-                // MODIFIER (`NoToken`) is about token generators, which are not followed here
+                "MODIFIER" => {
+                    tokens &= !what.contains("NoToken");
+                    continue;
+                }
                 _ => continue,
             };
             filters.push((kind, what.to_owned()));
         }
-        (!filters.is_empty()).then_some(Self { filters })
+        (!filters.is_empty()).then_some(Self { filters, tokens })
     }
 
     /// Java: `DeckHints.contains`.
@@ -109,6 +115,8 @@ pub struct Rule {
     /// `CardRules.isVariant`: vanguards, schemes, planes, conspiracies and the like.
     pub variant: bool,
     pub conspiracy: bool,
+    /// The scripts of the tokens the card makes (`TokenScript$`).
+    pub tokens: Vec<String>,
     /// The functional variants that the script has (`Variant:B:...`), if it has any. An edition's printing of one that
     /// is not here is not in Forge's database.
     pub variants: Option<Vec<String>>,
@@ -130,38 +138,51 @@ impl Rule {
     }
 
     /// `DeckHints.getCardsForFilter` for a single card: how many times it matches.
-    fn matches(&self, kind: HintType, param: &str, creature_types: &BTreeSet<String>) -> usize {
+    fn matches(&self, kind: HintType, param: &str, hints: &Hints, rules: &Rules) -> usize {
         let params: Vec<&str> = param.split('|').collect();
         let mut n = 0;
-        let has = self.has.as_ref();
+        let test = |pred: &dyn Fn(&Rule) -> bool| usize::from(self.satisfies(pred, hints.tokens, rules, 0));
         for ability in &params {
-            n += usize::from(has.is_some_and(|h| h.contains(kind, ability)));
+            n += test(&|r: &Rule| r.has.as_ref().is_some_and(|h| h.contains(kind, ability)));
         }
         if params.len() > 1 {
-            n += usize::from(has.is_some_and(|h| h.is(kind, &params)));
+            n += test(&|r: &Rule| r.has.as_ref().is_some_and(|h| h.is(kind, &params)));
         }
         for p in &params {
             n += match kind {
                 HintType::Color => {
                     let c = Colors::from_name(p).unwrap_or(Colors::NONE);
                     if c == Colors::NONE {
-                        usize::from(self.colors == Colors::NONE)
+                        test(&|r: &Rule| r.colors == Colors::NONE)
                     } else {
-                        usize::from(self.colors.intersects(c))
+                        test(&|r: &Rule| r.colors.intersects(c))
                     }
                 }
-                HintType::Keyword => usize::from(self.has_keyword(p)),
-                HintType::Name => usize::from(self.name == *p),
+                HintType::Keyword => test(&|r: &Rule| r.has_keyword(p)),
+                HintType::Name => test(&|r: &Rule| r.name == *p),
                 HintType::Type => {
                     let lower = p.to_lowercase();
-                    let hit = self.types.iter().any(|t| t.to_lowercase().contains(&lower))
-                        || (creature_types.contains(*p) && self.has_keyword("Changeling"));
-                    usize::from(hit)
+                    let creature = rules.creature_types.contains(*p);
+                    test(&|r: &Rule| {
+                        r.types.iter().any(|t| t.to_lowercase().contains(&lower))
+                            || (creature && r.has_keyword("Changeling"))
+                    })
                 }
                 HintType::Ability => 0,
             };
         }
         n
+    }
+
+    /// `DeckHints.rulesWithTokens`: the card passes, or a token that it makes does.
+    fn satisfies(&self, pred: &dyn Fn(&Rule) -> bool, tokens: bool, rules: &Rules, depth: usize) -> bool {
+        if pred(self) {
+            return true;
+        }
+        if !tokens || depth > 3 {
+            return false;
+        }
+        self.tokens.iter().filter_map(|t| rules.token(t)).any(|tok| tok.satisfies(pred, tokens, rules, depth + 1))
     }
 }
 
@@ -170,14 +191,16 @@ pub struct Rules {
     list: Vec<Rule>,
     by_name: HashMap<String, usize>,
     creature_types: Arc<BTreeSet<String>>,
+    /// The rules of the tokens, by the name of their script in lower case.
+    token_rules: HashMap<String, Rule>,
 }
 
 impl Rules {
-    pub fn new(db: &CardDb, cards: &crate::cards::Cards) -> Self {
+    pub fn new(db: &CardDb, tokens: &HashMap<String, forge_cards::db::Entry>) -> Self {
         let mut list = Vec::new();
         let mut by_name = HashMap::new();
         for entry in &db.entries {
-            let Some(rule) = rule_of(entry, cards) else { continue };
+            let Some(rule) = rule_of(entry) else { continue };
             let i = list.len();
             for (_, face) in &entry.card.faces {
                 by_name.entry(face.name.to_lowercase()).or_insert(i);
@@ -191,7 +214,8 @@ impl Rules {
             by_name.insert(rule.name.to_lowercase(), i);
             list.push(rule);
         }
-        Self { list, by_name, creature_types: Arc::clone(db.types.creatures()) }
+        let token_rules = tokens.iter().filter_map(|(n, e)| Some((n.to_lowercase(), rule_of(e)?))).collect();
+        Self { list, by_name, creature_types: Arc::clone(db.types.creatures()), token_rules }
     }
 
     pub fn get(&self, name: &str) -> Option<&Rule> {
@@ -203,8 +227,8 @@ impl Rules {
         self.get(name).map(|r| r.name.clone())
     }
 
-    pub fn creature_types(&self) -> &BTreeSet<String> {
-        &self.creature_types
+    fn token(&self, script: &str) -> Option<&Rule> {
+        self.token_rules.get(&script.to_lowercase())
     }
 
     /// For each of the hints' filters, the cards of `cards` that match it, as `DeckHints.filterByType` makes them:
@@ -215,7 +239,7 @@ impl Rules {
             // a list of the cards that match, by their place in `cards`, as many times as they match
             let mut hit: Vec<usize> = Vec::new();
             for (i, card) in cards.iter().enumerate() {
-                for _ in 0..card.matches(*kind, param, &self.creature_types) {
+                for _ in 0..card.matches(*kind, param, hints, self) {
                     hit.push(i);
                 }
             }
@@ -232,7 +256,7 @@ impl Rules {
     }
 }
 
-fn rule_of(entry: &forge_cards::db::Entry, cards: &crate::cards::Cards) -> Option<Rule> {
+fn rule_of(entry: &forge_cards::db::Entry) -> Option<Rule> {
     let front = entry.card.face(0)?;
     let other = entry.card.face(1);
     let split = entry.card.layout == Layout::Split;
@@ -255,7 +279,13 @@ fn rule_of(entry: &forge_cards::db::Entry, cards: &crate::cards::Cards) -> Optio
     }
     // `CardRules.getColor`: both halves of a split card
     let colors = faces.iter().fold(Colors::NONE, |c, f| c.union(f.colors));
-    let identity = cards.get(&entry.card.name()).map_or(colors, |c| c.identity);
+    // `CardRules.calculateColorIdentity`: the colours of the face and the symbols in its text, outside reminder text
+    let identity = entry
+        .card
+        .faces
+        .iter()
+        .filter(|(slot, _)| *slot < 2)
+        .fold(Colors::NONE, |c, (slot, f)| c.union(face_identity(f, entry.raw.raw_face(*slot))));
     let land = front.types.core.contains(&CoreType::Land);
     // `CardRules.getDeckbuildingColors`
     let deckbuilding = if land {
@@ -311,10 +341,73 @@ fn rule_of(entry: &forge_cards::db::Entry, cards: &crate::cards::Cards) -> Optio
         no_ai: ai.no_ai_decks,
         only_commander: ai.no_non_commander_decks,
         no_random: ai.no_random_decks,
+        tokens: made_tokens(&entry.raw),
         variants: entry
             .raw
             .raw_face(0)
             .filter(|f| !f.variants.is_empty())
             .map(|f| f.variants.iter().map(|(n, _)| n.clone()).collect()),
     })
+}
+
+/// The tokens a script makes: `TokenScript$ a, b` in any line, the first one in a line. Java: `CardRules.Reader.parseLine`.
+fn made_tokens(raw: &forge_cards::script::RawCard) -> Vec<String> {
+    fn lines(face: &forge_cards::script::RawFace, out: &mut Vec<String>) {
+        let all = face
+            .keywords
+            .iter()
+            .chain(&face.abilities)
+            .chain(&face.triggers)
+            .chain(&face.statics)
+            .chain(&face.replacements)
+            .chain(&face.deck_rules)
+            .chain(face.svars.values().map(|(_, l)| l));
+        for line in all {
+            if let Some(at) = line.text.find("TokenScript$")
+                && at > 0
+            {
+                let rest = line.text[at + 12..].trim();
+                let rest = rest.split('|').next().unwrap_or(rest).trim();
+                out.extend(rest.split(',').map(str::to_owned));
+            }
+        }
+        for (_, v) in &face.variants {
+            lines(v, out);
+        }
+    }
+    let mut out = Vec::new();
+    for i in 0..forge_cards::script::FACES {
+        if let Some(face) = raw.raw_face(i) {
+            lines(face, &mut out);
+        }
+    }
+    out
+}
+
+/// The colour identity of one face. Java: `CardRules.calculateColorIdentity(ICardFace)`.
+fn face_identity(face: &forge_cards::compile::Face, raw: Option<&forge_cards::script::RawFace>) -> Colors {
+    let cda = raw.is_some_and(|r| {
+        r.statics.iter().any(|s| s.text.contains("CharacteristicDefining$ True") && s.text.contains("SetColor$ All"))
+    });
+    if cda {
+        return Colors::ALL;
+    }
+    let mut all = face.colors;
+    if all == Colors::ALL {
+        return all;
+    }
+    let (mut reminder, mut symbol) = (false, false);
+    for (i, c) in face.oracle.char_indices() {
+        match c {
+            '(' => reminder = i > 0,
+            ')' => reminder = false,
+            '{' => symbol = true,
+            '}' => symbol = false,
+            'W' | 'U' | 'B' | 'R' | 'G' if symbol && !reminder => {
+                all = all.union(Colors::from_name(&c.to_string()).unwrap_or(Colors::NONE));
+            }
+            _ => {}
+        }
+    }
+    all
 }

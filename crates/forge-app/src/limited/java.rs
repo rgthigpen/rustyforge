@@ -123,18 +123,24 @@ impl<K: Clone + Eq + Hash> Default for Chm<K> {
     }
 }
 
-/// The order a `HashMap<String, V>` with these keys, put in this order, goes through them.
-pub fn hash_map_order(keys: &[String]) -> Vec<usize> {
+/// The order a `HashMap` or `HashSet` goes through keys that were put in in this order, and have these hash codes: place
+/// by place, in a place as they came. The number of places is 16 and doubles when it is three quarters full.
+pub fn hash_order(hashes: &[i32]) -> Vec<usize> {
     let mut places = 16;
-    while keys.len() * 4 > places * 3 {
+    while hashes.len() * 4 > places * 3 {
         places *= 2;
     }
-    let mut order: Vec<usize> = (0..keys.len()).collect();
+    let mut order: Vec<usize> = (0..hashes.len()).collect();
     order.sort_by_key(|&i| {
-        let h = str_hash(&keys[i]);
+        let h = hashes[i];
         (h ^ (h.cast_unsigned() >> 16).cast_signed()) as usize & (places - 1)
     });
     order
+}
+
+/// The same for strings.
+pub fn hash_map_order(keys: &[String]) -> Vec<usize> {
+    hash_order(&keys.iter().map(|k| str_hash(k)).collect::<Vec<_>>())
 }
 
 /// `TextUtil.splitWithParenthesis(input, delimiter, limit, open, close, true)`: `(` and `)` hide delimiters, empty

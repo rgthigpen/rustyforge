@@ -27,7 +27,7 @@ pub struct Library(Arc<Shelf>);
 
 pub struct Shelf {
     pub cards: CardDb,
-    tokens: HashMap<String, Entry>,
+    pub tokens: HashMap<String, Entry>,
     types: forge_cards::types::TypeLists,
     lowered: Known<Result<Arc<CardRules>, DeckError>>,
     lowered_tokens: Known<Result<Arc<CardRules>, Missing>>,

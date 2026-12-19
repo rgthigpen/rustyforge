@@ -20,9 +20,16 @@ pub struct Card {
     pub foil: bool,
     /// `C`, `U`, `R`, `M`, `S`, `L`: as the edition lists it.
     pub rarity: char,
+    /// 1 for the card's first printing in its edition, by collector number: what Forge calls the art index.
+    pub art: usize,
 }
 
 impl Card {
+    /// `PaperCard.hashCode`, with which Forge's pools of cards are ordered.
+    pub fn hash(&self) -> i32 {
+        super::data::card_hash(&self.name, &self.set, &self.number, self.art, self.foil)
+    }
+
     /// The line of a deck that has `count` of it. Java: `CardDb.CardRequest.compose`.
     pub fn line(&self, count: usize) -> crate::decks::Line {
         crate::decks::Line {
@@ -200,7 +207,7 @@ impl Limited {
             .collect()
     }
 
-    fn card_of(&self, pc: Pc) -> Card {
+    pub(crate) fn card_of(&self, pc: Pc) -> Card {
         let r = self.data.rec(pc);
         Card {
             name: r.name.clone(),
@@ -208,6 +215,7 @@ impl Limited {
             number: r.number.clone(),
             foil: pc.foil,
             rarity: r.rarity,
+            art: r.art,
         }
     }
 

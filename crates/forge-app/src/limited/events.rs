@@ -1,0 +1,176 @@
+//! Events kept on disk: a sealed pool or a draft, with what everybody has and the decks, as one JSON file each in the
+//! folder `limited` of the application's data. An unfinished draft keeps its state and can be taken up again.
+//! Nothing is kept of matches yet; `rounds` is where they will go.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::Limited;
+use super::build::Built;
+use super::draft::Draft;
+use super::packs::Card;
+use super::products::Product;
+use super::sealed::Sealed;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EventKind {
+    Sealed,
+    Draft,
+}
+
+/// What one seat of the table has.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeatRecord {
+    /// `You`, or `Opponent 3`.
+    pub name: String,
+    pub pool: Vec<Card>,
+    pub deck: Built,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Event {
+    pub id: String,
+    pub kind: EventKind,
+    pub name: String,
+    pub product: Product,
+    /// `yyyy-mm-dd`.
+    pub date: String,
+    pub seed: i64,
+    /// The draft, while it is not over.
+    pub draft: Option<Draft>,
+    /// The sealed pools as they were made.
+    pub sealed: Option<Sealed>,
+    pub seats: Vec<SeatRecord>,
+    /// The matches played, when there are any.
+    pub rounds: Vec<Value>,
+}
+
+/// What a list of events shows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Summary {
+    pub id: String,
+    pub kind: EventKind,
+    pub name: String,
+    pub date: String,
+    pub unfinished: bool,
+}
+
+/// The folder events are kept in, inside the data folder of RustyForge.
+pub fn dir() -> PathBuf {
+    crate::decks::app_dir().join("limited")
+}
+
+fn new_id(kind: EventKind, seed: i64) -> String {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    format!("{}-{secs}-{seed}", if kind == EventKind::Draft { "draft" } else { "sealed" })
+}
+
+impl Event {
+    /// A new event for a draft that has just started, or is over: with the seats' decks once it is.
+    pub fn of_draft(l: &Limited, product: &Product, draft: &Draft, only_playable: bool) -> Result<Self, String> {
+        let mut event = Self {
+            id: new_id(EventKind::Draft, draft.seed),
+            kind: EventKind::Draft,
+            name: draft.name.clone(),
+            product: product.clone(),
+            date: crate::printings::today(),
+            seed: draft.seed,
+            draft: Some(draft.clone()),
+            sealed: None,
+            seats: Vec::new(),
+            rounds: Vec::new(),
+        };
+        event.update_draft(l, draft, only_playable)?;
+        Ok(event)
+    }
+
+    /// Takes a draft that went on. Once it is over, the pools and decks of every seat are written down.
+    pub fn update_draft(&mut self, l: &Limited, draft: &Draft, only_playable: bool) -> Result<(), String> {
+        if !draft.is_over() {
+            self.draft = Some(draft.clone());
+            return Ok(());
+        }
+        let decks = draft.decks(l, only_playable, false)?;
+        let mut seats = vec![SeatRecord {
+            name: "You".to_owned(),
+            pool: draft.picks().to_vec(),
+            deck: draft.suggest_deck(l, only_playable)?,
+        }];
+        for (i, deck) in decks.into_iter().enumerate() {
+            let pool = draft.seat(i + 1).map(|(p, _)| p.to_vec()).unwrap_or_default();
+            seats.push(SeatRecord { name: format!("Opponent {}", i + 1), pool, deck });
+        }
+        self.seats = seats;
+        self.draft = None;
+        Ok(())
+    }
+
+    pub fn of_sealed(product: &Product, sealed: &Sealed, you: Built) -> Self {
+        let mut seats = vec![SeatRecord { name: "You".to_owned(), pool: sealed.pool(), deck: you }];
+        for (i, o) in sealed.opponents.iter().enumerate() {
+            seats.push(SeatRecord { name: format!("Opponent {}", i + 1), pool: o.pool.clone(), deck: o.deck.clone() });
+        }
+        Self {
+            id: new_id(EventKind::Sealed, sealed.seed),
+            kind: EventKind::Sealed,
+            name: sealed.name.clone(),
+            product: product.clone(),
+            date: crate::printings::today(),
+            seed: sealed.seed,
+            draft: None,
+            sealed: Some(sealed.clone()),
+            seats,
+            rounds: Vec::new(),
+        }
+    }
+
+    /// Writes the event as `<id>.json` in `folder` (`dir()`).
+    pub fn save(&self, folder: &Path) -> Result<(), String> {
+        std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+        let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        // written aside and moved, so that a crash leaves the old file whole
+        let tmp = folder.join(format!("{}.json.tmp", self.id));
+        std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, folder.join(format!("{}.json", self.id))).map_err(|e| e.to_string())
+    }
+}
+
+fn path_of(folder: &Path, id: &str) -> Result<PathBuf, String> {
+    if id.is_empty() || id.contains(['/', '\\', '.']) {
+        return Err(format!("not an event: {id}"));
+    }
+    Ok(folder.join(format!("{id}.json")))
+}
+
+pub fn load(folder: &Path, id: &str) -> Result<Event, String> {
+    let text = std::fs::read_to_string(path_of(folder, id)?).map_err(|e| e.to_string())?;
+    serde_json::from_str(&text).map_err(|e| e.to_string())
+}
+
+pub fn delete(folder: &Path, id: &str) -> Result<(), String> {
+    std::fs::remove_file(path_of(folder, id)?).map_err(|e| e.to_string())
+}
+
+/// The events kept in `folder`, the newest first.
+pub fn list(folder: &Path) -> Vec<Summary> {
+    let mut out: Vec<(std::time::SystemTime, Summary)> = Vec::new();
+    let Ok(entries) = std::fs::read_dir(folder) else { return Vec::new() };
+    for e in entries.flatten() {
+        let path = e.path();
+        if path.extension().is_none_or(|x| x != "json") {
+            continue;
+        }
+        let Some(id) = path.file_stem().map(|s| s.to_string_lossy().into_owned()) else { continue };
+        if let Ok(ev) = load(folder, &id) {
+            let when = e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+            out.push((
+                when,
+                Summary { id, kind: ev.kind, name: ev.name, date: ev.date, unfinished: ev.draft.is_some() },
+            ));
+        }
+    }
+    out.sort_by_key(|e| std::cmp::Reverse(e.0));
+    out.into_iter().map(|(_, s)| s).collect()
+}
