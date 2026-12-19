@@ -23,7 +23,7 @@ use crate::printings::{Printing, Printings, natural};
 // ---- the index ---------------------------------------------------------------------------------------------------
 
 /// What `is:` can ask, one bit each.
-const IS: [&str; 33] = [
+const IS: [&str; 34] = [
     "spell",
     "permanent",
     "historic",
@@ -52,6 +52,7 @@ const IS: [&str; 33] = [
     "reprint",
     "unique",
     "funny",
+    "digital",
     "hybrid",
     "phyrexian",
     "legendary",
@@ -64,6 +65,7 @@ fn is_bit(word: &str) -> Option<u64> {
         "creatureland" => "manland",
         "tdfc" => "transform",
         "legend" => "legendary",
+        "arena" | "alchemy" | "rebalanced" => "digital",
         w => w,
     };
     IS.iter().position(|w| *w == word).map(|i| 1 << i)
@@ -311,6 +313,10 @@ impl Index {
             artists.dedup();
             let default = printings.default_of(&name).and_then(|d| all.iter().position(|p| p == d)).unwrap_or_default();
             let funny = !editions.is_empty() && editions.iter().all(|e| printings.editions[*e].kind == "Funny");
+            // never on paper: Arena's own cards, and its changed versions of others (`A-...`). Forge files the paper
+            // promos of Gatherer with the online sets
+            let online = |e: &usize| printings.editions[*e].kind == "Online" && printings.editions[*e].code != "MBP";
+            let digital = name.starts_with("A-") || !editions.is_empty() && editions.iter().all(online);
             let core = &front.types.core;
             let subs = &front.types.subtypes;
             let has_sub = |list: &[&str]| subs.iter().any(|s| list.contains(&s.as_str()));
@@ -375,6 +381,7 @@ impl Index {
             set("reprint", editions.len() > 1);
             set("unique", editions.len() == 1);
             set("funny", funny);
+            set("digital", digital);
             set("hybrid", symbols.iter().any(|s| s.contains('/') && !s.ends_with("/P")));
             set("phyrexian", symbols.iter().any(|s| s.ends_with("/P") || s == "P"));
             set("legendary", legendary);
@@ -499,14 +506,22 @@ impl Index {
         let parsed = parse(query, self);
         let wants_extras = parsed.extras || parsed.tree.mentions_extras();
         let wants_funny = parsed.extras || parsed.tree.mentions_funny();
-        let mut cards: Vec<usize> = (0..self.items.len())
-            .filter(|i| {
-                let it = &self.items[*i];
-                (wants_extras || !it.extra)
-                    && (wants_funny || it.is & is_bit("funny").unwrap_or(0) == 0)
-                    && parsed.tree.test(it, self)
-            })
-            .collect();
+        let found = |digital: bool| -> Vec<usize> {
+            (0..self.items.len())
+                .filter(|i| {
+                    let it = &self.items[*i];
+                    (wants_extras || !it.extra)
+                        && (wants_funny || it.is & is_bit("funny").unwrap_or(0) == 0)
+                        && (digital || it.is & is_bit("digital").unwrap_or(0) == 0)
+                        && parsed.tree.test(it, self)
+                })
+                .collect()
+        };
+        // cards that are only on Arena are left out, unless they are asked for or nothing else is like that
+        let mut cards = found(parsed.tree.mentions_digital(self));
+        if cards.is_empty() {
+            cards = found(true);
+        }
         let (order, dir) = parsed.order;
         let rank_color = |it: &Item| match it.colors.count_ones() {
             0 => 7,
@@ -819,6 +834,19 @@ impl Node {
         self.terms(&mut terms);
         let funny = is_bit("funny").unwrap_or(0);
         terms.iter().any(|t| matches!(t, Term::Set(_)) || matches!(t, Term::Is(b) if *b == funny))
+    }
+
+    /// Whether cards that are only online are asked for: by `is:digital`, a set, the whole name, or Arena's format.
+    fn mentions_digital(&self, ix: &Index) -> bool {
+        let mut terms = Vec::new();
+        self.terms(&mut terms);
+        let digital = is_bit("digital").unwrap_or(0);
+        terms.iter().any(|t| match t {
+            Term::Set(_) | Term::Exact(_) | Term::SetKind("Online") => true,
+            Term::Is(b) => *b == digital,
+            Term::Legal(f, _) => ix.formats[*f].keys.contains(&"historic"),
+            _ => false,
+        })
     }
 }
 
@@ -1405,6 +1433,7 @@ fn set_kind(v: &str) -> Option<&'static str> {
         "commander" => "Commander",
         "duel_deck" => "Duel_Deck",
         "funny" => "Funny",
+        "alchemy" => "Online",
         "promo" => "Promo",
         "starter" => "Starter",
         _ => return None,

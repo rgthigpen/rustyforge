@@ -163,6 +163,28 @@ fn search_in_scryfall_syntax() {
     assert!(ix.search("bolt").bad.is_empty());
 }
 
+/// Cards that were never on paper are left out until somebody asks for them.
+#[test]
+fn search_leaves_out_cards_that_are_only_online() {
+    let Some(w) = world() else { return };
+    let ix = w.index();
+    let all = found(ix, "is:digital");
+    assert!(has(&all, "A-Luminarch Aspirant") && has(&all, "Davriel's Withering"), "{}", all.len());
+    // on paper too, or a promo of a book that Forge files with the online sets
+    for paper in ["Luminarch Aspirant", "Lightning Bolt", "Force of Will", "Giant Badger", "Mana Crypt"] {
+        assert!(!has(&all, paper), "{paper}");
+    }
+    let usual = found(ix, "aspirant");
+    assert!(has(&usual, "Luminarch Aspirant") && !has(&usual, "A-Luminarch Aspirant"));
+    assert!(found(ix, "").iter().all(|n| !has(&all, n)));
+    // asked for: with `is:`, in its set, by its whole name, in Arena's format, or because there is nothing else
+    assert!(has(&found(ix, "is:arena aspirant"), "A-Luminarch Aspirant"));
+    assert!(has(&found(ix, "s:j21"), "Davriel's Withering"));
+    assert!(has(&found(ix, "!\"davriel's withering\""), "Davriel's Withering"));
+    assert!(has(&found(ix, "f:historic davriel"), "Davriel's Withering"));
+    assert!(has(&found(ix, "davriel withering"), "Davriel's Withering"));
+}
+
 #[test]
 fn search_is_fast() {
     let Some(w) = world() else { return };
