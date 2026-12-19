@@ -52,6 +52,7 @@ window.Limited = (() => {
     window.Menus.state.screen = "limited";
     m.screen = "start";
     m.others = false;
+    m.status = "";
     host.draw();
     refresh();
   }
@@ -107,7 +108,8 @@ window.Limited = (() => {
   // the molten billet, hugging its word, at the right of the place kept for it
   function billet(text, x, y, w, size, onclick) {
     const room = Math.round((w * 136) / 268);
-    const f = window.Skin.fit(text, size);
+    let f = window.Skin.fit(text, size);
+    while (f.w > w && size > 30) { size -= 2; f = window.Skin.fit(text, size); }
     const bw = Math.min(f.w, w), bh = f.h;
     const b = el("button", "billet", { left: px(x + w - bw), top: px(y + (room - bh) / 2), width: px(bw), height: px(bh), fontSize: px(size), lineHeight: px(bh) });
     b.insertAdjacentHTML("beforeend", window.Skin.billet(bw, bh));
@@ -135,6 +137,9 @@ window.Limited = (() => {
     stage.lastChild.classList.add("svg-layer");
   }
 
+  // an event by its name: what was opened, and how it is played
+  const full = (e) => `${e.name} ${e.kind === "Draft" ? "draft" : "sealed"}`;
+
   const ctxOf = (layer) => ({ layer, lit: new Map(), at: new Map(), picture: host.picture });
 
   // ---- what to open ------------------------------------------------------------------------------------------------
@@ -157,7 +162,7 @@ window.Limited = (() => {
     return `hsl(${h} 30% 29%)`;
   }
 
-  const PACK = "M4 0l6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 4 5V227l-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-4-5Z";
+  const PACK = "M4 0l6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 4 5V227l-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-4-5Z";
 
   // a booster: crimped at both ends, the art of the set on its front (a drawn foil while there is none)
   function pack(p, slot, on) {
@@ -265,7 +270,7 @@ window.Limited = (() => {
         const e = window.Table.card({ name: c.name, cost: c.cost, types: c.types, colors: c.colors, img: c.img }, 92, { x: 600 + i * 42, y: 628 - i * 3, turn: [-6, 3, 10][i], upright: true, bare: true }, ctx);
         e.classList.add("dk-card");
       });
-      layer.append(word(ev.name, 790, 648, "lm-event-name"));
+      layer.append(word(full(ev), 790, 648, "lm-event-name"));
       layer.append(word(ev.label, 792, 686, "lm-note lm-label"));
       layer.append(link("Go on", 788, 714, 25, { click: () => host.invoke("limited_open", { id: ev.id }).then(go).catch((e) => { m.status = String(e); host.draw(); }) }));
       if (m.home.events.length > 1) layer.append(link("others", 880, 722, 19, { plain: true, click: () => { m.others = !m.others; host.draw(); } }));
@@ -283,7 +288,7 @@ window.Limited = (() => {
     const box = el("div", "lm-others more-list", { left: "788px", top: "300px" });
     for (const ev of m.home.events.slice(1)) {
       const row = el("div", "lm-other");
-      const b = el("button", "format", null, `${ev.name} · ${ev.label}`);
+      const b = el("button", "format", null, `${full(ev)} · ${ev.label}`);
       b.onclick = () => host.invoke("limited_open", { id: ev.id }).then(go).catch((e) => { m.status = String(e); host.draw(); });
       const x = el("button", "leave", null, "×");
       x.setAttribute("aria-label", `Forget ${ev.name}`);
@@ -322,7 +327,7 @@ window.Limited = (() => {
     const layer = el("div", "layer menus lm");
     stage.append(layer);
     if (!v) { layer.append(word(m.status || "…", 60, 400, "dim big-word")); layer.append(button("Back", 22, 838, "corner", back)); return; }
-    layer.append(el("h2", "engraved lm-heading lm-start", { left: "50px", top: "34px" }, v.name));
+    layer.append(el("h2", "engraved lm-heading lm-start", { left: "50px", top: "34px" }, full(v)));
     const at = (x) => 470 - (x * 40) / 1440;
     // the rounds along the crack: molten up to the one that is played
     COLUMNS.forEach((x, i) => {
@@ -381,7 +386,7 @@ window.Limited = (() => {
     }
     const wait = v.waiting > 0;
     if (!mine || mine.done || mine.bye) {
-      if (wait) layer.append(word(`waiting for ${v.waiting} ${v.waiting === 1 ? "match" : "matches"}`, 960, 560, "lm-note wait"));
+      if (wait) layer.append(word(`waiting for ${v.waiting} ${v.waiting === 1 ? "match" : "matches"}`, 1160, 800, "lm-note wait"));
       const b = billet("Next round", 1120, 660, 280, 66, nextRound);
       if (wait) { b.disabled = true; b.classList.add("not-yet"); }
       layer.append(b);

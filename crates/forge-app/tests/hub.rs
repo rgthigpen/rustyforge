@@ -82,7 +82,13 @@ fn a_draft_is_kept_at_every_pick_and_goes_to_the_rounds() {
         assert_eq!(again["pick"], view["pick"]);
         // the last card of a pack, then the first, then any
         let at = [pack.len() - 1, 0, pack.len() / 2][picks % 3];
+        let coming: Vec<Value> = view["coming"].as_array().expect("what comes").clone();
         view = hub.pick(&id, at).expect("a pick");
+        // the pictures that are fetched early are those of the next pack
+        if view["phase"] == "draft" {
+            let next = view["pack"].as_array().expect("a pack");
+            assert!(next.iter().all(|c| coming.contains(&c["img"])), "pick {picks}: the next pack was not foreseen");
+        }
         picks += 1;
     }
     assert_eq!(picks, 42, "three packs of 14");
@@ -213,6 +219,26 @@ fn computers_play_the_other_matches_of_a_small_pod_in_the_background() {
     let wins = [played["wins"][0].as_u64().unwrap_or(0), played["wins"][1].as_u64().unwrap_or(0)];
     assert!(wins.contains(&2) && wins[0] != wins[1], "{wins:?}");
     assert!(told.load(Ordering::SeqCst) >= 1, "the window is told");
+    hub.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn matches_that_the_app_was_closed_on_go_on_when_the_event_is_opened_again() {
+    let Some(l) = limited() else { return };
+    let dir = scratch("again");
+    let closed = Hub::new(Arc::clone(&l), dir.clone(), Box::new(|| {}));
+    closed.stop();
+    let view = sealed_ready(&closed, 4);
+    let id = view["id"].as_str().expect("id").to_owned();
+    assert_eq!(view["waiting"], 1);
+    let hub = Hub::new(l, dir.clone(), Box::new(|| {}));
+    hub.open(&id).expect("the event");
+    let started = Instant::now();
+    while hub.rounds(&id).expect("rounds")["waiting"] != 0 {
+        assert!(started.elapsed() < Duration::from_secs(300), "the match was not played");
+        std::thread::sleep(Duration::from_millis(100));
+    }
     hub.stop();
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -156,6 +156,8 @@ impl Hub {
             .products()
             .iter()
             .filter(|p| p.draft_packs > 0 || p.sealed_packs > 0)
+            // the sets that only Arena has are left out, as its cards are in the search
+            .filter(|p| p.kind != Kind::Set || !p.name.starts_with("Alchemy:"))
             .map(|p| self.product_json(p))
             .collect();
         let _held = self.lock.lock();
@@ -258,10 +260,14 @@ impl Hub {
         self.view_of(&event)
     }
 
-    pub fn open(&self, id: &str) -> Result<Value, String> {
-        let _held = self.lock.lock();
-        let ev = self.load(id)?;
-        self.view_of(&ev)
+    pub fn open(self: &Arc<Self>, id: &str) -> Result<Value, String> {
+        let view = {
+            let _held = self.lock.lock();
+            self.view_of(&self.load(id)?)?
+        };
+        // matches that the app was closed on go on
+        self.kick();
+        Ok(view)
     }
 
     pub fn delete(&self, id: &str) -> Result<(), String> {
@@ -291,6 +297,7 @@ impl Hub {
             "pack": self.cards_value(pack), "picks": self.cards_value(d.picks()),
             "seats": self.names(d.pod), "pod": d.pod,
             "direction": if d.round() % 2 == 1 { "left" } else { "right" },
+            "coming": d.coming().into_iter().map(|c| self.card_value(c, 0)["img"].take()).collect::<Vec<_>>(),
         })
     }
 
@@ -633,12 +640,14 @@ impl Hub {
                     }
                     return;
                 };
-                let wins = simulate(hub.world(), [&names[0], &names[1]], [&decks[0], &decks[1]], seed, &hub.stop)
-                    .unwrap_or_else(|e| {
-                        eprintln!("A match between computers could not be played: {e}");
-                        // the better side by the draw of the seed, so that the rounds can go on
-                        if seed % 2 == 0 { [2, 0] } else { [0, 2] }
-                    });
+                let played = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    simulate(hub.world(), [&names[0], &names[1]], [&decks[0], &decks[1]], seed, &hub.stop)
+                }));
+                let wins = played.unwrap_or_else(|_| Err("the game broke".to_owned())).unwrap_or_else(|e| {
+                    eprintln!("A match between computers could not be played: {e}");
+                    // the better side by the draw of the seed, so that the rounds can go on
+                    if seed % 2 == 0 { [2, 0] } else { [0, 2] }
+                });
                 if hub.stop.load(Ordering::SeqCst) {
                     break;
                 }

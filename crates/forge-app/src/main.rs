@@ -123,6 +123,22 @@ struct Link {
 }
 
 impl Match {
+    /// A game is over: the seat that won it has one more. A match of an event that is over goes into the event.
+    fn count(&mut self, winner: Option<usize>, hub: Option<&Arc<Hub>>) {
+        self.played += 1;
+        if let Some(w) = winner.and_then(|i| self.wins.get_mut(i)) {
+            *w += 1;
+        }
+        if self.over()
+            && let (Some(link), Some(hub)) = (&self.link, hub)
+        {
+            let wins = [0, 1].map(|i| u8::try_from(self.wins.get(i).copied().unwrap_or(0)).unwrap_or(2));
+            if let Err(e) = hub.record(&link.event, link.round, link.pairing, wins) {
+                eprintln!("The result of the match could not be kept: {e}");
+            }
+        }
+    }
+
     /// The score as the window shows it.
     fn json(&self) -> Value {
         let names: Vec<&str> = self.players.iter().map(|(n, _)| n.as_str()).collect();
@@ -349,19 +365,7 @@ fn play_next(app: &AppHandle, table: &Table, world: &Arc<World>) -> Result<(), S
             };
             let score = matchup.lock().ok().and_then(|mut m| {
                 let m = m.as_mut()?;
-                m.played += 1;
-                if let Some(w) = winner.and_then(|p| m.wins.get_mut(usize::from(p.0))) {
-                    *w += 1;
-                }
-                // a match of an event that is over goes into the event
-                if m.over()
-                    && let (Some(link), Some(hub)) = (&m.link, &hub)
-                {
-                    let wins = [m.wins[0], m.wins.get(1).copied().unwrap_or(0)].map(|w| u8::try_from(w).unwrap_or(2));
-                    if let Err(e) = hub.record(&link.event, link.round, link.pairing, wins) {
-                        eprintln!("The result of the match could not be kept: {e}");
-                    }
-                }
+                m.count(winner.map(|p| usize::from(p.0)), hub.as_ref());
                 Some(m.json())
             });
             let board = view::board(&game, PlayerId(0), None);
@@ -594,6 +598,23 @@ fn limited_play(app: AppHandle, table: State<'_, Table>, id: String) -> Result<(
         link: Some(link),
     });
     play_next(&app, &table, &world)
+}
+
+/// Gives up the game of a match of an event: the other seat wins it. Null if it is not such a match (then there is
+/// nothing to lose), or the game is over already.
+#[tauri::command(async)]
+fn limited_concede(table: State<'_, Table>) -> Result<Value, String> {
+    let of_event = table.matchup.lock().map_err(error)?.as_ref().is_some_and(|m| m.link.is_some() && !m.over());
+    let playing = table.game.lock().map_err(error)?.is_some()
+        && table.asked.lock().map_err(error)?.as_ref().is_none_or(|a| a["over"].is_null());
+    if !of_event || !playing {
+        return Ok(Value::Null);
+    }
+    leave(table.clone());
+    let mut m = table.matchup.lock().map_err(error)?;
+    let m = m.as_mut().ok_or("No match")?;
+    m.count(Some(1), table.hub.get());
+    Ok(m.json())
 }
 
 /// Saves the deck of an event among the person's own decks.
@@ -897,6 +918,7 @@ fn main() {
             limited_rounds,
             limited_next,
             limited_play,
+            limited_concede,
             limited_keep
         ])
         .run(context)

@@ -171,13 +171,13 @@ window.Menus = (() => {
     layer.append(title);
     if (inGame()) paused(layer);
     layer.append(billet("Play", 92, 404, 420, 112, () => leaveFirst("Leave the game in progress?", openSetup)));
-    const items = [["Settings", true, 586, () => { m.screen = "settings"; host.draw(); }], ["Decks", true, 806, openDecks], ["Draft and Sealed", true, 968, () => window.Limited.open(host)], ["Online with friends", false, 1190]];
+    const items = [["Settings", true, 446, () => { m.screen = "settings"; host.draw(); }], ["Decks", true, 664, openDecks], ["Draft and Sealed", true, 832, () => window.Limited.open(host)], ["Online with friends", false, 1210]];
     for (const [name, live, x, go] of items) {
       const b = button(name, x, crackAt(x) + (live ? 12 : 22), live ? "item" : "item later", go);
       b.disabled = !live;
       layer.append(b);
     }
-    layer.append(word("later", 1196, crackAt(1196) + 60, "later-word"));
+    layer.append(word("later", 1216, crackAt(1216) + 60, "later-word"));
     layer.append(button("Quit", 24, 838, "corner", () => leaveFirst("Leave the game and quit?", () => host.invoke("quit"))));
     layer.append(button("Credits", 104, 838, "corner dim", () => { m.screen = "credits"; host.draw(); }));
     if (m.status) layer.append(word(m.status, 260, 846, "ember small"));

@@ -154,6 +154,19 @@ impl Draft {
         self.seats[0].queue.front().map(|p| p.cards.as_slice())
     }
 
+    /// The cards of the packs that come to the person next (two passes, and the next round's pack near the end of this
+    /// one), so that their pictures can be fetched before they are seen.
+    pub fn coming(&self) -> Vec<&Card> {
+        let adjust = if self.round % 2 == 1 { 1 } else { self.pod - 1 };
+        let mut packs: Vec<&Pack> = (1..=2.min(self.pod - 1))
+            .filter_map(|n| self.seats[(self.pod * 2 - n * adjust % self.pod) % self.pod].queue.front())
+            .collect();
+        if self.pack().is_some_and(|p| p.len() <= 4) {
+            packs.extend(self.seats[0].unopened.front());
+        }
+        packs.into_iter().flat_map(|p| &p.cards).collect()
+    }
+
     /// The person's picks, in order.
     pub fn picks(&self) -> &[Card] {
         &self.seats[0].picks

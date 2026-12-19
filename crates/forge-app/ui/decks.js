@@ -1144,7 +1144,7 @@ window.Decks = (() => {
         if (!g.es.length) { cols.push({ g, es: [], first: true }); continue; }
         for (let a = 0; a < g.es.length; a += perCol) cols.push({ g, es: g.es.slice(a, a + perCol), first: a === 0 });
       }
-      if (cols.length * (size + (cmd ? 16 : 50)) <= x1 - x0 || size <= 60) break;
+      if (cols.length * (size + (cmd ? 16 : s.lim ? 26 : 50)) <= x1 - x0 || size <= 60) break;
     }
     const strip = Math.round(size * 0.2), cardH = Math.round(size * 1.4);
     const step = Math.min(cmd ? 116 : 168, Math.floor((x1 - x0) / Math.max(1, cols.length)));
@@ -1160,7 +1160,7 @@ window.Decks = (() => {
         if (!sideDent) row.append(dentMark(g));
         row.append(el("span", "dk-dent-n", null, String(g.total)));
         if (sideDent) row.append(el("span", "dk-dent-word", null, "sideboard"));
-        else if (!cmd && g.k === 6 && s.by === "mv") row.append(el("span", "dk-dent-word", null, "and up"));
+        else if (!cmd && g.k === 6 && s.by === "mv") row.append(el("span", "dk-dent-word", null, size >= 100 ? "and up" : "+"));
         else if (cmd && g.k === 6 && s.by === "mv") row.append(el("span", "dk-dent-word", null, "+"));
         dent.append(row);
         L.append(dent);
@@ -1806,7 +1806,9 @@ window.Decks = (() => {
     s.draft = fresh("");
     s.view = draftView(ev);
     s.browse = false;
+    comingPics.clear();
     host.draw();
+    setTimeout(() => fetchComing(ev), 250);
   }
 
   // the picks as the piles want them: a line for each card, with how many there are
@@ -1841,9 +1843,9 @@ window.Decks = (() => {
     for (const c of ev.picks) for (const k of c.colors ?? "") have[k] = (have[k] ?? 0) + 1;
     [..."WUBRG"].filter((k) => have[k]).forEach((k, i) => {
       const p = window.Table.pip(k, 30, "mpip");
-      Object.assign(p.style, { position: "absolute", left: px(30 + i * 74), top: "466px" });
+      Object.assign(p.style, { position: "absolute", left: px(28 + i * 62), top: "466px" });
       p.setAttribute("aria-label", `${have[k]} ${COLOR[k]}`);
-      L.append(p, el("div", "lm-word lm-n", { left: px(68 + i * 74), top: "468px" }, String(have[k])));
+      L.append(p, el("div", "lm-word lm-n", { left: px(62 + i * 62), top: "468px" }, String(have[k])));
     });
   }
 
@@ -1894,7 +1896,19 @@ window.Decks = (() => {
     });
   }
 
+  // the pictures of the packs that come next are fetched while this one is looked at
+  const comingPics = new Map();
+  function fetchComing(ev) {
+    for (const key of ev.coming ?? []) {
+      if (!key || comingPics.has(key)) continue;
+      const img = new Image();
+      img.src = host.picture(key);
+      comingPics.set(key, img);
+    }
+  }
+
   function acceptPack(next) {
+    setTimeout(() => fetchComing(next), 250);
     const l = s.lim;
     l.ev = next;
     s.view = draftView(next);

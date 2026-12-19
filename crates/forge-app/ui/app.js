@@ -1291,9 +1291,15 @@
       if (ui.ask && shape(ui.ask) === "spread") { ui.peek = !ui.peek; draw(); }
     } else if (does("concede")) {
       e.preventDefault();
-      invoke("quit_match").catch(() => {});
-      ui.ask = null; ui.board = null; ui.stops = null; ui.stopWin = null;
-      openMenu();
+      if (ui.over) return;
+      // in a draft or sealed event the game is lost and the match goes on; anything else is left
+      invoke("limited_concede").catch(() => null).then((mt) => {
+        ui.ask = null; ui.stops = null; ui.stopWin = null;
+        if (mt) { ui.over = "You conceded."; ui.won = false; ui.match = mt; draw(); return; }
+        invoke("quit_match").catch(() => {});
+        ui.board = null;
+        openMenu();
+      });
     }
   });
 
