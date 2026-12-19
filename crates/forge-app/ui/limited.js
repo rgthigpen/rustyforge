@@ -149,7 +149,7 @@ window.Limited = (() => {
   const tabOf = (p) => (p.kind === "cube" ? "cubes" : p.kind === "full" || p.kind === "chaos" ? "chaos" : "sets");
 
   // a pack of some set that nobody knows before it is opened
-  const RANDOM = { id: "random", kind: "random", name: "Random", code: null, draft: true, sealed: true, maxPod: 8 };
+  const RANDOM = { id: "random", kind: "random", name: "Random", code: null, draft: true, sealed: true, maxPod: 8, maxSealed: 8 };
   const mixing = () => m.tab === "mix";
   const setOf = (code) => (m.home?.products ?? []).find((p) => p.kind === "set" && p.code === code) ?? RANDOM;
 
@@ -164,7 +164,9 @@ window.Limited = (() => {
 
   const chosen = (list = visible()) => list[Math.min(m.pick, list.length - 1)] ?? null;
   const can = (p, kind = m.kind) => (kind === "draft" ? p.draft : p.sealed);
-  const podOf = (p) => Math.max(2, Math.min(m.pod, p.maxPod));
+  // the most players: a cube can have too few cards for eight, and sooner for sealed
+  const maxOf = (p) => (m.kind === "sealed" ? p.maxSealed ?? 8 : p.maxPod);
+  const podOf = (p) => Math.max(2, Math.min(m.pod, maxOf(p)));
 
   // the color of a pack's foil, from its code
   function foilOf(code) {
@@ -272,7 +274,7 @@ window.Limited = (() => {
       layer.append(word(`${NUMBER[n] ?? n} ${n === 1 ? "pack" : "packs"}`, 64, 662, "lm-note"));
     }
     layer.append(word("players", 250, 662, "lm-note"));
-    const maxPod = mixing() ? Math.min(...m.mix[m.kind].map((c) => setOf(c).maxPod)) : p?.maxPod ?? 8;
+    const maxPod = mixing() ? Math.min(...m.mix[m.kind].map((c) => maxOf(setOf(c)))) : p ? maxOf(p) : 8;
     const pod = Math.max(2, Math.min(m.pod, maxPod));
     const less = link("−", 344, 628, 54, { goth: true, plain: true, label: "One less", click: () => { m.pod = Math.max(2, pod - 1); host.draw(); } });
     const more = link("+", 432, 628, 54, { goth: true, plain: true, label: "One more", click: () => { m.pod = Math.min(maxPod, pod + 1); host.draw(); } });
@@ -358,7 +360,7 @@ window.Limited = (() => {
     const p = mixing() ? RANDOM : chosen(), packs = mixing() ? m.mix[m.kind] : null;
     if (!m.home || !p || !can(p) || m.opening) return;
     m.opening = true;
-    const pod = packs ? Math.max(2, Math.min(m.pod, ...packs.map((c) => setOf(c).maxPod))) : podOf(p);
+    const pod = packs ? Math.max(2, Math.min(m.pod, ...packs.map((c) => maxOf(setOf(c))))) : podOf(p);
     for (const node of document.querySelectorAll(packs ? "#stage .lm-place" : "#stage .lm-pack.on")) M.go(node, [{ transform: node.dataset.turn }, { transform: `${node.dataset.turn} translateY(-30px) scale(1.18)`, opacity: 0.1 }], 230, { kind: "tear" });
     host.invoke("limited_start", { draft: m.kind === "draft", product: packs ? "mix" : p.id, packs, pod }).then((view) => { m.opening = false; go(view); }).catch((e) => { m.opening = false; m.status = String(e); host.draw(); });
   }

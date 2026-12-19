@@ -56,7 +56,7 @@ impl Limited {
         let rng = JavaRandom::new(seed);
         let (land_set, custom) = self.land_and_rankings(product, &rng);
         let custom = custom.as_deref().and_then(|f| self.custom_rankings(f));
-        let mut supply = Supply::default();
+        let mut supply = Supply::of(plan, opponents + 1);
         let open = |supply: &mut Supply| -> Result<Vec<Vec<Card>>, String> {
             plan.iter().map(|source| self.open_pack(supply, source, &rng)).collect()
         };

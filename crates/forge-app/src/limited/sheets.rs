@@ -25,6 +25,11 @@ impl Sheet {
         self.items.is_empty()
     }
 
+    /// How many different cards there are.
+    pub fn distinct(&self) -> usize {
+        self.items.len()
+    }
+
     /// Java: `PrintSheet.toFlatList`.
     pub fn flat(&self) -> Vec<Pc> {
         self.items.iter().flat_map(|(pc, n)| std::iter::repeat_n(*pc, *n as usize)).collect()

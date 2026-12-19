@@ -147,7 +147,7 @@ impl Hub {
             "id": p.id, "kind": kind_name(p.kind), "name": p.name, "code": p.code, "date": p.date,
             "draft": p.draft_packs > 0, "sealed": p.sealed_packs > 0,
             "draftPacks": p.draft_packs, "sealedPacks": p.sealed_packs,
-            "pod": p.recommended_pod.clamp(2, 8), "maxPod": p.max_pod.clamp(2, 8), "art": art,
+            "pod": p.recommended_pod.clamp(2, 8), "maxPod": p.max_pod.clamp(2, 8), "maxSealed": p.max_sealed.clamp(2, 8), "art": art,
         })
     }
 
@@ -261,7 +261,7 @@ impl Hub {
             })?;
             (product, plan)
         };
-        let pod = pod.clamp(2, product.max_pod.clamp(2, 8));
+        let pod = pod.clamp(2, if draft { product.max_pod } else { product.max_sealed }.clamp(2, 8));
         let event = if draft {
             let d = self.limited.start_draft(&product, &plan, pod, None, seed)?;
             Event::of_draft(&self.limited, &product, &d, true)?

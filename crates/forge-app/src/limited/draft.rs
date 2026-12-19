@@ -75,7 +75,7 @@ impl Limited {
         }
         let rng = JavaRandom::new(seed);
         let (land_set, custom_rankings) = self.land_and_rankings(product, &rng);
-        let mut supply = Supply::default();
+        let mut supply = Supply::of(plan, pod);
         let mut packs: Vec<Pack> = Vec::new();
         for source in plan {
             for _ in 0..pod {

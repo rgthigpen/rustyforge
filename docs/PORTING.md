@@ -211,6 +211,7 @@ Rulings that are worth knowing:
 | A request in an edition's sheet that finds no card (a name with a space at its end) is a placeholder that is left out of the sheet but has its place in the pool | The same: it changes the order of the sheet |
 | Conspiracies, planes and schemes are in a card database of their own, and boosters made from "every card" do not have them | The same (`Rec::variant`) |
 | `.rnk` files that rank the same set (`one.rnk` has cards of KHM, NEO, SNC and DMU) are read in the order the system lists them, and the last wins | The file named like the set wins |
+| The last packs of a cube | Forge deals the cards that are left again when there are fewer than a pack has, and puts every card back when the cube is not `Singleton`. Here a card that was dealt has left the cube (decided by the user, 2026-12-19): never more copies than it has. A cube with a few cards too few gives packs that are all a card smaller, and one with fewer lets in fewer players |
 | Draft effects of cards (Cogwork Librarian, Agent of Acquisitions, Canal Dredger and the rest) | Left out; the card is a card. A draft of Conspiracy and Conspiracy: Take the Crown therefore picks differently from Forge's |
 | Commander drafts (`DraftType=Commander`), fantasy blocks, blocks with a choice of premade packs (`Meta-`), import of a cube by address, Winston draft | Left out |
 | The computers' picks and decks are as Forge's, but see docs/AI_BUGS.md for what is better here | |

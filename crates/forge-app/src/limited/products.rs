@@ -10,6 +10,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::OnceLock;
 
 use forge_engine::rng::JavaRandom;
 use serde::{Deserialize, Serialize};
@@ -77,6 +78,10 @@ pub enum PackSource {
     Chaos,
 }
 
+fn eight() -> usize {
+    8
+}
+
 /// Something to draft or to play sealed. Java: a `CardBlock`, a `CustomLimited`, or a `LimitedPoolType`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Product {
@@ -97,6 +102,9 @@ pub struct Product {
     pub land_set: Option<String>,
     pub recommended_pod: usize,
     pub max_pod: usize,
+    /// The most players of sealed: a cube can run out of cards.
+    #[serde(default = "eight")]
+    pub max_sealed: usize,
     pub double_pick: DoublePick,
 }
 
@@ -241,6 +249,46 @@ pub struct Cube {
     /// The lines of the deck of its cards, and of its conspiracy section.
     main: Vec<String>,
     conspiracies: Vec<String>,
+    /// How many of its cards are known, counted when first asked for.
+    count: OnceLock<usize>,
+}
+
+impl Cube {
+    /// How many cards a pack has when `packs` are opened in all (0: not known): all that its template says, or less if
+    /// the cube has too few `cards`.
+    fn pack_size(&self, packs: usize, cards: usize) -> usize {
+        let size = self.template.cards() as usize;
+        cards.checked_div(packs).map_or(size, |n| size.min(n.max(1)))
+    }
+}
+
+/// A pack of at most `size` cards from the sheets of a cube's slots. Every card that is dealt leaves the cube, so that
+/// there are never more copies than it has; when a slot has run out, the others fill in. Forge deals the last cards of a
+/// cube again when there are fewer than a pack has, and those of a cube that is not `Singleton` always.
+fn deal(sheets: &mut [(String, u32, Sheet)], size: usize, rng: &JavaRandom) -> Vec<Pc> {
+    let mut pack: Vec<Pc> = Vec::new();
+    let mut missing = 0;
+    for i in 0..sheets.len() + 1 {
+        // the last round makes up for the slots that had too few
+        let from = if i < sheets.len() { i..i + 1 } else { 0..sheets.len() };
+        let mut want = if i < sheets.len() { sheets[i].1 as usize } else { missing };
+        for slot in from {
+            want = want.min(size - pack.len());
+            while want > 0 && !sheets[slot].2.is_empty() {
+                let n = want.min(sheets[slot].2.distinct());
+                let found = sheets[slot].2.random(n as i64, true, rng);
+                for (_, _, sheet) in sheets.iter_mut() {
+                    sheet.remove_all(&found);
+                }
+                want -= found.len();
+                pack.extend(found);
+            }
+        }
+        if i < sheets.len() {
+            missing += want;
+        }
+    }
+    pack
 }
 
 /// The packs of a draft or a sealed pool that are already open: Forge's `IUnOpenedProduct`s, which for a cube of
@@ -249,6 +297,17 @@ pub struct Cube {
 pub struct Supply {
     cubes: HashMap<String, Vec<(String, u32, Sheet)>>,
     chaos: Option<Bag>,
+    /// How many packs of a cube will be opened in all, so that a cube with a few cards too few gives packs of the same
+    /// size instead of a small last one.
+    cube_packs: usize,
+}
+
+impl Supply {
+    /// For a draft or sealed pools: each of `players` opens `plan`.
+    pub fn of(plan: &[PackSource], players: usize) -> Self {
+        let cubes = plan.iter().filter(|s| matches!(s, PackSource::Cube(_))).count();
+        Self { cube_packs: cubes * players, ..Self::default() }
+    }
 }
 
 /// `BagRandomizer`: every item once, in a shuffled order, then again.
@@ -316,11 +375,13 @@ impl Limited {
                 land_set,
                 recommended_pod: rec,
                 max_pod: max,
+                max_sealed: 8,
                 double_pick: double,
             });
         }
         out.extend(blocks.into_iter().filter(|b| b.sets.len() > 1));
         for c in self.cubes() {
+            let (draft, sealed) = (self.cube_players(c, c.packs), self.cube_players(c, 6));
             out.push(Product {
                 id: format!("cube:{}", c.id),
                 kind: Kind::Cube,
@@ -328,11 +389,12 @@ impl Limited {
                 code: None,
                 date: None,
                 sets: Vec::new(),
-                draft_packs: c.packs,
-                sealed_packs: 6,
+                draft_packs: if draft >= 2 { c.packs } else { 0 },
+                sealed_packs: if sealed >= 2 { 6 } else { 0 },
                 land_set: c.land_set.clone(),
-                recommended_pod: c.players,
-                max_pod: c.players,
+                recommended_pod: c.players.min(draft.max(2)),
+                max_pod: c.players.min(draft.max(2)),
+                max_sealed: sealed.max(2),
                 double_pick: DoublePick::Never,
             });
         }
@@ -349,6 +411,7 @@ impl Limited {
                 land_set: None,
                 recommended_pod: 8,
                 max_pod: 8,
+                max_sealed: 8,
                 double_pick: DoublePick::Never,
             });
         }
@@ -404,6 +467,7 @@ impl Limited {
             land_set: chosen.iter().find_map(|p| p.land_set.clone()),
             recommended_pod: 8,
             max_pod: chosen.iter().map(|p| p.max_pod).min().unwrap_or(8),
+            max_sealed: 8,
             double_pick: DoublePick::Never,
         };
         Ok((product, plan))
@@ -451,6 +515,7 @@ impl Limited {
                 land_set: self.data.find_edition(land).map(|e| self.data.editions[e].code.clone()),
                 recommended_pod: rec,
                 max_pod: max,
+                max_sealed: 8,
                 double_pick: double,
             });
         }
@@ -493,18 +558,11 @@ impl Limited {
                     supply.cubes.insert(id.clone(), sheets);
                 }
                 let sheets = supply.cubes.get_mut(id).ok_or("no cube sheets")?;
-                let mut result: Vec<Pc> = Vec::new();
-                for (_, n, sheet) in sheets.iter_mut() {
-                    if sheet.is_empty() && cube.singleton {
-                        return Err("The cardpool has been depleted".to_owned());
-                    }
-                    let found = sheet.random(i64::from(*n), true, rng);
-                    if cube.singleton {
-                        sheet.remove_all(&found);
-                    }
-                    result.extend(found);
+                let pack = deal(sheets, cube.pack_size(supply.cube_packs, self.cube_count(cube)), rng);
+                if pack.is_empty() {
+                    return Err("The cardpool has been depleted".to_owned());
                 }
-                Ok(result.into_iter().map(|pc| self.card_of(pc)).collect())
+                Ok(pack.into_iter().map(|pc| self.card_of(pc)).collect())
             }
         }
     }
@@ -519,6 +577,43 @@ impl Limited {
                     && self.template(&e.code).is_some_and(|t| t.cards() >= 14)
             })
             .collect()
+    }
+
+    /// The cards of a cube that are known, and how many of each it has.
+    pub fn cube_cards(&self, cube: &Cube) -> Vec<(Card, usize)> {
+        let mut out: Vec<(Card, usize)> = Vec::new();
+        for (c, n) in self.pool(&cube.main).iter().chain(self.pool(&cube.conspiracies).iter()) {
+            if let Ok(pc) = c {
+                out.push((self.card_of(*pc), n as usize));
+            }
+        }
+        out
+    }
+
+    /// How many cards a cube can deal: those that are known and that a slot of its packs takes.
+    fn cube_count(&self, cube: &Cube) -> usize {
+        *cube.count.get_or_init(|| {
+            let mut all: HashMap<Pc, usize> = HashMap::new();
+            for (_, _, sheet) in self.cube_sheets(cube).unwrap_or_default() {
+                let mut here: HashMap<Pc, usize> = HashMap::new();
+                for pc in sheet.flat() {
+                    *here.entry(pc).or_default() += 1;
+                }
+                // a card that two slots take is there once
+                for (pc, n) in here {
+                    let most = all.entry(pc).or_default();
+                    *most = n.max(*most);
+                }
+            }
+            all.values().sum()
+        })
+    }
+
+    /// The most players that a cube has cards for when each opens `packs` packs: a pack may be one card short, no
+    /// more. 0 if there are not enough for two.
+    fn cube_players(&self, cube: &Cube, packs: usize) -> usize {
+        let (cards, size) = (self.cube_count(cube), cube.template.cards() as usize);
+        (2..=8).rev().find(|n| packs > 0 && cards / (n * packs) + 1 >= size).unwrap_or(0)
     }
 
     /// `new UnOpenedProduct(template, cards)`: a sheet for each slot, made from the cube's cards.
@@ -594,6 +689,7 @@ fn read_cubes(res: &Path) -> Vec<Cube> {
             rankings: get("customrankings").unwrap_or_else(|| "rankings_cubecobra.txt".to_owned()),
             main,
             conspiracies: consp,
+            count: OnceLock::new(),
         });
     }
     out

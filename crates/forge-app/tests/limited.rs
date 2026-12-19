@@ -3,6 +3,7 @@
 //! 40 cards of cards the engine can play, and the drafters take what is good in their colours. They need Forge's `res`
 //! folder (`FORGE_RES`, else the checkout next to this one); without it they pass without checking anything.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
@@ -101,6 +102,46 @@ fn a_cube_gives_packs_of_cards_that_are_not_repeated() {
             assert!(seen.insert(c.name.clone()), "{} twice", c.name);
         }
     }
+}
+
+/// No cube gives out more copies of a card than it has, whoever opens them, with as many players as are let in; and the
+/// packs of one draft are all as big.
+#[test]
+fn no_cube_deals_more_copies_than_it_has() {
+    let Some(l) = limited() else { return };
+    let mut smaller = Vec::new();
+    for p in l.products().into_iter().filter(|p| p.id.starts_with("cube:")) {
+        let cube = l.cube(p.id.trim_start_matches("cube:")).expect("the cube");
+        let mut has: HashMap<(String, String, String), usize> = HashMap::new();
+        for (c, n) in l.cube_cards(cube) {
+            *has.entry((c.name, c.set, c.number)).or_default() += n;
+        }
+        for (draft, pod) in [(true, p.max_pod), (false, p.max_sealed)] {
+            let Some(plan) = p.plans(draft).into_iter().next().filter(|plan| !plan.is_empty()) else { continue };
+            let mut supply = Supply::of(&plan, pod);
+            let rng = JavaRandom::new(11);
+            let mut left = has.clone();
+            let mut sizes = std::collections::BTreeSet::new();
+            for source in plan.iter().cycle().take(plan.len() * pod) {
+                let pack = l.open_pack(&mut supply, source, &rng).unwrap_or_else(|e| panic!("{}: {e}", p.name));
+                sizes.insert(pack.len());
+                for c in pack {
+                    let n = left.get_mut(&(c.name.clone(), c.set.clone(), c.number.clone())).expect("of the cube");
+                    assert!(*n > 0, "{}: one {} too many", p.name, c.name);
+                    *n -= 1;
+                }
+            }
+            assert_eq!(sizes.len(), 1, "{} for {pod}: packs of {sizes:?}", p.name);
+            if pod < 8 || sizes.first() != Some(&(cube.template.cards() as usize)) {
+                smaller.push(format!(
+                    "{} {} {pod} players, packs of {sizes:?}",
+                    p.name,
+                    if draft { "draft" } else { "sealed" }
+                ));
+            }
+        }
+    }
+    eprintln!("{} with fewer players or cards:\n{}", smaller.len(), smaller.join("\n"));
 }
 
 fn run(l: &Limited, id: &str, pod: usize, seed: i64) -> Draft {
