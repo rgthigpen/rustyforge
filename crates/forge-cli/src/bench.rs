@@ -79,6 +79,9 @@ fn make(side: Side, seed: i64, planning: Planning) -> Box<dyn Agent> {
                     },
                     least: c.least,
                     edge: c.edge,
+                    combat: c.combat,
+                    combat_options: c.combat_options,
+                    combat_edge: c.combat_edge,
                 };
             }
             Box::new(ai) as Box<dyn Agent>

@@ -141,7 +141,7 @@ pub fn creature_value(g: &Game, id: CardId) -> i64 {
 }
 
 /// Mana a permanent makes: how much at most, and the colors it can make as a bit for each of white to green.
-fn mana_made(rules: &CardRules) -> (i64, u8) {
+pub(crate) fn mana_made(rules: &CardRules) -> (i64, u8) {
     let (mut most, mut colors) = (0, 0u8);
     for a in rules.activated.iter().filter(|a| a.is_mana) {
         let Op::Mana(p) = &a.effect.op else { continue };

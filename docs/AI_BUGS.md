@@ -303,6 +303,12 @@ errors 5%). Planning is off in the benchmark unless `--planning on|wait` is give
 - Play-outs (3 turns, 300 ms and at most 48 play-outs a decision, equal allocation): A 52.7% (50.5-54.9) against the
   version before, B 31.6% (27.0-36.1), C 75/75. On by default.
 - The crowded-board speedup: identical decisions, a table of 500 tokens went from 17 s to 7 ms.
+- Play-outs for attacks and blocks (whole plans, the usual one left only if another wins 3% more often): A 50.8%
+  (49.8-51.9, 8,424 games of both margins) and 49.6% (45.3-53.9, 520) after the merge, so a small edge at
+  best; B 29.5% (25.0-34.0); C 84/84; 64.3% against the simple player where the version before had 61.8%. The mean
+  decision takes as long as before; an attack or block takes 0.3 s, 0.7 s at the 95th percentile and 1.3 s at most,
+  which is over the benchmark's limits (as the slowest decision of the version before was). Accepted by the user's rule
+  of 2026-12-19: a small edge that repeats is enough.
 
 ## Deck building for draft and sealed
 

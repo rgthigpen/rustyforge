@@ -26,7 +26,7 @@ use forge_engine::agents::Simple;
 use forge_engine::decide::{Agent, Choice, Decision, Question};
 use forge_engine::rng::JavaRandom;
 use forge_engine::rules::Phase;
-use forge_engine::state::{Game, PlayerId};
+use forge_engine::state::{Game, Midway, PlayerId};
 
 use crate::eval::{self, DeckStats};
 use crate::{Ai, Pin, answer, attack, block, varies};
@@ -56,6 +56,12 @@ pub struct Config {
     pub least: usize,
     /// Passing is chosen over the best action only if it wins this much more often.
     pub edge: f64,
+    /// Attacks and blocks are chosen by play-outs too ([`crate::choose`]).
+    pub combat: bool,
+    /// The most whole plans for the attack or the blocks that are played out, the usual one included.
+    pub combat_options: usize,
+    /// The usual plan is left for another only if that wins this much more often.
+    pub combat_edge: f64,
 }
 
 impl Default for Config {
@@ -69,6 +75,9 @@ impl Default for Config {
             alloc: Alloc::Equal,
             least: 2,
             edge: 0.01,
+            combat: true,
+            combat_options: 5,
+            combat_edge: 0.03,
         }
     }
 }
@@ -178,6 +187,8 @@ pub struct Opt {
     pub pin: Option<Pin>,
     /// For the triggers: the order, as indices into what is offered.
     pub order: Vec<usize>,
+    /// For the attack and the blocks: the plan, from the question on which the copy was made.
+    pub midway: Option<Midway>,
 }
 
 fn agents(g: &Game, me: PlayerId, seed: i64) -> Vec<Box<dyn Agent>> {
@@ -189,7 +200,13 @@ fn once(g: &Game, me: PlayerId, seed: i64, stats: &DeckStats, opt: &Opt, cfg: &C
     let mut copy = Ai::copy(g, me, seed);
     let mut io = agents(&copy, me, seed);
     let who;
-    if copy.ordering.is_some() {
+    if let Some(midway) = &opt.midway {
+        let played = copy.play_out_from(&mut io, midway.clone(), cfg.horizon);
+        return match played {
+            Ok(Outcome::Finished(_) | Outcome::TurnLimit | Outcome::EndlessTurn) => Some(estimate(&copy, me, stats)),
+            Err(_) => None,
+        };
+    } else if copy.ordering.is_some() {
         // the triggers that were being put in order, in this order
         let (p, mine) = copy.ordering.take()?;
         let ordered = opt.order.iter().map(|i| mine.get(*i).cloned()).collect::<Option<Vec<_>>>()?;
@@ -233,6 +250,34 @@ pub struct Found {
 /// Plays out the options and says which is best. `opts[0]` is what is done when nothing is better: the usual order of
 /// triggers, or, if `act`, passing, which is chosen over the best of the others only if it is better by [`Config::edge`].
 pub fn search(g: &Game, me: PlayerId, stats: &DeckStats, opts: &[Opt], cfg: &Config, seed: i64, act: bool) -> Found {
+    let stand = if act { Stand::Pass } else { Stand::Best };
+    search_with(g, me, stats, opts, cfg, seed, stand, cfg.edge)
+}
+
+/// What is chosen when the options have been played out.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Stand {
+    /// The best of all.
+    Best,
+    /// `opts[0]` is passing: the best of the others, unless passing is better by the edge.
+    Pass,
+    /// `opts[0]` is what is done anyway: it stays unless another is better by the edge.
+    Default,
+}
+
+/// [`search`] with the way to choose and the edge that goes with it.
+#[allow(clippy::too_many_arguments)]
+pub fn search_with(
+    g: &Game,
+    me: PlayerId,
+    stats: &DeckStats,
+    opts: &[Opt],
+    cfg: &Config,
+    seed: i64,
+    stand: Stand,
+    edge: f64,
+) -> Found {
+    let act = stand == Stand::Pass;
     let started = Instant::now();
     let k = opts.len();
     let (mut n, mut sum, mut failed) = (vec![0usize; k], vec![0.0f64; k], vec![0usize; k]);
@@ -288,8 +333,19 @@ pub fn search(g: &Game, me: PlayerId, stats: &DeckStats, opts: &[Opt], cfg: &Con
         }
     }
     // what the one-ply look found better than passing stands unless passing is clearly better (`Config::edge`)
-    if act && values[0].0 > values[best].0 + cfg.edge {
+    if act && values[0].0 > values[best].0 + edge {
         best = 0;
+    }
+    if stand == Stand::Default {
+        best = 0;
+        for i in 1..k {
+            if values[i].0 > values[best].0 + 1e-9 {
+                best = i;
+            }
+        }
+        if best != 0 && values[best].0 < values[0].0 + edge {
+            best = 0;
+        }
     }
     Found { values, best: Some(best) }
 }
@@ -337,7 +393,7 @@ pub fn order_triggers(g: &Game, d: &Decision, cfg: &Config, seed: i64) -> Option
     if all.len() < 2 {
         return None;
     }
-    let opts: Vec<Opt> = all.iter().map(|o| Opt { choice: None, pin: None, order: o.clone() }).collect();
+    let opts: Vec<Opt> = all.iter().map(|o| Opt { choice: None, pin: None, order: o.clone(), midway: None }).collect();
     let stats = DeckStats::of(g, me);
     let cfg = Config { cap: cfg.cap.max(opts.len() * 4), ..*cfg };
     let found = search(g, me, &stats, &opts, &cfg, seed, false);

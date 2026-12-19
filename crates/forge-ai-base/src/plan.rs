@@ -374,6 +374,7 @@ fn rollout(base: &Game, me: PlayerId, seed: i64, stats: &DeckStats, mode: Mode, 
     let mut ai = Ai::new(seed);
     ai.planning = false;
     ai.playouts.on = false; // a play-out is played by the plain AI, not by one that plays out
+    ai.logged = false; // nor are its decisions real ones
     let (script, force) = match mode {
         Mode::Greedy => (VecDeque::new(), None),
         Mode::Force(c) => (VecDeque::new(), Some(c)),
