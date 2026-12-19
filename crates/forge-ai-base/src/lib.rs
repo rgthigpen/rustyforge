@@ -23,6 +23,7 @@ pub mod eval;
 pub mod fight;
 pub mod group;
 pub mod hidden;
+pub mod life;
 pub mod plan;
 pub mod playout;
 pub mod prof;
@@ -40,14 +41,14 @@ use forge_engine::rng::JavaRandom;
 use forge_engine::rules::{Phase, Zone};
 use forge_engine::state::{Asking, CardId, Game, Midway, PlayerId};
 
-use crate::eval::DeckStats;
+use crate::eval::{DeckStats, Eval};
 use crate::plan::{Plan, Planner};
 
 /// What equal actions are called, see [`Ai::kind`].
 pub type Kind = (u8, String, usize, bool, i32, i32);
 
 /// How much better than passing an action has to make the position (in the points of [`eval::score`], where a card
-/// in hand is worth 5 and a point of life 2).
+/// in hand is worth 5 and a point of life 2). See [`Eval::margin`].
 pub const MARGIN: i64 = 2;
 
 /// Resolutions allowed while looking at the result of one action.
@@ -286,6 +287,8 @@ pub struct Ai {
     waiting: Duration,
     /// Plays options out to the end of a few turns, see [`playout`]. On by default (3 turns, 300 ms a decision).
     pub playouts: playout::Config,
+    /// How a position is valued, for the one-ply look and for where play-outs stop.
+    pub eval: Eval,
     /// What the last search of play-outs found, if asked to keep it (for the tests).
     pub found: Option<playout::Found>,
     /// For the decision log: what a game is called.
@@ -320,9 +323,17 @@ impl Ai {
             declined: -1,
             waiting: Duration::ZERO,
             playouts: playout::Config::default(),
+            eval: Eval::default(),
             found: None,
             game: seed,
         }
+    }
+
+    /// Values positions with `eval`, play-outs included.
+    pub fn valuing(mut self, eval: Eval) -> Self {
+        self.eval = eval;
+        self.playouts.eval = eval;
+        self
     }
 
     /// Writes down what decisions cost in `metrics`, which the caller keeps.
@@ -395,7 +406,7 @@ impl Ai {
             copy.resolve_stack(&mut io, RESOLUTIONS).ok()?;
         }
         let _t = prof::span("eval::score");
-        let score = eval::score(&copy, me, stats);
+        let score = self.eval.score(&copy, me, stats);
         let seen = seen.borrow_mut().take();
         let kills = copy.winner == Some(Some(me))
             || (!copy.player(me).lost
@@ -575,9 +586,9 @@ impl Ai {
                 // what is free has to make a difference, and not the same one again
                 let after =
                     self.taken.iter().find(|(id, i, _)| matches!(c, Choice::Activate(a, n) if a == id && n == i));
-                let needs = base.score + MARGIN;
+                let needs = base.score + self.eval.margin();
                 let needs = match after {
-                    Some((_, _, last)) if Self::is_free(g, c) => needs.max(last + MARGIN),
+                    Some((_, _, last)) if Self::is_free(g, c) => needs.max(last + self.eval.margin()),
                     _ => needs,
                 };
                 if score >= needs {
@@ -689,7 +700,7 @@ impl Ai {
     ) {
         let Some((n, sampled)) = decisions::look() else { return };
         let me = d.player;
-        let unit = 1.0;
+        let unit = if matches!(self.eval, Eval::Life(_)) { 100.0 } else { 1.0 };
         let mut body = String::from(
             "options (one-ply gain over passing, play-out chance to win):
 ",
@@ -1001,7 +1012,7 @@ impl Ai {
             return;
         }
         let old = planner.old(turn);
-        planner.submit(g, me, stamp, turn, old, self.rng.below(1 << 30) as i64);
+        planner.submit(g, me, stamp, turn, old, self.rng.below(1 << 30) as i64, self.eval);
         (self.watched, self.asked) = (Some((stamp, turn)), Instant::now());
     }
 

@@ -79,6 +79,8 @@ fn make(side: Side, seed: i64, planning: Planning) -> Box<dyn Agent> {
                     combat: c.combat,
                     combat_options: c.combat_options,
                     combat_edge: c.combat_edge,
+                    // its own measure: `--eval` is about the candidate
+                    eval: ai.playouts.eval,
                 };
             }
             if crate::aivs::BASE_NO_PLAYOUTS.load(std::sync::atomic::Ordering::Relaxed) {

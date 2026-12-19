@@ -325,6 +325,10 @@ errors 5%). Planning is off in the benchmark unless `--planning on|wait` is give
   decision takes as long as before; an attack or block takes 0.3 s, 0.7 s at the 95th percentile and 1.3 s at most,
   which is over the benchmark's limits (as the slowest decision of the version before was). Accepted by the user's rule
   of 2026-12-19: a small edge that repeats is enough.
+- Life points as the measure of a position (what a card is worth in life, instead of Forge's numbers), together with the
+  play-outs for combat, against the version before both: A 55.3% (51.9-58.7, 832 games) on the benchmark's decks and
+  54.8% (51.4-58.2, 832) on the fresh ones (`bench/fresh`); B 24.8% (20.5-29.0), so even in Commander; C 95/95; the
+  same speed as before. The scoring alone had 52.3% (50.8-53.8, 4,080) on both sets of decks.
 
 ## Deck building for draft and sealed
 

@@ -31,8 +31,8 @@ use forge_engine::decide::{Agent, Choice, Decision, Question};
 use forge_engine::rules::Phase;
 use forge_engine::state::{Game, PlayerId};
 
-use crate::eval::{self, DeckStats};
-use crate::{Ai, Kind, MARGIN, Pin};
+use crate::eval::{DeckStats, Eval};
+use crate::{Ai, Kind, Pin};
 
 /// One thing that the plan has its player do.
 #[derive(Clone, Debug)]
@@ -116,6 +116,7 @@ struct Request {
     turn: i32,
     stamp: u64,
     old: Option<Plan>,
+    eval: Eval,
     cancel: Arc<AtomicBool>,
 }
 
@@ -172,7 +173,8 @@ impl Planner {
     }
 
     /// Asks for a plan for `me`'s turn number `turn`, from this game. What is being worked on is stopped.
-    pub fn submit(&self, g: &Game, me: PlayerId, stamp: u64, turn: i32, old: Option<Plan>, seed: i64) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn submit(&self, g: &Game, me: PlayerId, stamp: u64, turn: i32, old: Option<Plan>, seed: i64, eval: Eval) {
         let cancel = Arc::new(AtomicBool::new(false));
         if let Ok(mut current) = self.shared.cancel.lock()
             && let Some(before) = current.replace(Arc::clone(&cancel))
@@ -180,7 +182,7 @@ impl Planner {
             before.store(true, Ordering::SeqCst);
         }
         self.shared.pending.fetch_add(1, Ordering::SeqCst);
-        let request = Request { game: g.clone(), me, seed, turn, stamp, old, cancel };
+        let request = Request { game: g.clone(), me, seed, turn, stamp, old, eval, cancel };
         if self.tx.send(request).is_err() {
             self.shared.pending.fetch_sub(1, Ordering::SeqCst);
         }
@@ -368,10 +370,18 @@ struct Rolled {
     record: Record,
 }
 
-fn rollout(base: &Game, me: PlayerId, seed: i64, stats: &DeckStats, mode: Mode, ctx: &Ctx) -> Option<Rolled> {
+fn rollout(
+    base: &Game,
+    me: PlayerId,
+    seed: i64,
+    stats: &DeckStats,
+    eval: Eval,
+    mode: Mode,
+    ctx: &Ctx,
+) -> Option<Rolled> {
     let mut g = base.clone();
     let record = Rc::new(RefCell::new(Record::default()));
-    let mut ai = Ai::new(seed);
+    let mut ai = Ai::new(seed).valuing(eval);
     ai.planning = false;
     ai.playouts.on = false; // a play-out is played by the plain AI, not by one that plays out
     ai.logged = false; // nor are its decisions real ones
@@ -394,7 +404,7 @@ fn rollout(base: &Game, me: PlayerId, seed: i64, stats: &DeckStats, mode: Mode, 
     let until = g.turn + 1;
     ctx.shared.rollouts.fetch_add(1, Ordering::Relaxed);
     g.resume(&mut io, until).ok()?;
-    let score = eval::score(&g, me, stats);
+    let score = eval.score(&g, me, stats);
     drop(io);
     let record = Rc::try_unwrap(record).ok()?.into_inner();
     Some(Rolled { score, record })
@@ -420,12 +430,12 @@ fn build(req: &Request, shared: &Arc<Shared>, time: Duration, options: usize) ->
     };
     // the plan that there was: can it still be done, and is it as good?
     if let Some(old) = req.old.as_ref().filter(|o| o.turn == req.turn) {
-        let again = rollout(&base, me, req.seed, &stats, Mode::Script(old.steps.clone()), &ctx);
+        let again = rollout(&base, me, req.seed, &stats, req.eval, Mode::Script(old.steps.clone()), &ctx);
         if let Some(r) = again.filter(|r| !r.record.failed && r.score >= old.score) {
             return Some((made(r, old.known.clone()), true));
         }
     }
-    let first = rollout(&base, me, req.seed, &stats, Mode::Greedy, &ctx)?;
+    let first = rollout(&base, me, req.seed, &stats, req.eval, Mode::Greedy, &ctx)?;
     let tried = first.record.first.clone();
     let taken = first.record.steps.first().map(|s| s.choice.clone());
     let mut known = first.record.kinds.clone();
@@ -437,9 +447,9 @@ fn build(req: &Request, shared: &Arc<Shared>, time: Duration, options: usize) ->
         if started.elapsed() > time || req.cancel.load(Ordering::SeqCst) {
             break;
         }
-        let Some(r) = rollout(&base, me, req.seed, &stats, Mode::Force(c), &ctx) else { break };
+        let Some(r) = rollout(&base, me, req.seed, &stats, req.eval, Mode::Force(c), &ctx) else { break };
         known.extend(r.record.kinds.iter().cloned());
-        if !r.record.failed && r.score > best.score + MARGIN {
+        if !r.record.failed && r.score > best.score + req.eval.margin() {
             best = r;
         }
     }
