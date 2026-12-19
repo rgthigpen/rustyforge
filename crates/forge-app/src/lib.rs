@@ -7,6 +7,7 @@ pub mod deckgen;
 pub mod deckio;
 pub mod decks;
 pub mod formats;
+pub mod limited;
 pub mod pics;
 pub mod printings;
 pub mod savefile;

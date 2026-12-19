@@ -899,6 +899,7 @@ version = "0.1.0"
 dependencies = [
  "forge-ai",
  "forge-ai-base",
+ "forge-app",
  "forge-cards",
  "forge-engine",
 ]

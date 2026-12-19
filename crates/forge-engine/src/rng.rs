@@ -28,6 +28,17 @@ impl JavaRandom {
         below(bound, || self.next(31))
     }
 
+    /// `nextFloat()`: `next(24)` divided by 2^24.
+    pub fn float(&self) -> f32 {
+        self.next(24) as f32 / (1u32 << 24) as f32
+    }
+
+    /// `nextDouble()`: 53 random bits.
+    pub fn double(&self) -> f64 {
+        let high = i64::from(self.next(26)) << 27;
+        (high + i64::from(self.next(27))) as f64 / (1u64 << 53) as f64
+    }
+
     /// `Collections.shuffle(list, random)`.
     pub fn shuffle<T>(&self, list: &mut [T]) {
         for i in (2..=list.len()).rev() {
