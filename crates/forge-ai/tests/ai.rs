@@ -101,6 +101,39 @@ fn bolts_the_face_when_that_wins() {
 }
 
 #[test]
+fn keeps_burn_for_a_player_who_is_not_near_death() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain", "Mountain", "Mountain", "Mountain", "Mountain"]);
+    let axe = p.hand(ME, &["Lava Axe"])[0];
+    play(&mut p, 2);
+    assert_eq!(p.zone(axe), Zone::Hand, "{}", p.log());
+    assert_eq!(p.life(YOU), 20);
+}
+
+#[test]
+fn burns_the_face_with_a_spell_that_kills() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain", "Mountain", "Mountain", "Mountain", "Mountain"]);
+    p.hand(ME, &["Lava Axe"]);
+    p.game.player_mut(YOU).life = 5;
+    play(&mut p, 1);
+    assert!(p.game.winner.is_some(), "{}", p.log());
+}
+
+#[test]
+fn keeps_removal_when_the_only_creature_is_not_worth_it() {
+    for (card, lands) in [("Lightning Bolt", "Mountain"), ("Doom Blade", "Swamp")] {
+        let mut p = Position::new();
+        p.field(ME, &[lands, lands]);
+        let spell = p.hand(ME, &[card])[0];
+        let bird = p.field(YOU, &["Ornithopter"])[0];
+        play(&mut p, 1);
+        assert_eq!(p.zone(spell), Zone::Hand, "{card}\n{}", p.log());
+        assert_eq!(p.zone(bird), Zone::Battlefield);
+    }
+}
+
+#[test]
 fn does_not_swap_lightning_greaves_back_and_forth() {
     let mut p = Position::new();
     p.field(ME, &["Lightning Greaves", "Grizzly Bears", "Hill Giant"]);

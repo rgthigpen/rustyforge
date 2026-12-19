@@ -9,7 +9,8 @@
 //!   pool of ten, each remaining counter being [`Rates::poison`] life, with the same extra weight when low.
 //! - **Hand**: each card is worth [`Rates::card_mv`] (0.4) x its mana value, at least [`Rates::card_min`]; an instant or a
 //!   card with flash that can be paid for with the mana at hand is worth [`Rates::hold`] more; only as many cards as
-//!   the maximum hand size count. For an opponent only the number of cards is known: each is worth the average of
+//!   the maximum hand size count. A spell that says it deals damage to a player is worth at least the life that it
+//!   could still take from the opponent with the least (so burn waits for a use that is worth more than the card). For an opponent only the number of cards is known: each is worth the average of
 //!   what is left in their hand and library together (their decklist is public; where those cards are is not looked at).
 //! - **Creatures**: [`Rates::threat_turns`] x the damage they would deal, which is their power (twice with double
 //!   strike) x the share that gets through (all of it if the other side has nothing that could block it, otherwise
@@ -18,7 +19,7 @@
 //!   [`Rates::defend_turns`] x the damage they could block: their toughness, at most the power of the other side's
 //!   strongest attacker (a third of it if the other side has no creature that could attack, deathtouch counts as the
 //!   whole); plus [`Rates::body`] for being a body, [`Rates::creature_mv`] x mana value, and [`Rates::keyword`] for
-//!   each of deathtouch, first strike, indestructible, hexproof.
+//!   each of deathtouch, first strike, indestructible, hexproof (or shroud).
 //! - **Mana**: the mana that the permanents make, each point worth [`Rates::mana_short`] while the side makes less than
 //!   its most expensive spell costs (for the AI itself: the dearest spell in its own deck), [`Rates::mana_enough`]
 //!   beyond that, and [`Rates::color`] for each source of a color that its deck needs. The lands themselves count only
@@ -30,7 +31,7 @@
 //! [`Rates::other_opp`] each. A player at or below 0 life, or with ten poison counters, is out: [`LOSS`].
 
 use forge_cards::CoreType;
-use forge_engine::rules::{CounterKind, Kw};
+use forge_engine::rules::{Amount, Base, CardRules, CounterKind, Kw, Op};
 use forge_engine::state::{CardId, Game, PlayerId};
 
 use crate::eval::{DeckStats, counters, mana_made, mana_value, poison_counters};
@@ -233,10 +234,13 @@ fn creature_value(g: &Game, id: CardId, foe: &Wall, r: &Rates) -> f64 {
         defense = r.defend_turns * absorbs * if foe.attackers == 0 { 1.0 / 3.0 } else { 1.0 };
     }
     let mut extras = r.body + r.creature_mv * mana_value_of(g, id);
-    for k in [Kw::Deathtouch, Kw::FirstStrike, Kw::Indestructible, Kw::Hexproof] {
+    for k in [Kw::Deathtouch, Kw::FirstStrike, Kw::Indestructible] {
         if kw(k) {
             extras += r.keyword;
         }
+    }
+    if kw(Kw::Hexproof) || kw(Kw::Shroud) {
+        extras += r.keyword;
     }
     threat + defense + extras
 }
@@ -274,10 +278,31 @@ fn mana_at_hand(g: &Game, p: PlayerId) -> f64 {
     (pool + free) as f64
 }
 
+/// The most damage that a spell can deal to a player, if it says so in plain numbers: what a burn spell could still do
+/// from the hand, whatever the board is like.
+fn burn(rules: &CardRules) -> i64 {
+    let Some(spell) = &rules.spell else { return 0 };
+    let hits_players = |e: &forge_engine::rules::Effect| {
+        e.target
+            .as_ref()
+            .is_some_and(|t| t.filter.0.iter().any(|a| matches!(a.base, Base::Any | Base::Player | Base::Opponent)))
+    };
+    spell
+        .chain()
+        .filter_map(|e| match &e.op {
+            Op::Damage { amount: Amount::Fixed(n), .. } if hits_players(e) => Some(i64::from(*n)),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0)
+}
+
 fn hand_value(g: &Game, me: PlayerId, p: PlayerId, r: &Rates) -> f64 {
     let pl = g.player(p);
     if p == me {
         let mana = mana_at_hand(g, p);
+        // the opponent that burn would be aimed at: the one with the least life
+        let target = g.alive().into_iter().filter(|q| *q != p).map(|q| g.player(q).life).min();
         let mut worth: Vec<f64> = pl
             .hand
             .iter()
@@ -285,7 +310,14 @@ fn hand_value(g: &Game, me: PlayerId, p: PlayerId, r: &Rates) -> f64 {
                 let c = g.card(*id);
                 let mv = whole_mv(g, *id);
                 let quick = c.whole.is(CoreType::Instant) || c.whole.kws.has(Kw::Flash);
-                card_worth(mv, r) + if quick && mv > 0.0 && mv <= mana { r.hold } else { 0.0 }
+                let held = card_worth(mv, r) + if quick && mv > 0.0 && mv <= mana { r.hold } else { 0.0 };
+                // a burn spell is worth at least the life it could still take: casting it at the face of someone
+                // who is not near death only turns the card into the same points, so it waits for a better use
+                let damage = target.map_or(0.0, |life| {
+                    let n = burn(&c.whole) as f64;
+                    life_points(f64::from(life), r) - life_points(f64::from(life) - n, r)
+                });
+                held.max(damage)
             })
             .collect();
         worth.sort_by(|a, b| b.total_cmp(a));

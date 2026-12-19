@@ -269,6 +269,23 @@ futures is the best one (Monte Carlo search over sampled hidden information; For
   its weights are fitted to who actually went on to win in many thousands of games played on the PC, never set by
   hand. It is only a stand-in where play-outs stop, never the definition of best.
 
+### The life scoring (the default measure of a position; `--eval forge` is the ported one)
+
+`crates/forge-ai/src/life.rs` values everything in life points: life (double below 10), cards in hand by mana value,
+creatures by the damage they would deal and soak up, mana, other permanents; the one-ply look, its margin (0.5) and the
+chance to win where play-outs stop (a logistic of the value, scale 14) all use the same unit. Nothing is scored for a
+card by name. Two known mistakes showed what the units hide:
+
+- **Lightning Greaves** (equip for nothing, then swap): the scoring knew nothing of shroud, so equipping changed
+  nothing, which is right for a free action that only moves something. Shroud now counts like hexproof (1 point).
+- **A Bolt kept in hand** (thrown at a player with 20 life): a card in hand was only worth 0.4 x mana value (plus 1 if it
+  can be cast), so 3 damage to the face (3 points) beat it. A spell that deals fixed damage to a player is now worth
+  at least that damage (as life points of the opponent with the least life) while it is in the hand, so casting it at
+  the face is a swap of equals, unless it kills, or the opponent is low enough that the next point is worth double.
+  The same number keeps a Bolt or a Doom Blade from a 0/2 that is worth less than the card.
+
+No claim of strength: this has not been through the benchmark.
+
 ## How a change to the AI is judged (the benchmark)
 
 Every change is kept only if it passes, against the last accepted version (a frozen copy of it):
