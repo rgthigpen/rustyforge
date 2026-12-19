@@ -96,7 +96,7 @@ pub fn makes(world: &World, name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::sync::{Arc, OnceLock};
 
     use super::*;
@@ -106,8 +106,10 @@ mod tests {
         static WORLD: OnceLock<Option<Arc<World>>> = OnceLock::new();
         WORLD
             .get_or_init(|| {
-                let res = std::env::var_os("FORGE_RES")
-                    .map_or_else(|| PathBuf::from("/Users/rgthigpen/forgecode/forge/forge-gui/res"), PathBuf::from);
+                let res = std::env::var_os("FORGE_RES").map(PathBuf::from).unwrap_or_else(|| {
+                    let above = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors();
+                    above.map(|d| d.join("forge/forge-gui/res")).find(|p| p.is_dir()).unwrap_or_default()
+                });
                 if !res.join("cardsfolder").is_dir() {
                     eprintln!("no Forge res at {}: nothing checked", res.display());
                     return None;

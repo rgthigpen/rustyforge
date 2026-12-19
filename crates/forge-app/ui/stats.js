@@ -46,13 +46,14 @@ window.Stats = (() => {
   const total = (o) => Object.values(o).reduce((a, b) => a + b, 0);
   const share = (n, of) => (of ? Math.round((100 * n) / of) : 0);
 
-  // everything the plate shows of a deck: its main cards and its command zone (not the sideboard)
+  // everything the plate shows of a deck: its main cards and its command zone (not the sideboard), a commander that
+  // makes mana being a source too
   function tally(main, zone) {
     const costs = [...main, ...zone];
     const { at, spells, average } = curve(costs);
     const need = symbols(costs);
     const own = [...COLORS].filter((k) => need[k]);
-    const have = sources(main, own);
+    const have = sources(costs, own);
     const rows = [...own, "C"].filter((k) => need[k] || have[k]).map((k) => ({ k, need: need[k] ?? 0, have: have[k] ?? 0 }));
     return { at, spells, average, rows, needs: total(need), haves: total(have) };
   }

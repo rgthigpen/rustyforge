@@ -330,7 +330,7 @@ window.Decks = (() => {
       const have = t ? Q.letters(t.v).toUpperCase() : "";
       ["W", "U", "B", "R", "G", "C"].forEach((k, i) => {
         const on = k === "C" ? have === "C" : have.includes(k);
-        mark(L, { cls: "m-pip", on, x: 26 + i * 40, y: y + dy, d: 30, fs: 18, ch: G[k], bg: `var(--pip-${k})`, label: (key === "c" ? "colour " : "identity ") + COLOR[k],
+        mark(L, { cls: "m-pip", on, x: 26 + i * 40, y: y + dy, d: 30, fs: 18, ch: G[k], bg: `var(--pip-${k})`, label: (key === "c" ? "color " : "identity ") + COLOR[k],
           click: () => {
             const next = k === "C" ? (have === "C" ? "" : "C") : [..."WUBRG"].filter((x) => (x === k ? !have.includes(x) : have.includes(x))).join("");
             setQ(Q.rewrite(q, [key], next ? key + op + next.toLowerCase() : null));
@@ -338,7 +338,7 @@ window.Decks = (() => {
       });
       return t;
     };
-    tag(L, "colour", 28, 160 + dy);
+    tag(L, "color", 28, 160 + dy);
     const ct = pipsFor("c", 182, ":");
     const cur = ct ? (ct.op === ">=" ? ":" : ct.op) : s.mode.c ?? ":";
     [["=", "exactly"], [":", "including"], ["<=", "at most"]].forEach(([op, w], i) => {
@@ -540,11 +540,11 @@ window.Decks = (() => {
     const fault = v?.problem && !/cards|identity|copies|not allowed|nonexisting|sideboard|illegal cards/.test(v.problem[1]) ? v.problem : null;
     if (fault) L.append(el("div", "dk-fault", cmd ? { left: "1206px", top: "650px", width: "228px" } : { left: "1180px", top: "540px", width: "250px" }, fault[1]));
     // save, and try it
-    const bx = cmd ? 1184 : 1174, bw = cmd ? 252 : 264;
-    if (dirty()) L.append(billet(v?.readOnly ? "Save a copy" : "Save", bx, cmd ? 712 : 706, bw, v?.readOnly ? 36 : 60, save));
-    else L.append(el("div", "dk-saved", { left: px(bx - 6), top: px(cmd ? 736 : 730), width: px(bw + 6) }, "Saved"));
-    L.append(button("Save as…", bx - 6, cmd ? 756 : 770, "underlined dk-saveas", saveAs, { width: px(bw + 6), textAlign: "center" }));
-    if (s.wrote) L.append(el("div", "dk-wrote", { left: px(bx - 6), top: px(cmd ? 796 : 800), width: px(bw + 6) }, `Saved to ${s.wrote}`));
+    const bx = cmd ? 1184 : 1174, bw = cmd ? 252 : 264, by = cmd ? 668 : 662;
+    if (dirty()) L.append(billet(v?.readOnly ? "Save a copy" : "Save", bx, by, bw, v?.readOnly ? 36 : 60, save));
+    else L.append(el("div", "dk-saved", { left: px(bx - 6), top: px(by + 30), width: px(bw + 6) }, "Saved"));
+    L.append(button("Save as…", bx - 6, 768, "underlined dk-saveas", saveAs, { width: px(bw + 6), textAlign: "center" }));
+    if (s.wrote) L.append(el("div", "dk-wrote", { left: px(bx - 6), top: px(804), width: px(bw + 6) }, `Saved to ${s.wrote}`));
     L.append(button("Try it", bx - 6, 836, "underlined dk-try", tryIt, { width: px(bw + 6), textAlign: "center" }));
     if (cmd) commandZone(L);
     piles(L);
@@ -1082,7 +1082,7 @@ window.Decks = (() => {
     label("rules text", Lx, 176); field("text", C, 166, 460, "Any text, e.g. “draw a card”", "Rules text");
     label("type line", Lx, 240); field("type", C, 230, 330, "e.g. creature goblin", "Type line");
     opt(L, "allow partial", 578, 236, a.partial, () => { a.partial = !a.partial; paintAdvanced(); }, { cls: "small" });
-    label("colours", Lx, 306); label("commander", Lx, 372);
+    label("colors", Lx, 306); label("commander", Lx, 372);
     label("mana cost", Lx, 436); field("cost", C, 426, 220, "e.g. {2}{R}{R}", "Mana cost");
     label("stats", Lx, 500);
     label("legal", R, 112); label("sets", R, 176); field("sets", CR, 166, 440, "Set codes, e.g. m11 mh3", "Sets");
@@ -1120,7 +1120,7 @@ window.Decks = (() => {
       const on = a.rar.includes(k);
       mark(L, { cls: "m-gem g-" + k, on, x: 956 + i * 40, y: 232, d: 38, fs: 27, ch: GEM, label: name, click: () => { a.rar = on ? a.rar.filter((x) => x !== k) : [...a.rar, k]; paintAdvanced(); } });
     });
-    [["name", "name"], ["cmc", "mana value"], ["color", "colour"], ["rarity", "rarity"], ["set", "newest set"]].forEach(([k, w], i) =>
+    [["name", "name"], ["cmc", "mana value"], ["color", "color"], ["rarity", "rarity"], ["set", "newest set"]].forEach(([k, w], i) =>
       opt(L, w, [956, 1034, 1160, 956, 1040][i], 366 + (i > 2 ? 44 : 0), a.order === k, () => { a.order = k; paintAdvanced(); }));
     L.append(el("div", "dk-adv-label", { left: "56px", top: "664px" }, "query"));
     L.append(line);

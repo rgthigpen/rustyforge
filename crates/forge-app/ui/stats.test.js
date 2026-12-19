@@ -23,10 +23,12 @@ assert.deepStrictEqual(t.rows, [{ k: "W", need: 10, have: 6 }, { k: "R", need: 4
 assert.strictEqual(share(10, t.needs), 19);
 assert.strictEqual(share(6, t.haves), 33);
 
-// the command zone counts in the curve and the costs, not in the sources
+// the command zone counts in the curve, the costs and the sources
 const withLeader = tally([L(1, "Sol Ring", "artifact", 1, "{1}", "C"), L(1, "Swamp", "land", 0, null, "B")], [L(1, "Edgar", "creature", 4, "{2}{B}{B}")]);
 assert.deepStrictEqual(withLeader.at, [0, 1, 0, 0, 1, 0, 0, 0]);
 assert.deepStrictEqual(withLeader.rows, [{ k: "B", need: 2, have: 1 }, { k: "C", need: 0, have: 1 }]);
+const elf = tally([L(1, "Forest", "land", 0, null, "G")], [L(1, "Selvala", "creature", 3, "{1}{G}{G}", "*")]);
+assert.deepStrictEqual(elf.rows, [{ k: "G", need: 2, have: 2 }]);
 
 // any colour counts for each colour that the costs use, and never for colorless; a hybrid symbol for both colours
 const any = tally([L(2, "Birds", "creature", 1, "{G}", "*"), L(1, "Hybrid", "instant", 1, "{R/W}")], []);
