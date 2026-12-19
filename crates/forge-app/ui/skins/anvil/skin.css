@@ -266,6 +266,19 @@ select.plain option { background: #1b1d20; color: var(--ink); }
 .dk-way { color: var(--ink-soft); font-weight: 600; text-shadow: 0 2px 3px #000; }
 .dk-way.on { color: var(--gold); text-decoration: underline; text-decoration-color: var(--cast-mark); text-decoration-thickness: 3px; text-underline-offset: 6px; }
 .dk-way:hover { color: var(--gold); }
+.menus .corner.on { color: var(--gold); text-decoration: underline; text-decoration-color: var(--cast-mark); text-decoration-thickness: 3px; text-underline-offset: 6px; }
+.dk-stats-shadow { filter: drop-shadow(0 -5px 9px rgba(0, 0, 0, .8)); }
+.dk-st-disc { background: var(--pip-C); color: #14120d; box-shadow: 0 0 0 2.5px #0b0c0e, 0 3px 4px rgba(0, 0, 0, .8); }
+.dk-st-pip { box-shadow: 0 0 0 2.5px #0b0c0e, 0 3px 4px rgba(0, 0, 0, .8); }
+.dk-st-bar { background: linear-gradient(180deg, #c3cad0, #8d959c 8px, #5d646b 60%, #444a50); box-shadow: 0 0 0 2px #0b0c0e, inset 2px 0 0 rgba(255, 255, 255, .18), 0 5px 8px rgba(0, 0, 0, .7); }
+.dk-st-bar.none { background: #0b0c0e; box-shadow: 0 1px 0 rgba(255, 255, 255, .1); }
+.dk-st-bar.color { background: linear-gradient(180deg, rgba(255, 255, 255, .28), rgba(0, 0, 0, 0) 35%, rgba(0, 0, 0, .3)), var(--pip); box-shadow: 0 0 0 2px #0b0c0e, 0 4px 6px rgba(0, 0, 0, .7); }
+.dk-st-n { color: #f4efe6; font-family: var(--gothic); font-weight: 700; text-shadow: 0 2px 3px #000; }
+.dk-st-word { color: var(--ink-dim); font-weight: 600; text-shadow: 0 2px 3px #000; }
+.dk-st-pct { color: var(--ink-dim); font-weight: 600; text-shadow: 0 2px 3px #000; }
+.dk-st-button { color: var(--ink); font-weight: 600; text-shadow: 0 2px 3px #000; text-decoration: underline; text-decoration-color: var(--ink-faint); text-decoration-thickness: 2px; text-underline-offset: 6px; }
+.dk-st-button:hover:not([disabled]) { color: var(--gold); }
+.dk-st-button[disabled] { opacity: .35; cursor: default; }
 .dk-variant { color: #c9c3b9; font-family: var(--gothic); font-weight: 500; text-shadow: 0 2px 3px #000; }
 .dk-variant.on { color: #fff0c4; font-weight: 700; }
 .dk-variant:hover { color: var(--gold); }

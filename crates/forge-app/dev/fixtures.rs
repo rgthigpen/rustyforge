@@ -863,7 +863,7 @@ fn builder(world: &forge_app::world::World, out: &Path) {
         line(4, "Goblin Guide"),
         line(4, "Monastery Swiftspear"),
         line(4, "Eidolon of the Great Revel"),
-        line(2, "Fury"),
+        line(2, "Phlage, Titan of Fire's Fury"),
         line(4, "Lightning Bolt"),
         line(4, "Boros Charm"),
         line(4, "Lightning Helix"),

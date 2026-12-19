@@ -300,6 +300,7 @@ pub fn check(world: &World, ix: &Index, d: &Draft) -> Value {
                 v["own"] = json!(l.set.clone());
                 v["art"] = json!(l.art.clone());
                 v["bad"] = json!(mark(world, ix, d, l, place, &copies, identity));
+                v["makes"] = json!(crate::stats::makes(world, &l.name));
                 v
             })
             .collect()

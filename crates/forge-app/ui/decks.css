@@ -8,7 +8,7 @@
 .dk-part > .mword, .dk-part > .dk-tag, .dk-part > .dk-badge, .dk-part > .dk-ember, .dk-part > .dk-later, .dk-part > .dk-found,
 .dk-part > .dk-badnote, .dk-part > .dk-dent, .dk-part > .dk-slot-word, .dk-part > .dk-pageno, .dk-part > .dk-print,
 .dk-part > .dk-credit, .dk-part > .dk-saved, .dk-part > .dk-fault, .dk-part > .dk-code.static, .dk-part > .dk-veil,
-.dk-part > .dk-scrim, .dk-part > .dk-plate, .dk-part > .dk-adv-title, .dk-part > .dk-adv-label, .dk-part > .dk-rules { pointer-events: none; }
+.dk-part > .dk-scrim, .dk-part > .dk-plate, .dk-part > .dk-stats, .dk-part > .dk-adv-title, .dk-part > .dk-adv-label, .dk-part > .dk-rules { pointer-events: none; }
 .dk-part > .dk-veil, .dk-part > .dk-scrim { left: 0; top: 0; width: 1440px; height: 900px; pointer-events: auto; }
 .dk-plate { left: 14px; top: 8px; width: 1412px; height: 884px; overflow: hidden; border-radius: 6px; }
 .dk-plate > svg { position: absolute; left: -14px; top: -8px; }
@@ -120,3 +120,23 @@
 .dk-types { display: flex; flex-direction: row; gap: 28px; padding: 8px 18px; z-index: 20; }
 .dk-types-col { display: flex; flex-direction: column; }
 .dk-types .format { height: 34px; line-height: 34px; font-size: 22px; }
+
+/* the stats, a steel plate pulled up over the piles: its steel is the whole page's, clipped to the plate */
+.dk-stats { left: 0; top: 0; width: 1440px; height: 900px; z-index: 12; }
+.dk-stats.rise { animation: dk-rise 180ms ease-out; }
+@keyframes dk-rise { from { transform: translateY(40px); } }
+@media (prefers-reduced-motion: reduce) { .dk-stats.rise { animation: none; } }
+.dk-stats > * { position: absolute; pointer-events: none; }
+.dk-stats > .dk-stats-shadow { left: 0; top: 0; width: 1440px; height: 900px; pointer-events: none; }
+.dk-stats-steel { left: 0; top: 0; width: 1440px; height: 900px; pointer-events: auto; position: absolute; }
+.dk-stats-steel > svg { position: absolute; left: 0; top: 0; }
+.dk-stats > .dk-card, .dk-stats > button, .dk-stats > .dk-stats-hand { pointer-events: auto; }
+.dk-st-disc { border-radius: 50%; text-align: center; font-family: Mana; }
+.dk-st-pip { box-sizing: border-box; }
+.dk-st-bar { border-radius: 2px; }
+.dk-st-n { font-size: 28px; line-height: 1; white-space: nowrap; }
+.dk-st-word { font-size: 20px; line-height: 1; white-space: nowrap; }
+.dk-st-word.big { font-size: 22px; }
+.dk-st-pct { font-size: 17px; line-height: 1; white-space: nowrap; }
+.dk-stats-hand { display: flex; gap: 18px; }
+.dk-st-button { height: 34px; padding: 0 6px; font-size: 22px; line-height: 34px; white-space: nowrap; }

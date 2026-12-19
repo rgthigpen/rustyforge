@@ -35,6 +35,8 @@ window.Decks = (() => {
     q: "", base: "", mode: {}, page: 0, found: null, by: "mv",
     look: null, adv: null, imp: null, armed: null, lists: { sets: [] },
     status: "", ask: null, busy: false, types: false,
+    // the stats plate pulled up over the piles; the sample hand is the deck shuffled by a seed, and what was drawn
+    stats: { on: false, seed: 1, drawn: 0, rise: false },
   };
   let host = null;
   let nodes = {};
@@ -66,6 +68,7 @@ window.Decks = (() => {
       s.saved = id.startsWith("new:") ? "" : strip(draft);
       s.view = null; s.look = null; s.adv = null; s.imp = null; s.armed = null; s.page = 0; s.mode = {}; s.ask = null; s.types = false;
       s.by = "mv";
+      s.stats.on = false;
       s.q = startQuery();
       s.busy = false;
       host.draw();
@@ -271,9 +274,10 @@ window.Decks = (() => {
     nodes.deck = part(layer, "dk-deck");
     buildHead(layer);
     const corner = el("div", "dk-corner", { left: "14px", top: "838px" });
-    for (const [text, go] of [["Back", leave], ["Import", () => openImport("import")], ["Export", () => openImport("export")]]) {
+    for (const [text, go] of [["Back", leave], ["Import", () => openImport("import")], ["Export", () => openImport("export")], ["Stats", toggleStats]]) {
       const b = el("button", "corner", null, text);
       b.onclick = go;
+      if (text === "Stats") nodes.statsButton = b;
       corner.append(b);
     }
     layer.append(corner);
@@ -519,7 +523,7 @@ window.Decks = (() => {
       const b = el("button", "dk-way" + (k === s.by ? " on" : ""), null, w);
       b.setAttribute("role", "radio");
       b.setAttribute("aria-checked", k === s.by ? "true" : "false");
-      b.onclick = () => { s.by = k; paintDeck(); };
+      b.onclick = () => { s.by = k; s.stats.on = false; paintDeck(); };
       ways.append(b);
     }
     L.append(ways);
@@ -544,7 +548,142 @@ window.Decks = (() => {
     L.append(button("Try it", bx - 6, 836, "underlined dk-try", tryIt, { width: px(bw + 6), textAlign: "center" }));
     if (cmd) commandZone(L);
     piles(L);
+    if (s.stats.on) statsPlate(L);
+    nodes.statsButton?.classList.toggle("on", s.stats.on);
+    nodes.statsButton?.setAttribute("aria-pressed", s.stats.on ? "true" : "false");
     if (s.types) typeList(L, cmd);
+  }
+
+  // ---- the stats: a steel plate pulled up over the piles -------------------------------------------------------------
+
+  // a new hand each time it is pulled up
+  function toggleStats() {
+    s.stats.on = !s.stats.on;
+    s.stats.rise = s.stats.on;
+    if (s.stats.on) { s.stats.seed = Math.floor(Math.random() * 1e9); s.stats.drawn = 0; }
+    paintDeck();
+  }
+
+  // the plate's rim: a rough line along its top and down its two sides, a point every so often
+  const rim = (x0, y0, x1, y1, i0) => {
+    const pts = [];
+    const n = Math.max(1, Math.round(Math.hypot(x1 - x0, y1 - y0) / 80));
+    for (let i = 0; i <= n; i += 1) {
+      const j = i === 0 || i === n ? 0 : JAG[(i + i0) % JAG.length] * 0.5;
+      pts.push([x0 + ((x1 - x0) * i) / n + (x0 === x1 ? j : 0), y0 + ((y1 - y0) * i) / n + (y0 === y1 ? j : 0)]);
+    }
+    return pts;
+  };
+
+  function statsPlate(L) {
+    const cmd = commanderKind();
+    const x0 = 368, x1 = cmd ? 1188 : 1172, y0 = cmd ? 266 : 480;
+    const top = rim(x0, y0, x1, y0, 3);
+    const right = rim(x1, y0, x1, 930, 5).slice(1);
+    const left = rim(x0, y0, x0, 930, 9);
+    const hot = top.slice(0, 2);
+    const body = el("div", "dk-stats" + (s.stats.rise ? " rise" : ""));
+    s.stats.rise = false;
+    const steel = el("div", "dk-stats-steel", { clipPath: `inset(${y0 - 14}px ${1440 - x1 - 12}px 0 ${x0 - 12}px)` });
+    steel.insertAdjacentHTML("beforeend", window.Skin.slab({
+      crack: [...top, ...right], forks: [left], cut: 14, warm: hot, glows: [{ pts: hot, w: 16, o: 0.4 }],
+      plates: [{ pts: [[x0 + 3, y0 + 3], [x1 - 3, y0 + 3], [x1 - 3, 920], [x0 + 3, 920]], shade: 0.3 }],
+    }));
+    body.append(el("div", "dk-stats-shadow"));
+    body.lastChild.append(steel);
+    L.append(body);
+    const v = s.view;
+    const t = window.Stats.tally(v?.main ?? [], cmd ? v?.commander ?? [] : []);
+    const g = cmd
+      ? { x: 394, right: 1178, head: 286, base: 528, high: 170, step: 42, axis: 958, row: 58, wide: 106, card: 104, hand: 628 }
+      : { x: 394, right: 1166, head: 498, base: 654, high: 100, step: 40, axis: 948, row: 46, wide: 104, card: 96, hand: 700 };
+    statsCurve(body, t, g);
+    statsColors(body, t, g);
+    statsHand(body, g, cmd);
+  }
+
+  // a word of the plate; the plate's pieces do not take clicks except the hand's
+  function say(layer, text, x, y, w, align, cls) {
+    layer.append(el("div", "dk-st " + cls, { left: px(x), top: px(y), width: px(w), textAlign: align }, text));
+  }
+
+  // a disc of the plate with a Mana font glyph, or a colour's pip
+  function disc(layer, x, y, d, k, glyph) {
+    const e = glyph ? el("span", "dk-st dk-st-disc", { left: px(x), top: px(y), width: px(d), height: px(d), lineHeight: px(d), fontSize: px(Math.round(d * 0.62)) }, glyph)
+      : window.Table.pip(k, d, "dk-st dk-st-pip");
+    if (!glyph) Object.assign(e.style, { position: "absolute", left: px(x), top: px(y) });
+    layer.append(e);
+  }
+
+  // the curve: a steel bar for each mana value, with how many; the average above the colours
+  function statsCurve(layer, t, g) {
+    const top = Math.max(1, ...t.at);
+    t.at.forEach((n, v) => {
+      const x = g.x + v * g.step, w = g.step - 8, h = n ? Math.max(6, Math.round((g.high * n) / top)) : 3;
+      const bar = el("div", "dk-st dk-st-bar" + (n ? "" : " none"), { left: px(x), top: px(g.base - h), width: px(w), height: px(h) });
+      bar.setAttribute("role", "img");
+      bar.setAttribute("aria-label", `${n} with mana value ${v}${v === 7 ? " or more" : ""}`);
+      layer.append(bar);
+      if (n) say(layer, String(n), x - 10, g.base - h - 31, w + 20, "center", "dk-st-n");
+      disc(layer, x + w / 2 - 12, g.base + 10, 24, "C", DIGIT[v]);
+      if (v === 7) say(layer, "+", x + w / 2 + 16, g.base + 10, 20, "left", "dk-st-word big");
+    });
+    say(layer, `average ${t.average}`, g.x + 3 * g.step, g.head, 5 * g.step - 8, "right", "dk-st-word");
+  }
+
+  // the colours: symbols in the costs to the left of each colour, its sources to the right, both as shares
+  function statsColors(layer, t, g) {
+    const { rows } = t;
+    const biggest = Math.max(0.01, ...rows.map((r) => Math.max(window.Stats.share(r.need, t.needs), window.Stats.share(r.have, t.haves)) / 100));
+    const ax = g.axis;
+    const gap = Math.min(g.row, Math.floor((g.base + 34 - g.head - 30) / Math.max(1, rows.length))), bh = Math.min(26, gap - 10);
+    if (rows.length) {
+      say(layer, "in costs", ax - 222, g.head, 200, "right", "dk-st-word");
+      say(layer, "mana sources", ax + 24, g.head, 200, "left", "dk-st-word");
+    }
+    rows.forEach(({ k, need, have }, i) => {
+      const y = g.head + 34 + i * gap, d = bh + 4;
+      disc(layer, ax - d / 2, y - 2, d, k);
+      [[need, t.needs, -1, "symbols in costs"], [have, t.haves, 1, "sources"]].forEach(([n, of, dir, what]) => {
+        if (!n) return;
+        const w = Math.max(4, Math.round((g.wide * (n / of)) / biggest)), x = dir < 0 ? ax - 24 - w : ax + 24;
+        const bar = el("div", "dk-st dk-st-bar color", { left: px(x), top: px(y), width: px(w), height: px(bh) });
+        bar.style.setProperty("--pip", `var(--pip-${k})`);
+        bar.setAttribute("role", "img");
+        bar.setAttribute("aria-label", `${n} ${COLOR[k]} ${what}`);
+        layer.append(bar);
+        const pct = window.Stats.share(n, of) + "%";
+        if (dir < 0) {
+          say(layer, String(n), x - 44, y + bh / 2 - 13, 36, "right", "dk-st-n");
+          say(layer, pct, x - 96, y + bh / 2 - 8, 50, "right", "dk-st-pct");
+        } else {
+          say(layer, String(n), x + w + 8, y + bh / 2 - 13, 36, "left", "dk-st-n");
+          say(layer, pct, x + w + 8 + (n > 9 ? 32 : 19), y + bh / 2 - 8, 50, "left", "dk-st-pct");
+        }
+      });
+    });
+  }
+
+  // a sample hand, its cards overlapping more as they grow; new hand shuffles again, draw takes the next card
+  function statsHand(layer, g, cmd) {
+    const v = s.view;
+    const { cards, left } = window.Stats.hand(v?.main ?? [], s.stats.seed, s.stats.drawn);
+    if (!cards.length) return;
+    s.stats.drawn = Math.max(0, cards.length - 7);
+    const size = g.card;
+    const apart = Math.min(size + 12, cards.length > 1 ? (g.right - g.x - size) / (cards.length - 1) : 0);
+    cards.forEach((c, i) => {
+      card(layer, c, size, g.x + i * apart, g.hand + [2, 0, 3, 1, 0, 2, 1][i % 7], [-1, 0.5, -0.4, 0.8, -0.6, 0.4, -0.8][i % 7], { look2: () => lookAt(c.name), title: c.name });
+    });
+    const y = g.hand + Math.round(size * 1.4) + 14;
+    const row = el("div", "dk-stats-hand", { left: px(g.x - 4), top: px(y) });
+    const again = el("button", "dk-st-button", null, "New hand");
+    again.onclick = () => { s.stats.seed += 1; s.stats.drawn = 0; paintDeck(); };
+    const draw = el("button", "dk-st-button", null, "Draw");
+    draw.disabled = left <= 0;
+    draw.onclick = () => { s.stats.drawn += 1; paintDeck(); };
+    row.append(again, draw);
+    layer.append(row);
   }
 
   // every kind of deck: the constructed formats, and the Commander games
@@ -1289,6 +1428,7 @@ window.Decks = (() => {
         return true;
       }
       if (typingIn) { e.target.blur(); return true; }
+      if (s.stats.on) { toggleStats(); return true; }
       leave();
       return true;
     }
