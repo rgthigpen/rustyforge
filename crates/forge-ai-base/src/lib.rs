@@ -50,6 +50,9 @@ pub const MARGIN: i64 = 2;
 
 /// Resolutions allowed while looking at the result of one action.
 const RESOLUTIONS: usize = 40;
+/// How many more resolutions a turn may have in a copy that is played on. No real turn comes near it: it is for loops,
+/// which would take a second each before the engine ends them.
+const IMAGINED_TURN: u32 = 200;
 
 /// Actions in one turn, so that nothing can go on forever.
 const MOST_ACTIONS: usize = 120;
@@ -332,6 +335,7 @@ impl Ai {
         let mut copy = g.clone();
         copy.log = None;
         copy.guarded = true;
+        copy.longest_turn = copy.resolved + IMAGINED_TURN;
         copy.rng = JavaRandom::new(seed ^ 0x5eed);
         hidden::hide(&mut copy, me, seed);
         copy
@@ -428,7 +432,11 @@ impl Ai {
 
     /// How early to look at an action when there is no time for all: lands, then the dearest spells.
     pub(crate) fn order(g: &Game, c: &Choice) -> (u8, i64) {
-        let value = |id: &CardId| g.card(*id).rules.mana_cost.as_ref().map_or(0, |m| i64::from(m.mana_value()));
+        // the planner asks about a turn that was played on a copy: the card can be a token that only exists there
+        let value = |id: &CardId| {
+            let card = g.cards.get(id.0 as usize);
+            card.and_then(|c| c.rules.mana_cost.as_ref()).map_or(0, |m| i64::from(m.mana_value()))
+        };
         match c {
             Choice::PlayLand(_) | Choice::PlayLandAs(..) => (0, 0),
             Choice::Cast(id) | Choice::CastAs(id, _) => (1, -value(id)),
