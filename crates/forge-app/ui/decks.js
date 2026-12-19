@@ -482,7 +482,14 @@ window.Decks = (() => {
     card(L, c, size, x, y, TILT[i % TILT.length], {
       op: full ? 0.42 : 1, look: later ? "dim" : s.armed != null ? "usable" : undefined,
       title: c.name + (later ? "\ncan't be played yet" : ""),
-      onclick: (ev) => (later ? lookAt(c.name, ev?.currentTarget) : pick(c, ev?.currentTarget)),
+      // looked at by a click, added by two, as the deck's cards are looked at and taken out; while a place in the command
+      // zone waits for its card, one click chooses it
+      onclick: (ev) => {
+        const e = ev.currentTarget, at = window.Motion.on() ? window.Motion.rect(e) : null;
+        if (later) lookAt(c.name, e);
+        else if (s.armed != null) pick(c, e, at);
+        else lookOr(`result ${c.name}`, c.name, () => pick(c, e, at), ev);
+      },
       look2: () => lookAt(c.name),
     });
     if (inDeck) badge(L, inDeck, x - 9, y + Math.round(size * 1.4) - 29);
@@ -587,11 +594,10 @@ window.Decks = (() => {
     }).catch(() => g.asked.delete(page));
   }
 
-  // a card clicked in the results: into the deck, or into the command zone while a place there is open
-  function pick(c, from) {
+  // a card chosen in the results: into the deck, or into the command zone while a place there is open
+  function pick(c, from, a) {
     const M = window.Motion;
-    // the card flies on, as a copy, to its pile (or to the count while the deck is a strip); measured before it is redrawn
-    const a = from && M.on() ? M.rect(from) : null;
+    // the card flies on, as a copy, from where it was (`a`) to its pile, or to the count while the deck is a strip
     if (s.armed != null) {
       const p = c.set ? { set: c.set, number: c.number } : null;
       s.draft.commander[s.armed] = { name: c.name, count: 1, set: p?.set ?? null, art: p ? `[${p.number}]` : null };
@@ -1023,7 +1029,7 @@ window.Decks = (() => {
       if (line && c) {
         card(L, c, size, x, y, turn, {
           title: `${c.name}${c.bad ? "\n" + c.bad : ""}`,
-          onclick: (ev) => lookOrTake(`zone ${i}`, c.name, () => { s.draft.commander.splice(i, 1); changed(); }, ev),
+          onclick: (ev) => lookOr(`zone ${i}`, c.name, () => { s.draft.commander.splice(i, 1); changed(); }, ev),
           look2: () => lookAt(c.name),
           look: s.armed === i ? "target" : undefined,
         });
@@ -1135,7 +1141,7 @@ window.Decks = (() => {
         const ce = card(L, c, size, x, y, 0, {
           look: c.playable === false ? "dim" : undefined,
           title: `${c.name}${c.count > 1 ? " ×" + c.count : ""}${bad ? "\n" + bad : ""}${c.playable === false ? "\ncan't be played yet" : ""}`,
-          onclick: (ev) => lookOrTake(`${e.which} ${c.name}`, c.name, () => bump(c.name, -1, e.which), ev),
+          onclick: (ev) => lookOr(`${e.which} ${c.name}`, c.name, () => bump(c.name, -1, e.which), ev),
           look2: () => lookAt(c.name),
         });
         ce.dataset.k = `${e.which}|${c.name}`;
@@ -1222,31 +1228,31 @@ window.Decks = (() => {
 
   // ---- a card looked at closely ----------------------------------------------------------------------------------
 
-  // a card of the deck is clicked: looked at closely at once; a second click right after it takes one out instead. The
-  // close look is over the card by then, so that click lands there
-  const DOUBLE = 350;
+  // a card is clicked: looked at closely at once; a second click right after it does `act` instead (takes one out of the
+  // deck, or adds a result). The close look is over the card by then, so that click lands there. Two clicks are one
+  // double click if they are this close, or if the system says so (people can set how slow theirs may be)
+  const DOUBLE = 350, SLOWEST = 900;
+  const again = (e) => { const gap = performance.now() - first.at; return gap < DOUBLE || (e?.detail === 2 && gap < SLOWEST); };
   let first = null;
-  function lookOrTake(key, name, take, ev) {
-    const now = performance.now();
-    if (first && first.key === key && now - first.at < DOUBLE) { second(); return; }
-    first = { key, at: now, take };
+  function lookOr(key, name, act, ev) {
+    if (first?.key === key && again(ev)) { second(); return; }
+    first = { key, at: performance.now(), act };
     lookAt(name, ev?.currentTarget);
   }
 
   // the second of two quick clicks
   function second() {
-    const { take } = first;
+    const { act } = first;
     first = null;
     looking += 1;
     if (s.look) closeLook();
-    take();
+    act();
   }
   window.addEventListener("click", (e) => {
-    if (!first || performance.now() - first.at >= DOUBLE || !s.look || !nodes.over?.contains(e.target)) return;
+    if (!first || !again(e) || !s.look || !nodes.over?.contains(e.target)) return;
     e.stopPropagation();
     second();
   }, true);
-
 
   let looking = 0;
   function lookAt(name, from) {
