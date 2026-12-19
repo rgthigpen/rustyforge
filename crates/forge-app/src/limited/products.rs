@@ -30,6 +30,8 @@ pub enum Kind {
     Full,
     /// A pack of a different set each time.
     Chaos,
+    /// A set for each pack, chosen by hand.
+    Mix,
 }
 
 /// Whether and when a drafter gets a second card from a pack. Java: `DraftOptions.DoublePick`.
@@ -123,6 +125,8 @@ impl Product {
             Kind::Cube => vec![vec![PackSource::Cube(self.id.trim_start_matches("cube:").to_owned()); n]],
             Kind::Full => vec![vec![PackSource::Full; n]],
             Kind::Chaos => vec![vec![PackSource::Chaos; n]],
+            // its packs were chosen by hand (`Limited::mix`)
+            Kind::Mix => Vec::new(),
         }
     }
 }
@@ -353,6 +357,56 @@ impl Limited {
 
     pub fn product(&self, id: &str) -> Option<Product> {
         self.products().into_iter().find(|p| p.id == id)
+    }
+
+    /// A mix: a set's code for each pack of a draft or a sealed pool, or `None` for a set that `seed` picks (a regular
+    /// one, not one that was asked for). Everybody opens the same sets. Gives what to open and the packs.
+    pub fn mix(&self, draft: bool, packs: &[Option<String>], seed: i64) -> Result<(Product, Vec<PackSource>), String> {
+        if packs.is_empty() || packs.len() > 6 {
+            return Err(format!("a mix of {} packs", packs.len()));
+        }
+        let all = self.products();
+        let mut chosen: Vec<&Product> = Vec::new();
+        for code in packs.iter().flatten() {
+            let p = all.iter().find(|p| p.kind == Kind::Set && p.code.as_deref() == Some(code.as_str()));
+            let p = p.filter(|p| if draft { p.draft_packs > 0 } else { p.sealed_packs > 0 });
+            chosen.push(
+                p.ok_or_else(|| format!("{code} cannot be {}", if draft { "drafted" } else { "played sealed" }))?,
+            );
+        }
+        let mut free: Vec<&str> = self.chaos_sets().into_iter().map(|i| self.data.editions[i].code.as_str()).collect();
+        free.retain(|c| !chosen.iter().any(|p| p.code.as_deref() == Some(*c)));
+        let rng = JavaRandom::new(seed);
+        let mut plan = Vec::new();
+        for code in packs {
+            let code = match code {
+                Some(c) => c.clone(),
+                None if free.is_empty() => return Err("no set to pick at random".to_owned()),
+                None => free.swap_remove(rng.below(free.len())).to_owned(),
+            };
+            plan.push(PackSource::Set(code));
+        }
+        // the same set all along is that set, with its own rules
+        if chosen.len() == packs.len() && chosen.iter().all(|p| p.id == chosen[0].id) {
+            return Ok((chosen[0].clone(), plan));
+        }
+        let names: Vec<&str> = packs.iter().map(|c| c.as_deref().unwrap_or("?")).collect();
+        let name = if chosen.is_empty() { "Random".to_owned() } else { names.join(" \u{b7} ") };
+        let product = Product {
+            id: "mix".to_owned(),
+            kind: Kind::Mix,
+            name,
+            code: None,
+            date: None,
+            sets: Vec::new(),
+            draft_packs: packs.len(),
+            sealed_packs: packs.len(),
+            land_set: chosen.iter().find_map(|p| p.land_set.clone()),
+            recommended_pod: 8,
+            max_pod: chosen.iter().map(|p| p.max_pod).min().unwrap_or(8),
+            double_pick: DoublePick::Never,
+        };
+        Ok((product, plan))
     }
 
     /// `res/blockdata/blocks.txt`: a name, how many packs of a draft and a sealed pool, the set that the lands are from,

@@ -468,9 +468,16 @@ h2.lm-start { color: #c4bfb7; }
 .lm-link.goth.on { text-decoration: none; }
 .lm-link:disabled { color: #8d8478; }
 .lm-pack { cursor: pointer; }
+/* a press does not shrink a pack: at its very edge the mouse would be off it, and the click lost */
+#stage .lm-pack.lm-pack.lm-pack:not(:disabled):active { scale: 1.03; }
 .lm-pack > svg { filter: drop-shadow(0 10px 10px rgba(0, 0, 0, .8)); }
 .lm-pack.on > svg { filter: drop-shadow(0 0 10px rgba(255, 140, 26, .95)) drop-shadow(0 12px 14px rgba(0, 0, 0, .8)); }
 .lm-art { background-image: linear-gradient(160deg, rgba(255, 255, 255, .38), rgba(0, 0, 0, .4)), repeating-linear-gradient(115deg, rgba(255, 255, 255, .1) 0 8px, rgba(0, 0, 0, 0) 8px 18px); background-color: var(--foil); }
+.lm-art.random { background: #1b1d20; color: #c4bfb7; font-family: var(--face); font-weight: 700; text-shadow: 0 3px 4px #000; }
+.lm-hole { background: #0d0e10; box-shadow: inset 0 5px 10px #000, 0 1px 0 rgba(255, 255, 255, .16); }
+.lm-hole.on { box-shadow: inset 0 5px 10px #000, 0 0 0 2px #ff8a2a, 0 0 16px 4px rgba(255, 120, 30, .6); }
+.lm-placen { color: #b9b4ac; font-weight: 600; text-shadow: var(--shadow); }
+.lm-placen.on { color: var(--gold); }
 .lm-code { color: #f6f1e4; font-family: var(--gothic); font-weight: 800; text-shadow: 0 2px 3px #000; }
 .lm-pname { color: #f6f1e4; font-family: var(--face); font-weight: 600; text-shadow: 0 1px 2px #000; }
 .lm-pod { color: #f4efe6; font-family: var(--gothic); font-weight: 700; text-shadow: var(--shadow); }

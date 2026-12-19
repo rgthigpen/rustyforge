@@ -81,6 +81,7 @@ fn kind_name(k: Kind) -> &'static str {
         Kind::Cube => "cube",
         Kind::Full => "full",
         Kind::Chaos => "chaos",
+        Kind::Mix => "mix",
     }
 }
 
@@ -240,13 +241,26 @@ impl Hub {
         (0..seats).map(|i| if i == 0 { "You".to_owned() } else { NAMES[(i - 1) % NAMES.len()].to_owned() }).collect()
     }
 
-    /// Starts a draft or a sealed pool of `product`, for `pod` players, and keeps it.
-    pub fn start(&self, draft: bool, product_id: &str, pod: usize, seed: i64) -> Result<Value, String> {
-        let product = self.limited.product(product_id).ok_or_else(|| format!("No such thing to open: {product_id}"))?;
-        let plan =
-            product.plans(draft).into_iter().next().ok_or_else(|| {
+    /// Starts a draft or a sealed pool of `product`, for `pod` players, and keeps it. `packs` is a mix: the set of each
+    /// pack, or `None` for any set; then `product` is not looked at.
+    pub fn start(
+        &self,
+        draft: bool,
+        product_id: &str,
+        packs: Option<&[Option<String>]>,
+        pod: usize,
+        seed: i64,
+    ) -> Result<Value, String> {
+        let (product, plan) = if let Some(packs) = packs {
+            self.limited.mix(draft, packs, seed)?
+        } else {
+            let product =
+                self.limited.product(product_id).ok_or_else(|| format!("No such thing to open: {product_id}"))?;
+            let plan = product.plans(draft).into_iter().next().ok_or_else(|| {
                 format!("{} cannot be {}", product.name, if draft { "drafted" } else { "played sealed" })
             })?;
+            (product, plan)
+        };
         let pod = pod.clamp(2, product.max_pod.clamp(2, 8));
         let event = if draft {
             let d = self.limited.start_draft(&product, &plan, pod, None, seed)?;
@@ -293,7 +307,7 @@ impl Hub {
         let of = pack.len() + pick - 1;
         json!({
             "phase": "draft", "id": ev.id, "name": ev.name, "kind": ev.kind,
-            "round": d.round(), "rounds": d.plan.len(), "pick": pick, "of": of, "total": of * d.plan.len(),
+            "round": d.round(), "rounds": d.plan.len(), "pick": pick, "of": of, "total": d.total(),
             "pack": self.cards_value(pack), "picks": self.cards_value(d.picks()),
             "seats": self.names(d.pod), "pod": d.pod,
             "direction": if d.round() % 2 == 1 { "left" } else { "right" },

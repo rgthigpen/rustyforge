@@ -46,3 +46,8 @@
 .lm-me { font-size: 60px; line-height: 1; white-space: nowrap; }
 .lm-stand { font-size: 24px; line-height: 1; white-space: nowrap; }
 .lm .billet > span, .dk-part > .billet > span { white-space: nowrap; }
+
+/* a mix: the place of each pack */
+.lm-hole { position: absolute; border-radius: 7px; pointer-events: none; }
+.lm-placen { text-align: center; font-size: 22px; line-height: 1; white-space: nowrap; }
+.lm-art.random { display: flex; align-items: center; justify-content: center; line-height: 1; }

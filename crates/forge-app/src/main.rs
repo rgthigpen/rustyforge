@@ -500,16 +500,18 @@ fn limited_home(app: AppHandle, table: State<'_, Table>) -> Result<Value, String
     Ok(hub(&app, &table)?.home())
 }
 
-/// Opens packs: a draft or a sealed pool of a set, a cube or the like, for so many players.
+/// Opens packs: a draft or a sealed pool of a set, a cube or the like, or of a mix of sets (`packs`), for so many
+/// players.
 #[tauri::command(async)]
 fn limited_start(
     app: AppHandle,
     table: State<'_, Table>,
     draft: bool,
     product: String,
+    packs: Option<Vec<Option<String>>>,
     pod: usize,
 ) -> Result<Value, String> {
-    hub(&app, &table)?.start(draft, &product, pod, fresh_seed())
+    hub(&app, &table)?.start(draft, &product, packs.as_deref(), pod, fresh_seed())
 }
 
 /// An event as it is: its draft, deck or rounds.

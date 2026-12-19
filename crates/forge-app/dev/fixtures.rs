@@ -949,7 +949,7 @@ fn limited(res: &Path, out: &Path) {
     };
 
     // a whole draft of eight, every pick the first card of the pack: the packs the person sees, by name
-    let first = hub.start(true, "set:BLB", 8, 3).expect("a draft");
+    let first = hub.start(true, "set:BLB", None, 8, 3).expect("a draft");
     let id = id_of(&first);
     let mut view = first.clone();
     let mut packs = Vec::new();
@@ -971,16 +971,16 @@ fn limited(res: &Path, out: &Path) {
     );
 
     // a draft that was left: the start screen says where
-    let waiting = hub.start(true, "set:DSK", 8, 5).expect("a draft");
+    let waiting = hub.start(true, "set:DSK", None, 8, 5).expect("a draft");
     let wid = id_of(&waiting);
     for _ in 0..19 {
         hub.pick(&wid, 0).expect("a pick");
     }
-    let _ = hub.start(false, "set:FDN", 6, 8).expect("sealed");
+    let _ = hub.start(false, "set:FDN", None, 6, 8).expect("sealed");
     write("home.json", &hub.home());
 
     // a pool of six packs to build from, and the deck the computer would make of it
-    let sealed = hub.start(false, "set:ISD", 8, 7).expect("sealed");
+    let sealed = hub.start(false, "set:ISD", None, 8, 7).expect("sealed");
     let sid = id_of(&sealed);
     let mut pool = events::load(&dir, &sid).expect("the event").seats[0].pool.clone();
     let build = hub.build(&sid).expect("the pool");
@@ -1004,7 +1004,7 @@ fn limited(res: &Path, out: &Path) {
     // the rounds in their states; the person wins every match 2-1, the computers' go by their seat
     let mut rounds = serde_json::Map::new();
     for (key, pod) in [("8", 8usize), ("5", 5), ("2", 2)] {
-        let v = hub.start(false, "set:BLB", pod, 11).expect("sealed");
+        let v = hub.start(false, "set:BLB", None, pod, 11).expect("sealed");
         let id = id_of(&v);
         let deck = hub.suggest(&id).expect("a deck");
         let mut states: Vec<(String, Value)> = Vec::new();

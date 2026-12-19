@@ -21,6 +21,8 @@ window.Limited = (() => {
     home: null,
     tab: "sets", q: "", first: 0, pick: 0, kind: "draft", pod: 8,
     others: false, status: "", opening: false,
+    // the packs of a mix: the code of a set, or null for a random one; and the place that the next one goes to
+    mix: { draft: [null, null, null], sealed: [null, null, null, null, null, null] }, cur: 0,
     rounds: null,
     // pictures of packs: "ok", "none" (there is none), by key
     art: new Map(),
@@ -146,8 +148,17 @@ window.Limited = (() => {
 
   const tabOf = (p) => (p.kind === "cube" ? "cubes" : p.kind === "full" || p.kind === "chaos" ? "chaos" : "sets");
 
+  // a pack of some set that nobody knows before it is opened
+  const RANDOM = { id: "random", kind: "random", name: "Random", code: null, draft: true, sealed: true, maxPod: 8 };
+  const mixing = () => m.tab === "mix";
+  const setOf = (code) => (m.home?.products ?? []).find((p) => p.kind === "set" && p.code === code) ?? RANDOM;
+
   function visible() {
     const q = m.q.trim().toLowerCase();
+    if (mixing()) {
+      return [RANDOM, ...(m.home?.products ?? []).filter((p) => p.kind === "set" && can(p))]
+        .filter((p) => !q || p.name.toLowerCase().includes(q) || (p.code ?? "").toLowerCase().includes(q));
+    }
     return (m.home?.products ?? []).filter((p) => tabOf(p) === m.tab && (!q || p.name.toLowerCase().includes(q) || (p.code ?? "").toLowerCase().includes(q)));
   }
 
@@ -166,17 +177,23 @@ window.Limited = (() => {
 
   // a booster: crimped at both ends, the art of the set on its front (a drawn foil while there is none)
   function pack(p, slot, on) {
-    const w = on ? 172 : 140, h = Math.round(w * 1.55);
-    const x = 62 + slot * 168 - (on ? 16 : 0), y = (on ? 168 : 204) - slot * 4;
-    const turn = `rotate(${TILT[slot % TILT.length]}deg)`;
+    const w = on ? 172 : 140;
+    return booster(p, 62 + slot * 168 - (on ? 16 : 0), (on ? 168 : 204) - slot * 4, w, TILT[slot % TILT.length], on);
+  }
+
+  function booster(p, x, y, w, tilt, on) {
+    const h = Math.round(w * 1.55);
+    const turn = `rotate(${tilt}deg)`;
     const b = el("button", "lm-pack" + (on ? " on" : ""), { left: px(x), top: px(y), width: px(w), height: px(h), transform: turn });
     b.dataset.turn = turn;
     b.setAttribute("aria-label", p.name);
     b.setAttribute("aria-pressed", on ? "true" : "false");
-    const foil = foilOf(p.code ?? p.id);
-    b.insertAdjacentHTML("beforeend", `<svg width="100%" height="100%" viewBox="0 0 150 232" preserveAspectRatio="none" aria-hidden="true"><path d="${PACK}" fill="${foil}" stroke="#0b0c0e" stroke-width="3"></path><path d="M4 18H146M4 214H146" stroke="#000" stroke-opacity=".35" stroke-width="2"></path><path d="M14 0L44 0 18 232H4Z" fill="#fff" opacity=".16"></path><path d="M120 0H132L112 232H98Z" fill="#fff" opacity=".1"></path></svg>`);
+    const random = p === RANDOM;
+    const foil = random ? "#3a3f45" : foilOf(p.code ?? p.id);
+    b.insertAdjacentHTML("beforeend", `<svg width="100%" height="100%" viewBox="-5 0 150 232" preserveAspectRatio="none" aria-hidden="true"><path d="${PACK}" fill="${foil}" stroke="#0b0c0e" stroke-width="3"></path><path d="M3 18H139M1 214H138" stroke="#000" stroke-opacity=".35" stroke-width="2"></path><path d="M14 0L44 0 18 232H4Z" fill="#fff" opacity=".16"></path><path d="M120 0H132L112 232H98Z" fill="#fff" opacity=".1"></path></svg>`);
     const art = el("div", "lm-art");
     art.style.setProperty("--foil", foil);
+    if (random) { art.classList.add("random"); art.style.fontSize = px(Math.round(w * 0.56)); art.textContent = "?"; }
     b.append(art);
     if (p.art) {
       const state = m.art.get(p.art);
@@ -189,9 +206,9 @@ window.Limited = (() => {
         img.src = url;
       }
     }
-    const code = p.code ?? p.name.split(" ").map((x) => x[0]).join("").slice(0, 5).toUpperCase();
-    b.append(el("span", "lm-code", { fontSize: px(on ? 30 : code.length > 4 ? 20 : 25) }, code));
-    b.append(el("span", "lm-pname", { fontSize: px((on ? 19 : 16) * (p.name.length > 24 ? 0.8 : 1)) }, p.name));
+    const code = random ? "" : p.code ?? p.name.split(" ").map((x) => x[0]).join("").slice(0, 5).toUpperCase();
+    b.append(el("span", "lm-code", { fontSize: px(Math.round(w * (code.length > 4 ? 0.143 : 0.178))) }, code));
+    b.append(el("span", "lm-pname", { fontSize: px(Math.round(w * 0.113 * (p.name.length > 24 ? 0.8 : 1) * 10) / 10) }, p.name));
     return b;
   }
 
@@ -206,7 +223,7 @@ window.Limited = (() => {
     const layer = el("div", "layer menus lm");
     stage.append(layer);
     layer.append(el("h2", "engraved lm-heading lm-start", { left: "50px", top: "34px" }, "Draft and Sealed"));
-    [["sets", "Sets"], ["cubes", "Cubes"], ["chaos", "Chaos"]].forEach(([k, t], i) => {
+    [["sets", "Sets"], ["cubes", "Cubes"], ["chaos", "Chaos"], ["mix", "Mix"]].forEach(([k, t], i) => {
       layer.append(link(t, 560 + i * 92, 52, 25, { on: k === m.tab, click: () => { m.tab = k; m.first = 0; m.pick = 0; m.status = ""; host.draw(); } }));
     });
     // the search
@@ -214,7 +231,7 @@ window.Limited = (() => {
     layer.insertAdjacentHTML("beforeend", `<svg class="dk-glass" width="26" height="26" viewBox="0 0 34 34" aria-hidden="true" style="left:1092px;top:51px"><circle cx="14" cy="14" r="10" fill="none" stroke-width="3.5"></circle><path d="M22 22l9 9" stroke-width="4.5" stroke-linecap="round"></path></svg>`);
     const input = el("input", "dk-query lm-input", { left: "1128px", top: "48px", width: "254px", height: "36px" });
     input.setAttribute("aria-label", "Find a set");
-    input.placeholder = m.tab === "sets" ? "Find a set" : m.tab === "cubes" ? "Find a cube" : "Find";
+    input.placeholder = m.tab === "sets" || mixing() ? "Find a set" : m.tab === "cubes" ? "Find a cube" : "Find";
     input.spellcheck = false;
     input.value = m.q;
     input.oninput = () => {
@@ -227,8 +244,9 @@ window.Limited = (() => {
     // the packs: only those that show are drawn, and only they ask for their pictures
     const row = el("div", "lm-row");
     list.slice(m.first, m.first + SLOTS).forEach((q, i) => {
-      const at = m.first + i, node = pack(q, i, at === m.pick);
+      const at = m.first + i, node = pack(q, i, !mixing() && at === m.pick);
       node.onclick = () => {
+        if (mixing()) { lay(q, node); return; }
         m.pick = at;
         if (!can(q) && can(q, m.kind === "draft" ? "sealed" : "draft")) m.kind = m.kind === "draft" ? "sealed" : "draft";
         host.draw();
@@ -247,24 +265,26 @@ window.Limited = (() => {
     if (m.first > 0) layer.append(link("‹", 6, 270, 72, { goth: true, plain: true, label: "Back along the row", click: () => scroll(-(SLOTS - 1), list.length) }));
     // draft or sealed, along the crack
     const draft = m.kind === "draft";
-    layer.append(link("Draft", 60, crackAt(60) + 18, draft ? 62 : 40, { goth: true, on: draft, tf: "rotate(-1.8deg)", click: () => { m.kind = "draft"; host.draw(); } }));
-    layer.append(link("Sealed", draft ? 226 : 180, crackAt(226) + (draft ? 32 : 14), draft ? 40 : 62, { goth: true, on: !draft, tf: "rotate(-1.8deg)", click: () => { m.kind = "sealed"; host.draw(); } }));
-    if (p) {
-      const n = draft ? p.draftPacks : p.sealedPacks;
+    layer.append(link("Draft", 60, crackAt(60) + 18, draft ? 62 : 40, { goth: true, on: draft, tf: "rotate(-1.8deg)", click: () => { m.kind = "draft"; m.cur = 0; host.draw(); } }));
+    layer.append(link("Sealed", draft ? 226 : 180, crackAt(226) + (draft ? 32 : 14), draft ? 40 : 62, { goth: true, on: !draft, tf: "rotate(-1.8deg)", click: () => { m.kind = "sealed"; m.cur = 0; host.draw(); } }));
+    if (p || mixing()) {
+      const n = mixing() ? m.mix[m.kind].length : draft ? p.draftPacks : p.sealedPacks;
       layer.append(word(`${NUMBER[n] ?? n} ${n === 1 ? "pack" : "packs"}`, 64, 662, "lm-note"));
     }
     layer.append(word("players", 250, 662, "lm-note"));
-    const pod = p ? podOf(p) : m.pod;
+    const maxPod = mixing() ? Math.min(...m.mix[m.kind].map((c) => setOf(c).maxPod)) : p?.maxPod ?? 8;
+    const pod = Math.max(2, Math.min(m.pod, maxPod));
     const less = link("−", 344, 628, 54, { goth: true, plain: true, label: "One less", click: () => { m.pod = Math.max(2, pod - 1); host.draw(); } });
-    const more = link("+", 432, 628, 54, { goth: true, plain: true, label: "One more", click: () => { m.pod = Math.min(p?.maxPod ?? 8, pod + 1); host.draw(); } });
+    const more = link("+", 432, 628, 54, { goth: true, plain: true, label: "One more", click: () => { m.pod = Math.min(maxPod, pod + 1); host.draw(); } });
     less.classList.add("lm-step");
     more.classList.add("lm-step");
     if (pod <= 2) less.disabled = true;
-    if (pod >= (p?.maxPod ?? 8)) more.disabled = true;
+    if (pod >= maxPod) more.disabled = true;
     layer.append(less, el("div", "mword lm-pod", { left: px(pod > 9 ? 380 : 390), top: "640px" }, String(pod)), more);
     // what waits: the newest unfinished event
     const ev = m.home?.events?.[0];
-    if (ev) {
+    if (mixing()) places(layer);
+    else if (ev) {
       const ctx = ctxOf(layer);
       ev.recent.forEach((c, i) => {
         const e = window.Table.card({ name: c.name, cost: c.cost, types: c.types, colors: c.colors, img: c.img }, 92, { x: 600 + i * 42, y: 628 - i * 3, turn: [-6, 3, 10][i], upright: true, bare: true }, ctx);
@@ -277,10 +297,37 @@ window.Limited = (() => {
     }
     if (m.status && list.length) layer.append(word(m.status, 260, 846, "ember small"));
     const open = billet("Open", 1120, 694, 280, 72, openIt);
-    if (!p || !can(p) || m.opening) { open.disabled = true; open.classList.add("not-yet"); }
+    if (!(mixing() ? m.home : p && can(p)) || m.opening) { open.disabled = true; open.classList.add("not-yet"); }
     layer.append(open);
     layer.append(button("Back", 22, 838, "corner", () => { window.Menus.state.screen = "main"; host.draw(); }));
     if (m.others) others(layer);
+  }
+
+  // a mix: a hollow in the steel for each pack, and the pack that is opened from it; one is lit, where the next goes
+  function places(layer) {
+    const packs = m.mix[m.kind], many = packs.length > 3;
+    const w = many ? 82 : 128, step = many ? 104 : 168, x0 = many ? 494 : 560, y = many ? 626 : 600, h = Math.round(w * 1.55);
+    packs.forEach((code, i) => {
+      const x = x0 + i * step, on = i === m.cur, p = setOf(code);
+      layer.append(el("div", "lm-hole" + (on ? " on" : ""), { left: px(x - 7), top: px(y - 7), width: px(w + 14), height: px(h + 14) }));
+      const b = booster(p, x, y, w, 0, false);
+      b.classList.add("lm-place");
+      b.classList.toggle("lit", on);
+      b.setAttribute("aria-label", `Pack ${i + 1}: ${p.name}`);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+      b.onclick = () => { m.cur = i; host.draw(); };
+      layer.append(b, el("div", "mword lm-placen" + (on ? " on" : ""), { left: px(x - 7), top: px(y + h + 20), width: px(w + 14) }, many ? String(i + 1) : `pack ${i + 1}`));
+    });
+  }
+
+  // a set is laid in the lit place, and the next place is lit
+  function lay(p, node) {
+    const packs = m.mix[m.kind], i = m.cur, at = M.on() ? M.rect(node) : null;
+    packs[i] = p === RANDOM ? null : p.code;
+    m.cur = (i + 1) % packs.length;
+    host.draw();
+    const to = document.querySelectorAll("#stage .lm-place")[i];
+    if (at && to) M.flight(node, at, M.place(to), { time: 200 });
   }
 
   // the other events that wait, newest first
@@ -308,12 +355,12 @@ window.Limited = (() => {
 
   // the packs go: the chosen one tears open (a little up, and gone) while the app opens them all
   function openIt() {
-    const p = chosen();
-    if (!p || !can(p) || m.opening) return;
+    const p = mixing() ? RANDOM : chosen(), packs = mixing() ? m.mix[m.kind] : null;
+    if (!m.home || !p || !can(p) || m.opening) return;
     m.opening = true;
-    const node = document.querySelector("#stage .lm-pack.on");
-    if (node) M.go(node, [{ transform: node.dataset.turn }, { transform: `${node.dataset.turn} translateY(-30px) scale(1.18)`, opacity: 0.1 }], 230, { kind: "tear" });
-    host.invoke("limited_start", { draft: m.kind === "draft", product: p.id, pod: podOf(p) }).then((view) => { m.opening = false; go(view); }).catch((e) => { m.opening = false; m.status = String(e); host.draw(); });
+    const pod = packs ? Math.max(2, Math.min(m.pod, ...packs.map((c) => setOf(c).maxPod))) : podOf(p);
+    for (const node of document.querySelectorAll(packs ? "#stage .lm-place" : "#stage .lm-pack.on")) M.go(node, [{ transform: node.dataset.turn }, { transform: `${node.dataset.turn} translateY(-30px) scale(1.18)`, opacity: 0.1 }], 230, { kind: "tear" });
+    host.invoke("limited_start", { draft: m.kind === "draft", product: packs ? "mix" : p.id, packs, pod }).then((view) => { m.opening = false; go(view); }).catch((e) => { m.opening = false; m.status = String(e); host.draw(); });
   }
 
   // ---- the rounds --------------------------------------------------------------------------------------------------

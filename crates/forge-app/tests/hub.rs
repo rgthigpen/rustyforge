@@ -56,7 +56,7 @@ fn draft_of(view: &Value) -> Draft {
 
 /// A sealed event for `pod` players with the deck the computers would build: ready for rounds.
 fn sealed_ready(hub: &Arc<Hub>, pod: usize) -> Value {
-    let view = hub.start(false, "set:BLB", pod, 7).expect("sealed");
+    let view = hub.start(false, "set:BLB", None, pod, 7).expect("sealed");
     assert_eq!(view["phase"], "build");
     let id = view["id"].as_str().expect("an id").to_owned();
     let deck = hub.suggest(&id).expect("a deck");
@@ -69,7 +69,7 @@ fn sealed_ready(hub: &Arc<Hub>, pod: usize) -> Value {
 fn a_draft_is_kept_at_every_pick_and_goes_to_the_rounds() {
     let dir = scratch("draft");
     let Some(hub) = hub_in(&dir, Arc::default()) else { return };
-    let mut view = hub.start(true, "set:BLB", 4, 11).expect("a draft");
+    let mut view = hub.start(true, "set:BLB", None, 4, 11).expect("a draft");
     let id = view["id"].as_str().expect("an id").to_owned();
     let mut picks = 0;
     while view["phase"] == "draft" {
@@ -126,8 +126,8 @@ fn a_draft_is_kept_at_every_pick_and_goes_to_the_rounds() {
 fn an_event_is_kept_in_every_state() {
     let dir = scratch("states");
     let Some(hub) = hub_in(&dir, Arc::default()) else { return };
-    let draft = hub.start(true, "set:BLB", 3, 5).expect("a draft");
-    let sealed = hub.start(false, "set:BLB", 3, 5).expect("sealed");
+    let draft = hub.start(true, "set:BLB", None, 3, 5).expect("a draft");
+    let sealed = hub.start(false, "set:BLB", None, 3, 5).expect("sealed");
     // a draft not over, a sealed pool with no deck, and (after Ready) one with rounds: all are listed as open
     let ready = {
         let id = sealed["id"].as_str().expect("id").to_owned();
@@ -240,6 +240,42 @@ fn matches_that_the_app_was_closed_on_go_on_when_the_event_is_opened_again() {
         std::thread::sleep(Duration::from_millis(100));
     }
     hub.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_mix_opens_the_chosen_set_in_each_round_for_everybody() {
+    let dir = scratch("mix");
+    let Some(hub) = hub_in(&dir, Arc::default()) else { return };
+    let set = |c: &str| Some(c.to_owned());
+    let mut view = hub.start(true, "mix", Some(&[set("BLB"), set("ISD"), None]), 8, 5).expect("a mix");
+    assert_eq!(view["name"], "BLB \u{b7} ISD \u{b7} ?");
+    let id = view["id"].as_str().expect("an id").to_owned();
+    let total = view["total"].as_u64().expect("a total");
+    let mut sets: [std::collections::BTreeSet<String>; 3] = Default::default();
+    let mut picks = 0;
+    while view["phase"] == "draft" {
+        assert_eq!(view["total"], total, "pick {picks}");
+        let round = view["round"].as_u64().expect("a round") as usize;
+        for c in view["pack"].as_array().expect("a pack") {
+            sets[round - 1].insert(c["set"].as_str().unwrap_or_default().to_owned());
+        }
+        view = hub.pick(&id, 0).expect("a pick");
+        picks += 1;
+    }
+    assert_eq!(picks, total);
+    assert!(sets[0].contains("BLB") && sets[1].contains("ISD"), "{sets:?}");
+    assert!(!sets[2].contains("BLB") && !sets[2].contains("ISD"), "{sets:?}");
+    assert!(sets.iter().all(|s| s.len() <= 3), "one set a round, with its special sheets: {sets:?}");
+    let deck = hub.suggest(&id).expect("a deck");
+    assert_eq!(deck.main.iter().map(|l| l.count).sum::<usize>(), 40);
+
+    // the same set all along is that set; six packs of sealed; a set that does not exist
+    let same = hub.start(false, "mix", Some(&vec![set("BLB"); 6]), 2, 5).expect("sealed");
+    assert_eq!(same["name"], "Bloomburrow");
+    let any = hub.start(false, "mix", Some(&vec![None; 6]), 2, 5).expect("sealed");
+    assert_eq!(any["name"], "Random");
+    assert!(hub.start(true, "mix", Some(&[set("NOPE"), None, None]), 2, 5).is_err());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

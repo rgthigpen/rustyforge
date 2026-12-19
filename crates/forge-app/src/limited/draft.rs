@@ -154,6 +154,12 @@ impl Draft {
         self.seats[0].queue.front().map(|p| p.cards.as_slice())
     }
 
+    /// How many cards the person will have picked in the end: the rounds can have packs of different sizes.
+    pub fn total(&self) -> usize {
+        let me = &self.seats[0];
+        me.picks.len() + me.queue.iter().chain(&me.unopened).map(|p| p.cards.len()).sum::<usize>()
+    }
+
     /// The cards of the packs that come to the person next (two passes, and the next round's pack near the end of this
     /// one), so that their pictures can be fetched before they are seen.
     pub fn coming(&self) -> Vec<&Card> {

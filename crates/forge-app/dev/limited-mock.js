@@ -1,6 +1,6 @@
 // What the app answers to draft and sealed, from dev/limited (written by `fixtures --limited` from the real code): a
 // whole draft (the packs are those of a draft where every pick was the first card, whatever is taken here), a pool of
-// ninety cards, and the rounds of tables of two, five and eight in each state. `?limited=start|draft|build|rounds`
+// ninety cards, and the rounds of tables of two, five and eight in each state. `?limited=start|mix|draft|build|rounds`
 // goes there; `&pod=8|5|2` and `&r=1|1b|1c|2|2b|3|over` say which rounds.
 "use strict";
 (() => {
@@ -123,6 +123,7 @@
     const wait = (f, ms) => new Promise((ok) => setTimeout(() => ok(f()), ms));
     window.Menus.limited();
     if (what === "start") return;
+    if (what === "mix") { setTimeout(() => click("Mix"), 600); return; }
     (async () => {
       await wait(() => 0, 500);
       if (what === "draft") { click("Open"); return; }
