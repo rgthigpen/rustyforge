@@ -2,6 +2,7 @@
 //! can play. The window asks it for the decks to choose from, what is wrong with them, and the decks of a game.
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 
@@ -234,4 +235,39 @@ impl World {
 /// Loaded once, by whoever asks first; the others wait for it.
 pub fn shared(cell: &OnceLock<Result<Arc<World>, String>>, res: &std::path::Path) -> Result<Arc<World>, String> {
     cell.get_or_init(|| World::load(res).map(Arc::new)).clone()
+}
+
+/// The folder with the cards and what goes with them: the one `FORGE_RES` names, else the one that ships with the app
+/// (`bundled`), if it holds the packed cards, else the Forge checkout next to this one. `None` if there is none.
+pub fn find_res(
+    from_env: Option<PathBuf>,
+    bundled: Option<PathBuf>,
+    checkout: PathBuf,
+    has: impl Fn(&std::path::Path) -> bool,
+) -> Option<PathBuf> {
+    from_env
+        .or_else(|| bundled.filter(|b| has(&b.join("cardsfolder.pack"))))
+        .or_else(|| Some(checkout).filter(|c| has(&c.join("cardsfolder"))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_cards_are_found_where_they_should_be() {
+        let there =
+            |p: &std::path::Path| p.ends_with("bundle/res/cardsfolder.pack") || p.ends_with("forge/cardsfolder");
+        let (env, bundle, forge) = (PathBuf::from("/env"), PathBuf::from("/bundle/res"), PathBuf::from("/forge"));
+        let find = |e: Option<&PathBuf>, b: Option<&PathBuf>| find_res(e.cloned(), b.cloned(), forge.clone(), there);
+        // what the player says goes first, even if nothing is there
+        assert_eq!(find(Some(&env), Some(&bundle)), Some(env.clone()));
+        // the packed cards of the app, but only if they are there
+        let bundle = PathBuf::from("/x/bundle/res");
+        assert_eq!(find(None, Some(&bundle)), Some(bundle.clone()));
+        // otherwise the checkout
+        assert_eq!(find(None, Some(&PathBuf::from("/x/other/res"))), Some(forge.clone()));
+        assert_eq!(find(None, None), Some(forge.clone()));
+        assert_eq!(find_res(None, None, PathBuf::from("/nowhere"), there), None);
+    }
 }

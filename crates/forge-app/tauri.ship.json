@@ -1,0 +1,26 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "active": true,
+    "createUpdaterArtifacts": true,
+    "targets": ["app", "dmg", "nsis", "appimage", "deb"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.png", "icons/icon.icns", "icons/icon.ico"],
+    "resources": {
+      "../../ship/res/": "res/",
+      "../../LICENSE": "LICENSE",
+      "NOTICE": "NOTICE"
+    },
+    "shortDescription": "Play Magic: The Gathering against the computer",
+    "macOS": { "signingIdentity": "-" },
+    "windows": {
+      "nsis": { "installMode": "currentUser" },
+      "webviewInstallMode": { "type": "downloadBootstrapper" }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "REPLACE-WITH-PUBLIC-KEY: see docs/RELEASING.md",
+      "endpoints": ["https://github.com/rgthigpen/rustyforge/releases/latest/download/latest.json"]
+    }
+  }
+}

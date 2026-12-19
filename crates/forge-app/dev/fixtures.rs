@@ -1,7 +1,7 @@
 //! Writes boards of automatic games as the window gets them, to look at the page without the app:
 //!
 //! ```text
-//! FORGE_RES=…/forge-gui/res cargo run -j 4 -p forge-app --bin fixtures -- crates/forge-app/dev/fixtures
+//! FORGE_RES=…/forge-gui/res cargo run -j 4 -p forge-app --example fixtures -- crates/forge-app/dev/fixtures
 //! python3 -m http.server -d crates/forge-app 8723   # then open http://127.0.0.1:8723/dev/dev.html
 //! ```
 //!

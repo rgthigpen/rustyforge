@@ -273,7 +273,7 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
 
 /// RustyForge's own folder in the application data: its decks, settings and last setup.
 pub fn app_dir() -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let home = crate::savefile::home();
     if cfg!(target_os = "macos") {
         home.join("Library/Application Support/RustyForge")
     } else if cfg!(windows) {
@@ -334,7 +334,7 @@ pub fn forge_decks_dir(res: &Path) -> Option<PathBuf> {
             PathBuf::from(v.trim().replace("\\\\", "\\"))
         })
     };
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let home = crate::savefile::home();
     let user = value("userDir").unwrap_or_else(|| {
         if cfg!(target_os = "macos") {
             home.join("Library/Application Support/Forge")

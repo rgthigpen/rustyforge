@@ -20,3 +20,9 @@ debug = "line-tables-only"
 inherits = "release"
 debug-assertions = true
 overflow-checks = true
+
+# what the installers are built with: smaller, without the symbols
+[profile.ship]
+inherits = "release"
+debug = false
+strip = "symbols"

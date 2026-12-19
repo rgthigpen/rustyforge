@@ -40,8 +40,9 @@ pub fn remember(at: &Path, file: &Path) -> Result<(), String> {
     setup::save(at, &settings)
 }
 
+/// The user's home folder: `HOME`, which Windows does not set, else its `USERPROFILE`.
 pub fn home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
+    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_default()
 }
 
 #[cfg(test)]

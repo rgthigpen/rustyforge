@@ -325,7 +325,7 @@ fn file_name(name: &str) -> String {
 
 /// Where the pictures are kept: never in Forge's own folders.
 pub fn cache_dir() -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let home = crate::savefile::home();
     let base = if cfg!(target_os = "macos") {
         home.join("Library/Caches")
     } else if cfg!(windows) {

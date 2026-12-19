@@ -7,6 +7,10 @@ Fonts, in ui/fonts/, each under the SIL Open Font License 1.1 (the licence texts
 - Mana 1.18.0, by Andrew Gioia (https://github.com/andrewgioia/mana): mana.woff2, Mana-OFL.txt. The mana, tap and
   card type symbols it draws are copyright Wizards of the Coast. Its MPlantin font is not shipped.
 
+The card scripts, edition lists, formats and decks in the app's res folder are from Forge
+(https://github.com/Card-Forge/forge), GPL-3.0, at the commit named in FORGE_COMMIT. RustyForge is also GPL-3.0 (the
+file LICENSE); its source is at https://github.com/rgthigpen/rustyforge.
+
 Card pictures are not shipped. The app gets each one from Scryfall (https://scryfall.com) the first time it is shown,
 as Forge does, and keeps it in the user's cache folder.
 

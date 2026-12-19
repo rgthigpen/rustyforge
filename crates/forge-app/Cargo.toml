@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
+# `cargo tauri build` needs to know which binary is the app
+default-run = "rustyforge"
 
 [lib]
 name = "forge_app"
@@ -13,8 +15,9 @@ path = "src/lib.rs"
 name = "rustyforge"
 path = "src/main.rs"
 
-# writes boards of automatic games, to look at the page without the app (dev/dev.html)
-[[bin]]
+# writes boards of automatic games, to look at the page without the app (dev/dev.html); an example, so that the
+# installers do not carry it
+[[example]]
 name = "fixtures"
 path = "dev/fixtures.rs"
 
@@ -32,6 +35,8 @@ regex = "1"
 tauri = { version = "2", features = [] }
 # the native windows that save and open deck files
 tauri-plugin-dialog = "2"
+# looks for a newer version of the app, and installs it
+tauri-plugin-updater = "2"
 # card pictures from Scryfall, as Forge gets them; only the app needs it
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 
