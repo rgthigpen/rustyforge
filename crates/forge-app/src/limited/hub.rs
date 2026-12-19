@@ -381,9 +381,11 @@ impl Hub {
         if ev.draft.is_some() {
             return Err("The draft is not over.".to_owned());
         }
+        let land_set = Self::land_set(&ev);
+        let lands: Vec<Line> = BASICS.iter().map(|n| self.limited.basic_land(n, &land_set).line(1)).collect();
         Ok(json!({
             "id": ev.id, "name": ev.name, "kind": ev.kind, "draft": self.draft_of(&ev),
-            "started": !ev.rounds.is_empty(),
+            "started": !ev.rounds.is_empty(), "lands": lands,
         }))
     }
 
@@ -556,11 +558,18 @@ impl Hub {
 
     /// A match is over: its games go into the event. `wins` are the person's first.
     pub fn record(self: &Arc<Self>, id: &str, round: usize, pairing: usize, wins: [u8; 2]) -> Result<(), String> {
+        let m =
+            self.load(id)?.rounds.get(round).and_then(|r| r.matches.get(pairing)).cloned().ok_or("No such match")?;
+        self.record_match(id, round, pairing, if m.a == 0 { wins } else { [wins[1], wins[0]] })
+    }
+
+    /// The games each side of a match has won (`a` first), once it is played, by whoever played it.
+    pub fn record_match(self: &Arc<Self>, id: &str, round: usize, pairing: usize, wins: [u8; 2]) -> Result<(), String> {
         {
             let _held = self.lock.lock();
             let mut ev = self.load(id)?;
             let m = ev.rounds.get_mut(round).and_then(|r| r.matches.get_mut(pairing)).ok_or("No such match")?;
-            m.wins = if m.a == 0 { wins } else { [wins[1], wins[0]] };
+            m.wins = wins;
             m.done = true;
             ev.save(&self.dir)?;
         }

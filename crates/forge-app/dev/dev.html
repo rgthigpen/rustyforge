@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="../ui/table.css">
 <link rel="stylesheet" href="../ui/menus.css">
 <link rel="stylesheet" href="../ui/decks.css">
+<link rel="stylesheet" href="../ui/limited.css">
 <link rel="stylesheet" href="../ui/skins/anvil/skin.css">
 <style>
   #fixtures { position: fixed; right: 4px; top: 4px; z-index: 99999; font: 12px system-ui; opacity: .35; }
@@ -42,6 +43,11 @@ window.__TAURI__ = {
         return fetch(`menus/problems-${args.kind}-${format}.json`).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
       }
       if (cmd === "update_ready") return params.get("update"); // ?update=0.2.0: that version waits for a restart
+      // draft and sealed, from dev/limited (limited-mock.js)
+      if (cmd.startsWith("limited_") || (cmd === "search_cards" && args.within) || (cmd === "deck_check" && args.draft.limited)) {
+        const answered = await window.__limited(cmd, args);
+        if (answered !== undefined) return answered;
+      }
       if (cmd === "start") throw "The page without the app starts no games.";
       // the deck builder, from dev/decks: a few searches, a burn deck and a Commander deck as the app checked them
       const fx = (n) => fetch(`decks/${n}.json`).then((r) => r.json());
@@ -61,7 +67,10 @@ window.__TAURI__ = {
         }
         return { count, cards, bad: [], order: "name", page, pages, ms: 1 };
       }
-      if (cmd === "card_detail") { const all = await fx("detail"); return all[args.name] ?? all["Lightning Bolt"]; }
+      if (cmd === "card_detail") {
+        const all = await fx("detail");
+        return all[args.name] ?? window.__limitedDetail(args.name, { ...all["Lightning Bolt"], name: args.name });
+      }
       if (cmd === "deck_open") { const all = await fx("open"); return structuredClone(args.id.includes("commander") ? all.commander : all.duel); }
       if (cmd === "deck_check") { const all = await fx("check"); return args.draft.kind === "duel" ? all.duel : all.commander; }
       if (cmd === "deck_import") return fx("import");
@@ -91,6 +100,8 @@ window.__TAURI__ = {
 <script src="../ui/stats.js"></script>
 <script src="../ui/browse.js"></script>
 <script src="../ui/decks.js"></script>
+<script src="../ui/limited.js"></script>
+<script src="limited-mock.js"></script>
 <script src="../ui/order.js"></script>
 <script src="../ui/app.js"></script>
 <script src="../ui/raise.js"></script>
@@ -101,6 +112,8 @@ if (params.get("decks")) {
     window.Menus.build(`new:${params.get("decks")}`);
   }, 300);
 }
+// ?limited=start|draft|build|rounds: draft and sealed (dev/limited-mock.js)
+if (params.get("limited")) setTimeout(() => window.__limitedGo(params.get("limited")), 400);
 // ?click=<card id> clicks that card once the board is drawn, to see what clicking it shows
 if (params.get("click")) {
   setTimeout(() => document.querySelector(`.card[data-id="${params.get("click")}"]`)?.click(), 700);

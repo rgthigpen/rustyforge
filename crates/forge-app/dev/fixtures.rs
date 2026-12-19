@@ -13,12 +13,14 @@
 //! and dividing damage among blockers. And one of each kind of question that is answered on the table (`ask-*`): a
 //! mulligan, cards from a library, a graveyard or a hand, scry and surveil, orders, modes, numbers, colors, types,
 //! names, piles, dice, yes or no, and the end of a game. And what the menus get from the app, with Forge's own decks
-//! (`dev/menus`; `--menus` writes only those).
+//! (`dev/menus`; `--menus` writes only those). And what draft and sealed get from the app (`dev/limited`, from the
+//! real code: `--limited` writes only those).
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use forge_app::limited::events;
 use forge_app::{trial, view};
 use forge_cards::{CoreType, Supertype};
 use forge_engine::agents::Simple;
@@ -137,9 +139,13 @@ fn main() {
     let out = PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| "crates/forge-app/dev/fixtures".to_owned()));
     let res = PathBuf::from(std::env::var_os("FORGE_RES").expect("FORGE_RES names Forge's res folder"));
     std::fs::create_dir_all(&out).expect("the fixture folder");
-    menus(&res, &out.with_file_name("menus"));
-    // `--menus` writes only those
-    if std::env::args().any(|a| a == "--menus") {
+    // `--limited` writes only draft and sealed
+    if !std::env::args().any(|a| a == "--limited") {
+        menus(&res, &out.with_file_name("menus"));
+    }
+    limited(&res, &out.with_file_name("limited"));
+    // `--menus` and `--limited` write only those
+    if std::env::args().any(|a| a == "--menus" || a == "--limited") {
         return;
     }
     let library = Library::load(&res).expect("Forge's cards");
@@ -916,4 +922,138 @@ fn builder(world: &forge_app::world::World, out: &Path) {
     }
     write("export.json", &Value::Object(exports));
     write("lists.json", &json!({ "sets": ix.recent_sets(16) }));
+}
+
+/// What the draft and sealed screens get from the app: the packs there are, a whole draft, a pool of ninety cards to
+/// build from, and the rounds of tables of two, five and eight in each state.
+fn limited(res: &Path, out: &Path) {
+    use forge_app::limited::Limited;
+    use forge_app::limited::hub::Hub;
+    use forge_app::world::World;
+    std::fs::create_dir_all(out).expect("the folder for draft and sealed");
+    let world = Arc::new(World::load(res).expect("Forge's cards"));
+    let l = Arc::new(Limited::load(world, res));
+    let dir = std::env::temp_dir().join(format!("rustyforge-limited-fixtures-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let hub = Hub::new(Arc::clone(&l), dir.clone(), Box::new(|| {}));
+    // no computer plays in the background: what is done is what is written here
+    hub.stop();
+    let write = |name: &str, v: &Value| std::fs::write(out.join(name), v.to_string()).expect("a fixture");
+    let id_of = |v: &Value| v["id"].as_str().expect("an id").to_owned();
+    let cards_of = |list: &[forge_app::limited::packs::Card]| {
+        let mut all = serde_json::Map::new();
+        for (i, c) in list.iter().enumerate() {
+            all.entry(c.name.clone()).or_insert_with(|| hub.card_value(c, i));
+        }
+        Value::Object(all)
+    };
+
+    // a whole draft of eight, every pick the first card of the pack: the packs the person sees, by name
+    let first = hub.start(true, "set:BLB", 8, 3).expect("a draft");
+    let id = id_of(&first);
+    let mut view = first.clone();
+    let mut packs = Vec::new();
+    let mut cards = serde_json::Map::new();
+    while view["phase"] == "draft" {
+        let names: Vec<Value> = view["pack"].as_array().expect("a pack").iter().map(|c| c["name"].clone()).collect();
+        for c in view["pack"].as_array().expect("a pack") {
+            cards.entry(c["name"].as_str().unwrap_or_default().to_owned()).or_insert_with(|| c.clone());
+        }
+        packs.push(json!({
+            "round": view["round"], "pick": view["pick"], "of": view["of"], "total": view["total"],
+            "direction": view["direction"], "pack": names,
+        }));
+        view = hub.pick(&id, 0).expect("a pick");
+    }
+    write(
+        "draft.json",
+        &json!({ "id": id, "name": first["name"], "seats": first["seats"], "cards": cards, "packs": packs }),
+    );
+
+    // a draft that was left: the start screen says where
+    let waiting = hub.start(true, "set:DSK", 8, 5).expect("a draft");
+    let wid = id_of(&waiting);
+    for _ in 0..19 {
+        hub.pick(&wid, 0).expect("a pick");
+    }
+    let _ = hub.start(false, "set:FDN", 6, 8).expect("sealed");
+    write("home.json", &hub.home());
+
+    // a pool of six packs to build from, and the deck the computer would make of it
+    let sealed = hub.start(false, "set:ISD", 8, 7).expect("sealed");
+    let sid = id_of(&sealed);
+    let mut pool = events::load(&dir, &sid).expect("the event").seats[0].pool.clone();
+    let build = hub.build(&sid).expect("the pool");
+    let suggested = hub.suggest(&sid).expect("a deck");
+    // the lands are cards too
+    for line in build["lands"].as_array().expect("lands") {
+        pool.push(forge_app::limited::packs::Card {
+            name: line["name"].as_str().unwrap_or_default().to_owned(),
+            set: line["set"].as_str().unwrap_or_default().to_owned(),
+            number: line["art"].as_str().unwrap_or_default().trim_matches(['[', ']']).to_owned(),
+            foil: false,
+            rarity: 'L',
+            art: 1,
+        });
+    }
+    write(
+        "build.json",
+        &json!({ "build": build, "suggested": suggested, "cards": cards_of(&pool), "lands": build["lands"] }),
+    );
+
+    // the rounds in their states; the person wins every match 2-1, the computers' go by their seat
+    let mut rounds = serde_json::Map::new();
+    for (key, pod) in [("8", 8usize), ("5", 5), ("2", 2)] {
+        let v = hub.start(false, "set:BLB", pod, 11).expect("sealed");
+        let id = id_of(&v);
+        let deck = hub.suggest(&id).expect("a deck");
+        let mut states: Vec<(String, Value)> = Vec::new();
+        let r1 = hub.ready(&id, &deck).expect("ready");
+        states.push(("1".to_owned(), r1));
+        let play_round = |round: usize, upto: usize| {
+            // the computers' matches of this round, the first `upto` of them
+            let ev = events::load(&dir, &id).expect("the event");
+            let mut left = upto;
+            for (i, m) in ev.rounds[round].matches.iter().enumerate() {
+                if m.done || m.a == 0 || m.b == Some(0) {
+                    continue;
+                }
+                if left == 0 {
+                    break;
+                }
+                left -= 1;
+                hub.record_match(&id, round, i, if (i + round).is_multiple_of(2) { [2, 0] } else { [1, 2] })
+                    .expect("a result");
+            }
+        };
+        let mine = |round: usize| {
+            let ev = events::load(&dir, &id).expect("the event");
+            let at = ev.rounds[round].matches.iter().position(|m| m.a == 0 || m.b == Some(0)).expect("a match");
+            if !ev.rounds[round].matches[at].done {
+                hub.record(&id, round, at, [2, 1]).expect("a result");
+            }
+        };
+        play_round(0, 1);
+        states.push(("1b".to_owned(), hub.rounds(&id).expect("rounds")));
+        play_round(0, 9);
+        mine(0);
+        states.push(("1c".to_owned(), hub.rounds(&id).expect("rounds")));
+        hub.next_round(&id).expect("round two");
+        play_round(1, 1);
+        states.push(("2".to_owned(), hub.rounds(&id).expect("rounds")));
+        mine(1);
+        states.push(("2b".to_owned(), hub.rounds(&id).expect("rounds")));
+        play_round(1, 9);
+        hub.next_round(&id).expect("round three");
+        states.push(("3".to_owned(), hub.rounds(&id).expect("rounds")));
+        play_round(2, 9);
+        mine(2);
+        states.push(("over".to_owned(), hub.rounds(&id).expect("rounds")));
+        for (name, v) in states {
+            rounds.insert(format!("{key}-{name}"), v);
+        }
+    }
+    write("rounds.json", &Value::Object(rounds));
+    let _ = std::fs::remove_dir_all(&dir);
+    eprintln!("draft and sealed fixtures in {}", out.display());
 }
