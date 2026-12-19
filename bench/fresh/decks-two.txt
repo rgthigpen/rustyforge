@@ -1,0 +1,25 @@
+# 20 decks that no tuning has seen, the second opinion on a change tuned on ../decks-two.txt:
+#   forge bench --set A --dir bench/fresh
+# Drawn at random (seed 20261218) from Forge's collections by the same rules as decks-two.txt, with at most 40% of the
+# cards in common with any other deck of either list. "Combo" goes by the deck's name only.
+# columns (tab separated): file, archetype, source in Forge's res folder, lands/creatures/instants+sorceries/avg cmc
+decks/gam-18-kellan-daring-traveler-1-0.dck	aggro	geneticaidecks/GAM_18_Kellan, Daring Traveler based deck_1_0.dck	22L/34c/0s/2.0
+decks/gas-1-abraded-bluffs-100-0.dck	aggro	geneticaidecks/GAS_1_Abraded Bluffs based deck_100_0.dck	25L/25c/3s/2.14
+decks/gas-2-ozolith-the-shattered-spire-134-0.dck	aggro	geneticaidecks/GAS_2_Ozolith, the Shattered Spire based deck_134_0.dck	22L/23c/0s/2.13
+decks/gas-17-the-witch-s-vanity-28-0.dck	aggro	geneticaidecks/GAS_17_The Witch's Vanity based deck_28_0.dck	22L/23c/4s/1.84
+decks/gam-29-inti-seneschal-of-the-sun-60-1.dck	aggro	geneticaidecks/GAM_29_Inti, Seneschal of the Sun based deck_60_1.dck	21L/30c/0s/1.79
+decks/golgari-deathcreep.dck	midrange	quest/precons/Golgari Deathcreep.dck	24L/24c/10s/3.17
+decks/jiang-yanggu.dck	midrange	quest/precons/Jiang Yanggu.dck	25L/22c/10s/3.34
+decks/beyond-the-grave.dck	midrange	quest/precons/Beyond the Grave.dck	24L/19c/11s/2.94
+decks/night-terrors.dck	midrange	quest/precons/Night Terrors.dck	22L/22c/12s/3.0
+decks/gas-8-39-aggro-midrange-gw-927-19.dck	midrange	geneticaidecks/GAS_8_39_Aggro Midrange Gw Generated Deck_927_19.dck	24L/18c/0s/3.33
+decks/gam-24-spirebluff-canal-9-1.dck	control	geneticaidecks/GAM_24_Spirebluff Canal based deck_9_1.dck	25L/11c/17s/2.77
+decks/gas-38-drown-in-ichor-34-1.dck	control	geneticaidecks/GAS_38_Drown in Ichor based deck_34_1.dck	25L/10c/17s/3.17
+decks/gas-17-archon-of-cruelty-85-2.dck	control	geneticaidecks/GAS_17_Archon of Cruelty based deck_85_2.dck	26L/14c/20s/3.18
+decks/gas-23-25-control-mono-black-810-17.dck	control	geneticaidecks/GAS_23_25_Control Mono Black Generated Deck_810_17.dck	24L/8c/22s/2.72
+decks/gas-18-bleachbone-verge-62-0.dck	control	geneticaidecks/GAS_18_Bleachbone Verge based deck_62_0.dck	25L/8c/19s/3.23
+decks/gam-24-eldrazi-temple-11-1.dck	combo	geneticaidecks/GAM_24_Eldrazi Temple based deck_11_1.dck	26L/14c/6s/3.76
+decks/gas-20-alania-divergent-storm-73-1.dck	combo	geneticaidecks/GAS_20_Alania, Divergent Storm based deck_73_1.dck	25L/29c/2s/3.46
+decks/ral-caller-of-storms.dck	combo	quest/precons/Ral, Caller of Storms.dck	26L/21c/12s/3.47
+decks/gas-31-gumdrop-poisoner-94-0.dck	combo	geneticaidecks/GAS_31_Gumdrop Poisoner based deck_94_0.dck	23L/30c/0s/2.35
+decks/gam-33-hapatra-vizier-of-poisons-39-0.dck	combo	geneticaidecks/GAM_33_Hapatra, Vizier of Poisons based deck_39_0.dck	25L/27c/0s/2.86

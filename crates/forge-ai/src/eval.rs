@@ -14,11 +14,11 @@ pub fn is_won(score: i64) -> bool {
     score > WON / 2
 }
 
-fn mana_value(rules: &CardRules) -> i64 {
+pub(crate) fn mana_value(rules: &CardRules) -> i64 {
     rules.mana_cost.as_ref().map_or(0, |m| i64::from(m.mana_value()))
 }
 
-fn counters(g: &Game, id: CardId, kind: &CounterKind) -> i64 {
+pub(crate) fn counters(g: &Game, id: CardId, kind: &CounterKind) -> i64 {
     g.card(id).counters.iter().filter(|(k, _)| k == kind).map(|(_, n)| i64::from(*n)).sum()
 }
 
@@ -27,7 +27,7 @@ fn magnitude(rules: &CardRules, keyword: &str) -> i64 {
     rules.named.iter().filter_map(|n| n.name.strip_prefix(&prefix)?.parse::<i64>().ok()).sum()
 }
 
-fn poison_counters(g: &Game, p: PlayerId) -> i64 {
+pub(crate) fn poison_counters(g: &Game, p: PlayerId) -> i64 {
     let poison = |k: &CounterKind| matches!(k, CounterKind::Named(n) if &**n == "POISON");
     g.player(p).counters.iter().filter(|(k, _)| poison(k)).map(|(_, n)| i64::from(*n)).sum()
 }
@@ -288,4 +288,40 @@ pub fn score(g: &Game, me: PlayerId, stats: &DeckStats) -> i64 {
         if g.card(id).controller == me { score += value } else { score -= value }
     }
     score
+}
+
+/// Which measure of a position the AI uses.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum Eval {
+    /// Forge's `GameStateEvaluator`, ported ([`score`]).
+    #[default]
+    Forge,
+    /// Everything valued in life points ([`crate::life`]).
+    Life(crate::life::Rates),
+}
+
+impl Eval {
+    /// The score of a position for `me`, in whole points: Forge's points, or hundredths of a life point.
+    pub fn score(&self, g: &Game, me: PlayerId, stats: &DeckStats) -> i64 {
+        match self {
+            Self::Forge => score(g, me, stats),
+            Self::Life(r) => crate::life::score(g, me, stats, r),
+        }
+    }
+
+    /// How much better than passing an action has to make the position, in the points of [`Eval::score`].
+    pub fn margin(&self) -> i64 {
+        match self {
+            Self::Forge => crate::MARGIN,
+            Self::Life(r) => (r.margin * 100.0).round() as i64,
+        }
+    }
+
+    /// What a game at the horizon is worth to `me`, from 0 to 1, if nobody has won yet.
+    pub fn chance(&self, g: &Game, me: PlayerId, stats: &DeckStats) -> f64 {
+        match self {
+            Self::Forge => 1.0 / (1.0 + (-(score(g, me, stats) as f64) / crate::playout::SCALE).exp()),
+            Self::Life(r) => crate::life::chance(g, me, stats, r),
+        }
+    }
 }

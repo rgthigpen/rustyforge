@@ -53,12 +53,9 @@ enum Side {
 fn make(side: Side, seed: i64, planning: Planning) -> Box<dyn Agent> {
     match side {
         Side::Candidate => {
-            let mut ai = forge_ai::Ai::new(seed);
+            let mut ai = crate::aivs::candidate(seed);
             ai.planning = planning != Planning::Off;
             ai.wait_for_plan = planning == Planning::Wait;
-            if let Some(c) = crate::aivs::PLAYOUTS.get() {
-                ai.playouts = *c;
-            }
             Box::new(ai) as Box<dyn Agent>
         }
         Side::Base => {
@@ -83,6 +80,9 @@ fn make(side: Side, seed: i64, planning: Planning) -> Box<dyn Agent> {
                     combat_options: c.combat_options,
                     combat_edge: c.combat_edge,
                 };
+            }
+            if crate::aivs::BASE_NO_PLAYOUTS.load(std::sync::atomic::Ordering::Relaxed) {
+                ai.playouts.on = false;
             }
             Box::new(ai) as Box<dyn Agent>
         }

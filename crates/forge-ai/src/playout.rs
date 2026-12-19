@@ -28,7 +28,7 @@ use forge_engine::rng::JavaRandom;
 use forge_engine::rules::Phase;
 use forge_engine::state::{Game, Midway, PlayerId};
 
-use crate::eval::{self, DeckStats};
+use crate::eval::{DeckStats, Eval};
 use crate::{Ai, Pin, answer, attack, block, varies};
 
 /// How the play-outs are shared among the options.
@@ -62,6 +62,8 @@ pub struct Config {
     pub combat_options: usize,
     /// The usual plan is left for another only if that wins this much more often.
     pub combat_edge: f64,
+    /// The measure of a position where the play-outs stop.
+    pub eval: Eval,
 }
 
 impl Default for Config {
@@ -78,16 +80,17 @@ impl Default for Config {
             combat: true,
             combat_options: 5,
             combat_edge: 0.03,
+            eval: Eval::default(),
         }
     }
 }
 
-/// Scale of the logistic that turns a difference in [`eval::score`] into a chance of winning: a position that is 150
+/// Scale of the logistic that turns a difference in [`crate::eval::score`] into a chance of winning: a position that is 150
 /// points ahead (about 30 cards) is 73% to win. A guess, to be fitted to games played (`docs/AI_BUGS.md`).
-const SCALE: f64 = 150.0;
+pub(crate) const SCALE: f64 = 150.0;
 
 /// What a game at the horizon is worth to `me`, from 0 to 1. The only place that the stand-in is made.
-pub fn estimate(g: &Game, me: PlayerId, stats: &DeckStats) -> f64 {
+pub fn estimate(g: &Game, me: PlayerId, stats: &DeckStats, eval: &Eval) -> f64 {
     match g.winner {
         Some(Some(w)) => return f64::from(u8::from(w == me)),
         Some(None) => return 0.5,
@@ -96,8 +99,7 @@ pub fn estimate(g: &Game, me: PlayerId, stats: &DeckStats) -> f64 {
     if g.player(me).lost {
         return 0.0;
     }
-    let score = eval::score(g, me, stats) as f64;
-    1.0 / (1.0 + (-score / SCALE).exp())
+    eval.chance(g, me, stats)
 }
 
 /// The fast player of a play-out: the heuristics of [`Ai`] without any search on copies. For the player whose
@@ -203,7 +205,9 @@ fn once(g: &Game, me: PlayerId, seed: i64, stats: &DeckStats, opt: &Opt, cfg: &C
     if let Some(midway) = &opt.midway {
         let played = copy.play_out_from(&mut io, midway.clone(), cfg.horizon);
         return match played {
-            Ok(Outcome::Finished(_) | Outcome::TurnLimit | Outcome::EndlessTurn) => Some(estimate(&copy, me, stats)),
+            Ok(Outcome::Finished(_) | Outcome::TurnLimit | Outcome::EndlessTurn) => {
+                Some(estimate(&copy, me, stats, &cfg.eval))
+            }
             Err(_) => None,
         };
     } else if copy.ordering.is_some() {
@@ -233,7 +237,9 @@ fn once(g: &Game, me: PlayerId, seed: i64, stats: &DeckStats, opt: &Opt, cfg: &C
     }
     let played = copy.play_out(&mut io, who, cfg.horizon);
     match played {
-        Ok(Outcome::Finished(_) | Outcome::TurnLimit | Outcome::EndlessTurn) => Some(estimate(&copy, me, stats)),
+        Ok(Outcome::Finished(_) | Outcome::TurnLimit | Outcome::EndlessTurn) => {
+            Some(estimate(&copy, me, stats, &cfg.eval))
+        }
         Err(_) => None,
     }
 }

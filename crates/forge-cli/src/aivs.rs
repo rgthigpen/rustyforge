@@ -27,7 +27,10 @@ enum Ended {
 /// The play-outs of the AI, as asked for on the command line, for `ai-vs` and `bench`. Unset: the AI's own default.
 pub static PLAYOUTS: std::sync::OnceLock<forge_ai::playout::Config> = std::sync::OnceLock::new();
 
-/// Takes `[--no-playouts] [--no-combat-playouts] [--horizon K] [--budget MS] [--cap N] [--options N] [--alloc equal|ucb]
+/// Whether the accepted AI plays without play-outs while the candidate keeps its own (`--base-no-playouts`).
+pub static BASE_NO_PLAYOUTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Takes `[--no-playouts] [--base-no-playouts] [--no-combat-playouts] [--horizon K] [--budget MS] [--cap N] [--options N] [--alloc equal|ucb]
 /// [--combat-options N] [--combat-edge X]` out of `args`
 /// (`--playouts` is still accepted and turns them on). Play-outs are on by default, as the AI has them.
 /// `Err` if one is wrong. With `--no-playouts` the others do nothing.
@@ -78,6 +81,10 @@ pub fn take_playouts(args: &mut Vec<String>) -> Result<(), String> {
         args.remove(i);
         cfg.on = false;
     }
+    if let Some(i) = args.iter().position(|a| a == "--base-no-playouts") {
+        args.remove(i);
+        BASE_NO_PLAYOUTS.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     // the choices are kept even when off, so that a mistake in a flag is not silently dropped
     let _ = PLAYOUTS.set(cfg);
     Ok(())
@@ -97,6 +104,47 @@ pub fn print_combat_plans() {
             100.0 * *won as f64 / usual.max(1) as f64
         );
     }
+}
+
+/// How the candidate AI values positions, as asked for on the command line (`--eval`).
+pub static EVAL: std::sync::OnceLock<forge_ai::eval::Eval> = std::sync::OnceLock::new();
+
+/// The candidate AI with what the command line asked for.
+pub fn candidate(seed: i64) -> Ai {
+    let mut ai = Ai::new(seed);
+    if let Some(c) = PLAYOUTS.get() {
+        ai.playouts = *c;
+    }
+    match EVAL.get() {
+        Some(e) => ai.valuing(*e),
+        None => ai,
+    }
+}
+
+/// Takes `--eval life|forge` and `--rate NAME=VALUE` (any number of them) out of `args`. `Err` if one is wrong.
+pub fn take_eval(args: &mut Vec<String>) -> Result<(), String> {
+    use forge_ai::eval::Eval;
+    let mut rates = forge_ai::life::Rates::default();
+    while let Some(i) = args.iter().position(|a| a == "--rate") {
+        let v = args.get(i + 1).cloned().ok_or("--rate needs NAME=VALUE")?;
+        let (k, n) = v.split_once('=').ok_or("--rate needs NAME=VALUE")?;
+        rates.set(k, n.parse().map_err(|_| format!("{n} is not a number"))?)?;
+        args.drain(i..=i + 1);
+    }
+    let mut eval = match Eval::default() {
+        Eval::Life(_) => Eval::Life(rates),
+        other => other,
+    };
+    if let Some(i) = args.iter().position(|a| a == "--eval") {
+        eval = match args.get(i + 1).map(String::as_str) {
+            Some("life") => Eval::Life(rates),
+            Some("forge") => Eval::Forge,
+            _ => return Err("--eval needs life or forge".into()),
+        };
+        args.drain(i..=i + 1);
+    }
+    let _ = EVAL.set(eval);
+    Ok(())
 }
 
 /// Takes `--log-decisions DIR [--sample N]` out of `args`: the AI writes every Nth decision and every suspicious one to
@@ -142,11 +190,8 @@ fn one(pool: &Pool, seed: i64, format: Format, planning: Planning) -> (Ended, Me
         let mut agents: Vec<Box<dyn Agent>> = (0..format.players)
             .map(|i| {
                 let agent: Box<dyn Agent> = if i == seat {
-                    let mut ai = Ai::new(seed).measured(Rc::clone(&metrics));
+                    let mut ai = candidate(seed).measured(Rc::clone(&metrics));
                     ai.planning = planning != Planning::Off;
-                    if let Some(c) = PLAYOUTS.get() {
-                        ai.playouts = *c;
-                    }
                     ai.wait_for_plan = planning == Planning::Wait;
                     Box::new(ai)
                 } else {

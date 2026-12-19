@@ -46,7 +46,9 @@ Usage: forge [--res DIR] COMMAND
                             [--cap N] [--options N] [--alloc equal|ucb], see crates/forge-ai/src/playout.rs;
                             attacks and blocks are played out too: [--no-combat-playouts] [--combat-options N] [--combat-edge X]; also for bench,
                             where the candidate and the accepted AI get the same ones, and the game time limit grows
-                            with --budget)
+                            with --budget; bench --base-no-playouts: only the candidate plays options out)
+                            (--eval life|forge [--rate NAME=VALUE]...: how the candidate values a position, see
+                            crates/forge-ai/src/life.rs)
                             (--log-decisions DIR [--sample N]: write every Nth decision and every suspicious one to
                             DIR/decisions.txt, see crates/forge-ai/src/decisions.rs)
   decision-report DIR       count the suspicious decisions in DIR/decisions.txt and show 5 of each
@@ -181,6 +183,10 @@ fn main() -> ExitCode {
         planning_given = true;
     }
     if let Err(why) = aivs::take_playouts(&mut args) {
+        eprintln!("{why}\n{USAGE}");
+        return ExitCode::from(2);
+    }
+    if let Err(why) = aivs::take_eval(&mut args) {
         eprintln!("{why}\n{USAGE}");
         return ExitCode::from(2);
     }
