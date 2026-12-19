@@ -375,7 +375,8 @@ window.Table = (() => {
   }
 
   function library(ctx, p, x, y, w, turn) {
-    const e = el("button", "library", { left: px(x), top: px(y), width: px(w), height: px(w * 1.4), fontSize: px(w * 0.52), transform: `rotate(${turn}deg)`, zIndex: 50 }, String(p.library));
+    const e = el("div", "library", { left: px(x), top: px(y), width: px(w), height: px(w * 1.4), fontSize: px(w * 0.52), transform: `rotate(${turn}deg)`, zIndex: 50 }, String(p.library));
+    e.setAttribute("role", "img");
     e.setAttribute("aria-label", `${p.me ? "Your" : p.name + "'s"} library, ${p.library} cards`);
     // where a card that is drawn from it, or put on the table from it, comes from (motion.js)
     e.dataset.library = p.id;
@@ -421,11 +422,14 @@ window.Table = (() => {
     }
   }
 
-  function backs(ctx, n, x, y, w, spread, tilt) {
+  function backs(ctx, n, x, y, w, spread, tilt, pid) {
     const shown = Math.min(n, 9);
     const mid = (shown - 1) / 2;
     for (let i = 0; i < shown; i++) {
-      ctx.layer.append(el("div", "back", { left: px(x + i * spread), top: px(y + Math.abs(i - mid) * 3), width: px(w), height: px(w * 1.4), transform: `rotate(${(mid - i) * tilt}deg)`, zIndex: 40 + i }));
+      const e = el("div", "back", { left: px(x + i * spread), top: px(y + Math.abs(i - mid) * 3), width: px(w), height: px(w * 1.4), transform: `rotate(${(mid - i) * tilt}deg)`, zIndex: 40 + i });
+      // where what this player plays comes from (motion.js): the middle of the hand, whichever card it was
+      if (i === Math.floor(mid)) e.dataset.hand = pid;
+      ctx.layer.append(e);
     }
     return x + shown * spread;
   }
@@ -441,7 +445,7 @@ window.Table = (() => {
       zonePile(ctx, p.graveyard, 150, 52, 72, "Graveyard", open, p.id);
       if (p.exile.length) zonePile(ctx, p.exile, 150, 236, 60, "Exile", open);
       commandZone(ctx, p, 250, 30, 60);
-      const after = backs(ctx, p.hand - (p.seen?.length ?? 0), 560, -52, 62, 34, 7);
+      const after = backs(ctx, p.hand - (p.seen?.length ?? 0), 560, -52, 62, 34, 7, p.id);
       [...(p.seen ?? []), ...p.shown].forEach((c, i) => card(c, 72, { x: after + 10 + i * 64, y: -20, turn: -3 + i * 2.5, z: 48, eye: true }, ctx));
       const life = el("div", "life", { left: px(936), top: px(-14), width: px(190), textAlign: "right", fontSize: "150px", fontWeight: 700, color: p.lost ? "#6f6a63" : "var(--ink-dim)", zIndex: 30 }, String(p.life));
       ctx.layer.append(lifeTotal(ctx, life, p.id));
@@ -461,12 +465,13 @@ window.Table = (() => {
     top(ctx, p, x0 + 30, 26, 54);
     word(ctx, `Graveyard ${p.graveyard.length}`, x0 + 26, 112, { button: true, onclick: open, label: `${p.name}'s graveyard` }).dataset.yard = p.id;
     if (p.exile.length) word(ctx, `Exile ${p.exile.length}`, x0 + 26, 136, { button: true, onclick: open, label: `${p.name}'s exile` });
-    const after = backs(ctx, p.hand - (p.seen?.length ?? 0), x0 + 150, -34, 44, 20, 4);
+    const after = backs(ctx, p.hand - (p.seen?.length ?? 0), x0 + 150, -34, 44, 20, 4, p.id);
     [...(p.seen ?? []), ...p.shown].forEach((c, i) => card(c, 58, { x: after + 8 + i * 52, y: -10, turn: -3 + i * 2.5, z: 48, eye: true }, ctx));
     // the name and life stand as high as the library and graveyard allow, to leave room under them for the stops
     const ny0 = g.crackY(x0 + 30) - 196;
     const ny = ny0 - Math.max(0, Math.min(48, ny0 - 172));
-    const who = el("button", null, { position: "absolute", left: px(x0 + 26), top: px(ny), color: fg, zIndex: 300 });
+    // a button only while this player can be chosen
+    const who = el(ctx.onPlayer?.(p.id) ? "button" : "div", null, { position: "absolute", left: px(x0 + 26), top: px(ny), color: fg, zIndex: 300 });
     who.append(el("span", "word", { position: "static", display: "block", font: "600 25px/1 var(--face)" }, p.name));
     who.append(el("span", "life", { position: "static", display: "block", marginTop: "-10px", fontSize: "96px", fontWeight: 700, letterSpacing: "-2px" }, String(p.life)));
     who.setAttribute("aria-label", `${p.name}, ${p.life} life`);

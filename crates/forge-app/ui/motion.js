@@ -178,13 +178,16 @@ window.Motion = (() => {
       const l = e.classList.contains("life") ? e : e.querySelector(".life");
       if (l) lives.set(e.dataset.player, { e: l, text: l.textContent });
     }
-    return { cards, lives };
+    const hands = new Map([...stage.querySelectorAll(".back[data-hand]")].map((e) => [+e.dataset.hand, place(e)]));
+    return { cards, lives, hands };
   }
 
   // what is drawn now moves from where it was; `o` has `owner` (card id to the player whose it is), `yards` (card id to
-  // the player whose graveyard it is in) and `tokens`, all of the board as it is now. Returns what is drawn, for next time
+  // the player whose graveyard it is in), `tokens` and `held` (how many cards each player has in hand), all of the board
+  // as it is now. Returns what is drawn, for next time
   function glide(stage, before, o) {
     const now = snap(stage);
+    now.held = o.held;
     if (!before || !on()) return now;
     const p = plan(before.cards, now.cards);
     const centre = (e) => { const r = place(e); return { x: r.x + r.w / 2, y: r.y + r.h / 2, w: r.w, h: r.h, turn: r.turn }; };
@@ -192,9 +195,12 @@ window.Motion = (() => {
       for (const [id, s] of p.moved) slide(now.cards.get(id).e, s);
       for (const id of p.came) {
         const c = now.cards.get(id);
-        // from its player's library, or from nothing; where a card of the other player's hand was is not shown
-        const lib = o.tokens?.has(+id) || o.owner?.get(+id) == null ? null : stage.querySelector(`.library[data-library="${o.owner.get(+id)}"]`);
-        if (lib) { const l = centre(lib); slide(c.e, { dx: l.x - (c.x + c.w / 2), dy: l.y - (c.y + c.h / 2), from: l.turn, to: c.turn, k: l.w / c.w, fade: 0.4 }, 240); }
+        // out of its player's hand if that has fewer cards now (from its middle: which of them it was is not shown), else
+        // from the library, or from nothing
+        const pid = o.tokens?.has(+id) ? null : o.owner?.get(+id);
+        const hand = pid != null && o.held?.get(pid) < before.held?.get(pid) ? before.hands.get(pid) : null;
+        const lib = pid == null ? null : stage.querySelector(`.library[data-library="${pid}"]`);
+        if (hand || lib) { const l = hand ? { ...hand, x: hand.x + hand.w / 2, y: hand.y + hand.h / 2 } : centre(lib); slide(c.e, { dx: l.x - (c.x + c.w / 2), dy: l.y - (c.y + c.h / 2), from: l.turn, to: c.turn, k: l.w / c.w, fade: 0.4 }, 240); }
         else slide(c.e, { dx: 0, dy: 0, from: c.turn, to: c.turn, k: 0.9, fade: 0 }, 160);
       }
       for (const id of p.gone) {

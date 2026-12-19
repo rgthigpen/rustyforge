@@ -157,9 +157,28 @@ window.Decks = (() => {
       s.found = r;
       r.browse = down;
       if (down) paintGrid(r);
-      else { s.page = r.page; paintResults(); }
+      else { s.page = r.page; paintResults(); lookAhead(); }
       paintPanel();
     }).catch((e) => { s.status = String(e); paintPanel(); });
+  }
+
+  // the first cards of the grid, asked for while the results are still up, so that they come down with them
+  let ahead = null;
+  function lookAhead() {
+    const q = s.q;
+    if (ahead?.q === q) return;
+    host.invoke("search_cards", { query: q, page: 0, per: window.Browse.PER }).then((r) => { ahead = { q, r }; }).catch(() => {});
+  }
+
+  // what is found already is shown at once the other way round: false if there is nothing to show yet
+  function turnResults(down) {
+    const r = down ? (ahead?.q === s.q ? ahead.r : null) : s.page === 0 && s.found?.browse ? s.found : null;
+    if (!r) return false;
+    searching += 1;
+    s.found = down ? { ...r, browse: true } : { ...r, browse: false, cards: r.cards.slice(0, per()), page: 0, pages: Math.max(1, Math.ceil(r.count / per())) };
+    if (down) paintGrid(s.found);
+    else paintResults();
+    return true;
   }
 
   function setQ(q, now = true) {
@@ -651,7 +670,7 @@ window.Decks = (() => {
     quiet = true;
     paintDeck();
     quiet = false;
-    search();
+    if (!turnResults(down)) search();
     for (const e of moving) M.go(e, [{ transform: `translateY(${dy}px)` }, { transform: "none" }], 220, { kind: "slab" });
     M.go(nodes.handle, [{ transform: `translateY(${top0 - parseFloat(nodes.handle.style.top)}px)` }, { transform: "none" }], 220, { kind: "slab" });
     M.go(nodes.results, [{ transform: `translateY(${dy}px)`, opacity: 0.4 }, { transform: "none", opacity: 1 }], 220, { kind: "slab" });

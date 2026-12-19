@@ -1109,13 +1109,14 @@
 
   // where the cards of a board belong, for the table's motion: whose each is, whose graveyard it lies in, which are tokens
   function belonging(board) {
-    const owner = new Map(), yards = new Map(), tokens = new Set();
+    const owner = new Map(), yards = new Map(), tokens = new Set(), held = new Map();
     for (const p of board?.players ?? []) {
       for (const c of [...(p.battlefield ?? []), ...(p.me ? p.hand_cards ?? [] : [])]) { owner.set(c.id, p.id); if (c.token) tokens.add(c.id); }
       for (const c of p.graveyard ?? []) yards.set(c.id, p.id);
+      held.set(p.id, p.hand ?? 0);
     }
     for (const it of board?.stack ?? []) if (it.card?.id != null && it.who != null) owner.set(it.card.id, it.who);
-    return { owner, yards, tokens };
+    return { owner, yards, tokens, held };
   }
 
   function draw() {
