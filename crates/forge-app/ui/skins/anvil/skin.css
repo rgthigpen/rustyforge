@@ -421,24 +421,24 @@ body[data-sick=grey] .card.sick > .face { filter: grayscale(1) brightness(.62); 
 #stage button:disabled, #stage button[aria-disabled="true"], #stage button.later { cursor: default; }
 
 /* words and links: menu items, corner words, underlined words, choices, tabs, steps, set codes, ways, formats */
-#stage button:not(:disabled, [aria-disabled="true"], .billet, .act, .step-button, .dk-step, .dk-next, .dk-mark, .dk-handle, .dk-nub, .color, .die, .dk-slot, .deck-spot, .hollow, .shape, .sbox, .caps, .later, .can:not(.way)) { transition: color var(--tt, 100ms) ease-out, translate var(--tt, 100ms) ease-out; }
+#stage button:not(:disabled, [aria-disabled="true"], .billet, .act, .step-button, .dk-step, .lm-step, .dk-next, .dk-mark, .dk-handle, .dk-nub, .color, .die, .dk-slot, .deck-spot, .lm-pack, .hollow, .shape, .sbox, .caps, .later, .can:not(.way)) { transition: color var(--tt, 100ms) ease-out, translate var(--tt, 100ms) ease-out; }
 /* where the mouse counts as on it: a little more than the word, and always the same place. It goes down as the word goes up,
    or the word would leave the mouse, come back under it, and so on for ever */
-#stage button:not(:disabled, [aria-disabled="true"], .billet, .act, .step-button, .dk-step, .dk-next, .dk-mark, .dk-handle, .dk-nub, .color, .die, .dk-slot, .deck-spot, .hollow, .shape, .sbox, .caps, .later, .can:not(.way))::before { content: ""; position: absolute; inset: -2px -2px -4px; transition: translate var(--tt, 100ms) ease-out; }
-#stage button:not(:disabled, [aria-disabled="true"], .billet, .act, .step-button, .dk-step, .dk-next, .dk-mark, .dk-handle, .dk-nub, .color, .die, .dk-slot, .deck-spot, .hollow, .shape, .sbox, .caps, .later, .can:not(.way))::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; border-radius: 1px; pointer-events: none;
+#stage button:not(:disabled, [aria-disabled="true"], .billet, .act, .step-button, .dk-step, .lm-step, .dk-next, .dk-mark, .dk-handle, .dk-nub, .color, .die, .dk-slot, .deck-spot, .lm-pack, .hollow, .shape, .sbox, .caps, .later, .can:not(.way))::before { content: ""; position: absolute; inset: -2px -2px -4px; transition: translate var(--tt, 100ms) ease-out; }
+#stage button:not(:disabled, [aria-disabled="true"], .billet, .act, .step-button, .dk-step, .lm-step, .dk-next, .dk-mark, .dk-handle, .dk-nub, .color, .die, .dk-slot, .deck-spot, .lm-pack, .hollow, .shape, .sbox, .caps, .later, .can:not(.way))::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; border-radius: 1px; pointer-events: none;
   background: linear-gradient(90deg, #ff7d1c, #ffe3a0); transform: scaleX(0); transform-origin: 0 50%; transition: transform var(--tt, 100ms) ease-out; }
-#stage button:not(:disabled, [aria-disabled="true"], .billet, .act, .step-button, .dk-step, .dk-next, .dk-mark, .dk-handle, .dk-nub, .color, .die, .dk-slot, .deck-spot, .hollow, .shape, .sbox, .caps, .later, .can:not(.way)):is(:hover, .is-hover, :focus-visible) { translate: 0 -2px; outline: none; }
-#stage button:not(:disabled, [aria-disabled="true"], .billet, .act, .step-button, .dk-step, .dk-next, .dk-mark, .dk-handle, .dk-nub, .color, .die, .dk-slot, .deck-spot, .hollow, .shape, .sbox, .caps, .later, .can:not(.way)):is(:hover, .is-hover, :focus-visible)::before { translate: 0 2px; }
-#stage button:not(:disabled, [aria-disabled="true"], .billet, .act, .step-button, .dk-step, .dk-next, .dk-mark, .dk-handle, .dk-nub, .color, .die, .dk-slot, .deck-spot, .hollow, .shape, .sbox, .caps, .later, .can:not(.way), .on, [aria-pressed="true"], [aria-checked="true"]):is(:hover, .is-hover, :focus-visible) { color: var(--gold); }
-#stage button:not(:disabled, [aria-disabled="true"], .billet, .act, .step-button, .dk-step, .dk-next, .dk-mark, .dk-handle, .dk-nub, .color, .die, .dk-slot, .deck-spot, .hollow, .shape, .sbox, .caps, .later, .can:not(.way), .on, [aria-pressed="true"], [aria-checked="true"]):is(:hover, .is-hover, :focus-visible)::after { transform: scaleX(1); }
-#stage button:not(:disabled, [aria-disabled="true"], .billet, .act, .step-button, .dk-step, .dk-next, .dk-mark, .dk-handle, .dk-nub, .color, .die, .dk-slot, .deck-spot, .hollow, .shape, .sbox, .caps, .later, .can:not(.way)):active { translate: 0 1px; }
-#stage button:not(:disabled, [aria-disabled="true"], .billet, .act, .step-button, .dk-step, .dk-next, .dk-mark, .dk-handle, .dk-nub, .color, .die, .dk-slot, .deck-spot, .hollow, .shape, .sbox, .caps, .later, .can:not(.way)):active::before { translate: 0 -1px; }
+#stage button:not(:disabled, [aria-disabled="true"], .billet, .act, .step-button, .dk-step, .lm-step, .dk-next, .dk-mark, .dk-handle, .dk-nub, .color, .die, .dk-slot, .deck-spot, .lm-pack, .hollow, .shape, .sbox, .caps, .later, .can:not(.way)):is(:hover, .is-hover, :focus-visible) { translate: 0 -2px; outline: none; }
+#stage button:not(:disabled, [aria-disabled="true"], .billet, .act, .step-button, .dk-step, .lm-step, .dk-next, .dk-mark, .dk-handle, .dk-nub, .color, .die, .dk-slot, .deck-spot, .lm-pack, .hollow, .shape, .sbox, .caps, .later, .can:not(.way)):is(:hover, .is-hover, :focus-visible)::before { translate: 0 2px; }
+#stage button:not(:disabled, [aria-disabled="true"], .billet, .act, .step-button, .dk-step, .lm-step, .dk-next, .dk-mark, .dk-handle, .dk-nub, .color, .die, .dk-slot, .deck-spot, .lm-pack, .hollow, .shape, .sbox, .caps, .later, .can:not(.way), .on, [aria-pressed="true"], [aria-checked="true"]):is(:hover, .is-hover, :focus-visible) { color: var(--gold); }
+#stage button:not(:disabled, [aria-disabled="true"], .billet, .act, .step-button, .dk-step, .lm-step, .dk-next, .dk-mark, .dk-handle, .dk-nub, .color, .die, .dk-slot, .deck-spot, .lm-pack, .hollow, .shape, .sbox, .caps, .later, .can:not(.way), .on, [aria-pressed="true"], [aria-checked="true"]):is(:hover, .is-hover, :focus-visible)::after { transform: scaleX(1); }
+#stage button:not(:disabled, [aria-disabled="true"], .billet, .act, .step-button, .dk-step, .lm-step, .dk-next, .dk-mark, .dk-handle, .dk-nub, .color, .die, .dk-slot, .deck-spot, .lm-pack, .hollow, .shape, .sbox, .caps, .later, .can:not(.way)):active { translate: 0 1px; }
+#stage button:not(:disabled, [aria-disabled="true"], .billet, .act, .step-button, .dk-step, .lm-step, .dk-next, .dk-mark, .dk-handle, .dk-nub, .color, .die, .dk-slot, .deck-spot, .lm-pack, .hollow, .shape, .sbox, .caps, .later, .can:not(.way)):active::before { translate: 0 -1px; }
 
 /* round marks, pips, gems, steppers, arrows, the handle on the crack, the scroll nub, slots, dice: they grow */
-#stage :is(.step-button, .dk-step, .dk-next, .dk-mark, .dk-handle, .dk-nub, .color, .die, .dk-slot):not(:disabled) { transition: scale var(--tt, 100ms) ease-out, color var(--tt, 100ms) ease-out; }
-#stage :is(.step-button, .dk-step, .dk-next, .dk-mark, .dk-handle, .dk-nub, .color, .die, .dk-slot):not(:disabled):is(:hover, .is-hover, :focus-visible) { scale: 1.1; outline: none; filter: brightness(1.25); }
-#stage :is(.step-button, .dk-step, .dk-next):not(:disabled):is(:hover, .is-hover, :focus-visible) { color: var(--gold); filter: none; }
-#stage :is(.step-button, .dk-step, .dk-next, .dk-mark, .dk-handle, .dk-nub, .color, .die, .dk-slot):not(:disabled):active { scale: 1.03; }
+#stage :is(.step-button, .dk-step, .lm-step, .dk-next, .dk-mark, .dk-handle, .dk-nub, .color, .die, .dk-slot):not(:disabled) { transition: scale var(--tt, 100ms) ease-out, color var(--tt, 100ms) ease-out; }
+#stage :is(.step-button, .dk-step, .lm-step, .dk-next, .dk-mark, .dk-handle, .dk-nub, .color, .die, .dk-slot):not(:disabled):is(:hover, .is-hover, :focus-visible) { scale: 1.1; outline: none; filter: brightness(1.25); }
+#stage :is(.step-button, .dk-step, .lm-step, .dk-next):not(:disabled):is(:hover, .is-hover, :focus-visible) { color: var(--gold); filter: none; }
+#stage :is(.step-button, .dk-step, .lm-step, .dk-next, .dk-mark, .dk-handle, .dk-nub, .color, .die, .dk-slot):not(:disabled):active { scale: 1.03; }
 
 /* the molten buttons: a little bigger under the mouse, and down while pressed */
 #stage :is(.billet, .act):not(:disabled) { transition: scale var(--tt, 100ms) ease-out, translate var(--tt, 100ms) ease-out; }
@@ -448,12 +448,66 @@ body[data-sick=grey] .card.sick > .face { filter: grayscale(1) brightness(.62); 
 #stage :is(.billet, .act):not(:disabled)::before { content: ""; position: absolute; inset: -7px; }
 
 /* blocks that are buttons: piles, spots, fields, life totals and players that can be picked */
-#stage :is(.deck-spot, .hollow, .shape, .sbox, .caps, .can:not(.card, .way)):not(:disabled, .later) { transition: scale var(--tt, 100ms) ease-out; }
-#stage :is(.deck-spot, .hollow, .shape, .sbox, .caps, .can:not(.card, .way)):not(:disabled, .later):is(:hover, .is-hover, :focus-visible) { scale: 1.03; filter: brightness(1.18); outline: none; }
-#stage :is(.deck-spot, .hollow, .shape, .sbox, .caps, .can:not(.card, .way)):not(:disabled, .later):active { scale: 1.01; }
+#stage :is(.deck-spot, .lm-pack, .hollow, .shape, .sbox, .caps, .can:not(.card, .way)):not(:disabled, .later) { transition: scale var(--tt, 100ms) ease-out; }
+#stage :is(.deck-spot, .lm-pack, .hollow, .shape, .sbox, .caps, .can:not(.card, .way)):not(:disabled, .later):is(:hover, .is-hover, :focus-visible) { scale: 1.03; filter: brightness(1.18); outline: none; }
+#stage :is(.deck-spot, .lm-pack, .hollow, .shape, .sbox, .caps, .can:not(.card, .way)):not(:disabled, .later):active { scale: 1.01; }
 #stage .life.can:is(:hover, .is-hover) { color: #fff3d6; }
 
 /* the line under a field brightens */
 #stage :is(input, textarea, select):not(:disabled):is(:hover, .is-hover, :focus-visible) { background-image: linear-gradient(var(--ember), var(--ember)); background-size: 100% 2px; background-repeat: no-repeat; background-position: 0 100%; }
 #stage :is(input, textarea, select) { cursor: text; }
 #stage select { cursor: pointer; }
+
+/* ---- draft and sealed ---- */
+.lm-heading { font-family: var(--gothic); font-weight: 700; color: var(--ink); text-shadow: 0 2px 3px #000; }
+h2.lm-start { color: #c4bfb7; }
+.lm-link { color: #efe9df; font-family: var(--face); font-weight: 600; text-shadow: 0 2px 3px #000; text-decoration: underline; text-decoration-color: #8d8478; text-decoration-thickness: 2px; text-underline-offset: 6px; }
+.lm-link.goth { font-family: var(--gothic); font-weight: 700; text-decoration: none; }
+.lm-link.plain { text-decoration: none; }
+.lm-link.on { color: #ffe3a0; text-decoration-color: #ffb12b; text-decoration-thickness: 3px; }
+.lm-link.goth.on { text-decoration: none; }
+.lm-link:disabled { color: #8d8478; }
+.lm-pack { cursor: pointer; }
+.lm-pack > svg { filter: drop-shadow(0 10px 10px rgba(0, 0, 0, .8)); }
+.lm-pack.on > svg { filter: drop-shadow(0 0 10px rgba(255, 140, 26, .95)) drop-shadow(0 12px 14px rgba(0, 0, 0, .8)); }
+.lm-art { background-image: linear-gradient(160deg, rgba(255, 255, 255, .38), rgba(0, 0, 0, .4)), repeating-linear-gradient(115deg, rgba(255, 255, 255, .1) 0 8px, rgba(0, 0, 0, 0) 8px 18px); background-color: var(--foil); }
+.lm-code { color: #f6f1e4; font-family: var(--gothic); font-weight: 800; text-shadow: 0 2px 3px #000; }
+.lm-pname { color: #f6f1e4; font-family: var(--face); font-weight: 600; text-shadow: 0 1px 2px #000; }
+.lm-pod { color: #f4efe6; font-family: var(--gothic); font-weight: 700; text-shadow: var(--shadow); }
+.lm-step { color: #efe9df; font-family: var(--gothic); font-weight: 700; text-shadow: var(--shadow); }
+.lm-step:disabled { color: #5e5953; }
+.lm-event-name { color: #efe9df; font-family: var(--gothic); font-weight: 700; text-shadow: var(--shadow); }
+.lm-note { color: #b9b4ac; font-weight: 600; }
+.lm-note.wait { color: var(--ink-faint); }
+.lm-label { color: #b9b4ac; }
+.lm-input { color: #fff6e4; caret-color: #ff8a2a; font-family: var(--face); font-weight: 600; text-shadow: 0 2px 3px #000; }
+.lm-input::placeholder { color: #8d8478; }
+.dk-qwell.pool .dk-glass { top: 25px; }
+.billet.not-yet { opacity: .42; filter: grayscale(.5); }
+.lm-stud { background: #131416; box-shadow: inset 0 3px 5px #000, 0 1px 0 rgba(255, 255, 255, .14); color: #d9d2c6; font-family: var(--gothic); font-weight: 700; }
+.lm-stud.hot { background: radial-gradient(circle at 40% 35%, #ffe3a0, #ff9d33 55%, #c2340c); box-shadow: 0 0 10px 3px rgba(255, 110, 30, .7), 0 0 0 2px #0b0c0e; }
+.dk-part > .lm-stud:not(.small):not(.hot) { background: #2b2f33; box-shadow: 0 0 0 2px #0b0c0e, 0 2px 3px rgba(0, 0, 0, .7); }
+.lm-title { font-family: var(--gothic); font-weight: 800; color: #f4efe6; text-shadow: 0 -4px 3px #050506, 0 3px 1px rgba(255, 255, 255, .3); }
+.lm-sub { color: #b9b4ac; font-weight: 600; text-shadow: var(--shadow); }
+.lm-seat { color: #b9b4ac; font-weight: 600; text-shadow: var(--shadow); }
+.dk-part > .lm-note { color: var(--ink-faint); font-size: 18px; font-weight: 600; text-shadow: 0 -1px 1px #050506, 0 1px 1px rgba(255, 255, 255, .14); }
+.lm-n { color: var(--ink-soft); font-family: var(--gothic); font-weight: 700; text-shadow: var(--shadow); }
+.lm-arrow path { stroke: #ffb12b; }
+.lm-arrow { filter: drop-shadow(0 2px 3px #000); }
+.lm-left { color: #efe9df; font-family: var(--gothic); font-weight: 700; text-shadow: var(--shadow); }
+.lm-land { color: #77716a; font-family: var(--gothic); font-weight: 700; text-align: center; text-shadow: var(--shadow); }
+.lm-land.on { color: #f4efe6; }
+.lm-heading.lm-word, .dk-part > .lm-heading { color: #efe9df; }
+.lm-event { color: #b9b4ac; font-weight: 600; text-shadow: var(--shadow); }
+.dk-count.short .dk-count-n { color: #ffa65a; }
+.lm-round { font-family: var(--gothic); font-weight: 700; color: #8d8478; text-shadow: var(--shadow); }
+.lm-round.past { color: var(--done-step); }
+.lm-round.now { color: var(--gold); }
+.lm-seatname { color: #b9b4ac; font-weight: 600; text-shadow: var(--shadow); }
+.lm-seatname.won { color: #efe9df; }
+.lm-seatname.me { font-family: var(--gothic); font-weight: 700; }
+.lm-seatname.bye { color: var(--ink-faint); }
+.lm-me { color: #f4efe6; }
+.lm-stand { color: #d9d2c6; font-weight: 600; text-shadow: var(--shadow); }
+.lm-stand.rec { color: #b9b4ac; }
+.lm-stand.me { color: var(--gold); }

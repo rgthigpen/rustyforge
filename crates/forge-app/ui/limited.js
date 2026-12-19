@@ -1,0 +1,445 @@
+// Draft and sealed: what to open (packs lying on the steel), and the three rounds. The draft itself and the deck that is
+// built from the pool are screens of the deck builder (decks.js, `openDraft` and `openBuild`); this opens them and takes
+// what they hand back. Places and sizes are in limited.css, colors and fonts in the skin; the events are the app's
+// (src/limited/hub.rs).
+"use strict";
+
+window.Limited = (() => {
+  const { el, px } = window.Table;
+  const M = window.Motion;
+
+  const JAG = [-5, 9, -7, 6, -10, 8, -4, 10, -8, 5, -6, 7, -9, 4, 8, -5, 6];
+  const crackPts = (y0, rise) => { const pts = []; for (let x = -20, i = 0; x <= 1470; x += 90, i += 1) pts.push([x, y0 - (x * rise) / 1440 + (i ? JAG[i % JAG.length] : 0)]); return pts; };
+  const NUMBER = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+  const TILT = [-2, 1, -0.6, 1.6, -1.2, 0.8, -1.6, 1.2];
+  const SLOTS = 8;
+  const ORDINAL = ["", "1st", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th"];
+
+  const m = {
+    // what is shown: the packs to open, or the rounds of an event
+    screen: "start",
+    home: null,
+    tab: "sets", q: "", first: 0, pick: 0, kind: "draft", pod: 8,
+    others: false, status: "", opening: false,
+    rounds: null,
+    // pictures of packs: "ok", "none" (there is none), by key
+    art: new Map(),
+  };
+  let host = null;
+  let typing = 0;
+
+  // ---- going between the screens ------------------------------------------------------------------------------------
+
+  // the first thing: what can be opened and what waits
+  function open(h) {
+    host = h;
+    window.Menus.state.screen = "limited";
+    m.screen = "start";
+    m.status = "";
+    m.others = false;
+    host.draw();
+    refresh();
+  }
+
+  function refresh() {
+    host.invoke("limited_home").then((home) => {
+      m.home = home;
+      if (m.screen === "start" && window.Menus.state.screen === "limited") host.draw();
+    }).catch((e) => { m.status = String(e); host.draw(); });
+  }
+
+  function back() {
+    window.Menus.state.screen = "limited";
+    m.screen = "start";
+    m.others = false;
+    host.draw();
+    refresh();
+  }
+
+  // an event as the app says it is: its draft, its deck, or its rounds
+  function go(view) {
+    m.status = "";
+    if (view.phase === "draft") window.Decks.openDraft(host, view, { over: go, leave: back });
+    else if (view.phase === "build") build(view.id, false);
+    else showRounds(view);
+  }
+
+  function build(id, started) {
+    host.invoke("limited_build", { id }).then((data) => {
+      window.Decks.openBuild(host, data, { ready: showRounds, leave: () => (started ? toRounds(host, id) : back()) });
+    }).catch((e) => { m.status = String(e); window.Menus.state.screen = "limited"; host.draw(); });
+  }
+
+  function showRounds(view) {
+    window.Menus.state.screen = "limited";
+    m.screen = "rounds";
+    m.rounds = view;
+    m.status = "";
+    host.draw();
+  }
+
+  // the rounds of an event, from the app (also from the end of a match)
+  function toRounds(h, id) {
+    host = h;
+    window.Menus.state.screen = "limited";
+    m.screen = "rounds";
+    if (m.rounds?.id !== id) m.rounds = null;
+    host.draw();
+    return host.invoke("limited_rounds", { id }).then((view) => { m.rounds = view; if (m.screen === "rounds") host.draw(); }).catch((e) => { m.status = String(e); host.draw(); });
+  }
+
+  // the app says a match between computers is in
+  function updated() {
+    if (!host || window.Menus.state.screen !== "limited" || m.screen !== "rounds" || !m.rounds) return;
+    host.invoke("limited_rounds", { id: m.rounds.id }).then((view) => { m.rounds = view; if (m.screen === "rounds" && window.Menus.state.screen === "limited") host.draw(); }).catch(() => {});
+  }
+
+  // ---- small pieces ------------------------------------------------------------------------------------------------
+
+  const word = (text, x, y, cls, style = {}) => el("div", "mword " + (cls ?? ""), { left: px(x), top: px(y), ...style }, text);
+
+  function button(text, x, y, cls, onclick, style = {}) {
+    const b = el("button", "mbutton " + (cls ?? ""), { left: px(x), top: px(y), ...style }, text);
+    if (onclick) b.onclick = onclick;
+    return b;
+  }
+
+  // the molten billet, hugging its word, at the right of the place kept for it
+  function billet(text, x, y, w, size, onclick) {
+    const room = Math.round((w * 136) / 268);
+    const f = window.Skin.fit(text, size);
+    const bw = Math.min(f.w, w), bh = f.h;
+    const b = el("button", "billet", { left: px(x + w - bw), top: px(y + (room - bh) / 2), width: px(bw), height: px(bh), fontSize: px(size), lineHeight: px(bh) });
+    b.insertAdjacentHTML("beforeend", window.Skin.billet(bw, bh));
+    b.append(el("span", null, null, text));
+    if (onclick) b.onclick = onclick;
+    return b;
+  }
+
+  // a word that is a button: `on` is the one chosen
+  function link(text, x, y, size, o = {}) {
+    const b = el("button", "lm-link" + (o.on ? " on" : "") + (o.goth ? " goth" : "") + (o.plain ? " plain" : ""), { left: px(x), top: px(y), fontSize: px(size) }, text);
+    if (o.label) b.setAttribute("aria-label", o.label);
+    if (o.tf) b.style.transform = o.tf;
+    b.setAttribute("aria-pressed", o.on ? "true" : "false");
+    if (!o.on || o.click) b.onclick = o.click;
+    return b;
+  }
+
+  function slab(stage, H, hotTo) {
+    const hot = H.filter((p) => p[0] <= hotTo);
+    stage.append(window.Steel(window.Skin.slab({
+      crack: H, glows: hot.length > 1 ? [{ pts: hot, w: 40, o: 0.55 }] : [], warm: hot.length > 1 ? hot : undefined,
+      hot: hot.length > 2 ? hot.slice(0, -1) : undefined, white: hot.length > 3 ? hot.slice(0, -2) : undefined,
+    })));
+    stage.lastChild.classList.add("svg-layer");
+  }
+
+  const ctxOf = (layer) => ({ layer, lit: new Map(), at: new Map(), picture: host.picture });
+
+  // ---- what to open ------------------------------------------------------------------------------------------------
+
+  const tabOf = (p) => (p.kind === "cube" ? "cubes" : p.kind === "full" || p.kind === "chaos" ? "chaos" : "sets");
+
+  function visible() {
+    const q = m.q.trim().toLowerCase();
+    return (m.home?.products ?? []).filter((p) => tabOf(p) === m.tab && (!q || p.name.toLowerCase().includes(q) || (p.code ?? "").toLowerCase().includes(q)));
+  }
+
+  const chosen = (list = visible()) => list[Math.min(m.pick, list.length - 1)] ?? null;
+  const can = (p, kind = m.kind) => (kind === "draft" ? p.draft : p.sealed);
+  const podOf = (p) => Math.max(2, Math.min(m.pod, p.maxPod));
+
+  // the color of a pack's foil, from its code
+  function foilOf(code) {
+    let h = 7;
+    for (const ch of code) h = (h * 31 + ch.charCodeAt(0)) % 360;
+    return `hsl(${h} 30% 29%)`;
+  }
+
+  const PACK = "M4 0l6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 4 5V227l-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-4-5Z";
+
+  // a booster: crimped at both ends, the art of the set on its front (a drawn foil while there is none)
+  function pack(p, slot, on) {
+    const w = on ? 172 : 140, h = Math.round(w * 1.55);
+    const x = 62 + slot * 168 - (on ? 16 : 0), y = (on ? 168 : 204) - slot * 4;
+    const turn = `rotate(${TILT[slot % TILT.length]}deg)`;
+    const b = el("button", "lm-pack" + (on ? " on" : ""), { left: px(x), top: px(y), width: px(w), height: px(h), transform: turn });
+    b.dataset.turn = turn;
+    b.setAttribute("aria-label", p.name);
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+    const foil = foilOf(p.code ?? p.id);
+    b.insertAdjacentHTML("beforeend", `<svg width="100%" height="100%" viewBox="0 0 150 232" preserveAspectRatio="none" aria-hidden="true"><path d="${PACK}" fill="${foil}" stroke="#0b0c0e" stroke-width="3"></path><path d="M4 18H146M4 214H146" stroke="#000" stroke-opacity=".35" stroke-width="2"></path><path d="M14 0L44 0 18 232H4Z" fill="#fff" opacity=".16"></path><path d="M120 0H132L112 232H98Z" fill="#fff" opacity=".1"></path></svg>`);
+    const art = el("div", "lm-art");
+    art.style.setProperty("--foil", foil);
+    b.append(art);
+    if (p.art) {
+      const state = m.art.get(p.art);
+      const url = host.picture(p.art);
+      if (state === "ok") art.style.backgroundImage = `url("${url}")`;
+      else if (!state) {
+        const img = new Image();
+        img.onload = () => { m.art.set(p.art, "ok"); art.style.backgroundImage = `url("${url}")`; };
+        img.onerror = () => m.art.set(p.art, "none");
+        img.src = url;
+      }
+    }
+    const code = p.code ?? p.name.split(" ").map((x) => x[0]).join("").slice(0, 5).toUpperCase();
+    b.append(el("span", "lm-code", { fontSize: px(on ? 30 : code.length > 4 ? 20 : 25) }, code));
+    b.append(el("span", "lm-pname", { fontSize: px((on ? 19 : 16) * (p.name.length > 24 ? 0.8 : 1)) }, p.name));
+    return b;
+  }
+
+  const crackAt = (x) => 560 - (x * 46) / 1440;
+
+  function drawStart(stage) {
+    const list = visible();
+    m.pick = Math.max(0, Math.min(m.pick, list.length - 1));
+    m.first = Math.max(0, Math.min(m.first, Math.max(0, list.length - SLOTS)));
+    const p = chosen(list);
+    slab(stage, crackPts(560, 46), 400);
+    const layer = el("div", "layer menus lm");
+    stage.append(layer);
+    layer.append(el("h2", "engraved lm-heading lm-start", { left: "50px", top: "34px" }, "Draft and Sealed"));
+    [["sets", "Sets"], ["cubes", "Cubes"], ["chaos", "Chaos"]].forEach(([k, t], i) => {
+      layer.append(link(t, 560 + i * 92, 52, 25, { on: k === m.tab, click: () => { m.tab = k; m.first = 0; m.pick = 0; m.status = ""; host.draw(); } }));
+    });
+    // the search
+    layer.append(el("div", "dk-qwell lm-find", { left: "1080px", top: "40px", width: "308px", height: "52px" }));
+    layer.insertAdjacentHTML("beforeend", `<svg class="dk-glass" width="26" height="26" viewBox="0 0 34 34" aria-hidden="true" style="left:1092px;top:51px"><circle cx="14" cy="14" r="10" fill="none" stroke-width="3.5"></circle><path d="M22 22l9 9" stroke-width="4.5" stroke-linecap="round"></path></svg>`);
+    const input = el("input", "dk-query lm-input", { left: "1128px", top: "48px", width: "254px", height: "36px" });
+    input.setAttribute("aria-label", "Find a set");
+    input.placeholder = m.tab === "sets" ? "Find a set" : m.tab === "cubes" ? "Find a cube" : "Find";
+    input.spellcheck = false;
+    input.value = m.q;
+    input.oninput = () => {
+      m.q = input.value;
+      clearTimeout(typing);
+      typing = setTimeout(() => { m.first = 0; m.pick = 0; m.refocus = true; host.draw(); }, 160);
+    };
+    layer.append(input);
+    if (m.refocus) { m.refocus = false; setTimeout(() => { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }, 0); }
+    // the packs: only those that show are drawn, and only they ask for their pictures
+    const row = el("div", "lm-row");
+    list.slice(m.first, m.first + SLOTS).forEach((q, i) => {
+      const at = m.first + i, node = pack(q, i, at === m.pick);
+      node.onclick = () => {
+        m.pick = at;
+        if (!can(q) && can(q, m.kind === "draft" ? "sealed" : "draft")) m.kind = m.kind === "draft" ? "sealed" : "draft";
+        host.draw();
+      };
+      row.append(node);
+    });
+    layer.append(row);
+    if (!list.length) layer.append(word(m.home ? "Nothing like that" : m.status || "Looking for packs…", 64, 260, "dim big-word"));
+    row.addEventListener("wheel", (e) => {
+      const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      if (Math.abs(d) < 4) return;
+      e.preventDefault();
+      scroll(d > 0 ? 1 : -1, list.length);
+    }, { passive: false });
+    if (m.first + SLOTS < list.length) layer.append(link("›", 1396, 270, 72, { goth: true, plain: true, label: "More", click: () => scroll(SLOTS - 1, list.length) }));
+    if (m.first > 0) layer.append(link("‹", 6, 270, 72, { goth: true, plain: true, label: "Back along the row", click: () => scroll(-(SLOTS - 1), list.length) }));
+    // draft or sealed, along the crack
+    const draft = m.kind === "draft";
+    layer.append(link("Draft", 60, crackAt(60) + 18, draft ? 62 : 40, { goth: true, on: draft, tf: "rotate(-1.8deg)", click: () => { m.kind = "draft"; host.draw(); } }));
+    layer.append(link("Sealed", draft ? 226 : 180, crackAt(226) + (draft ? 32 : 14), draft ? 40 : 62, { goth: true, on: !draft, tf: "rotate(-1.8deg)", click: () => { m.kind = "sealed"; host.draw(); } }));
+    if (p) {
+      const n = draft ? p.draftPacks : p.sealedPacks;
+      layer.append(word(`${NUMBER[n] ?? n} ${n === 1 ? "pack" : "packs"}`, 64, 662, "lm-note"));
+    }
+    layer.append(word("players", 250, 662, "lm-note"));
+    const pod = p ? podOf(p) : m.pod;
+    const less = link("−", 344, 628, 54, { goth: true, plain: true, label: "One less", click: () => { m.pod = Math.max(2, pod - 1); host.draw(); } });
+    const more = link("+", 432, 628, 54, { goth: true, plain: true, label: "One more", click: () => { m.pod = Math.min(p?.maxPod ?? 8, pod + 1); host.draw(); } });
+    less.classList.add("lm-step");
+    more.classList.add("lm-step");
+    if (pod <= 2) less.disabled = true;
+    if (pod >= (p?.maxPod ?? 8)) more.disabled = true;
+    layer.append(less, el("div", "mword lm-pod", { left: px(pod > 9 ? 380 : 390), top: "640px" }, String(pod)), more);
+    // what waits: the newest unfinished event
+    const ev = m.home?.events?.[0];
+    if (ev) {
+      const ctx = ctxOf(layer);
+      ev.recent.forEach((c, i) => {
+        const e = window.Table.card({ name: c.name, cost: c.cost, types: c.types, colors: c.colors, img: c.img }, 92, { x: 600 + i * 42, y: 628 - i * 3, turn: [-6, 3, 10][i], upright: true, bare: true }, ctx);
+        e.classList.add("dk-card");
+      });
+      layer.append(word(ev.name, 790, 648, "lm-event-name"));
+      layer.append(word(ev.label, 792, 686, "lm-note lm-label"));
+      layer.append(link("Go on", 788, 714, 25, { click: () => host.invoke("limited_open", { id: ev.id }).then(go).catch((e) => { m.status = String(e); host.draw(); }) }));
+      if (m.home.events.length > 1) layer.append(link("others", 880, 722, 19, { plain: true, click: () => { m.others = !m.others; host.draw(); } }));
+    }
+    if (m.status && list.length) layer.append(word(m.status, 260, 846, "ember small"));
+    const open = billet("Open", 1120, 694, 280, 72, openIt);
+    if (!p || !can(p) || m.opening) { open.disabled = true; open.classList.add("not-yet"); }
+    layer.append(open);
+    layer.append(button("Back", 22, 838, "corner", () => { window.Menus.state.screen = "main"; host.draw(); }));
+    if (m.others) others(layer);
+  }
+
+  // the other events that wait, newest first
+  function others(layer) {
+    const box = el("div", "lm-others more-list", { left: "788px", top: "300px" });
+    for (const ev of m.home.events.slice(1)) {
+      const row = el("div", "lm-other");
+      const b = el("button", "format", null, `${ev.name} · ${ev.label}`);
+      b.onclick = () => host.invoke("limited_open", { id: ev.id }).then(go).catch((e) => { m.status = String(e); host.draw(); });
+      const x = el("button", "leave", null, "×");
+      x.setAttribute("aria-label", `Forget ${ev.name}`);
+      x.onclick = () => host.invoke("limited_delete", { id: ev.id }).then(() => { refresh(); }).catch(() => {});
+      row.append(b, x);
+      box.append(row);
+    }
+    layer.append(box);
+  }
+
+  function scroll(by, count) {
+    const first = Math.max(0, Math.min(m.first + by, Math.max(0, count - SLOTS)));
+    if (first === m.first) return;
+    m.first = first;
+    host.draw();
+  }
+
+  // the packs go: the chosen one tears open (a little up, and gone) while the app opens them all
+  function openIt() {
+    const p = chosen();
+    if (!p || !can(p) || m.opening) return;
+    m.opening = true;
+    const node = document.querySelector("#stage .lm-pack.on");
+    if (node) M.go(node, [{ transform: node.dataset.turn }, { transform: `${node.dataset.turn} translateY(-30px) scale(1.18)`, opacity: 0.1 }], 230, { kind: "tear" });
+    host.invoke("limited_start", { draft: m.kind === "draft", product: p.id, pod: podOf(p) }).then((view) => { m.opening = false; go(view); }).catch((e) => { m.opening = false; m.status = String(e); host.draw(); });
+  }
+
+  // ---- the rounds --------------------------------------------------------------------------------------------------
+
+  const COLUMNS = [60, 500, 940];
+  const rec = (s) => `${s.won}\u2013${s.lost}${s.drawn ? `\u2013${s.drawn}` : ""}`;
+
+  function drawRounds(stage) {
+    const v = m.rounds;
+    slab(stage, crackPts(470, 40), v ? (v.over ? 1500 : COLUMNS[Math.min(2, v.round - 1)] + 200) : 0);
+    const layer = el("div", "layer menus lm");
+    stage.append(layer);
+    if (!v) { layer.append(word(m.status || "…", 60, 400, "dim big-word")); layer.append(button("Back", 22, 838, "corner", back)); return; }
+    layer.append(el("h2", "engraved lm-heading lm-start", { left: "50px", top: "34px" }, v.name));
+    const at = (x) => 470 - (x * 40) / 1440;
+    // the rounds along the crack: molten up to the one that is played
+    COLUMNS.forEach((x, i) => {
+      const r = i + 1, now = !v.over && r === v.round, past = r < v.round || (v.over && r <= v.round);
+      layer.append(el("div", "mword lm-round" + (now ? " now" : past ? " past" : ""), { left: px(x), top: px(at(x) + (now ? 20 : 26)), fontSize: px(now ? 54 : 34), transform: "rotate(-1.6deg)" }, `Round ${r}`));
+    });
+    // everybody's matches, over their round
+    v.rounds.forEach((r, i) => {
+      const x = COLUMNS[i];
+      r.matches.forEach((mt, k) => {
+        const y = 168 + k * 62;
+        const a = v.seats[mt.a], b = mt.b == null ? null : v.seats[mt.b];
+        const aWon = mt.done && mt.wins[0] > mt.wins[1], bWon = mt.done && mt.wins[1] > mt.wins[0];
+        layer.append(el("div", "mword lm-seatname" + (mt.a === 0 ? " me" : "") + (aWon || mt.a === 0 ? " won" : ""), { left: px(x), top: px(y) }, a));
+        if (b == null) { layer.append(el("div", "mword lm-seatname bye", { left: px(x + 112), top: px(y + 4) }, "bye")); return; }
+        layer.append(el("div", "mword lm-seatname" + (mt.b === 0 ? " me" : "") + (bWon || mt.b === 0 ? " won" : ""), { left: px(x + 252), top: px(y) }, b));
+        for (let g = 0; g < 2; g += 1) {
+          for (const [side, off] of [[0, 112], [1, 196]]) {
+            const d = el("div", "lm-stud small" + (g < mt.wins[side] ? " hot" : ""), { left: px(x + off + g * 24), top: px(y + 7), width: "17px", height: "17px" });
+            d.setAttribute("role", "img");
+            d.setAttribute("aria-label", g < mt.wins[side] ? "a game won" : "no game");
+            layer.append(d);
+          }
+        }
+      });
+    });
+    if (v.over) finish(layer, v); else yourMatch(layer, v);
+    standings(layer, v);
+    layer.append(button("Back", 22, 838, "corner", back));
+    if (m.status) layer.append(word(m.status, 260, 846, "ember small"));
+  }
+
+  // you, and who sits across: the deck's best card, its colors, a way to change the deck
+  function yourMatch(layer, v) {
+    const mine = v.mine;
+    const top = v.deck.top;
+    if (top?.name) {
+      const e = window.Table.card({ name: top.name, cost: top.cost, types: top.types, colors: top.colors, img: top.img }, 130, { x: 70, y: 604, turn: -4, upright: true, bare: true }, ctxOf(layer));
+      e.classList.add("dk-card");
+    }
+    layer.append(el("div", "engraved lm-me", { left: "232px", top: "600px" }, "You"));
+    [...(v.deck.colors ?? "")].forEach((k, i) => {
+      const p = window.Table.pip(k, 30, "mpip");
+      Object.assign(p.style, { position: "absolute", left: px(236 + i * 40), top: "676px" });
+      layer.append(p);
+    });
+    layer.append(link("Change deck", 230, 730, 24, { click: () => build(v.id, true) }));
+    if (mine?.bye) {
+      layer.append(word("a bye this round", 480, 660, "lm-note big"));
+    } else if (mine) {
+      layer.append(word("against", 480, 660, "lm-note big"));
+      const foe = mine.foe;
+      layer.append(el("div", "engraved lm-me", { left: "620px", top: "600px" }, v.seats[foe]));
+      const s = v.standings.find((x) => x.seat === foe);
+      layer.append(word(`won ${s?.won ?? 0}`, 624, 678, "lm-note"));
+    }
+    const wait = v.waiting > 0;
+    if (!mine || mine.done || mine.bye) {
+      if (wait) layer.append(word(`waiting for ${v.waiting} ${v.waiting === 1 ? "match" : "matches"}`, 960, 560, "lm-note wait"));
+      const b = billet("Next round", 1120, 660, 280, 66, nextRound);
+      if (wait) { b.disabled = true; b.classList.add("not-yet"); }
+      layer.append(b);
+    } else layer.append(billet(v.paused ? "Resume" : "Play", 1120, 660, 280, 78, play));
+  }
+
+  // all three are played: where you came, and the deck to keep
+  function finish(layer, v) {
+    const place = v.standings.findIndex((s) => s.seat === 0) + 1;
+    layer.append(el("div", "engraved lm-me", { left: "232px", top: "600px" }, ORDINAL[place] ?? `${place}th`));
+    layer.append(word(`of ${v.seats.length}`, 236, 676, "lm-note big"));
+    layer.append(link("Keep your deck", 230, 730, 24, { click: keep }));
+    layer.append(billet("Done", 1120, 660, 280, 78, back));
+  }
+
+  function standings(layer, v) {
+    layer.append(word("standings", 930, 588, "lm-note"));
+    v.standings.forEach((s, i) => {
+      layer.append(el("div", "mword lm-stand" + (s.seat === 0 ? " me" : ""), { left: "932px", top: px(616 + i * 30) }, s.name));
+      layer.append(el("div", "mword lm-stand rec" + (s.seat === 0 ? " me" : ""), { left: "1030px", top: px(616 + i * 30) }, rec(s)));
+    });
+  }
+
+  function play() {
+    const v = m.rounds;
+    if (v.paused) { host.back(); return; }
+    host.play(v.id).catch((e) => { m.status = String(e); window.Menus.state.screen = "limited"; host.draw(); });
+  }
+
+  function nextRound() {
+    host.invoke("limited_next", { id: m.rounds.id }).then((view) => { m.rounds = view; host.draw(); }).catch((e) => { m.status = String(e); host.draw(); });
+  }
+
+  function keep() {
+    host.invoke("limited_keep", { id: m.rounds.id }).then(() => { m.status = "Your deck is among your decks."; host.draw(); }).catch((e) => { m.status = String(e); host.draw(); });
+  }
+
+  // ---- the window's ---------------------------------------------------------------------------------------------------
+
+  function draw(stage, h) {
+    host = h;
+    if (m.screen === "rounds") drawRounds(stage); else drawStart(stage);
+  }
+
+  function key(e) {
+    const typingIn = e.target?.tagName === "INPUT";
+    if (e.key === "Escape") {
+      if (typingIn && e.target.value) { e.target.value = ""; m.q = ""; m.first = 0; m.pick = 0; host.draw(); return true; }
+      if (m.others) { m.others = false; host.draw(); return true; }
+      if (m.screen === "rounds") back(); else { window.Menus.state.screen = "main"; host.draw(); }
+      return true;
+    }
+    if (e.key === "Enter" && !typingIn) {
+      if (m.screen === "start") openIt(); else if (m.rounds && !m.rounds.over) { const b = document.querySelector("#stage .billet:not(:disabled)"); b?.click(); }
+      return true;
+    }
+    return false;
+  }
+
+  return { open, draw, key, updated, toRounds, state: m, back };
+})();

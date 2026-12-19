@@ -171,13 +171,13 @@ window.Menus = (() => {
     layer.append(title);
     if (inGame()) paused(layer);
     layer.append(billet("Play", 92, 404, 420, 112, () => leaveFirst("Leave the game in progress?", openSetup)));
-    const items = [["Settings", true, 586, () => { m.screen = "settings"; host.draw(); }], ["Decks", true, 806, openDecks], ["Draft and Sealed", false, 968], ["Online with friends", false, 1190]];
+    const items = [["Settings", true, 586, () => { m.screen = "settings"; host.draw(); }], ["Decks", true, 806, openDecks], ["Draft and Sealed", true, 968, () => window.Limited.open(host)], ["Online with friends", false, 1190]];
     for (const [name, live, x, go] of items) {
       const b = button(name, x, crackAt(x) + (live ? 12 : 22), live ? "item" : "item later", go);
       b.disabled = !live;
       layer.append(b);
     }
-    layer.append(word("later", 974, crackAt(974) + 60, "later-word"));
+    layer.append(word("later", 1196, crackAt(1196) + 60, "later-word"));
     layer.append(button("Quit", 24, 838, "corner", () => leaveFirst("Leave the game and quit?", () => host.invoke("quit"))));
     layer.append(button("Credits", 104, 838, "corner dim", () => { m.screen = "credits"; host.draw(); }));
     if (m.status) layer.append(word(m.status, 260, 846, "ember small"));
@@ -671,6 +671,7 @@ window.Menus = (() => {
       return;
     }
     if (m.screen === "decks") { window.Decks.draw(stage, host); return; }
+    if (m.screen === "limited") { window.Limited.draw(stage, host); return; }
     if (m.screen === "setup" && m.setup) setupTable(layer, stage);
     else if (m.screen === "picker" && m.pick) picker(layer, stage);
     else if (m.screen.startsWith("settings") && m.settings) window.Settings.draw(layer, stage, api);
@@ -682,6 +683,7 @@ window.Menus = (() => {
   // Enter starts (or chooses), Escape goes back
   function key(e) {
     if (m.screen === "decks") return window.Decks.key(e);
+    if (m.screen === "limited") return window.Limited.key(e);
     if (m.ask) {
       if (e.key === "Escape") { m.ask = null; host.draw(); }
       else if (e.key === "Enter") { const a = m.ask; m.ask = null; a.go(); }
@@ -715,5 +717,5 @@ window.Menus = (() => {
   // a newer version was downloaded: its number
   const updated = (version) => { m.update = version; host?.draw(); };
 
-  return { draw, key, load, updated, state: m, openSetup, tryDeck, build };
+  return { draw, key, load, updated, state: m, openSetup, tryDeck, build, host: () => host, limited: () => window.Limited.open(host) };
 })();

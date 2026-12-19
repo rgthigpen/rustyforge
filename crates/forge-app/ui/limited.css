@@ -1,0 +1,48 @@
+/* Where the draft and sealed screens' things are and how big: the same for every skin. Colors and fonts are in skins/. */
+
+/* what to open */
+.lm .lm-start { margin: 0; font-size: 54px; line-height: 1; white-space: nowrap; }
+.lm-link { height: auto; padding: 0 4px !important; line-height: 1.2; white-space: nowrap; transform-origin: left center; }
+.lm-row { left: 0; top: 0; width: 1440px; height: 520px; pointer-events: none; }
+.lm-row > * { pointer-events: auto; }
+.lm-pack { position: absolute; display: block; padding: 0 !important; }
+.lm-pack > svg { position: absolute; left: 0; top: 0; display: block; overflow: visible; }
+.lm-art { position: absolute; left: 8%; top: 25%; width: 84%; height: 44.8%; box-sizing: border-box; border: 3px solid #0b0c0e; background-size: cover; background-position: center; }
+.lm-code { position: absolute; left: 0; right: 0; top: 10%; text-align: center; line-height: 1; white-space: nowrap; }
+.lm-pname { position: absolute; left: 4px; right: 4px; top: 74%; text-align: center; line-height: 1.05; }
+.lm-pod { font-size: 52px; line-height: 1; }
+.lm-step { height: 56px; padding: 0 6px !important; font-size: 54px; line-height: 56px; text-align: center !important; }
+.lm-event-name { font-size: 30px; line-height: 1; }
+.lm-label { font-size: 22px; }
+.lm-note { font-size: 24px; white-space: nowrap; }
+.lm-note.big { font-size: 28px; }
+.lm-note.wait { font-size: 20px; }
+.lm-input { box-sizing: border-box; border: 0; padding: 2px 4px; background: transparent; font-size: 22px; line-height: 27px; outline: none; user-select: text; -webkit-user-select: text; }
+.lm-others { display: flex; flex-direction: column; gap: 2px; padding: 8px 14px; z-index: 10; }
+.lm-other { display: flex; align-items: center; gap: 16px; }
+.lm-other .format { height: 36px; line-height: 36px; font-size: 21px; }
+.lm-other .leave { width: 36px; height: 36px; font-size: 26px; line-height: 36px; text-align: center !important; }
+
+/* a stud: a seat at the table, or a game won */
+.lm-stud { position: absolute; box-sizing: border-box; border-radius: 50%; text-align: center; pointer-events: none; font-size: 19px; }
+.lm-stud.small { pointer-events: none; }
+
+/* the draft's plate */
+.dk-part > .lm-word, .dk-part > .lm-stud, .dk-part > .lm-arrow { pointer-events: none; }
+.lm-title { font-size: 54px; line-height: 1; white-space: nowrap; }
+.lm-sub { font-size: 26px; line-height: 1; white-space: nowrap; }
+.lm-seat { font-size: 18px; line-height: 1; white-space: nowrap; }
+.lm-n { font-size: 28px; line-height: 1; }
+.lm-arrow { position: absolute; }
+.lm-left { font-size: 28px; line-height: 1.2; white-space: nowrap; }
+.lm-land { font-size: 34px; line-height: 1; width: 46px; }
+.lm-heading { font-size: 42px; line-height: 1.2; white-space: nowrap; }
+.lm-event { font-size: 24px; line-height: 1; white-space: nowrap; }
+
+/* the rounds */
+.lm-round { white-space: nowrap; transform-origin: left center; line-height: 1; }
+.lm-seatname { font-size: 30px; line-height: 1; white-space: nowrap; }
+.lm-seatname.bye { font-size: 22px; }
+.lm-me { font-size: 60px; line-height: 1; white-space: nowrap; }
+.lm-stand { font-size: 24px; line-height: 1; white-space: nowrap; }
+.lm .billet > span, .dk-part > .billet > span { white-space: nowrap; }

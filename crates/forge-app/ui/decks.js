@@ -34,6 +34,8 @@ window.Decks = (() => {
     draft: null, saved: "", view: null,
     q: "", base: "", mode: {}, page: 0, found: null, by: "mv",
     look: null, adv: null, imp: null, armed: null, lists: { sets: [] },
+    // a draft or the deck built from a pool (limited.js): { kind: "draft" | "build", id, api, ... }, else null
+    lim: null,
     status: "", ask: null, busy: false, types: false,
     // the results pulled down over the deck, kept in the settings
     browse: false,
@@ -47,12 +49,16 @@ window.Decks = (() => {
 
   // ---- the deck ------------------------------------------------------------------------------------------------
 
-  const commanderKind = () => s.draft && s.draft.kind !== "duel" && s.draft.kind !== "ffa";
+  const drafting = () => s.lim?.kind === "draft";
+  const building = () => s.lim?.kind === "build";
+  const BASICS = ["Plains", "Island", "Swamp", "Mountain", "Forest"];
+  const commanderKind = () => !s.lim && s.draft && s.draft.kind !== "duel" && s.draft.kind !== "ffa";
   const strip = (d) => JSON.stringify({ ...d, id: undefined });
   const dirty = () => !s.saved || strip(s.draft) !== s.saved;
   const isOath = () => s.draft?.kind === "oathbreaker";
 
   function startQuery() {
+    if (s.lim) return "";
     const d = s.draft;
     if (!commanderKind()) return d.format && d.format !== "Any" ? `f:${FKEY[d.format] ?? d.format.toLowerCase()} ` : "";
     const f = FKEY[d.kind] ? `f:${FKEY[d.kind]}` : "";
@@ -62,6 +68,7 @@ window.Decks = (() => {
 
   function open(h, id) {
     host = h;
+    s.lim = null;
     s.busy = true;
     s.status = ""; s.wrote = "";
     window.Menus.state.screen = "decks";
@@ -99,6 +106,7 @@ window.Decks = (() => {
   function changed() {
     paintDeck();
     check();
+    if (building()) persist();
   }
 
   const section = (which) => (which === "side" ? s.draft.side : which === "commander" ? s.draft.commander : s.draft.main);
@@ -110,6 +118,7 @@ window.Decks = (() => {
 
   // one more (or less) of a card in a section; a new line gets the printing given, else the card's default
   function bump(name, d, which = "main", print = null) {
+    if (building()) { moveCard(name, d, which); return; }
     const list = section(which);
     let line = list.find((l) => l.name === name);
     const card = cardOf(name);
@@ -145,6 +154,8 @@ window.Decks = (() => {
 
   // ---- the search ----------------------------------------------------------------------------------------------
 
+  // a pool is searched by itself: the names of the cards that are in it
+  const within = () => (building() ? { within: [...new Set(s.draft.side.filter((l) => l.count > 0).map((l) => l.name))] } : {});
   let searching = 0;
   let typing = 0;
   const per = () => (commanderKind() ? 7 : 14);
@@ -152,7 +163,7 @@ window.Decks = (() => {
   function search() {
     const n = ++searching;
     const down = s.browse;
-    return host.invoke("search_cards", { query: s.q, page: down ? 0 : s.page, per: down ? window.Browse.PER : per() }).then((r) => {
+    return host.invoke("search_cards", { query: s.q, page: down ? 0 : s.page, per: down ? window.Browse.PER : per(), ...within() }).then((r) => {
       if (n !== searching) return;
       s.found = r;
       r.browse = down;
@@ -167,7 +178,7 @@ window.Decks = (() => {
   function lookAhead() {
     const q = s.q;
     if (ahead?.q === q) return;
-    host.invoke("search_cards", { query: q, page: 0, per: window.Browse.PER }).then((r) => { ahead = { q, r }; }).catch(() => {});
+    host.invoke("search_cards", { query: q, page: 0, per: window.Browse.PER, ...within() }).then((r) => { ahead = { q, r }; }).catch(() => {});
   }
 
   // what is found already is shown at once the other way round: false if there is nothing to show yet
@@ -322,14 +333,15 @@ window.Decks = (() => {
     const layer = el("div", "layer menus decks");
     stage.append(layer);
     nodes = { layer };
-    buildSearchBox(layer);
+    if (!drafting()) buildSearchBox(layer);
     nodes.panel = part(layer, "dk-panel");
     nodes.results = part(layer, "dk-results");
     nodes.deck = part(layer, "dk-deck");
-    buildHead(layer);
-    buildHandle(layer);
+    if (!drafting()) buildHead(layer);
+    if (!drafting()) buildHandle(layer);
     const corner = el("div", "dk-corner", { left: "14px", top: "838px" });
-    for (const [text, go] of [["Back", leave], ["Import", () => openImport("import")], ["Export", () => openImport("export")], ["Stats", toggleStats]]) {
+    const buttons = s.lim ? [["Leave", leave], ["Stats", toggleStats]] : [["Back", leave], ["Import", () => openImport("import")], ["Export", () => openImport("export")], ["Stats", toggleStats]];
+    for (const [text, go] of buttons) {
       const b = el("button", "corner", null, text);
       b.onclick = go;
       if (text === "Stats") nodes.statsButton = b;
@@ -347,11 +359,12 @@ window.Decks = (() => {
 
   // the search box: clearly a box to search in, with a magnifier and a caret
   function buildSearchBox(layer) {
-    layer.append(el("div", "dk-qwell", { left: "20px", top: "14px", width: "308px", height: "94px" }));
-    layer.insertAdjacentHTML("beforeend", `<svg class="dk-glass" width="26" height="26" viewBox="0 0 34 34" aria-hidden="true" style="left:30px;top:24px"><circle cx="14" cy="14" r="10" fill="none" stroke-width="3.5"></circle><path d="M22 22l9 9" stroke-width="4.5" stroke-linecap="round"></path></svg>`);
-    const q = el("textarea", "dk-query", { left: "62px", top: "18px", width: "260px", height: "84px" });
-    q.setAttribute("aria-label", "Search cards (Scryfall syntax)");
-    q.placeholder = "Search cards";
+    const pool = building();
+    layer.append(el("div", "dk-qwell" + (pool ? " pool" : ""), { left: "20px", top: "14px", width: "308px", height: pool ? "52px" : "94px" }));
+    layer.insertAdjacentHTML("beforeend", `<svg class="dk-glass" width="26" height="26" viewBox="0 0 34 34" aria-hidden="true" style="left:30px;top:${building() ? 25 : 24}px"><circle cx="14" cy="14" r="10" fill="none" stroke-width="3.5"></circle><path d="M22 22l9 9" stroke-width="4.5" stroke-linecap="round"></path></svg>`);
+    const q = el("textarea", "dk-query", { left: "62px", top: pool ? "20px" : "18px", width: "260px", height: pool ? "36px" : "84px" });
+    q.setAttribute("aria-label", pool ? "Search your pool" : "Search cards (Scryfall syntax)");
+    q.placeholder = pool ? "Search your pool" : "Search cards";
     q.spellcheck = false;
     q.value = s.q;
     q.oninput = () => setQ(q.value.replace(/\n/g, " "), false);
@@ -368,6 +381,7 @@ window.Decks = (() => {
     const L = nodes.panel;
     if (!L) return;
     L.replaceChildren();
+    if (s.lim) { if (drafting()) tablePanel(L); else poolPanel(L); return; }
     const q = s.q;
     const f = s.found;
     const bad = f?.bad ?? [];
@@ -476,8 +490,15 @@ window.Decks = (() => {
 
   // a result: the card, how many of it are in the deck as a badge, and a word if it can't be played yet. `i` says its tilt.
   function result(L, c, i, x, y, size) {
-    const inDeck = [...s.draft.main, ...s.draft.side].filter((l) => l.name === c.name).reduce((n, l) => n + l.count, 0);
-    const full = inDeck >= mostOf(c) || s.draft.commander.some((l) => l.name === c.name);
+    if (building()) {
+      // a card of the pool, as that printing, with how many of it are left
+      const line = s.draft.side.find((l) => l.name === c.name);
+      if (line?.set) c = { ...c, img: `c|${c.name}||${line.set}|${line.art ?? ""}` };
+    }
+    const inDeck = building()
+      ? s.draft.side.filter((l) => l.name === c.name).reduce((n, l) => n + l.count, 0)
+      : [...s.draft.main, ...s.draft.side].filter((l) => l.name === c.name).reduce((n, l) => n + l.count, 0);
+    const full = building() ? false : inDeck >= mostOf(c) || s.draft.commander.some((l) => l.name === c.name);
     const later = !c.playable;
     card(L, c, size, x, y, TILT[i % TILT.length], {
       op: full ? 0.42 : 1, look: later ? "dim" : s.armed != null ? "usable" : undefined,
@@ -492,7 +513,7 @@ window.Decks = (() => {
       },
       look2: () => lookAt(c.name),
     });
-    if (inDeck) badge(L, inDeck, x - 9, y + Math.round(size * 1.4) - 29);
+    if (building() ? inDeck > 1 : inDeck) badge(L, inDeck, x - 9, y + Math.round(size * 1.4) - 29);
     if (later) L.append(el("div", "dk-later", { left: px(x - 10), top: px(y + Math.round(size * 1.4) + 2), width: px(size + 20) }, "can't be played yet"));
   }
 
@@ -500,6 +521,7 @@ window.Decks = (() => {
   function paintResults(name) {
     const L = nodes.results;
     if (!L) return;
+    if (drafting()) { paintPack(L); return; }
     if (s.browse) {
       if (grid && L.contains(grid.box)) paintCells(name);
       else if (s.found?.browse) paintGrid(s.found);
@@ -531,6 +553,7 @@ window.Decks = (() => {
     const L = nodes.results;
     if (!L) return;
     const B = window.Browse;
+    const keepTop = s.keep && grid ? grid.box.scrollTop : 0;
     L.replaceChildren();
     const box = el("div", "dk-grid");
     const content = el("div", "dk-grid-content", { height: px(B.heightOf(r.count)) });
@@ -539,7 +562,10 @@ window.Decks = (() => {
     const nub = el("button", "dk-nub");
     nub.setAttribute("aria-label", "Scroll the cards");
     L.append(box, track, nub);
-    const g = { box, content, track, nub, count: r.count, query: s.q, pages: new Map([[0, r.cards]]), asked: new Set([0]), cells: new Map(), known: new Map(r.cards.map((c) => [c.name, c])), queued: false };
+    // a card moved between the pool and the deck leaves the rows where they are
+    if (keepTop) box.scrollTop = keepTop;
+    s.keep = false;
+    const g = { box, content, track, nub, count: r.count, query: s.q, within: within(), pages: new Map([[0, r.cards]]), asked: new Set([0]), cells: new Map(), known: new Map(r.cards.map((c) => [c.name, c])), queued: false };
     grid = g;
     box.onscroll = () => {
       if (g.queued) return;
@@ -586,7 +612,7 @@ window.Decks = (() => {
 
   function more(g, page) {
     g.asked.add(page);
-    host.invoke("search_cards", { query: g.query, page, per: window.Browse.PER }).then((r) => {
+    host.invoke("search_cards", { query: g.query, page, per: window.Browse.PER, ...g.within }).then((r) => {
       if (g !== grid) return;
       g.pages.set(page, r.cards);
       for (const c of r.cards) g.known.set(c.name, c);
@@ -622,7 +648,7 @@ window.Decks = (() => {
     const name = el("input", "dk-name");
     name.setAttribute("aria-label", "Deck name");
     name.value = s.draft.name;
-    name.oninput = () => { s.draft.name = name.value; paintDeck(); };
+    name.oninput = () => { s.draft.name = name.value; paintDeck(); if (building()) persist(); };
     layer.append(name);
     nodes.name = name;
     headAt();
@@ -632,7 +658,7 @@ window.Decks = (() => {
   function headAt() {
     const cmd = commanderKind();
     nodes.name.className = "dk-name" + (s.browse ? " strip" : cmd ? " small" : "");
-    Object.assign(nodes.name.style, s.browse ? { left: "376px", top: "822px", width: "300px" } : cmd ? { left: "1196px", top: "200px", width: "240px" } : { left: "376px", top: "414px", width: "300px" });
+    Object.assign(nodes.name.style, s.browse ? { left: "376px", top: "822px", width: "300px" } : cmd ? { left: "1196px", top: "200px", width: "240px" } : { left: "376px", top: "414px", width: building() ? px(nameWidth()) : "300px" });
   }
 
   // the handle on the crack: the only way to pull the results down over the deck and back
@@ -718,6 +744,7 @@ window.Decks = (() => {
     if (nodes.name && document.activeElement !== nodes.name) nodes.name.value = d.name;
     nodes.statsButton?.classList.toggle("on", s.stats.on);
     nodes.statsButton?.setAttribute("aria-pressed", s.stats.on ? "true" : "false");
+    if (s.lim && !s.browse) { limitedDeck(L, was); return; }
     if (s.browse) { deckStrip(L); tally(L); return; }
     // the format, or the Commander variants along the crack
     if (cmd) {
@@ -787,7 +814,7 @@ window.Decks = (() => {
   // the deck while the results are pulled down: how many cards, how many in each group of the piles, and Save if it is not
   function deckStrip(L) {
     const v = s.view;
-    const count = v?.count ?? 0, target = v?.target ?? (commanderKind() ? 100 : 60);
+    const count = building() ? mainCount() : v?.count ?? 0, target = building() ? 40 : v?.target ?? (commanderKind() ? 100 : 60);
     const row = el("div", "dk-strip", { left: "702px", top: "816px", width: "724px" });
     const box = el("div", "dk-count");
     box.setAttribute("aria-label", `${count} of ${target} cards`);
@@ -799,7 +826,12 @@ window.Decks = (() => {
       curve.append(one);
     }
     row.append(box, curve);
-    if (dirty()) {
+    if (building()) {
+      const b = el("button", "mbutton underlined dk-strip-save", null, "Ready");
+      b.disabled = mainCount() < 40;
+      b.onclick = ready;
+      row.append(b);
+    } else if (dirty()) {
       const b = el("button", "mbutton underlined dk-strip-save", null, v?.readOnly ? "Save a copy" : "Save");
       b.onclick = save;
       row.append(b);
@@ -1100,7 +1132,7 @@ window.Decks = (() => {
     const cmd = commanderKind();
     const groups = groupsOf(v);
     const side = v.side.map((c, i) => ({ c, i, which: "side" })).sort((a, b) => (a.c.mv ?? 0) - (b.c.mv ?? 0) || a.c.name.localeCompare(b.c.name));
-    if (side.length || !cmd) groups.push({ k: "side", es: side, total: side.reduce((n, e) => n + e.c.count, 0) });
+    if (!s.lim && (side.length || !cmd)) groups.push({ k: "side", es: side, total: side.reduce((n, e) => n + e.c.count, 0) });
     const top = cmd ? 330 : 548, foot = cmd ? 322 : 540, bottom = 892, x0 = 384, x1 = cmd ? 1190 : 1180;
     // the biggest cards that let every pile fit, long piles going on in a next column
     let size = cmd ? 100 : 118, cols = [];
@@ -1141,13 +1173,13 @@ window.Decks = (() => {
         const ce = card(L, c, size, x, y, 0, {
           look: c.playable === false ? "dim" : undefined,
           title: `${c.name}${c.count > 1 ? " ×" + c.count : ""}${bad ? "\n" + bad : ""}${c.playable === false ? "\ncan't be played yet" : ""}`,
-          onclick: (ev) => lookOr(`${e.which} ${c.name}`, c.name, () => bump(c.name, -1, e.which), ev),
+          onclick: drafting() ? (ev) => lookAt(c.name, ev.currentTarget) : (ev) => lookOr(`${e.which} ${c.name}`, c.name, () => bump(c.name, -1, e.which), ev),
           look2: () => lookAt(c.name),
         });
         ce.dataset.k = `${e.which}|${c.name}`;
         if (bad) ember(L, x + 4, y + 2, size - 8, last ? cardH - 4 : strip - 2);
         if (c.count > 1 || bad) badge(L, c.count, x - (cmd ? 15 : 22), y - (cmd ? 2 : 1), cmd ? 23 : 26, !!bad);
-        if (step >= size + 40) {
+        if (step >= size + 40 && !s.lim) {
           const code = el("button", "dk-code", { left: px(x + size + 2), top: px(y + 2) }, c.set ?? "");
           code.setAttribute("aria-label", `${c.name}: printing ${c.set}. Choose another`);
           code.onclick = (ev) => lookAt(c.name, ev.currentTarget);
@@ -1199,6 +1231,7 @@ window.Decks = (() => {
   }
 
   function leave() {
+    if (s.lim) { leaveLimited(); return; }
     if (s.draft && dirty() && (s.draft.main.length || s.draft.commander.length)) {
       s.ask = { text: "Leave without saving?", yes: "Leave", no: "Stay", go: really };
       paintAsk();
@@ -1209,6 +1242,7 @@ window.Decks = (() => {
 
   function really() {
     s.ask = null;
+    s.lim = null;
     s.draft = null;
     s.imp = null;
     window.Menus.state.screen = "main";
@@ -1234,10 +1268,11 @@ window.Decks = (() => {
   const DOUBLE = 350, SLOWEST = 900;
   const again = (e) => { const gap = performance.now() - first.at; return gap < DOUBLE || (e?.detail === 2 && gap < SLOWEST); };
   let first = null;
-  function lookOr(key, name, act, ev) {
+  // `o.take`: the close look has a Take button that does `act` (the draft); `o.hint`: the printing to show, {set, art}
+  function lookOr(key, name, act, ev, o = {}) {
     if (first?.key === key && again(ev)) { second(); return; }
     first = { key, at: performance.now(), act };
-    lookAt(name, ev?.currentTarget);
+    lookAt(name, ev?.currentTarget, o.take ? act : null, o.hint);
   }
 
   // the second of two quick clicks
@@ -1255,14 +1290,14 @@ window.Decks = (() => {
   }, true);
 
   let looking = 0;
-  function lookAt(name, from) {
+  function lookAt(name, from, take = null, hint = null) {
     const n = ++looking;
     // where the card was that is looked at: the big one grows from there
     const where = from && window.Motion.on() && !s.look ? window.Motion.rect(from) : null;
     host.invoke("card_detail", { name }).then((c) => {
       if (n !== looking) return;
       const line = [...s.draft.main, ...s.draft.side, ...s.draft.commander].find((l) => l.name === name);
-      const shownSet = line?.set ? { set: line.set, art: line.art } : null;
+      const shownSet = line?.set ? { set: line.set, art: line.art } : hint;
       let pick = c.default ?? 0;
       if (shownSet) {
         const num = (shownSet.art ?? "").replace(/^\[|\]$/g, "");
@@ -1270,7 +1305,7 @@ window.Decks = (() => {
         const anyInSet = c.printings.findIndex((p) => p.set.toLowerCase() === shownSet.set.toLowerCase());
         pick = at >= 0 ? at : anyInSet >= 0 ? anyInSet : pick;
       }
-      s.look = { card: c, pick, page: Math.floor(pick / 16) };
+      s.look = { card: c, pick, page: Math.floor(pick / 16), take };
       paintLook(where ?? true);
     }).catch((e) => { s.status = String(e); paintPanel(); });
   }
@@ -1322,13 +1357,25 @@ window.Decks = (() => {
       row.append(less, el("div", "dk-step-n" + (n ? " on" : ""), { fontSize: px(size) }, String(n)), more);
       L.append(row);
     };
-    stepper("Deck", "main", 548, 84);
-    stepper("Sideboard", "side", 650, 60);
+    if (building()) limitedStepper(L, c);
+    else if (!s.lim) {
+      stepper("Deck", "main", 548, 84);
+      stepper("Sideboard", "side", 650, 60);
+    }
+    if (s.look.take) {
+      L.append(billet("Take", 1168, 706, 268, 60, () => {
+        const t = s.look.take;
+        first = null;
+        looking += 1;
+        closeLook();
+        t();
+      }));
+    }
     if (!c.playable) L.append(el("div", "dk-badnote", { left: "62px", top: "760px", width: "340px" }, "can't be played yet"));
-    L.append(el("div", "dk-tag", { left: "454px", top: "24px" }, "printing"));
+    if (!s.lim) L.append(el("div", "dk-tag", { left: "454px", top: "24px" }, "printing"));
     const PER = 16, pages = Math.max(1, Math.ceil(P.length / PER)), page = s.look.page % pages;
     const GEMS = { C: "c", U: "u", R: "r", M: "m", S: "s", L: "c", T: "c" };
-    P.slice(page * PER, page * PER + PER).forEach((p, j) => {
+    (s.lim ? [] : P.slice(page * PER, page * PER + PER)).forEach((p, j) => {
       const i = page * PER + j, x = 452 + (j % 8) * 114, y = 56 + Math.floor(j / 8) * 226, on = i === pick;
       card(L, { ...c, img: p.img }, 96, x, y, [-1, 0.8, -0.4, 1.2, -0.8, 0.4, 1, -1.2][j % 8], {
         look: on ? "target" : undefined,
@@ -1346,21 +1393,21 @@ window.Decks = (() => {
       lab.append(top, el("div", "dk-print-year", null, String(p.year)));
       L.append(lab);
     });
-    if (pages > 1) {
+    if (pages > 1 && !s.lim) {
       const next = el("button", "dk-next", { left: "1376px", top: "230px" }, "›");
       next.setAttribute("aria-label", "More printings");
       next.onclick = () => { s.look.page = (page + 1) % pages; paintLook(); };
       L.append(next);
     }
-    L.append(el("div", "dk-tag", { left: "454px", top: "524px" }, "may be played in"));
+    if (!s.lim) L.append(el("div", "dk-tag", { left: "454px", top: "524px" }, "may be played in"));
     const fm = el("div", "dk-formats", { left: "452px", top: "552px", width: "900px" });
-    for (const f of c.formats) {
+    for (const f of s.lim ? [] : c.formats) {
       const w = el("span", "dk-legal " + f.legal.replace(" ", "-"), null, f.name);
       w.setAttribute("aria-label", `${f.name}: ${f.legal}`);
       fm.append(w);
     }
     L.append(fm);
-    if (c.text) L.append(el("div", "dk-rules", { left: "454px", top: "690px", width: "690px" }, c.text.replace(/\n\/\/\n/g, "\n—\n")));
+    if (c.text) L.append(el("div", "dk-rules", { left: "454px", top: s.lim ? "60px" : "690px", width: "690px" }, c.text.replace(/\n\/\/\n/g, "\n—\n")));
     L.append(button("Close", 1168, 836, "underlined", closeLook, { width: "268px", textAlign: "center" }));
   }
 
@@ -1506,7 +1553,7 @@ window.Decks = (() => {
 
   // a dropped file, by the app's drag-and-drop event
   function dropped(paths) {
-    if (!s.draft || !paths?.length) return;
+    if (!s.draft || s.lim || !paths?.length) return;
     if (!s.imp || s.imp.tab !== "import") s.imp = { tab: "import", text: "", source: "pasted", read: null, style: "dck", out: "", note: "" };
     host.invoke("read_deck_file", { path: paths[0] }).then((f) => readText(f.text, "from " + f.name)).catch((e) => { s.imp.note = String(e); host.draw(); });
   }
@@ -1731,10 +1778,312 @@ window.Decks = (() => {
     }).catch(() => {});
   }
 
+  // ---- draft and sealed (limited.js) -------------------------------------------------------------------------------
+  // The same screen with other things on it. A draft: the table and which way the packs go on the plate, the pack over the
+  // crack where the results are, and your picks as the piles of the deck. A pool: the pool is what the search finds (the
+  // search only looks in it), the lands are chosen on the plate, and the deck is the piles. A card is looked at by one
+  // click and taken (or moved between the pool and the deck) by two, as everywhere here.
+
+  const mainCount = () => s.draft.main.reduce((n, l) => n + l.count, 0);
+  const poolCount = () => s.draft.side.reduce((n, l) => n + l.count, 0);
+  const nameWidth = () => Math.max(120, Math.min(420, window.Skin.fit(s.draft.name || "Deck", 42).w - 6));
+  const fresh = (name) => ({ id: null, name, kind: "duel", format: "Any", main: [], side: [], commander: [], meta: [], extra: [], limited: true });
+
+  function clearScreen() {
+    Object.assign(s, { look: null, adv: null, imp: null, armed: null, page: 0, mode: {}, ask: null, types: false, by: "mv", q: "", busy: false, status: "", found: null, view: null });
+    s.stats.on = false;
+    grid = null;
+    first = null;
+  }
+
+  // a draft: `ev` is what the app says of it (the pack, your picks, the table); `api` is what limited.js does when you
+  // pick the last card (`over`) or leave
+  function openDraft(h, ev, api) {
+    host = h;
+    window.Menus.state.screen = "decks";
+    clearScreen();
+    s.lim = { kind: "draft", id: ev.id, ev, api, busy: false };
+    s.draft = fresh("");
+    s.view = draftView(ev);
+    s.browse = false;
+    host.draw();
+  }
+
+  // the picks as the piles want them: a line for each card, with how many there are
+  function draftView(ev) {
+    const lines = [];
+    for (const c of ev.picks) {
+      const l = lines.find((x) => x.name === c.name);
+      if (l) l.count += 1; else lines.push({ ...c, count: 1 });
+    }
+    return { main: lines, side: [], commander: [], count: ev.picks.length, target: ev.total };
+  }
+
+  // the colors of what has been picked, how many cards of each
+  function tablePanel(L) {
+    const ev = s.lim.ev, n = ev.seats.length;
+    L.append(el("div", "lm-word lm-title", { left: "26px", top: "30px" }, `Pack ${ev.round}`));
+    L.append(el("div", "lm-word lm-sub", { left: "30px", top: "92px" }, `pick ${ev.pick} of ${ev.of}`));
+    ev.seats.forEach((name, i) => {
+      const a = Math.PI / 2 + (i * 2 * Math.PI) / n, c = Math.cos(a), x = 172 + c * 108, y = 268 + Math.sin(a) * 92;
+      const stud = el("div", "lm-stud" + (i === 0 ? " hot" : ""), { left: px(x - 17), top: px(y - 17), width: "34px", height: "34px", lineHeight: "34px" }, i === 0 ? "" : name[0]);
+      stud.setAttribute("role", "img");
+      stud.setAttribute("aria-label", name);
+      L.append(stud);
+      if (i) L.append(el("div", "lm-word lm-seat", { left: px(x + (c > 0.3 ? 22 : c < -0.3 ? -22 - name.length * 8.5 : -name.length * 4.4)), top: px(y + (Math.abs(c) <= 0.3 ? -38 : -9)) }, name));
+    });
+    // which way the packs go: an arrow at the middle of the table, pointing left or right
+    const left = ev.direction === "left";
+    L.insertAdjacentHTML("beforeend", `<svg class="lm-arrow" width="44" height="28" viewBox="0 0 44 28" aria-hidden="true" style="left:150px;top:244px${left ? ";transform:rotate(180deg)" : ""}"><path d="M5 14H37M26 4L38 14 26 24" fill="none" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"></path></svg>`);
+    L.append(el("div", "lm-word lm-note", { left: "122px", top: "292px" }, `passing ${ev.direction}`));
+    L.append(el("div", "lm-word lm-note", { left: "28px", top: "438px" }, "your colors"));
+    const have = {};
+    for (const c of ev.picks) for (const k of c.colors ?? "") have[k] = (have[k] ?? 0) + 1;
+    [..."WUBRG"].filter((k) => have[k]).forEach((k, i) => {
+      const p = window.Table.pip(k, 30, "mpip");
+      Object.assign(p.style, { position: "absolute", left: px(30 + i * 74), top: "466px" });
+      p.setAttribute("aria-label", `${have[k]} ${COLOR[k]}`);
+      L.append(p, el("div", "lm-word lm-n", { left: px(68 + i * 74), top: "468px" }, String(have[k])));
+    });
+  }
+
+  // the pack, over the crack
+  function paintPack(L) {
+    L.replaceChildren();
+    const pack = s.lim.ev.pack, n = pack.length;
+    const lay = n > 16 ? { per: 10, size: 92, dx: 100, dy: 138 } : n > 14 ? { per: 8, size: 110, dx: 124, dy: 178 } : { per: 7, size: 118, dx: 148, dy: 184 };
+    pack.forEach((c, i) => {
+      const x = 384 + (i % lay.per) * lay.dx, y = 24 + Math.floor(i / lay.per) * lay.dy;
+      const hint = { set: c.set, art: `[${c.number}]` };
+      card(L, c, lay.size, x, y, TILT[i % TILT.length], {
+        title: c.name,
+        onclick: (ev) => {
+          const e = ev.currentTarget, at = window.Motion.on() ? window.Motion.rect(e) : null;
+          lookOr(`pack ${c.i}`, c.name, () => take(c, e, at), ev, { take: true, hint });
+        },
+        look2: () => lookAt(c.name, null, null, hint),
+      });
+    });
+  }
+
+  // a card of the pack is taken: it is in your picks at once, and flies there; the next pack comes when the app has
+  // let the others pick
+  function take(c, from, at) {
+    const l = s.lim;
+    if (!l || l.busy) return;
+    l.busy = true;
+    const ev = l.ev, M = window.Motion;
+    ev.picks = [...ev.picks, c];
+    ev.pack = ev.pack.filter((x) => x.i !== c.i);
+    s.view = draftView(ev);
+    paintResults();
+    paintDeck();
+    paintPanel();
+    if (at) {
+      const to = nodes.deck.querySelector(`:scope > .card[data-k="main|${c.name.replace(/"/g, '\\"')}"]`);
+      if (to) M.flight(from, at, M.place(to), { time: 200 });
+    }
+    host.invoke("limited_pick", { id: l.id, index: c.i }).then((next) => {
+      l.busy = false;
+      if (s.lim !== l) return;
+      if (next.phase === "draft") acceptPack(next); else l.api.over(next);
+    }).catch((e) => {
+      l.busy = false;
+      s.status = String(e);
+      host.invoke("limited_open", { id: l.id }).then((v) => { if (s.lim === l && v.phase === "draft") acceptPack(v); }).catch(() => {});
+    });
+  }
+
+  function acceptPack(next) {
+    const l = s.lim;
+    l.ev = next;
+    s.view = draftView(next);
+    paintPanel();
+    paintResults();
+    paintDeck();
+    // the pack comes from the seat that passes to us: from the right when packs go left
+    const side = next.direction === "left" ? 1 : -1;
+    window.Motion.go(nodes.results, [{ transform: `translateX(${side * 150}px)`, opacity: 0 }, { transform: "none", opacity: 1 }], 200, { kind: "pack" });
+  }
+
+  // a deck to build: `data` is the pool and the deck so far, `api` what limited.js does when it is ready or left
+  function openBuild(h, data, api) {
+    host = h;
+    window.Menus.state.screen = "decks";
+    clearScreen();
+    s.lim = { kind: "build", id: data.id, event: data.name, api, lands: data.lands ?? [], timer: 0 };
+    s.draft = data.draft;
+    s.draft.limited = true;
+    s.browse = !!window.Menus.state.settings?.browse;
+    host.draw();
+    check();
+    search();
+  }
+
+  // the deck is kept a moment after it changed, and when it is left
+  function persist() {
+    const l = s.lim;
+    if (l?.kind !== "build") return;
+    clearTimeout(l.timer);
+    l.timer = setTimeout(() => host.invoke("limited_deck", { id: l.id, draft: s.draft }).catch(() => {}), 350);
+  }
+
+  // a card goes from the pool to the deck (`d` > 0) or back; the basic lands are not in the pool, there are always more
+  function moveCard(name, d, which) {
+    if (which !== "main") return;
+    const D = s.draft, basic = BASICS.includes(name);
+    const takeOne = (list, line) => { line.count -= 1; if (line.count <= 0) list.splice(list.indexOf(line), 1); };
+    const give = (list, src) => {
+      let t = list.find((l) => l.name === src.name && l.set === src.set && l.art === src.art);
+      if (!t) { t = { name: src.name, count: 0, set: src.set, art: src.art }; list.push(t); }
+      t.count += 1;
+    };
+    if (d > 0) {
+      const src = D.side.find((l) => l.name === name && l.count > 0);
+      const from = src ?? (basic ? s.lim.lands.find((l) => l.name === name) ?? { name, set: null, art: null } : null);
+      if (!from) return;
+      give(D.main, from);
+      if (src) takeOne(D.side, src);
+    } else {
+      const src = D.main.find((l) => l.name === name);
+      if (!src) return;
+      const was = { ...src };
+      takeOne(D.main, src);
+      if (!basic) give(D.side, was);
+    }
+    s.keep = true;
+    changed();
+    search();
+  }
+
+  // the left plate of a pool: how many cards are left, the colors that look only among them, the lands, build for me
+  function poolPanel(L) {
+    const n = poolCount();
+    L.append(el("div", "lm-word lm-left", { left: "24px", top: "80px" }, `${n} ${n === 1 ? "card" : "cards"} left`));
+    tag(L, "color", 28, 134);
+    const t = Q.termIn(s.q, ["c"]);
+    const have = t ? Q.letters(t.v).toUpperCase() : "";
+    ["W", "U", "B", "R", "G", "C"].forEach((k, i) => {
+      const on = k === "C" ? have === "C" : have.includes(k);
+      mark(L, { cls: "m-pip", on, x: 26 + i * 40, y: 158, d: 30, fs: 18, ch: G[k], bg: `var(--pip-${k})`, label: "color " + COLOR[k],
+        click: () => {
+          const next = k === "C" ? (have === "C" ? "" : "C") : [..."WUBRG"].filter((x) => (x === k ? !have.includes(x) : have.includes(x))).join("");
+          setQ(Q.rewrite(s.q, ["c"], next ? "c" + (t ? t.op : ":") + next.toLowerCase() : null));
+        } });
+    });
+    tag(L, "lands", 28, 228);
+    BASICS.forEach((name, i) => {
+      const y = 254 + i * 52, k = "WUBRG"[i];
+      const n2 = s.draft.main.filter((l) => l.name === name).reduce((a, l) => a + l.count, 0);
+      const p = window.Table.pip(k, 34, "mpip");
+      Object.assign(p.style, { position: "absolute", left: "30px", top: px(y) });
+      p.setAttribute("aria-label", name);
+      L.append(p);
+      const less = el("button", "lm-step", { left: "86px", top: px(y - 12) }, "−");
+      less.setAttribute("aria-label", `One ${name} less`);
+      less.disabled = !n2;
+      less.onclick = () => bump(name, -1, "main");
+      const more = el("button", "lm-step", { left: "178px", top: px(y - 12) }, "+");
+      more.setAttribute("aria-label", `One ${name} more`);
+      more.onclick = () => bump(name, 1, "main");
+      L.append(less, el("div", "lm-word lm-land" + (n2 ? " on" : ""), { left: px(n2 > 9 ? 132 : 140), top: px(y + 2) }, String(n2)), more);
+    });
+    L.append(button("Build it for me", 24, 536, "underlined", suggest));
+    if (s.status) L.append(el("div", "dk-badnote", { left: "26px", top: "690px", width: "300px" }, s.status));
+  }
+
+  function suggest() {
+    const l = s.lim;
+    host.invoke("limited_suggest", { id: l.id }).then((d) => {
+      if (s.lim !== l) return;
+      s.draft.main = d.main;
+      s.draft.side = d.side;
+      s.draft.name = d.name;
+      changed();
+      search();
+    }).catch((e) => { s.status = String(e); paintPanel(); });
+  }
+
+  // the deck of a pool, or the picks of a draft, under the crack
+  function limitedDeck(L, was) {
+    const draft = drafting(), n = draft ? s.lim.ev.picks.length : mainCount(), target = draft ? s.lim.ev.total : 40;
+    if (draft) L.append(el("div", "lm-word lm-heading", { left: "376px", top: "414px" }, "Your picks"));
+    else L.append(el("div", "lm-word lm-event", { left: px(376 + nameWidth() + 14), top: "436px" }, s.lim.event));
+    const ways = el("div", "dk-ways", { left: "990px", top: "424px" });
+    ways.setAttribute("role", "radiogroup");
+    for (const [k, w] of [["mv", "Mana value"], ["type", "Type"]]) {
+      const b = el("button", "dk-way" + (k === s.by ? " on" : ""), null, w);
+      b.setAttribute("role", "radio");
+      b.setAttribute("aria-checked", k === s.by ? "true" : "false");
+      b.onclick = () => { s.by = k; s.stats.on = false; paintDeck(); };
+      ways.append(b);
+    }
+    L.append(ways);
+    const box = el("div", "dk-count" + (!draft && n < 40 ? " short" : ""), { left: "1236px", top: "404px" });
+    box.setAttribute("aria-label", `${n} of ${target} cards`);
+    box.append(el("span", "dk-count-n", null, String(n)), el("span", "dk-count-of", null, `/ ${target}`));
+    L.append(box);
+    if (!draft) {
+      const b = billet("Ready", 1174, 706, 264, 60, ready);
+      if (n < 40) { b.disabled = true; b.classList.add("not-yet"); }
+      L.append(b);
+    }
+    piles(L);
+    if (s.stats.on) statsPlate(L);
+    glide(L, was);
+    tally(L);
+  }
+
+  // the close look in a pool: the deck's number of the card, with − and + to move one between the pool and the deck
+  function limitedStepper(L, c) {
+    const count = s.draft.main.filter((l) => l.name === c.name).reduce((n, l) => n + l.count, 0);
+    const basic = BASICS.includes(c.name);
+    const left = s.draft.side.filter((l) => l.name === c.name).reduce((n, l) => n + l.count, 0);
+    const row = el("div", "dk-stepper", { left: "50px", top: "548px" });
+    row.append(el("span", "dk-step-label", null, "Deck"));
+    const less = el("button", "dk-step", null, "−");
+    less.setAttribute("aria-label", "One back in the pool");
+    less.disabled = !count;
+    less.onclick = () => { bump(c.name, -1, "main"); paintLook(); };
+    const more = el("button", "dk-step", null, "+");
+    more.setAttribute("aria-label", "One more in the deck");
+    more.disabled = !c.playable || (!basic && !left);
+    more.onclick = () => { bump(c.name, 1, "main"); paintLook(); };
+    row.append(less, el("div", "dk-step-n" + (count ? " on" : ""), { fontSize: px(84) }, String(count)), more);
+    L.append(row);
+  }
+
+  // the deck is chosen: 40 cards at least
+  function ready() {
+    const l = s.lim;
+    if (!l || mainCount() < 40) return;
+    clearTimeout(l.timer);
+    host.invoke("limited_ready", { id: l.id, draft: s.draft }).then((view) => {
+      if (s.lim !== l) return;
+      s.lim = null;
+      s.draft = null;
+      l.api.ready(view);
+    }).catch((e) => { s.status = String(e); paintPanel(); });
+  }
+
+  function leaveLimited() {
+    const l = s.lim;
+    if (l.kind === "build") {
+      clearTimeout(l.timer);
+      host.invoke("limited_deck", { id: l.id, draft: s.draft }).catch(() => {});
+    }
+    s.lim = null;
+    s.draft = null;
+    s.look = null;
+    s.ask = null;
+    l.api.leave();
+  }
+
   // ---- keys ------------------------------------------------------------------------------------------------------
 
   function key(e) {
     if (!s.draft) { if (e.key === "Escape") { really(); return true; } return false; }
+    if (s.lim && !s.look && e.key === "Escape" && !s.ask && !s.stats.on && !s.browse && e.target?.tagName !== "TEXTAREA" && e.target?.tagName !== "INPUT") { leave(); return true; }
     const typingIn = e.target?.tagName === "INPUT" || e.target?.tagName === "TEXTAREA";
     if (s.ask) {
       if (e.key === "Escape") { s.ask = null; nodes.over?.replaceChildren(); return true; }
@@ -1779,5 +2128,5 @@ window.Decks = (() => {
 
   window.addEventListener("paste", pasted);
 
-  return { open, draw, key, dropped, state: s };
+  return { open, openDraft, openBuild, draw, key, dropped, state: s };
 })();

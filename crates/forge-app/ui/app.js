@@ -819,6 +819,10 @@
       // the game is over: the next game of the match, or back to the menu
       if (ui.over && ui.match && !ui.match.over) {
         panel.append(act("Next game", nextGame), second("Menu", () => { openMenu(); }));
+      } else if (ui.over && ui.match?.limited) {
+        // the match of a draft or sealed event is over: back to its rounds
+        const id = ui.match.limited;
+        panel.append(act("Continue", () => { invoke("quit_match"); openRounds(id); }), second("Menu", () => { invoke("quit_match"); openMenu(); }));
       } else if (ui.over) panel.append(act("Menu", () => { invoke("quit_match"); openMenu(); }));
       return panel;
     }
@@ -1079,6 +1083,13 @@
     draw();
   }
 
+  // the rounds of a draft or sealed event in front of the table
+  function openRounds(id) {
+    window.Menus.state.ask = null;
+    ui.screen = "main";
+    window.Limited.toRounds(host, id);
+  }
+
   // what the menus need of the window
   const host = {
     invoke, ui, draw: () => draw(), picture: ui.picture, look,
@@ -1087,6 +1098,11 @@
     start: (setup) => {
       ui.board = null; ui.stopWin = null; ui.ask = null; ui.over = null; ui.match = null; ui.status = ""; ui.stops = null;
       return invoke("start", { setup, seed: Date.now() % 1000000000 }).then(() => { ui.screen = null; draw(); });
+    },
+    // the person's match of a draft or sealed event
+    play: (id) => {
+      ui.board = null; ui.stopWin = null; ui.ask = null; ui.over = null; ui.match = null; ui.status = ""; ui.stops = null;
+      return invoke("limited_play", { id }).then(() => { ui.screen = null; draw(); });
     },
   };
 
@@ -1184,6 +1200,8 @@
   listen("tauri://drag-drop", (e) => {
     if (ui.screen && window.Menus.state.screen === "decks") window.Decks.dropped(e.payload?.paths);
   });
+  // a match between computers of a draft or sealed event is in
+  listen("limited", () => window.Limited.updated());
   // a newer version was downloaded in the background
   listen("update", (e) => window.Menus.updated(e.payload));
   listen("over", (e) => {
