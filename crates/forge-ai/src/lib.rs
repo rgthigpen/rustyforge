@@ -17,6 +17,8 @@
 pub mod answer;
 pub mod attack;
 pub mod block;
+pub mod choose;
+pub mod decisions;
 pub mod eval;
 pub mod fight;
 pub mod group;
@@ -36,7 +38,7 @@ use forge_engine::agents::Simple;
 use forge_engine::decide::{Agent, Choice, Decision, Question};
 use forge_engine::rng::JavaRandom;
 use forge_engine::rules::{Phase, Zone};
-use forge_engine::state::{CardId, Game, PlayerId};
+use forge_engine::state::{Asking, CardId, Game, Midway, PlayerId};
 
 use crate::eval::DeckStats;
 use crate::plan::{Plan, Planner};
@@ -113,6 +115,14 @@ pub struct Metrics {
     pub playout_total: Duration,
     /// Of those decisions, the ones where another option than the one-ply choice won.
     pub playout_changed: u64,
+    /// Attacks and blocks that were chosen by play-outs, the time of those decisions (the longest of them), and the
+    /// ones where another plan than the usual one won.
+    pub combat: u64,
+    pub combat_total: Duration,
+    pub combat_longest: Duration,
+    pub combat_changed: u64,
+    /// For each plan that was played out: how often it was among the options, and how often it won.
+    pub combat_plans: std::collections::BTreeMap<&'static str, (u64, u64)>,
 }
 
 impl Metrics {
@@ -202,6 +212,8 @@ impl Agent for Probe {
 /// The result of one action in a copy.
 struct Run {
     score: i64,
+    /// An opponent is dead in the copy.
+    kills: bool,
     seen: Option<Seen>,
 }
 
@@ -274,6 +286,8 @@ pub struct Ai {
     pub playouts: playout::Config,
     /// What the last search of play-outs found, if asked to keep it (for the tests).
     pub found: Option<playout::Found>,
+    /// For the decision log: what a game is called.
+    game: i64,
 }
 
 impl Ai {
@@ -304,6 +318,7 @@ impl Ai {
             waiting: Duration::ZERO,
             playouts: playout::Config::default(),
             found: None,
+            game: seed,
         }
     }
 
@@ -379,7 +394,10 @@ impl Ai {
         let _t = prof::span("eval::score");
         let score = eval::score(&copy, me, stats);
         let seen = seen.borrow_mut().take();
-        Some(Run { score, seen })
+        let kills = copy.winner == Some(Some(me))
+            || (!copy.player(me).lost
+                && copy.player_ids().any(|p| p != me && (copy.player(p).lost || copy.player(p).life <= 0)));
+        Some(Run { score, kills, seen })
     }
 
     /// A number that is the same for positions that are the same as far as what to do goes.
@@ -499,6 +517,9 @@ impl Ai {
         let mut sims = 1;
         let Some(base) = self.run(g, me, seed, &stats, None, &Pick::Usual) else { return pass };
         let mut report = Report { pass: base.score, tried: Vec::new() };
+        let logging = decisions::on();
+        // for the log: what each way of acting was worth, and whether it kills an opponent
+        let mut shown: Vec<(usize, i64, bool, Option<Choice>)> = Vec::new();
         // the best so far: its score, where it is in `d.choices`, and what its first choice was found best with
         let mut best: Option<(i64, usize, Option<Pin>)> = None;
         // every way of acting that was found clearly better than passing, for the play-outs
@@ -515,7 +536,7 @@ impl Ai {
                 choices: s.choices.clone(),
                 answer: answer.to_vec(),
             };
-            let mut tries = vec![(run.score, run.seen.as_ref().map(|s| pin_of(s, &s.taken)))];
+            let mut tries = vec![(run.score, run.seen.as_ref().map(|s| pin_of(s, &s.taken)), run.kills)];
             // a few ways to answer the first choice are each tried, many are left to the usual answer
             if let Some(seen) = &run.seen
                 && seen.choices.len() <= MOST_TARGETS
@@ -531,11 +552,19 @@ impl Ai {
                     }
                     sims += 1;
                     if let Some(r) = self.run(g, me, seed, &stats, Some(c), &Pick::These(other.clone())) {
-                        tries.push((r.score, Some(pin_of(seen, &other))));
+                        tries.push((r.score, Some(pin_of(seen, &other)), r.kills));
                     }
                 }
             }
-            for (score, pin) in tries {
+            for (score, pin, kills) in tries {
+                if logging {
+                    shown.push((
+                        index,
+                        score,
+                        kills,
+                        pin.as_ref().and_then(|p| p.answer.first().map(|i| p.choices[*i].clone())),
+                    ));
+                }
                 if self.keep_report {
                     let shown = pin.as_ref().and_then(|p| p.answer.first().map(|i| p.choices[*i].clone()));
                     report.tried.push((c.clone(), score, shown));
@@ -591,6 +620,9 @@ impl Ai {
         if self.keep_report {
             self.report = Some(report);
         }
+        if logging {
+            self.log_priority(g, d, &base, &shown, best.as_ref().map(|(_, i, _)| *i));
+        }
         let Some((score, index, pin)) = best else {
             self.quiet = Some(here);
             return pass;
@@ -613,6 +645,280 @@ impl Ai {
 }
 
 impl Ai {
+    /// What a choice is, in a few words.
+    fn name(g: &Game, c: &Choice) -> String {
+        let n = |id: &CardId| g.card(*id).whole.name.clone();
+        match c {
+            Choice::Pass => "pass".to_owned(),
+            Choice::PlayLand(id) | Choice::PlayLandAs(id, _) => format!("play land {}", n(id)),
+            Choice::Cast(id) | Choice::CastAs(id, _) => format!("cast {}", n(id)),
+            Choice::Activate(id, i) => format!("activate {} #{i}", n(id)),
+            Choice::Card(id) => n(id),
+            other => format!("{other:?}"),
+        }
+    }
+
+    /// Whether this player holds an instant, or a card with flash, that the mana at hand pays for.
+    fn holds_instant(g: &Game, me: PlayerId) -> bool {
+        let mana = g.player(me).pool.len() as i64
+            + g.battlefield
+                .iter()
+                .filter(|id| g.card(**id).controller == me && !g.card(**id).tapped)
+                .map(|id| eval::mana_made(&g.card(*id).rules).0.max(0))
+                .sum::<i64>();
+        g.player(me).hand.iter().any(|id| {
+            let w = &g.card(*id).whole;
+            let mv = w.mana_cost.as_ref().map_or(0, |m| i64::from(m.mana_value()));
+            (w.is(CoreType::Instant) || w.kws.has(forge_engine::rules::Kw::Flash)) && mv <= mana
+        })
+    }
+
+    /// Writes the decision about priority to the log, with what was tried and the flags that it trips.
+    fn log_priority(
+        &self,
+        g: &Game,
+        d: &Decision,
+        base: &Run,
+        shown: &[(usize, i64, bool, Option<Choice>)],
+        chosen: Option<usize>,
+    ) {
+        let Some((n, sampled)) = decisions::look() else { return };
+        let me = d.player;
+        let unit = 1.0;
+        let mut body = String::from(
+            "options (one-ply gain over passing, play-out chance to win):
+",
+        );
+        let found = self.found.as_ref();
+        let chance = |k: usize| -> String {
+            match found.and_then(|f| f.values.get(k)) {
+                Some((v, runs)) if runs > &0 => format!(", play-out {v:.2} (x{runs})"),
+                _ => String::new(),
+            }
+        };
+        let pass = d.choices.iter().position(|c| *c == Choice::Pass).unwrap_or(0);
+        let _ = std::fmt::Write::write_fmt(
+            &mut body,
+            format_args!("  {}pass{}\n", if chosen.is_none() { "* " } else { "  " }, chance(0)),
+        );
+        for (index, score, kills, aim) in shown {
+            let target = aim.as_ref().map(|a| format!(" -> {}", Self::name(g, a))).unwrap_or_default();
+            let _ = std::fmt::Write::write_fmt(
+                &mut body,
+                format_args!(
+                    "  {}{}{target}: {:+.2}{}{}\n",
+                    if chosen == Some(*index) { "* " } else { "  " },
+                    Self::name(g, &d.choices[*index]),
+                    (*score - base.score) as f64 / unit,
+                    if *kills { ", kills an opponent" } else { "" },
+                    String::new(),
+                ),
+            );
+        }
+        let _ = pass;
+        let mut flags: Vec<&str> = Vec::new();
+        let main = matches!(g.phase, Phase::Main1 | Phase::Main2);
+        if chosen.is_none()
+            && g.active == me
+            && main
+            && g.stack.is_empty()
+            && d.choices.iter().any(|c| {
+                matches!(c, Choice::Cast(id) | Choice::CastAs(id, _)
+                    if !g.card(*id).whole.is(CoreType::Instant) && !g.card(*id).whole.kws.has(forge_engine::rules::Kw::Flash))
+            })
+            && !Self::holds_instant(g, me)
+        {
+            flags.push(decisions::PASSED);
+        }
+        let chosen_kills = chosen.is_some_and(|i| shown.iter().any(|(j, _, k, _)| *j == i && *k));
+        if !chosen_kills && shown.iter().any(|(_, _, k, _)| *k) {
+            flags.push(decisions::MISSED_LETHAL);
+        }
+        let _ = body.is_empty();
+        decisions::write("priority", self.game, g, me, n, sampled, &flags, &body);
+    }
+
+    /// Writes an attack to the log; flags the attackers that walk into a blocker that kills them and survives.
+    fn log_attack(&self, g: &Game, d: &Decision, picks: &[usize], assault: bool, aggression: u8) {
+        let Some((n, sampled)) = decisions::look() else { return };
+        if picks.is_empty() && !sampled {
+            return;
+        }
+        let me = d.player;
+        let mut body = String::from("attackers:\n");
+        let mut bad = 0;
+        for i in picks {
+            let Choice::Attack(id, target) = &d.choices[*i] else { continue };
+            let a = g.card(*id);
+            let foe = match target {
+                forge_engine::state::Target::Player(p) => Some(*p),
+                _ => None,
+            };
+            let kw = |k: forge_engine::rules::Kw| a.now.kws.has(k);
+            let safe = kw(forge_engine::rules::Kw::FirstStrike)
+                || kw(forge_engine::rules::Kw::Deathtouch)
+                || kw(forge_engine::rules::Kw::Indestructible)
+                || kw(forge_engine::rules::Kw::Menace)
+                || kw(forge_engine::rules::Kw::Unblockable);
+            let flier = kw(forge_engine::rules::Kw::Flying);
+            let trap = !assault
+                && !safe
+                && g.battlefield.iter().any(|b| {
+                    let c = g.card(*b);
+                    c.rules.is(CoreType::Creature)
+                        && Some(c.controller) == foe.or(Some(c.controller)).filter(|f| *f != me)
+                        && !c.tapped
+                        && !c.now.kws.has(forge_engine::rules::Kw::CantBlock)
+                        && (!flier
+                            || c.now.kws.has(forge_engine::rules::Kw::Flying)
+                            || c.now.kws.has(forge_engine::rules::Kw::Reach))
+                        && decisions::kills(g, *b, *id)
+                        && !decisions::kills(g, *id, *b)
+                });
+            bad += usize::from(trap);
+            let _ = std::fmt::Write::write_fmt(
+                &mut body,
+                format_args!(
+                    "  {} {}/{}{}\n",
+                    a.whole.name,
+                    a.now.power,
+                    a.now.toughness,
+                    if trap { "  <- meets a blocker that kills it" } else { "" }
+                ),
+            );
+        }
+        let _ =
+            std::fmt::Write::write_fmt(&mut body, format_args!("all out: {}, aggression {}\n", assault, aggression));
+        let flags: Vec<&str> = if bad > 0 { vec![decisions::BAD_ATTACK] } else { Vec::new() };
+        decisions::write("attack", self.game, g, me, n, sampled, &flags, &body);
+    }
+
+    /// Writes a block to the log; flags a chump block at high life.
+    fn log_block(&self, g: &Game, d: &Decision, blocker: CardId, picks: &[usize]) {
+        if picks.is_empty() && !decisions::on() {
+            return;
+        }
+        let Some((n, sampled)) = decisions::look() else { return };
+        if picks.is_empty() && !sampled {
+            return;
+        }
+        let me = d.player;
+        let b = g.card(blocker);
+        let mut body = String::new();
+        let mut chump = false;
+        for i in picks {
+            let Choice::Card(att) = &d.choices[*i] else { continue };
+            let a = g.card(*att);
+            let dies = decisions::kills(g, *att, blocker);
+            let kills = decisions::kills(g, blocker, *att);
+            chump |= dies && !kills && g.player(me).life > decisions::HIGH_LIFE;
+            let _ = std::fmt::Write::write_fmt(
+                &mut body,
+                format_args!(
+                    "{} {}/{} blocks {} {}/{}{}\n",
+                    b.whole.name,
+                    b.now.power,
+                    b.now.toughness,
+                    a.whole.name,
+                    a.now.power,
+                    a.now.toughness,
+                    if dies && !kills { " (dies, does not kill it)" } else { "" }
+                ),
+            );
+        }
+        if picks.is_empty() {
+            body = format!("{} {}/{} does not block\n", b.whole.name, b.now.power, b.now.toughness);
+        }
+        let flags: Vec<&str> = if chump { vec![decisions::CHUMP] } else { Vec::new() };
+        decisions::write("block", self.game, g, me, n, sampled, &flags, &body);
+    }
+
+    /// Plays out whole plans for the attack, and says which wins; `usual` is what the heuristics picked, which stands
+    /// unless another plan is better by [`playout::Config::combat_edge`]. Nothing is searched if the attack wins this
+    /// turn anyway, if there is only one plan, or if this is not the first time that the question is asked.
+    fn choose_attack(&mut self, g: &Game, d: &Decision, usual: Vec<usize>, assault: bool) -> Vec<usize> {
+        let cfg = self.playouts;
+        if !cfg.on || !cfg.combat || assault || !matches!(g.asking, Some(Asking::Attack)) || d.player != g.active {
+            return usual;
+        }
+        let started = Instant::now();
+        let plans = choose::attack_plans(g, d, &usual, cfg.combat_options);
+        if plans.len() < 2 {
+            return usual;
+        }
+        let opts: Vec<playout::Opt> = plans
+            .iter()
+            .map(|(_, picks)| playout::Opt {
+                choice: None,
+                pin: None,
+                order: Vec::new(),
+                midway: Some(Midway::Attack(picks.iter().filter_map(|i| d.choices.get(*i).cloned()).collect())),
+            })
+            .collect();
+        let won = self.search_plans(g, d.player, &opts, started, plans.iter().map(|(n, _)| *n));
+        match won {
+            Some(i) => plans[i].1.clone(),
+            None => usual,
+        }
+    }
+
+    /// Replaces the blocks that were planned by the plan that wins the play-outs, under the same rules.
+    fn choose_blocks(&mut self, g: &Game, me: PlayerId) {
+        let started = Instant::now();
+        let plans = choose::block_plans(g, me, &self.blocks, self.playouts.combat_options);
+        if plans.len() < 2 {
+            return;
+        }
+        let opts: Vec<playout::Opt> = plans
+            .iter()
+            .map(|(_, plan)| {
+                let mut blocks: Vec<(CardId, Vec<CardId>)> =
+                    plan.map.iter().filter(|(_, a)| !a.is_empty()).map(|(b, a)| (*b, a.clone())).collect();
+                blocks.sort();
+                playout::Opt { choice: None, pin: None, order: Vec::new(), midway: Some(Midway::Blocks(blocks)) }
+            })
+            .collect();
+        if let Some(i) = self.search_plans(g, me, &opts, started, plans.iter().map(|(n, _)| *n)) {
+            self.blocks = plans[i].1.clone();
+        }
+    }
+
+    /// Plays the plans out (the first one is the usual) and says which one wins, if the search got far enough.
+    fn search_plans(
+        &mut self,
+        g: &Game,
+        me: PlayerId,
+        opts: &[playout::Opt],
+        started: Instant,
+        names: impl Iterator<Item = &'static str>,
+    ) -> Option<usize> {
+        let seed = self.rng.below(1 << 30) as i64;
+        let stats = DeckStats::of(g, me);
+        let cfg = playout::Config { cap: self.playouts.cap.max(opts.len() * 4), ..self.playouts };
+        let found = {
+            let _t = prof::span("playouts (combat)");
+            playout::search_with(g, me, &stats, opts, &cfg, seed, playout::Stand::Default, cfg.combat_edge)
+        };
+        let best = found.best;
+        let mut m = self.metrics.borrow_mut();
+        m.combat += 1;
+        m.playouts += found.values.iter().map(|(_, n)| *n as u64).sum::<u64>();
+        let took = started.elapsed();
+        m.combat_total += took;
+        m.combat_longest = m.combat_longest.max(took);
+        for (i, name) in names.enumerate() {
+            let e = m.combat_plans.entry(name).or_default();
+            e.0 += 1;
+            e.1 += u64::from(best == Some(i));
+        }
+        m.combat_changed += u64::from(best.is_some_and(|i| i != 0));
+        drop(m);
+        if self.keep_report {
+            self.found = Some(found);
+        }
+        best
+    }
+
     /// Plays out passing and the best of the actions that were found better than that. `Some(None)`: pass is best;
     /// `Some(Some(k))`: `eligible[k]`; `None`: nothing was found, so the one-ply choice stands.
     #[allow(clippy::too_many_arguments)]
@@ -639,11 +945,12 @@ impl Ai {
                 ways.push(k);
             }
         }
-        let mut opts = vec![playout::Opt { choice: None, pin: None, order: Vec::new() }];
+        let mut opts = vec![playout::Opt { choice: None, pin: None, order: Vec::new(), midway: None }];
         opts.extend(ways.iter().map(|k| playout::Opt {
             choice: Some(choices[eligible[*k].1].clone()),
             pin: eligible[*k].2.clone(),
             order: Vec::new(),
+            midway: None,
         }));
         let _ = pass;
         let found = {
@@ -766,10 +1073,23 @@ impl Ai {
     }
 }
 
+/// What the plans for attacks and blocks were worth over many games: for each plan, how often it was among the options
+/// and how often it won (a player that is dropped adds its own). For the tools that judge the AI.
+pub static COMBAT_PLANS: std::sync::Mutex<std::collections::BTreeMap<&'static str, (u64, u64)>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
 impl Drop for Ai {
     fn drop(&mut self) {
         if let Some(p) = &self.planner {
             self.metrics.borrow_mut().plan = p.stats();
+        }
+        let plans = std::mem::take(&mut self.metrics.borrow_mut().combat_plans);
+        if !plans.is_empty() {
+            let mut all = COMBAT_PLANS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            for (name, (offered, won)) in plans {
+                let e = all.entry(name).or_default();
+                (e.0, e.1) = (e.0 + offered, e.1 + won);
+            }
         }
     }
 }
@@ -825,17 +1145,32 @@ impl Ai {
                 let _t = prof::span("attack::declare");
                 let attacks = attack::declare(g, d, &self.rng);
                 (self.assault, self.aggression) = (attacks.assault, attacks.aggression);
-                attacks.picks
+                let picks = self.choose_attack(g, d, attacks.picks, attacks.assault);
+                if decisions::on() {
+                    self.log_attack(g, d, &picks, attacks.assault, attacks.aggression);
+                }
+                picks
             }
             // only worth it when the attack wins, or nothing needs the creature afterwards
             Question::Exert => vec![usize::from(!self.assault)],
             Question::Block(id) => {
-                if self.blocks.key != block::key(g, d.player) || !self.blocks.map.contains_key(id) {
+                // the first question of this player in this combat: the plan is chosen by play-outs, see `choose_blocks`
+                let first = self.playouts.on
+                    && self.playouts.combat
+                    && matches!(&g.asking, Some(Asking::Blocks { player, asked: 0, .. }) if *player == d.player);
+                if first || self.blocks.key != block::key(g, d.player) || !self.blocks.map.contains_key(id) {
                     let _t = prof::span("block::plan");
                     self.blocks = block::plan(g, d.player);
+                    if first {
+                        self.choose_blocks(g, d.player);
+                    }
                 }
                 let _t = prof::span("block::answer");
-                block::answer(g, d, *id, &self.blocks)
+                let picks = block::answer(g, d, *id, &self.blocks);
+                if decisions::on() {
+                    self.log_block(g, d, *id, &picks);
+                }
+                picks
             }
             Question::CombatDamage(from, to) => match block::damage(g, d, *from, *to) {
                 Some(answer) => answer,

@@ -13,3 +13,12 @@ does_not_cast_x_spells_for_nothing	section 4: X spells
 keeps_a_bolt_when_there_is_nothing_worth_it	no action only because it is possible
 sacrifices_its_worst_creature	section 1: sacrifices
 pays_a_cost_with_the_cheapest_cards	section 2: pays a cost with what is cheapest, whole
+a_one_one_does_not_chump_a_big_attacker_at_high_life	combat play-outs: a 1/1 token blocks a bigger attacker at 18 life (decision log)
+a_one_one_does_not_chump_with_walls_at_home	combat play-outs: a 1/1 blocks a 4/4 at 18 life with a 0/3 at home (decision log)
+a_two_two_does_not_block_what_it_cannot_kill_at_high_life	combat play-outs: a 2/2 blocks a 2/4 at 20 life (decision log)
+a_two_one_does_not_attack_into_a_bigger_blocker	combat play-outs: a 2/1 attacks into a 2/4 (decision log)
+a_four_two_does_not_attack_into_a_bigger_blocker	combat play-outs: a 4/2 attacks into a 6/4 (decision log)
+a_copy_played_on_from_the_attack_question_is_the_same_game	combat play-outs: playing a copy on from the attack question equals the real game
+a_copy_played_on_from_the_block_question_is_the_same_game	combat play-outs: playing a copy on from the block question equals the real game
+equal_attackers_are_one_kind_in_every_plan	combat play-outs: equal creatures are a count, not separate options (attack)
+a_blocker_blocks_one_attacker_and_equal_blocks_are_one_plan	combat play-outs: one blocker blocks one attacker, equal blocks are one plan

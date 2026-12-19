@@ -43,9 +43,13 @@ Usage: forge [--res DIR] COMMAND
                             judge the AI of forge-ai against the accepted one (forge-ai-base), see docs/AI_BUGS.md;
                             run it in the repository's folder (it reads bench/ and runs cargo test); planning is off
                             (the AI plays its options out on copies, on by default: [--no-playouts] [--horizon K] [--budget MS]
-                            [--cap N] [--options N] [--alloc equal|ucb], see crates/forge-ai/src/playout.rs; also for bench,
+                            [--cap N] [--options N] [--alloc equal|ucb], see crates/forge-ai/src/playout.rs;
+                            attacks and blocks are played out too: [--no-combat-playouts] [--combat-options N] [--combat-edge X]; also for bench,
                             where the candidate and the accepted AI get the same ones, and the game time limit grows
                             with --budget)
+                            (--log-decisions DIR [--sample N]: write every Nth decision and every suspicious one to
+                            DIR/decisions.txt, see crates/forge-ai/src/decisions.rs)
+  decision-report DIR       count the suspicious decisions in DIR/decisions.txt and show 5 of each
   crowd [CARD|TOKEN]...     how long a turn takes with 50 to 500 of the same for each of two players
   ai-crowd KIND N [rush] [base]  the AI plays a turn on N of KIND for each player, and where its time went
                             (rush: the first player attacks with everything; base: the accepted AI)
@@ -180,6 +184,10 @@ fn main() -> ExitCode {
         eprintln!("{why}\n{USAGE}");
         return ExitCode::from(2);
     }
+    if let Err(why) = aivs::take_log(&mut args) {
+        eprintln!("{why}\n{USAGE}");
+        return ExitCode::from(2);
+    }
     let verbose = args.iter().any(|a| a == "-v");
     args.retain(|a| a != "-v");
     let Some(format) = Format::take(&mut args) else {
@@ -189,6 +197,13 @@ fn main() -> ExitCode {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
 
     let result = match args[..] {
+        ["decision-report", dir] => match forge_ai::decisions::report(std::path::Path::new(dir), 5) {
+            Ok(text) => {
+                println!("{text}");
+                Ok(ExitCode::SUCCESS)
+            }
+            Err(e) => Err(e),
+        },
         ["check"] => check(&res, verbose),
         ["show", ref name @ ..] if !name.is_empty() => show(&res, &name.join(" ")),
         ["coverage"] => CardDb::load(&res, "cardsfolder").map(|db| {

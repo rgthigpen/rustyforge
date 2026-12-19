@@ -919,6 +919,27 @@ pub struct Attack {
     pub blockers: Vec<Obj>,
 }
 
+/// The question of a combat that a player is being asked now, where a copy of the game can be played on from.
+#[derive(Clone, Debug)]
+pub enum Asking {
+    /// Which creatures attack, whom: the first time it is asked.
+    Attack,
+    /// What to block with: the first time it is asked of this player. `asked`: how many creatures were asked already
+    /// (zero at the first question), `combat` what the combat was when the player began to declare.
+    Blocks { player: PlayerId, combat: Box<Combat>, asked: usize },
+}
+
+/// Where a play-out goes on from, and with what answer to the question that it began at.
+#[derive(Clone, Debug)]
+pub enum Midway {
+    /// Priority, with this player first.
+    Priority(PlayerId),
+    /// The attack that is declared: `Choice::Attack`s as the question offers them.
+    Attack(Vec<crate::decide::Choice>),
+    /// The blocks of the player that is being asked: each blocker and what it blocks.
+    Blocks(Vec<(CardId, Vec<CardId>)>),
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Combat {
     pub attacks: Vec<Attack>,
@@ -1030,6 +1051,11 @@ pub struct Game {
     pub pending: Vec<PendingTrigger>,
     /// Whose triggers are being put in order, and which, while that is asked.
     pub ordering: Option<(PlayerId, Vec<PendingTrigger>)>,
+    /// The first question of the attack or the blocks of a player while it is asked, for a copy of the game that is
+    /// played on from it, see [`Midway`]. Nothing in the rules reads it.
+    pub asking: Option<Asking>,
+    /// What a copy that is played on from a combat question answers it with (taken when it is used).
+    pub midway: Option<Midway>,
     pub at_end_of_combat: Vec<PendingTrigger>,
     pub leave_watches: Vec<LeaveWatch>,
     pub monarch: Option<PlayerId>,
@@ -1220,6 +1246,8 @@ impl Game {
             lasting: Vec::new(),
             pending: Vec::new(),
             ordering: None,
+            asking: None,
+            midway: None,
             at_end_of_combat: Vec::new(),
             leave_watches: Vec::new(),
             monarch: None,

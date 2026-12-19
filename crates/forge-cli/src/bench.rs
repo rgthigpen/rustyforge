@@ -91,6 +91,8 @@ fn make(side: Side, seed: i64, planning: Planning) -> Box<dyn Agent> {
 struct Log {
     /// Microseconds of each decision about priority where there was something to do besides passing.
     priority: Vec<u32>,
+    /// Microseconds of each decision about the attack and the blocks that offered something to choose.
+    combat: Vec<u32>,
     /// The longest decision of any kind.
     longest: Duration,
 }
@@ -120,6 +122,9 @@ impl Agent for Timer {
         log.longest = log.longest.max(took);
         if d.question == Question::Priority && d.choices.len() > 1 {
             log.priority.push(u32::try_from(took.as_micros()).unwrap_or(u32::MAX));
+        }
+        if matches!(d.question, Question::Attack | Question::Block(_)) && !d.choices.is_empty() {
+            log.combat.push(u32::try_from(took.as_micros()).unwrap_or(u32::MAX));
         }
         answer
     }
@@ -192,6 +197,8 @@ struct Played {
     end: End,
     /// For each seat, the microseconds of its decisions.
     times: Vec<Vec<u32>>,
+    /// The same for the decisions about attacks and blocks.
+    combat: Vec<Vec<u32>>,
 }
 
 /// One game: the decks and the AIs sit in the same order, and the game is decided by `seed`.
@@ -223,7 +230,11 @@ fn play_game(library: &Library, decks: &[&Loaded], sides: &[Side], seed: i64, pl
         Ok(Err(Stop::IllegalAnswer(m))) => End::Broke(format!("illegal answer to {m}")),
         Ok(Err(stop)) => End::Broke(format!("{stop:?}")),
     };
-    Played { end, times: logs.iter().map(|l| std::mem::take(&mut l.borrow_mut().priority)).collect() }
+    Played {
+        end,
+        times: logs.iter().map(|l| std::mem::take(&mut l.borrow_mut().priority)).collect(),
+        combat: logs.iter().map(|l| std::mem::take(&mut l.borrow_mut().combat)).collect(),
+    }
 }
 
 /// Runs `f` for each number of the range on all cores, in no particular order, and gives the results in order.
@@ -317,6 +328,8 @@ struct Record {
     score: Result<f64, End>,
     candidate: Vec<u32>,
     base: Vec<u32>,
+    candidate_combat: Vec<u32>,
+    base_combat: Vec<u32>,
 }
 
 /// Game `g` of set A: the candidate has deck `i`, the accepted AI deck `j`, and the seats alternate.
@@ -343,6 +356,8 @@ fn game_a(library: &Library, decks: &[Loaded], g: usize, seed: i64, planning: Pl
         score,
         candidate: std::mem::take(&mut played.times[seat]),
         base: std::mem::take(&mut played.times[1 - seat]),
+        candidate_combat: std::mem::take(&mut played.combat[seat]),
+        base_combat: std::mem::take(&mut played.combat[1 - seat]),
     }
 }
 
@@ -359,7 +374,16 @@ fn game_b(library: &Library, decks: &[Loaded], g: usize, seed: i64, planning: Pl
         other => Err(other),
     };
     let base = (0..4).filter(|s| *s != seat).flat_map(|s| std::mem::take(&mut played.times[s])).collect();
-    Record { own: (seat + shift) % 4, other: 0, score, candidate: std::mem::take(&mut played.times[seat]), base }
+    let base_combat = (0..4).filter(|s| *s != seat).flat_map(|s| std::mem::take(&mut played.combat[s])).collect();
+    Record {
+        own: (seat + shift) % 4,
+        other: 0,
+        score,
+        candidate: std::mem::take(&mut played.times[seat]),
+        base,
+        candidate_combat: std::mem::take(&mut played.combat[seat]),
+        base_combat,
+    }
 }
 
 /// What a set has found.
@@ -371,6 +395,8 @@ struct Found {
     messages: Vec<String>,
     candidate: Vec<u32>,
     base: Vec<u32>,
+    candidate_combat: Vec<u32>,
+    base_combat: Vec<u32>,
 }
 
 impl Found {
@@ -397,6 +423,8 @@ impl Found {
         }
         self.candidate.extend(r.candidate);
         self.base.extend(r.base);
+        self.candidate_combat.extend(r.candidate_combat);
+        self.base_combat.extend(r.base_combat);
     }
 }
 
@@ -483,6 +511,8 @@ struct Results {
     crowded_broke: usize,
     /// The decisions of the candidate and of the accepted AI in A and B.
     speed: Option<(Speed, Speed)>,
+    /// The decisions about attacks and blocks of the candidate and of the accepted AI.
+    combat_speed: Option<(Speed, Speed)>,
 }
 
 pub fn run(res: &Path, args: &[&str], planning: Option<Planning>) -> io::Result<ExitCode> {
@@ -578,6 +608,10 @@ pub fn run(res: &Path, args: &[&str], planning: Option<Planning>) -> io::Result<
         r.b = Some(found);
     }
 
+    if wants('A') || wants('B') {
+        crate::aivs::print_combat_plans();
+    }
+
     if wants('C') {
         let began = Instant::now();
         let result = known_mistakes(&o.dir);
@@ -597,9 +631,12 @@ pub fn run(res: &Path, args: &[&str], planning: Option<Planning>) -> io::Result<
         let had_a = r.a.as_ref().map(|(f, ..)| f);
         let had_b = r.b.as_ref();
         let (mut cand, mut base) = (Vec::new(), Vec::new());
+        let (mut cand_combat, mut base_combat) = (Vec::new(), Vec::new());
         for f in had_a.into_iter().chain(had_b) {
             cand.extend_from_slice(&f.candidate);
             base.extend_from_slice(&f.base);
+            cand_combat.extend_from_slice(&f.candidate_combat);
+            base_combat.extend_from_slice(&f.base_combat);
         }
         if cand.is_empty() {
             println!("  (no decisions from A or B in this run)");
@@ -613,6 +650,21 @@ pub fn run(res: &Path, args: &[&str], planning: Option<Planning>) -> io::Result<
         crowded(&library, &mut r);
         println!("  all: {}", speed_line(&cand, &base));
         r.speed = Some((speed(&cand), speed(&base)));
+        if !cand_combat.is_empty() {
+            let (c, b) = (speed(&cand_combat), speed(&base_combat));
+            let one = |s: Speed| {
+                format!(
+                    "median {:.3}, 95% {:.2}, longest {:.1}, mean {:.3} ms over {}",
+                    s.median, s.p95, s.longest, s.mean, s.n
+                )
+            };
+            println!(
+                "  attacks and blocks (every question that offered a choice): candidate {}; accepted {}",
+                one(c),
+                one(b)
+            );
+            r.combat_speed = Some((c, b));
+        }
     }
 
     verdict(&o, &r, clock.elapsed());
@@ -937,6 +989,20 @@ fn verdict(o: &Options, r: &Results, took: Duration) {
             why_not.push(format!(
                 "D: {:.0}% slower than the accepted AI and not clearly stronger",
                 100.0 * (slower - 1.0)
+            ));
+        }
+    }
+    if let Some((c, _)) = r.combat_speed {
+        rows.push([
+            "D  attacks and blocks".into(),
+            format!("95% {:.2} ms, longest {:.1} ms", c.p95, c.longest),
+            format!("{P95_MS} ms, {LONGEST_MS} ms"),
+            mark(c.p95 <= P95_MS && c.longest <= LONGEST_MS),
+        ]);
+        if c.p95 > P95_MS || c.longest > LONGEST_MS {
+            why_not.push(format!(
+                "D: attacks and blocks: 95th percentile {:.0} ms, slowest {:.0} ms (limits {P95_MS}, {LONGEST_MS})",
+                c.p95, c.longest
             ));
         }
     }

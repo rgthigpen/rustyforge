@@ -10,7 +10,7 @@ use crate::decide::{Agent, Choice, Question, Refusal, Then};
 use crate::quirks::Quirk;
 use crate::replace::{self, Attempt};
 use crate::rules::{CounterKind, Kw, Static, Zone};
-use crate::state::{Attack, CardId, Combat, Game, Obj, PendingTrigger, PlayerId, Snap, Target};
+use crate::state::{Asking, Attack, CardId, Combat, Game, Midway, Obj, PendingTrigger, PlayerId, Snap, Target};
 use crate::turn::Stop;
 
 /// Who deals damage to whom, and how much.
@@ -91,7 +91,21 @@ impl Game {
         let declares = self.player(p).attacks_by.unwrap_or(p);
         // if not everything is paid for and the rest cannot attack without it, all is declared again
         while unpaid < DECLARATIONS {
-            let picked = self.ask(io, declares, Question::Attack, None, choices.clone(), 0, max)?;
+            let picked = match self.midway.take() {
+                // a copy that is played on from this question: its answer, and only if all of it is offered
+                Some(Midway::Attack(plan)) => {
+                    self.asking = None;
+                    let found: Vec<_> = plan.iter().filter_map(|c| choices.iter().position(|o| o == c)).collect();
+                    if found.len() == plan.len() { found } else { Vec::new() }
+                }
+                other => {
+                    self.midway = other;
+                    self.asking = (unpaid == 0 && refused == 0).then_some(Asking::Attack);
+                    let asked = self.ask(io, declares, Question::Attack, None, choices.clone(), 0, max);
+                    self.asking = None;
+                    asked?
+                }
+            };
             attacks.clear();
             for i in picked {
                 if attacks.iter().all(|(id, _)| *id != options[i].0) {
@@ -485,13 +499,32 @@ impl Game {
 
     pub(crate) fn declare_blockers(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
         let Some(mut combat) = self.combat.clone() else { return Ok(()) };
+        // a copy that is played on from the first question of one player: what happened before is in `combat`
+        let mut resumed = match (self.midway.take(), self.asking.take()) {
+            (Some(Midway::Blocks(plan)), Some(Asking::Blocks { player, combat, .. })) => Some((player, *combat, plan)),
+            (other, _) => {
+                self.midway = other;
+                None
+            }
+        };
+        let mut skipping = resumed.is_some();
+        if let Some((_, c, _)) = &resumed {
+            combat.clone_from(c);
+        }
         for p in self.opponents(self.active) {
+            if skipping && resumed.as_ref().is_some_and(|(q, ..)| *q != p) {
+                continue;
+            }
+            let resuming = std::mem::take(&mut skipping);
+            if resuming {
+                self.midway = resumed.take().map(|(_, _, plan)| Midway::Blocks(plan));
+            }
             let before = combat.clone();
             // Java: `PhaseHandler.declareBlockersFor`
             let declares = self.player(p).blocks_by.unwrap_or(p);
             // Java: `CombatUtil.canBlock(Player, Combat)`, then the replacement effects of Camouflage
             let declaring = replace::What::DeclareBlockers { declarer: declares };
-            if self.could_be_replaced(&declaring) && self.can_block_any(p, &combat) {
+            if !resuming && self.could_be_replaced(&declaring) && self.can_block_any(p, &combat) {
                 self.combat = Some(combat.clone());
                 let mut event = Attempt::about_player(p, declaring);
                 if self.replace(io, &mut event)?.is_some() {
@@ -500,7 +533,11 @@ impl Game {
                 }
             }
             for refused in 0..=MOST_REFUSALS {
-                self.ask_for_blocks(io, p, declares, &mut combat)?;
+                self.asking =
+                    (refused == 0).then(|| Asking::Blocks { player: p, combat: Box::new(combat.clone()), asked: 0 });
+                let asked = self.ask_for_blocks(io, p, declares, &mut combat);
+                self.asking = None;
+                asked?;
                 let declared = combat.clone();
                 let mut then = Then::Change;
                 while let Some(why) = self.allow_blocks(p, &mut combat).filter(|_| refused < MOST_REFUSALS) {
@@ -620,6 +657,14 @@ impl Game {
         combat: &mut Combat,
     ) -> Result<(), Stop> {
         let limit = self.block_limit(p);
+        // a copy that is played on from here answers with the plan (a creature that is not in it does not block)
+        let preset = match self.midway.take() {
+            Some(Midway::Blocks(plan)) => Some(plan),
+            other => {
+                self.midway = other;
+                None
+            }
+        };
         for id in self.battlefield.clone() {
             let all = combat.attacks.iter().flat_map(|a| &a.blockers).map(|o| o.id);
             let others = all.filter(|b| *b != id && self.card(*b).controller == p).collect::<BTreeSet<_>>();
@@ -636,9 +681,25 @@ impl Game {
                 continue;
             }
             // what has to block is only known when all blocks are declared
-            let choices = open.iter().map(|i| Choice::Card(combat.attacks[*i].attacker.id)).collect();
+            let choices: Vec<_> = open.iter().map(|i| Choice::Card(combat.attacks[*i].attacker.id)).collect();
             let most = self.most_blocks(id).min(open.len());
-            for i in self.ask(io, declares, Question::Block(id), None, choices, 0, most)? {
+            let picked = match &preset {
+                Some(plan) => {
+                    let wanted = plan.iter().find(|(b, _)| *b == id).map(|(_, a)| a.as_slice()).unwrap_or_default();
+                    let mut found: Vec<usize> =
+                        wanted.iter().filter_map(|a| choices.iter().position(|c| *c == Choice::Card(*a))).collect();
+                    found.truncate(most);
+                    found
+                }
+                None => {
+                    let picked = self.ask(io, declares, Question::Block(id), None, choices, 0, most);
+                    if let Some(Asking::Blocks { asked, .. }) = &mut self.asking {
+                        *asked += 1;
+                    }
+                    picked?
+                }
+            };
+            for i in picked {
                 let band = combat.attacks[open[i]].band;
                 let o = self.obj(id);
                 for a in combat.attacks.iter_mut().filter(|a| a.band == band && !a.blockers.contains(&o)) {

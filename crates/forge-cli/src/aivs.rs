@@ -27,7 +27,8 @@ enum Ended {
 /// The play-outs of the AI, as asked for on the command line, for `ai-vs` and `bench`. Unset: the AI's own default.
 pub static PLAYOUTS: std::sync::OnceLock<forge_ai::playout::Config> = std::sync::OnceLock::new();
 
-/// Takes `[--no-playouts] [--horizon K] [--budget MS] [--cap N] [--options N] [--alloc equal|ucb]` out of `args`
+/// Takes `[--no-playouts] [--no-combat-playouts] [--horizon K] [--budget MS] [--cap N] [--options N] [--alloc equal|ucb]
+/// [--combat-options N] [--combat-edge X]` out of `args`
 /// (`--playouts` is still accepted and turns them on). Play-outs are on by default, as the AI has them.
 /// `Err` if one is wrong. With `--no-playouts` the others do nothing.
 pub fn take_playouts(args: &mut Vec<String>) -> Result<(), String> {
@@ -50,6 +51,17 @@ pub fn take_playouts(args: &mut Vec<String>) -> Result<(), String> {
     if let Some(n) = number("--options", args)? {
         cfg.options = (n as usize).max(2);
     }
+    if let Some(n) = number("--combat-options", args)? {
+        cfg.combat_options = (n as usize).max(2);
+    }
+    if let Some(i) = args.iter().position(|a| a == "--combat-edge") {
+        cfg.combat_edge = args.get(i + 1).and_then(|v| v.parse().ok()).ok_or("--combat-edge needs a number")?;
+        args.drain(i..=i + 1);
+    }
+    if let Some(i) = args.iter().position(|a| a == "--no-combat-playouts") {
+        args.remove(i);
+        cfg.combat = false;
+    }
     if let Some(i) = args.iter().position(|a| a == "--alloc") {
         cfg.alloc = match args.get(i + 1).map(String::as_str) {
             Some("equal") => forge_ai::playout::Alloc::Equal,
@@ -68,6 +80,38 @@ pub fn take_playouts(args: &mut Vec<String>) -> Result<(), String> {
     }
     // the choices are kept even when off, so that a mistake in a flag is not silently dropped
     let _ = PLAYOUTS.set(cfg);
+    Ok(())
+}
+
+/// Says how often each plan for an attack or for blocks was played out and how often it won (see `forge_ai::COMBAT_PLANS`).
+pub fn print_combat_plans() {
+    let plans = forge_ai::COMBAT_PLANS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if plans.is_empty() {
+        return;
+    }
+    println!("plans for attacks and blocks that were played out (among the options, chosen):");
+    let usual = plans.get("default").map_or(0, |(offered, _)| *offered);
+    for (name, (offered, won)) in plans.iter() {
+        println!(
+            "  {name:<16} {offered:>7} {won:>7}  ({:.1}% of the {usual} searches)",
+            100.0 * *won as f64 / usual.max(1) as f64
+        );
+    }
+}
+
+/// Takes `--log-decisions DIR [--sample N]` out of `args`: the AI writes every Nth decision and every suspicious one to
+/// `DIR/decisions.txt` (see `forge_ai::decisions`). `Err` if one is wrong.
+pub fn take_log(args: &mut Vec<String>) -> Result<(), String> {
+    let mut every = 20;
+    if let Some(i) = args.iter().position(|a| a == "--sample") {
+        every = args.get(i + 1).and_then(|v| v.parse().ok()).ok_or("--sample needs a number")?;
+        args.drain(i..=i + 1);
+    }
+    if let Some(i) = args.iter().position(|a| a == "--log-decisions") {
+        let dir = args.get(i + 1).cloned().ok_or("--log-decisions needs a folder")?;
+        forge_ai::decisions::enable(Path::new(&dir), every).map_err(|e| format!("{dir}: {e}"))?;
+        args.drain(i..=i + 1);
+    }
     Ok(())
 }
 
@@ -233,6 +277,7 @@ pub fn run(res: &Path, n: i64, seed: i64, format: Format, planning: Planning) ->
             all.waited.as_secs_f64()
         );
     }
+    print_combat_plans();
     println!("{played} games in {:.1} s", start.elapsed().as_secs_f64());
     Ok(if bad == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }

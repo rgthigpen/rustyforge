@@ -14,6 +14,7 @@ use crate::poison::{DEADLY, poison};
 use crate::quirks::Quirk;
 use crate::replace::{Attempt, Loss, What};
 use crate::rules::{CounterKind, Kw, Phase, UntapLimit, Way, Zone};
+use crate::state::Midway;
 use crate::state::{Card, CardId, Cause, Ctx, Game, PlayerId, Target, Winner};
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
@@ -361,8 +362,29 @@ impl Game {
     /// passed. Not for a position in the middle of a combat damage step, or in the middle of a resolution. Extra phases
     /// added for the current phase are not taken.
     pub fn continue_turn(&mut self, io: Io<'_, '_>, who: PlayerId) -> Result<(), Stop> {
+        self.continue_from(io, Midway::Priority(who))
+    }
+
+    /// [`Game::continue_turn`] from the middle of a question about combat, which is answered with `from`: the attack
+    /// that is declared, or what the player that is asked about blocks (for a copy that was made while the question
+    /// was asked, see [`Game::asking`]). What began before the question does not happen again, and the blocks that
+    /// others declared before stay.
+    pub fn continue_from(&mut self, io: Io<'_, '_>, from: Midway) -> Result<(), Stop> {
         let (phase, p) = (self.phase, self.active);
-        self.priority_from(io, who)?;
+        let mut attacked = false;
+        match from {
+            Midway::Priority(who) => self.priority_from(io, who)?,
+            Midway::Attack(_) => {
+                self.midway = Some(from);
+                self.attack_step(io, &mut attacked)?;
+            }
+            Midway::Blocks(_) => {
+                self.midway = Some(from);
+                self.block_step(io)?;
+            }
+        }
+        self.midway = None;
+        self.asking = None;
         if self.winner.is_some() || phase == Phase::Cleanup {
             return Ok(());
         }
@@ -381,8 +403,13 @@ impl Game {
 
     /// For the AI's play-outs: [`Game::continue_turn`], and then `more` whole turns, or to the end of the game.
     pub fn play_out(&mut self, io: Io<'_, '_>, who: PlayerId, more: u32) -> Result<Outcome, Stop> {
+        self.play_out_from(io, Midway::Priority(who), more)
+    }
+
+    /// [`Game::play_out`] from the middle of a question about combat, see [`Game::continue_from`].
+    pub fn play_out_from(&mut self, io: Io<'_, '_>, from: Midway, more: u32) -> Result<Outcome, Stop> {
         let stop = self.turn + more;
-        match self.continue_turn(io, who) {
+        match self.continue_from(io, from) {
             Err(Stop::Endless) => return Ok(Outcome::EndlessTurn),
             other => other?,
         }
@@ -474,23 +501,8 @@ impl Game {
             }
             // nobody attacks for a player who has lost. Java: `isSkippingPhase`
             Phase::BeginCombat | Phase::DeclareAttackers if self.player(p).lost => {}
-            Phase::DeclareAttackers => {
-                self.frozen = true;
-                self.declare_attackers(io)?;
-                self.unfreeze(io)?;
-                self.phase_event(phase);
-                self.priority(io)?;
-                // with nothing attacking, the block and damage steps are skipped
-                let there = |c: &crate::state::Combat| c.attacks.iter().any(|a| self.on_battlefield(a.attacker));
-                *attacked = self.combat.as_ref().is_some_and(there);
-            }
-            Phase::DeclareBlockers if *attacked => {
-                self.frozen = true;
-                self.declare_blockers(io)?;
-                self.unfreeze(io)?;
-                self.phase_event(phase);
-                self.priority(io)?;
-            }
+            Phase::DeclareAttackers => self.attack_step(io, attacked)?,
+            Phase::DeclareBlockers if *attacked => self.block_step(io)?,
             Phase::CombatDamage if *attacked => {
                 for first_strike in [true, false] {
                     if self.winner.is_none()
@@ -542,6 +554,28 @@ impl Game {
             Phase::Main1 | Phase::BeginCombat | Phase::Main2 | Phase::End => self.step(io, phase)?,
         }
         Ok(())
+    }
+
+    /// The declare attackers step, from the question about the attack on.
+    fn attack_step(&mut self, io: Io<'_, '_>, attacked: &mut bool) -> Result<(), Stop> {
+        self.frozen = true;
+        self.declare_attackers(io)?;
+        self.unfreeze(io)?;
+        self.phase_event(Phase::DeclareAttackers);
+        self.priority(io)?;
+        // with nothing attacking, the block and damage steps are skipped
+        let there = |c: &crate::state::Combat| c.attacks.iter().any(|a| self.on_battlefield(a.attacker));
+        *attacked = self.combat.as_ref().is_some_and(there);
+        Ok(())
+    }
+
+    /// The declare blockers step, from the question about the blocks on.
+    fn block_step(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
+        self.frozen = true;
+        self.declare_blockers(io)?;
+        self.unfreeze(io)?;
+        self.phase_event(Phase::DeclareBlockers);
+        self.priority(io)
     }
 
     /// Java: `Untap.doUntap`.
