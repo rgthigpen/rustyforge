@@ -1251,7 +1251,13 @@
     }
   });
 
-  window.addEventListener("resize", fit);
+  let resized = 0;
+  window.addEventListener("resize", () => {
+    fit();
+    // and once it has its new size, the steel as sharp and as wide as it needs
+    clearTimeout(resized);
+    resized = setTimeout(draw, 250);
+  });
   fit();
   draw();
   window.Menus.load(host);

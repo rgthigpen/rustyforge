@@ -7,58 +7,65 @@ window.Skin = (() => {
   const path = (d, stroke, w, o = 1) =>
     `<path d="${d}" stroke="${stroke}" stroke-width="${w}" opacity="${o}"></path>`;
 
-  // the steel's grain and the heat's blur, shared by the table and the menus
-  function filters(W, H, pad = 0) {
-    return `<defs>
+  const open = (W, H, [px, py]) =>
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${W + 2 * px}" height="${H + 2 * py}" viewBox="${-px} ${-py} ${W + 2 * px} ${H + 2 * py}">`;
+
+  // the metal: hammered, scratched, darker towards the edges
+  function metal(W, H, pad) {
+    const all = `x="${-pad[0]}" y="${-pad[1]}" width="${W + 2 * pad[0]}" height="${H + 2 * pad[1]}"`;
+    return `${open(W, H, pad)}<defs>
 <filter id="hammered" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB"><feTurbulence type="turbulence" baseFrequency="0.011 0.013" numOctaves="1" seed="23" result="n"/><feGaussianBlur in="n" stdDeviation="2.5" result="b"/><feColorMatrix in="b" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  1.6 0 0 0 0" result="h"/><feSpecularLighting in="h" surfaceScale="17" specularConstant="0.85" specularExponent="11" lighting-color="#c9cdd0" result="l"><feDistantLight azimuth="240" elevation="52"/></feSpecularLighting><feGaussianBlur in="l" stdDeviation="3.2"/></filter>
 <filter id="scratched" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="0.9 0.006" numOctaves="2" seed="4"/><feColorMatrix type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.9 -0.48"/></filter>
-<filter id="rough" filterUnits="userSpaceOnUse" x="${-40 - pad}" y="${-40 - pad}" width="${W + 80 + 2 * pad}" height="${H + 80 + 2 * pad}"><feTurbulence type="fractalNoise" baseFrequency="0.035 0.05" numOctaves="3" seed="3" result="r"/><feDisplacementMap in="SourceGraphic" in2="r" scale="20" xChannelSelector="R" yChannelSelector="G"/></filter>
-<filter id="soft" filterUnits="userSpaceOnUse" x="${-40 - pad}" y="${-40 - pad}" width="${W + 80 + 2 * pad}" height="${H + 80 + 2 * pad}"><feGaussianBlur stdDeviation="20"/></filter>
 <linearGradient id="dusk" x1="0" y1="0" x2="0.25" y2="1"><stop offset="0" stop-color="#08090a" stop-opacity="0.6"/><stop offset="0.42" stop-color="#101213" stop-opacity="0.35"/><stop offset="1" stop-color="#0a0b0c" stop-opacity="0.6"/></linearGradient>
-</defs>`;
+</defs>
+<rect ${all} fill="#25282a"></rect>
+<rect ${all} filter="url(#hammered)" opacity="0.42"></rect>
+<rect ${all} filter="url(#scratched)" opacity="0.13"></rect>
+<rect ${all} fill="url(#dusk)"></rect></svg>`;
   }
 
-  // the slab: hammered steel, scratched, darker towards the edges; plates for the opponents; the crack, molten up to
-  // the step the turn is in
+  // lines with a filter over them that is only as big as they are, since its cost is its size: `lines` are
+  // [points, color, width, opacity]
+  let many = 0;
+  function filtered(lines, reach, effect) {
+    if (!lines.length) return "";
+    const xs = lines.flatMap((l) => l[0].map((q) => q[0])), ys = lines.flatMap((l) => l[0].map((q) => q[1]));
+    const x = Math.min(...xs) - reach, y = Math.min(...ys) - reach;
+    const id = "f" + (many = (many + 1) % 100);
+    return `<filter id="${id}" filterUnits="userSpaceOnUse" x="${x}" y="${y}" width="${Math.max(...xs) + reach - x}" height="${Math.max(...ys) + reach - y}">${effect}</filter>
+<g fill="none" stroke-linecap="round" stroke-linejoin="round" filter="url(#${id})">${lines.map(([pts, c, w, o]) => path(line(pts), c, w, o)).join("")}</g>`;
+  }
+  const rough = (lines) => filtered(lines, 40, `<feTurbulence type="fractalNoise" baseFrequency="0.035 0.05" numOctaves="3" seed="3" result="r"/><feDisplacementMap in="SourceGraphic" in2="r" scale="20" xChannelSelector="R" yChannelSelector="G"/>`);
+  const soft = (lines) => filtered(lines, 130, `<feGaussianBlur stdDeviation="20"/>`);
+
+  // the table: plates for the opponents; the crack, molten up to the step the turn is in. A drawing is its metal
+  // (`base`) and what lies on it (`over`), see steel.js
   function table(g) {
     const W = g.W, H = g.H;
-    // "fill window": the steel and its crack run far past the table, so that a window of any shape is covered while
-    // the table itself keeps its shape
-    const pad = g.fill ? 1800 : 0;
-    const defs = filters(W, H, pad);
-    if (pad) {
-      const first = g.crack[0], last = g.crack[g.crack.length - 1];
-      const slope = (last[1] - first[1]) / (last[0] - first[0]);
-      g.crack = [[first[0] - pad, first[1] - slope * pad], ...g.crack, [last[0] + pad, last[1] + slope * pad]];
+    // "fill window": the steel and its crack run past the table as far as the window does, so that a window of any
+    // shape is covered while the table itself keeps its shape
+    const pad = g.fill || [0, 0];
+    if (pad[0]) {
+      const first = g.crack[0], end = g.crack[g.crack.length - 1];
+      const slope = (end[1] - first[1]) / (end[0] - first[0]);
+      g.crack = [[first[0] - pad[0], first[1] - slope * pad[0]], ...g.crack, [end[0] + pad[0], end[1] + slope * pad[0]]];
     }
     const tints = [0.26, 0.1, 0.34, 0.18];
     const plates = g.plates.map((p, i) =>
       `<path d="${line(p.pts)}Z" fill="${p.active ? "#ff7a2a" : "#000000"}" opacity="${p.active ? 0.07 : tints[i % tints.length]}"></path>`).join("");
-    const main = line(g.crack);
     const upTo = (x) => g.crack.filter((q) => q[0] <= x).concat([[x, g.crackY(x)]]);
     const from = (a, b) => [[a, g.crackY(a)], ...g.crack.filter((q) => q[0] > a && q[0] < b), [b, g.crackY(b)]];
-    const glows = [path(line(upTo(g.hot)), "#ff5a14", 40, 0.6)];
-    const strokes = [];
-    for (const f of g.forks) strokes.push(path(line(f.pts), "#040405", 18));
-    strokes.push(path(main, "#040405", 18));
-    strokes.push(path(line(g.crack.map(([x, y]) => [x, y + 7])), "#6c747d", 2, 0.5));
-    for (const f of g.forks.filter((f) => f.active)) {
-      glows.push(path(line(f.pts), "#ff5a14", 26, 0.5));
-      strokes.push(path(line(f.pts), "#c2340c", 11), path(line(f.pts), "#ff7d1c", 5));
-    }
-    strokes.push(path(line(upTo(g.warm)), "#c2340c", 12));
-    strokes.push(path(line(from(Math.max(-20, g.warm - 90), g.hot)), "#ff7d1c", 13));
-    strokes.push(path(line(from(g.warm, g.hot - 6)), "#ffe3a0", 6));
-    const all = `x="${-pad}" y="${-pad}" width="${W + 2 * pad}" height="${H + 2 * pad}"`;
-    return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true"${pad ? ' style="overflow:visible"' : ""}>${defs}
-<rect ${all} fill="#25282a"></rect>
-<rect ${all} filter="url(#hammered)" opacity="0.42"></rect>
-<rect ${all} filter="url(#scratched)" opacity="0.13"></rect>
-<rect ${all} fill="url(#dusk)"></rect>
-${plates}
-<g fill="none" stroke-linecap="round" stroke-linejoin="round" filter="url(#soft)">${glows.join("")}</g>
-<g fill="none" stroke-linecap="round" stroke-linejoin="round" filter="url(#rough)">${strokes.join("")}</g>
-</svg>`;
+    const glows = [soft([[upTo(g.hot), "#ff5a14", 40, 0.6]]), ...g.forks.filter((f) => f.active).map((f) => soft([[f.pts, "#ff5a14", 26, 0.5]]))];
+    const forks = g.forks.map((f) => rough([[f.pts, "#040405", 18], ...(f.active ? [[f.pts, "#c2340c", 11], [f.pts, "#ff7d1c", 5]] : [])]));
+    const crack = rough([
+      [g.crack, "#040405", 18],
+      [g.crack.map(([x, y]) => [x, y + 7]), "#6c747d", 2, 0.5],
+      [upTo(g.warm), "#c2340c", 12],
+      [from(Math.max(-20, g.warm - 90), g.hot), "#ff7d1c", 13],
+      [from(g.warm, g.hot - 6), "#ffe3a0", 6],
+    ]);
+    many = 0;
+    return { W, H, pad, base: metal(W, H, pad), over: `${open(W, H, pad)}${plates}${glows.join("")}${forks.join("")}${crack}</svg>` };
   }
 
   // a forged arrow: a blade that widens towards a barbed head, one face in the light and one in the shade
@@ -80,32 +87,29 @@ ${plates}
 
   // the slab of the menus: the same steel, with its crack and plates and the heat in it, from what the layout says:
   // `crack` (the line), `forks` (more cracks), `plates` ({pts, shade}), `warm`, `hot` and `white` (the parts of the
-  // crack that burn, ever hotter), `glows` ({pts, w, o}: heat under the steel), `sparks` ([x, y, r, hot])
-  function slab(s) {
-    const W = 1440, H = s.h ?? 900;
+  // crack that burn, ever hotter), `glows` ({pts, w, o}: heat under the steel), `sparks` ([x, y, r, hot]); without
+  // anything, plain steel
+  function slab(s = {}) {
+    const W = 1440, H = s.h ?? 900, pad = [0, 0];
+    const base = metal(W, H, pad);
+    if (!s.crack) return { W, H, pad, base };
     const plates = (s.plates ?? []).map((p) => `<path d="${line(p.pts)}Z" fill="#000000" opacity="${p.shade}"></path>`).join("");
-    const glows = (s.glows ?? []).map((g) => path(line(g.pts), "#ff5a14", g.w, g.o)).join("");
     const cut = s.cut ?? 18;
     // `warm`, `hot` and `white` are one line, or several apart
-    const many = (x) => (!x ? [] : Array.isArray(x[0][0]) ? x : [x]);
-    const strokes = [
-      ...(s.forks ?? []).map((f) => path(line(f), "#040405", cut)),
-      path(line(s.crack), "#040405", cut),
-      path(line(s.crack.map(([x, y]) => [x, y + 7])), "#6c747d", 2, 0.5),
-      ...many(s.warm).map((l) => path(line(l), "#c2340c", 12)),
-      ...many(s.hot).map((l) => path(line(l), "#ff7d1c", 13)),
-      ...many(s.white).map((l) => path(line(l), "#ffe3a0", 6)),
+    const each = (x) => (!x?.length ? [] : Array.isArray(x[0][0]) ? x : [x]);
+    const crack = [
+      [s.crack, "#040405", cut],
+      [s.crack.map(([x, y]) => [x, y + 7]), "#6c747d", 2, 0.5],
+      ...each(s.warm).map((l) => [l, "#c2340c", 12]),
+      ...each(s.hot).map((l) => [l, "#ff7d1c", 13]),
+      ...each(s.white).map((l) => [l, "#ffe3a0", 6]),
     ];
     const sparks = (s.sparks ?? []).map(([x, y, r, hot]) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${hot ? "#ffe3a0" : "#ff9d4d"}"></circle>`).join("");
-    return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true">${filters(W, H)}
-<rect width="${W}" height="${H}" fill="#25282a"></rect>
-<rect width="${W}" height="${H}" filter="url(#hammered)" opacity="0.42"></rect>
-<rect width="${W}" height="${H}" filter="url(#scratched)" opacity="0.13"></rect>
-<rect width="${W}" height="${H}" fill="url(#dusk)"></rect>
-${plates}
-<g fill="none" stroke-linecap="round" stroke-linejoin="round" filter="url(#soft)">${glows}</g>
-<g fill="none" stroke-linecap="round" stroke-linejoin="round" filter="url(#rough)">${strokes.join("")}</g>
-${sparks}</svg>`;
+    const glows = (s.glows ?? []).map((g) => soft([[g.pts, "#ff5a14", g.w, g.o]])).join("");
+    const forks = (s.forks ?? []).map((f) => rough([[f, "#040405", cut]])).join("");
+    const over = `${open(W, H, pad)}${plates}${glows}${forks}${rough(crack)}${sparks}</svg>`;
+    many = 0;
+    return { W, H, pad, base, over };
   }
 
   // the main button: a billet just out of the forge, `w` by `h`; it hugs its word, so it is sized to it (`fit`)

@@ -9,6 +9,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; }
 .layer { left: 0; top: 0; width: 1440px; height: 900px; pointer-events: none; }
 .layer > * { pointer-events: auto; }
 .svg-layer { pointer-events: none; }
+/* the steel (steel.js): each picture a layer of its own, so that what changes over it does not draw it again */
+.steel { position: absolute; left: 0; top: 0; background: #1b1d1f; }
+.steel > canvas { position: absolute; display: block; will-change: transform; }
 
 .card { position: absolute; box-sizing: border-box; overflow: visible; cursor: default; }
 .card.can, .life.can, button.can { cursor: pointer; }

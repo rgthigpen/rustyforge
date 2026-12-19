@@ -159,12 +159,12 @@ window.Menus = (() => {
   }
 
   function mainMenu(layer, stage) {
-    stage.insertAdjacentHTML("beforeend", window.Skin.slab({
+    stage.append(window.Steel(window.Skin.slab({
       crack: C, cut: 20,
       glows: [{ pts: C.slice(0, 7), w: 46, o: 0.75 }, { pts: [[60, 560], [300, 520], [520, 500]], w: 120, o: 0.22 }],
       warm: C.slice(0, 7), hot: C.slice(1, 7), white: C.slice(3, 7),
       sparks: [[520, 392, 2.5, 1], [548, 362, 2, 0], [500, 340, 1.6, 1], [566, 410, 1.8, 0], [470, 372, 1.4, 1], [590, 336, 1.3, 0]],
-    }));
+    })));
     stage.lastChild.classList.add("svg-layer");
     stage.append(layer);
     const title = el("h1", "engraved title", { left: "52px", top: "86px" }, "RustyForge");
@@ -273,11 +273,11 @@ window.Menus = (() => {
       { pts: [...LEFT, ...RIGHT.slice().reverse(), ...along(F1, F2).reverse()], shade: s.seats[1].seated ? 0.1 : 0.5 },
       { pts: [...RIGHT, [1460, -24], ...along(F2, 1460).reverse()], shade: s.seats[2].seated ? 0.34 : 0.5 },
     ] : [];
-    stage.insertAdjacentHTML("beforeend", window.Skin.slab({
+    stage.append(window.Steel(window.Skin.slab({
       crack: along(-20, 1460), forks: multi ? [LEFT, RIGHT] : [], plates,
       glows: [{ pts: along(-20, hot), w: 40, o: 0.6 }],
       warm: along(-20, hot), hot: along(Math.max(-20, hot - 260), hot), white: along(hot - 150, hot - 6),
-    }));
+    })));
     stage.lastChild.classList.add("svg-layer");
     stage.append(layer);
     layer.append(kinds);
@@ -507,7 +507,7 @@ window.Menus = (() => {
   const ROW = 320;
 
   function picker(layer, stage) {
-    stage.insertAdjacentHTML("beforeend", window.Skin.slab({ crack: [[-20, 2000], [1460, 2000]] }));
+    stage.append(window.Steel(window.Skin.slab()));
     stage.lastChild.classList.add("svg-layer");
     stage.append(el("div", "mveil soft"), layer);
     const seat = pickerSeat();
@@ -639,7 +639,7 @@ window.Menus = (() => {
   // ---- settings and credits -----------------------------------------------------------------------------------
 
   function credits(layer, stage) {
-    stage.insertAdjacentHTML("beforeend", window.Skin.slab({ crack: [[-20, 2000], [1460, 2000]] }));
+    stage.append(window.Steel(window.Skin.slab()));
     stage.lastChild.classList.add("svg-layer");
     stage.append(layer);
     layer.append(el("h2", "engraved screen-title", { left: "40px", top: "36px" }, "Credits"));

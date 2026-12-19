@@ -54,7 +54,7 @@ window.Settings = (() => {
   const fork = (C, x0, pts) => pts.map(([dx, y], i) => [x0 + dx, i === 0 ? yAt(C, x0) + 2 : y]);
 
   function slab(stage, layer, o) {
-    stage.insertAdjacentHTML("beforeend", window.Skin.slab(o));
+    stage.append(window.Steel(window.Skin.slab(o)));
     stage.lastChild.classList.add("svg-layer");
     stage.append(layer);
   }

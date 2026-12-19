@@ -50,7 +50,7 @@ window.Order = (() => {
     const veil = el("div", "order-window", { position: "absolute", left: "0px", top: "0px", width: px(W), height: "900px", zIndex: 1300 });
     veil.append(el("div", "dk-scrim", { position: "absolute", left: "0px", top: "0px", width: px(W), height: "900px" }));
     const plate = el("div", "dk-plate", { position: "absolute", left: px(PLATE.x), top: px(PLATE.y), width: px(PLATE.w), height: px(PLATE.h), overflow: "hidden", borderRadius: "6px" });
-    plate.insertAdjacentHTML("beforeend", window.Skin.slab({ crack: [[-20, 2000], [1460, 2000]] }));
+    plate.append(window.Steel(window.Skin.slab()));
     plate.firstChild.style.cssText = `position:absolute;left:${-PLATE.x}px;top:${-PLATE.y}px`;
     veil.append(plate);
     const inner = el("div", "inner", { position: "absolute", left: "0px", top: "0px", width: px(W), height: "900px" });

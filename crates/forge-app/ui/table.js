@@ -620,7 +620,7 @@ window.Table = (() => {
     const scrim = el("div", "dk-scrim", { position: "absolute", left: "0px", top: "0px", width: "1440px", height: "900px" });
     const X = 370, Y = 150, PW = 700, PH = 600;
     const plate = el("div", "dk-plate", { position: "absolute", left: px(X), top: px(Y), width: px(PW), height: px(PH), overflow: "hidden", borderRadius: "6px" });
-    plate.insertAdjacentHTML("beforeend", window.Skin.slab({ crack: [[-20, 2000], [1460, 2000]] }));
+    plate.append(window.Steel(window.Skin.slab()));
     plate.firstChild.style.cssText = `position:absolute;left:${-X}px;top:${-Y}px`;
     veil.append(scrim, plate);
     const inner = el("div", null, { position: "absolute", left: px(X), top: px(Y), width: px(PW), height: px(PH) });
@@ -824,8 +824,12 @@ window.Table = (() => {
     const board = ui.play?.board ?? ui.board;
     const blank = { players: [{ id: 0, name: "You", me: true, active: true, battlefield: [] }, { id: 1, battlefield: [] }], me: 0, step: 2, active: 0 };
     const g = geometry(board ?? blank);
-    g.fill = !!ui.fill;
-    stage.insertAdjacentHTML("beforeend", window.Skin.table(g));
+    if (ui.fill) {
+      // how far the window reaches past the table, at the sides or above and below
+      const k = Math.min(window.innerWidth / 1440, window.innerHeight / 900) || 1;
+      g.fill = [window.innerWidth / k - 1440, window.innerHeight / k - 900].map((over) => Math.ceil(Math.max(0, over) / 2));
+    }
+    stage.append(window.Steel(window.Skin.table(g), "table"));
     stage.lastChild.classList.add("svg-layer");
     const layer = el("div", "layer");
     stage.append(layer);

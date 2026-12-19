@@ -244,10 +244,10 @@ window.Decks = (() => {
     for (let y = -20, i = 0; y <= 930; y += 70, i += 1) V.push([346 + (i ? JAG[i % JAG.length] * 0.7 : 0), y]);
     const H = [[346, y0 - 2], ...crackPts(y0, 6).filter((p) => p[0] > 380)];
     const hot = H.slice(0, 4);
-    stage.insertAdjacentHTML("beforeend", window.Skin.slab({
+    stage.append(window.Steel(window.Skin.slab({
       crack: H, forks: [V], plates: [{ pts: [[-20, -20], ...V, [-20, 930]], shade: 0.2 }],
       glows: [{ pts: hot, w: 40, o: 0.55 }], warm: hot, hot: hot.slice(0, -1), white: hot.slice(0, -2),
-    }));
+    })));
     stage.lastChild.classList.add("svg-layer");
   }
 
@@ -585,10 +585,10 @@ window.Decks = (() => {
     const body = el("div", "dk-stats" + (s.stats.rise ? " rise" : ""));
     s.stats.rise = false;
     const steel = el("div", "dk-stats-steel", { clipPath: `inset(${y0 - 14}px ${1440 - x1 - 12}px 0 ${x0 - 12}px)` });
-    steel.insertAdjacentHTML("beforeend", window.Skin.slab({
+    steel.append(window.Steel(window.Skin.slab({
       crack: [...top, ...right], forks: [left], cut: 14, warm: hot, glows: [{ pts: hot, w: 16, o: 0.4 }],
       plates: [{ pts: [[x0 + 3, y0 + 3], [x1 - 3, y0 + 3], [x1 - 3, 920], [x0 + 3, 920]], shade: 0.3 }],
-    }));
+    })));
     body.append(el("div", "dk-stats-shadow"));
     body.lastChild.append(steel);
     L.append(body);
@@ -741,8 +741,8 @@ window.Decks = (() => {
       const line = s.draft.commander[i];
       if (line && c) {
         card(L, c, size, x, y, turn, {
-          title: `${c.name}${c.bad ? "\n" + c.bad : ""}\nclick to take it out`,
-          onclick: () => { s.draft.commander.splice(i, 1); changed(); },
+          title: `${c.name}${c.bad ? "\n" + c.bad : ""}`,
+          onclick: () => lookOrTake(`zone ${i}`, c.name, () => { s.draft.commander.splice(i, 1); changed(); }),
           look2: () => lookAt(c.name),
           look: s.armed === i ? "target" : undefined,
         });
@@ -845,7 +845,7 @@ window.Decks = (() => {
         card(L, c, size, x, y, 0, {
           look: c.playable === false ? "dim" : undefined,
           title: `${c.name}${c.count > 1 ? " ×" + c.count : ""}${bad ? "\n" + bad : ""}${c.playable === false ? "\ncan't be played yet" : ""}`,
-          onclick: () => bump(c.name, -1, e.which),
+          onclick: () => lookOrTake(`${e.which} ${c.name}`, c.name, () => bump(c.name, -1, e.which)),
           look2: () => lookAt(c.name),
         });
         if (bad) ember(L, x + 4, y + 2, size - 8, last ? cardH - 4 : strip - 2);
@@ -931,8 +931,37 @@ window.Decks = (() => {
 
   // ---- a card looked at closely ----------------------------------------------------------------------------------
 
+  // a card of the deck is clicked: looked at closely at once; a second click right after it takes one out instead. The
+  // close look is over the card by then, so that click lands there
+  const DOUBLE = 350;
+  let first = null;
+  function lookOrTake(key, name, take) {
+    const now = performance.now();
+    if (first && first.key === key && now - first.at < DOUBLE) { second(); return; }
+    first = { key, at: now, take };
+    lookAt(name);
+  }
+
+  // the second of two quick clicks
+  function second() {
+    const { take } = first;
+    first = null;
+    looking += 1;
+    if (s.look) closeLook();
+    take();
+  }
+  window.addEventListener("click", (e) => {
+    if (!first || performance.now() - first.at >= DOUBLE || !s.look || !nodes.over?.contains(e.target)) return;
+    e.stopPropagation();
+    second();
+  }, true);
+
+
+  let looking = 0;
   function lookAt(name) {
+    const n = ++looking;
     host.invoke("card_detail", { name }).then((c) => {
+      if (n !== looking) return;
       const line = [...s.draft.main, ...s.draft.side, ...s.draft.commander].find((l) => l.name === name);
       const shownSet = line?.set ? { set: line.set, art: line.art } : null;
       let pick = c.default ?? 0;
@@ -960,7 +989,7 @@ window.Decks = (() => {
     const { card: c, pick } = s.look;
     const P = c.printings;
     const chosen = P[pick] ?? P[0];
-    L.insertAdjacentHTML("beforeend", window.Skin.slab({ crack: [[-20, 2000], [1460, 2000]] }));
+    L.append(window.Steel(window.Skin.slab()));
     L.lastChild.classList.add("dk-slab");
     L.append(el("div", "dk-veil"));
     const big = { ...c, img: chosen ? chosen.img : c.img };
@@ -1060,7 +1089,7 @@ window.Decks = (() => {
     const a = s.adv;
     L.append(el("div", "dk-scrim"));
     const plate = el("div", "dk-plate");
-    plate.insertAdjacentHTML("beforeend", window.Skin.slab({ crack: [[-20, 2000], [1460, 2000]] }));
+    plate.append(window.Steel(window.Skin.slab()));
     L.append(plate);
     L.append(el("h2", "dk-adv-title", { left: "54px", top: "20px" }, "Advanced search"));
     const label = (t, x, y) => L.append(el("div", "dk-adv-label", { left: px(x), top: px(y) }, t));
@@ -1191,7 +1220,7 @@ window.Decks = (() => {
     const V = [];
     for (let y = -20, i = 0; y <= 930; y += 70, i += 1) V.push([690 + (i ? JAG[i % JAG.length] : 0) + Math.sin(i) * 6, y]);
     const hot = paste ? V.slice(0, 6) : V.slice(0, 3);
-    stage.insertAdjacentHTML("beforeend", window.Skin.slab({ crack: V, glows: [{ pts: hot, w: 40, o: 0.6 }], warm: hot, hot: hot.slice(0, -1), white: hot.slice(0, -2) }));
+    stage.append(window.Steel(window.Skin.slab({ crack: V, glows: [{ pts: hot, w: 40, o: 0.6 }], warm: hot, hot: hot.slice(0, -1), white: hot.slice(0, -2) })));
     stage.lastChild.classList.add("svg-layer");
     const layer = el("div", "layer menus decks");
     stage.append(layer);
