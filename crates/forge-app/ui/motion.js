@@ -217,10 +217,10 @@ window.Motion = (() => {
 
   // ---- screens and windows ---------------------------------------------------------------------------------------
 
-  // a window that opens over the screen: its veil fades in and the plate rises a little. Not the steel's own pictures
+  // a window that opens over the screen: it fades in and rises a little, as one piece (its veil is hardly seen yet while
+  // it moves)
   function window_(w) {
-    go(w, [{ opacity: 0 }, { opacity: 1 }], 140, { kind: "open" });
-    for (const c of w.children) if (!c.classList.contains("dk-scrim") && !c.classList.contains("steel")) rise(c, 12, 140);
+    go(w, [{ opacity: 0, transform: "translateY(12px)" }, { opacity: 1, transform: "none" }], 140, { kind: "open" });
   }
 
   // the windows (`[data-win]`) that are there now and were not at the last drawing open
