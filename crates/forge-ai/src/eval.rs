@@ -291,13 +291,19 @@ pub fn score(g: &Game, me: PlayerId, stats: &DeckStats) -> i64 {
 }
 
 /// Which measure of a position the AI uses.
-#[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Eval {
     /// Forge's `GameStateEvaluator`, ported ([`score`]).
-    #[default]
     Forge,
     /// Everything valued in life points ([`crate::life`]).
     Life(crate::life::Rates),
+}
+
+/// The measure that the AI has unless it is told another: life points.
+impl Default for Eval {
+    fn default() -> Self {
+        Self::Life(crate::life::Rates::default())
+    }
 }
 
 impl Eval {
