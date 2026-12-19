@@ -46,7 +46,21 @@ window.__TAURI__ = {
       // the deck builder, from dev/decks: a few searches, a burn deck and a Commander deck as the app checked them
       const fx = (n) => fetch(`decks/${n}.json`).then((r) => r.json());
       if (cmd === "builder_lists") return fx("lists");
-      if (cmd === "search_cards") { const all = await fx("search"); return all[`${args.query}|${args.per}`] ?? Object.values(all).find((v, i) => i === (args.per === 7 ? 3 : 0)); }
+      if (cmd === "search_cards") {
+        const all = await fx("search");
+        const known = all[`${args.query}|${args.per}`];
+        if (known) return known;
+        // any other query: 500 cards made of the fixtures' (a query with "bolt" in it finds 3, one with "none" finds none), as the app answers it
+        const pool = [...new Map(Object.values(all).flatMap((v) => v.cards).map((c) => [c.name, c])).values()];
+        const count = /none/.test(args.query) ? 0 : /bolt/.test(args.query) ? 3 : 500;
+        const pages = Math.max(1, Math.ceil(count / args.per)), page = args.page % pages;
+        const cards = [];
+        for (let i = page * args.per; i < Math.min(count, (page + 1) * args.per); i++) {
+          const c = pool[(i * 7) % pool.length];
+          cards.push({ ...c, name: i < pool.length ? c.name : `${c.name} ${Math.floor(i / pool.length)}`, playable: i % 11 !== 5 });
+        }
+        return { count, cards, bad: [], order: "name", page, pages, ms: 1 };
+      }
       if (cmd === "card_detail") { const all = await fx("detail"); return all[args.name] ?? all["Lightning Bolt"]; }
       if (cmd === "deck_open") { const all = await fx("open"); return structuredClone(args.id.includes("commander") ? all.commander : all.duel); }
       if (cmd === "deck_check") { const all = await fx("check"); return args.draft.kind === "duel" ? all.duel : all.commander; }
@@ -73,6 +87,7 @@ window.__TAURI__ = {
 <script src="../ui/menus.js"></script>
 <script src="../ui/query.js"></script>
 <script src="../ui/stats.js"></script>
+<script src="../ui/browse.js"></script>
 <script src="../ui/decks.js"></script>
 <script src="../ui/order.js"></script>
 <script src="../ui/app.js"></script>

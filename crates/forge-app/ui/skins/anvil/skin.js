@@ -133,5 +133,8 @@ window.Skin = (() => {
 
   const eye = `<svg width="30" height="20" viewBox="0 0 30 20" class="eye"><path d="M2 10C7 3 23 3 28 10C23 17 7 17 2 10Z" stroke-width="2.4" stroke-linejoin="round"></path><circle cx="15" cy="10" r="4.2"></circle></svg>`;
 
-  return { name: "anvil", table, slab, arrow, billet, fit, eye };
+  // the handle on the crack of the deck builder: a steel grip with an arrow, down to pull the results over the deck and up to push them back
+  const handle = (pulled) => `<svg width="84" height="44" viewBox="0 0 84 44" class="handle" aria-hidden="true"><path class="grip" d="M6 12L16 5 68 4 79 13 76 33 66 40 17 40 5 31Z" stroke-width="4" stroke-linejoin="round"></path><path class="rim" d="M9 13L17 8 67 7 76 14" stroke-width="1.6"></path><path class="arrow" d="${pulled ? "M28 28L42 16 56 28" : "M28 16L42 28 56 16"}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"></path></svg>`;
+
+  return { name: "anvil", table, slab, arrow, billet, fit, eye, handle };
 })();

@@ -146,6 +146,8 @@ pub struct Settings {
     pub card_size: String,
     /// The log is `hidden` until asked for, or lies `beside` the table.
     pub log: String,
+    /// The deck builder's search results are pulled down over the deck.
+    pub browse: bool,
 }
 
 impl Default for Settings {
@@ -178,6 +180,7 @@ impl Default for Settings {
             shape: text("keep"),
             card_size: text("usual"),
             log: text("hidden"),
+            browse: false,
         }
     }
 }

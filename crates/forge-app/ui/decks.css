@@ -37,11 +37,30 @@
 .dk-next { width: 44px; height: 70px; padding: 0 !important; font-size: 72px; line-height: 60px; text-align: center !important; }
 .dk-pageno { width: 60px; text-align: center; font-size: 15px; }
 
+/* all the results, pulled down over the deck */
+.dk-grid { left: 352px; top: 0; width: 1088px; height: 786px; overflow-x: hidden; overflow-y: scroll; overscroll-behavior: contain; scrollbar-width: none; }
+.dk-grid::-webkit-scrollbar { display: none; }
+.dk-grid-content { position: relative; width: 1088px; }
+.dk-cell { position: absolute; left: 0; top: 0; }
+.dk-cell > .dk-badge, .dk-cell > .dk-later { position: absolute; pointer-events: none; }
+.dk-track { left: 1424px; top: 24px; width: 7px; height: 740px; border-radius: 4px; pointer-events: none; }
+.dk-nub { left: 1420px; width: 15px; padding: 0 !important; border-radius: 4px; touch-action: none; }
+.dk-handle { left: 868px; width: 84px; height: 44px; padding: 0 !important; z-index: 3; }
+
 /* the deck */
 .dk-name { height: 54px; box-sizing: border-box; border: 0; padding: 0 4px; background: transparent; font-size: 42px; outline: none;
   user-select: text; -webkit-user-select: text; }
 .dk-name.small { height: 40px; font-size: 27px; }
 .dk-name.big { height: 60px; font-size: 48px; }
+.dk-name.strip { height: 54px; font-size: 38px; }
+.dk-strip { display: flex; align-items: center; gap: 26px; height: 70px; white-space: nowrap; }
+.dk-strip .dk-count-n { font-size: 50px; letter-spacing: -1px; }
+.dk-strip .dk-count-of { font-size: 21px; }
+.dk-curve { display: flex; align-items: center; gap: 16px; }
+.dk-chip { display: flex; align-items: center; gap: 6px; }
+.dk-strip .dk-dent-glyph { width: 23px; height: 23px; font-size: 14px; line-height: 23px; }
+.dk-strip .dk-dent-n { font-size: 25px; }
+.dk-strip-save { margin-left: auto; font-size: 28px; line-height: 1; }
 .dk-format { height: 44px; padding: 0 6px !important; font-size: 30px; line-height: 44px; white-space: nowrap; }
 .dk-format.static { height: 40px; line-height: 40px; }
 .dk-shards { display: flex; align-items: center; gap: 16px; }

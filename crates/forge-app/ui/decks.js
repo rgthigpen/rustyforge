@@ -35,11 +35,15 @@ window.Decks = (() => {
     q: "", base: "", mode: {}, page: 0, found: null, by: "mv",
     look: null, adv: null, imp: null, armed: null, lists: { sets: [] },
     status: "", ask: null, busy: false, types: false,
+    // the results pulled down over the deck, kept in the settings
+    browse: false,
     // the stats plate pulled up over the piles; the sample hand is the deck shuffled by a seed, and what was drawn
     stats: { on: false, seed: 1, drawn: 0, rise: false },
   };
   let host = null;
   let nodes = {};
+  // the grid of the results while they are pulled down (`paintGrid`)
+  let grid = null;
 
   // ---- the deck ------------------------------------------------------------------------------------------------
 
@@ -68,6 +72,7 @@ window.Decks = (() => {
       s.saved = id.startsWith("new:") ? "" : strip(draft);
       s.view = null; s.look = null; s.adv = null; s.imp = null; s.armed = null; s.page = 0; s.mode = {}; s.ask = null; s.types = false;
       s.by = "mv";
+      s.browse = !!window.Menus.state.settings?.browse;
       s.stats.on = false;
       s.q = startQuery();
       s.busy = false;
@@ -128,7 +133,7 @@ window.Decks = (() => {
   function cardOf(name) {
     const v = s.view;
     const all = [...(v?.main ?? []), ...(v?.side ?? []), ...(v?.commander ?? []), ...(s.found?.cards ?? [])];
-    return all.find((c) => c.name === name) ?? (s.look?.card?.name === name ? s.look.card : null);
+    return all.find((c) => c.name === name) ?? grid?.known.get(name) ?? (s.look?.card?.name === name ? s.look.card : null);
   }
 
   function choosePrint(name, p) {
@@ -143,13 +148,16 @@ window.Decks = (() => {
   let searching = 0;
   let typing = 0;
   const per = () => (commanderKind() ? 7 : 14);
+  // one row of results or two over the deck; pulled down, the first page of all of them
   function search() {
     const n = ++searching;
-    return host.invoke("search_cards", { query: s.q, page: s.page, per: per() }).then((r) => {
+    const down = s.browse;
+    return host.invoke("search_cards", { query: s.q, page: down ? 0 : s.page, per: down ? window.Browse.PER : per() }).then((r) => {
       if (n !== searching) return;
       s.found = r;
-      s.page = r.page;
-      paintResults();
+      r.browse = down;
+      if (down) paintGrid(r);
+      else { s.page = r.page; paintResults(); }
       paintPanel();
     }).catch((e) => { s.status = String(e); paintPanel(); });
   }
@@ -239,23 +247,40 @@ window.Decks = (() => {
     layer.insertAdjacentHTML("beforeend", `<svg class="dk-ember" viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true" style="left:${px(x)};top:${px(y)};width:${px(w)};height:${px(h)}"><path d="M-3 31L12 24 20 29 36 13 45 19 58 7 69 15 84 4 103 10" fill="none" stroke="#ffc06a" stroke-width="2.4" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path><path d="M36 13l-3 14 5 13M69 15l4 12-6 13" fill="none" stroke="#ff7d1c" stroke-width="1.8" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path></svg>`);
   }
 
-  function slab(stage, y0) {
+  // the crack is at the top of the deck, or at the bottom of the screen while the results are pulled down
+  const crackY = (down = s.browse) => (down ? 794 : commanderKind() ? 198 : 398);
+  // where it is at x as `slab` draws it
+  function crackAt(y0, x) {
+    const pts = crackPts(y0, 6);
+    const i = pts.findIndex((p) => p[0] >= x);
+    return pts[i - 1][1] + ((pts[i][1] - pts[i - 1][1]) * (x - pts[i - 1][0])) / (pts[i][0] - pts[i - 1][0]);
+  }
+
+  function slab(y0) {
     const V = [];
     for (let y = -20, i = 0; y <= 930; y += 70, i += 1) V.push([346 + (i ? JAG[i % JAG.length] * 0.7 : 0), y]);
     const H = [[346, y0 - 2], ...crackPts(y0, 6).filter((p) => p[0] > 380)];
     const hot = H.slice(0, 4);
-    stage.append(window.Steel(window.Skin.slab({
+    const steel = window.Steel(window.Skin.slab({
       crack: H, forks: [V], plates: [{ pts: [[-20, -20], ...V, [-20, 930]], shade: 0.2 }],
       glows: [{ pts: hot, w: 40, o: 0.55 }], warm: hot, hot: hot.slice(0, -1), white: hot.slice(0, -2),
-    })));
-    stage.lastChild.classList.add("svg-layer");
+    }));
+    steel.classList.add("svg-layer");
+    return steel;
+  }
+
+  // the other crack is drawn once in the background, so that pulling the results down or up has it at once
+  const warmed = new Set();
+  function warm() {
+    const y = crackY(!s.browse);
+    if (!warmed.has(y)) { warmed.add(y); setTimeout(() => slab(y), 600); }
   }
 
   function draw(stage, h) {
     host = h;
     stage.replaceChildren();
     if (!s.draft) {
-      slab(stage, 398);
+      stage.append(slab(398));
       const layer = el("div", "layer menus decks");
       stage.append(layer);
       layer.append(word(s.status || "Opening the deck…", 380, 420, s.status ? "ember" : "dim big-word"));
@@ -263,8 +288,8 @@ window.Decks = (() => {
       return;
     }
     if (s.imp) { drawImport(stage); return; }
-    const cmd = commanderKind();
-    slab(stage, cmd ? 198 : 398);
+    stage.append(slab(crackY()));
+    warm();
     const layer = el("div", "layer menus decks");
     stage.append(layer);
     nodes = { layer };
@@ -273,6 +298,7 @@ window.Decks = (() => {
     nodes.results = part(layer, "dk-results");
     nodes.deck = part(layer, "dk-deck");
     buildHead(layer);
+    buildHandle(layer);
     const corner = el("div", "dk-corner", { left: "14px", top: "838px" });
     for (const [text, go] of [["Back", leave], ["Import", () => openImport("import")], ["Export", () => openImport("export")], ["Stats", toggleStats]]) {
       const b = el("button", "corner", null, text);
@@ -419,30 +445,37 @@ window.Decks = (() => {
 
   // ---- what the search found -------------------------------------------------------------------------------------
 
-  function paintResults() {
+  // a result: the card, how many of it are in the deck as a badge, and a word if it can't be played yet. `i` says its tilt.
+  function result(L, c, i, x, y, size) {
+    const inDeck = [...s.draft.main, ...s.draft.side].filter((l) => l.name === c.name).reduce((n, l) => n + l.count, 0);
+    const full = inDeck >= mostOf(c) || s.draft.commander.some((l) => l.name === c.name);
+    const later = !c.playable;
+    card(L, c, size, x, y, TILT[i % TILT.length], {
+      op: full ? 0.42 : 1, look: later ? "dim" : s.armed != null ? "usable" : undefined,
+      title: c.name + (later ? "\ncan't be played yet" : ""),
+      onclick: () => (later ? lookAt(c.name) : pick(c)),
+      look2: () => lookAt(c.name),
+    });
+    if (inDeck) badge(L, inDeck, x - 9, y + Math.round(size * 1.4) - 29);
+    if (later) L.append(el("div", "dk-later", { left: px(x - 10), top: px(y + Math.round(size * 1.4) + 2), width: px(size + 20) }, "can't be played yet"));
+  }
+
+  // the results over the deck; `name` is a card whose count changed, which only the grid needs to know
+  function paintResults(name) {
     const L = nodes.results;
     if (!L) return;
-    L.replaceChildren();
+    if (s.browse) {
+      if (grid && L.contains(grid.box)) paintCells(name);
+      else if (s.found?.browse) paintGrid(s.found);
+      return;
+    }
     const f = s.found;
-    if (!f) return;
+    if (!f || f.browse) return;
+    L.replaceChildren();
     const cmd = commanderKind();
-    const inDeck = (name) => [...s.draft.main, ...s.draft.side].filter((l) => l.name === name).reduce((n, l) => n + l.count, 0);
-    const lead = new Set(s.draft.commander.map((l) => l.name));
     f.cards.forEach((c, i) => {
       const size = cmd ? 110 : 118;
-      const x = cmd ? 384 + i * 144 : 384 + (i % 7) * 148;
-      const y = cmd ? 24 : 24 + Math.floor(i / 7) * 184;
-      const n = inDeck(c.name);
-      const full = n >= mostOf(c) || lead.has(c.name);
-      const later = !c.playable;
-      card(L, c, size, x, y, TILT[i], {
-        op: full ? 0.42 : 1, look: later ? "dim" : s.armed != null ? "usable" : undefined,
-        title: c.name + (later ? "\ncan't be played yet" : ""),
-        onclick: () => (later ? lookAt(c.name) : pick(c)),
-        look2: () => lookAt(c.name),
-      });
-      if (n) badge(L, n, x - 9, y + Math.round(size * 1.4) - 29);
-      if (later) L.append(el("div", "dk-later", { left: px(x - 10), top: px(y + Math.round(size * 1.4) + 2), width: px(size + 20) }, "can't be played yet"));
+      result(L, c, i, cmd ? 384 + i * 144 : 384 + (i % 7) * 148, cmd ? 24 : 24 + Math.floor(i / 7) * 184, size);
     });
     if (!f.cards.length) L.append(word("No card is like that", 390, cmd ? 80 : 120, "dim big-word"));
     if (f.pages > 1) {
@@ -452,6 +485,77 @@ window.Decks = (() => {
       L.append(next);
       L.append(el("div", "dk-pageno", { left: "1384px", top: cmd ? "136px" : "230px" }, `${f.page + 1}/${f.pages}`));
     }
+  }
+
+  // ---- all the results, pulled down over the deck --------------------------------------------------------------------
+
+  // a box that scrolls through all of them with the steel nub drawn at its right; only the cards that show (and a row
+  // more each way) are in the page, and a page of the search is asked for when its cards come into view
+  function paintGrid(r) {
+    const L = nodes.results;
+    if (!L) return;
+    const B = window.Browse;
+    L.replaceChildren();
+    const box = el("div", "dk-grid");
+    const content = el("div", "dk-grid-content", { height: px(B.heightOf(r.count)) });
+    box.append(content);
+    const track = el("div", "dk-track");
+    const nub = el("button", "dk-nub");
+    nub.setAttribute("aria-label", "Scroll the cards");
+    L.append(box, track, nub);
+    const g = { box, content, track, nub, count: r.count, query: s.q, pages: new Map([[0, r.cards]]), asked: new Set([0]), cells: new Map(), known: new Map(r.cards.map((c) => [c.name, c])), queued: false };
+    grid = g;
+    box.onscroll = () => {
+      if (g.queued) return;
+      g.queued = true;
+      requestAnimationFrame(() => { g.queued = false; if (g === grid) paintCells(); });
+    };
+    // the nub is dragged by the same distance as the box scrolls
+    nub.onpointerdown = (e) => {
+      nub.setPointerCapture(e.pointerId);
+      const y0 = e.clientY, top0 = box.scrollTop, k = nub.getBoundingClientRect().height / nub.offsetHeight;
+      const reach = (content.offsetHeight - B.VIEW) / (track.offsetHeight - nub.offsetHeight);
+      nub.onpointermove = (m) => { box.scrollTop = top0 + ((m.clientY - y0) / k) * reach; };
+      nub.onpointerup = () => { nub.onpointermove = null; };
+    };
+    if (!r.cards.length) L.append(word("No card is like that", 390, 120, "dim big-word"));
+    paintCells();
+  }
+
+  // the cells of the rows that show, from the pages that are there; a page that is not there yet is asked for
+  function paintCells(name) {
+    const g = grid, B = window.Browse;
+    const p = B.plan(g.box.scrollTop, g.count);
+    const first = p.from * B.COLS, last = Math.min(g.count, (p.to + 1) * B.COLS) - 1;
+    for (const [i, cell] of g.cells) if (i < first || i > last) { cell.el.remove(); g.cells.delete(i); }
+    for (let i = first; i <= last; i += 1) {
+      const c = g.pages.get(Math.floor(i / B.PER))?.[i % B.PER];
+      const cell = g.cells.get(i);
+      if (!c || (cell?.c === c && c.name !== name)) continue;
+      cell?.el.remove();
+      const wrap = el("div", "dk-cell");
+      const [x, y] = B.at(i);
+      result(wrap, c, i, x, y, 118);
+      g.content.append(wrap);
+      g.cells.set(i, { c, el: wrap });
+    }
+    for (const page of p.pages) if (!g.pages.has(page) && !g.asked.has(page)) more(g, page);
+    // the nub: as long as what shows is of all there is, at its place in it
+    const room = g.track.offsetHeight, reach = g.content.offsetHeight - B.VIEW;
+    const h = Math.max(60, Math.round(room * Math.min(1, B.VIEW / g.content.offsetHeight)));
+    g.nub.style.height = px(h);
+    g.nub.style.top = px(g.track.offsetTop + (reach > 0 ? Math.round(((room - h) * g.box.scrollTop) / reach) : 0));
+    g.nub.hidden = g.track.hidden = reach <= 0;
+  }
+
+  function more(g, page) {
+    g.asked.add(page);
+    host.invoke("search_cards", { query: g.query, page, per: window.Browse.PER }).then((r) => {
+      if (g !== grid) return;
+      g.pages.set(page, r.cards);
+      for (const c of r.cards) g.known.set(c.name, c);
+      paintCells();
+    }).catch(() => g.asked.delete(page));
   }
 
   // a card clicked in the results: into the deck, or into the command zone while a place there is open
@@ -466,19 +570,60 @@ window.Decks = (() => {
       return;
     }
     bump(c.name, 1, "main");
-    paintResults();
+    paintResults(c.name);
   }
 
   // ---- the deck under the crack ---------------------------------------------------------------------------------
 
   function buildHead(layer) {
-    const cmd = commanderKind();
-    const name = el("input", "dk-name" + (cmd ? " small" : ""), cmd ? { left: "1196px", top: "200px", width: "240px" } : { left: "376px", top: "414px", width: "300px" });
+    const name = el("input", "dk-name");
     name.setAttribute("aria-label", "Deck name");
     name.value = s.draft.name;
     name.oninput = () => { s.draft.name = name.value; paintDeck(); };
     layer.append(name);
     nodes.name = name;
+    headAt();
+  }
+
+  // the name is over the deck at the crack, or at the left of the strip while the results are pulled down
+  function headAt() {
+    const cmd = commanderKind();
+    nodes.name.className = "dk-name" + (s.browse ? " strip" : cmd ? " small" : "");
+    Object.assign(nodes.name.style, s.browse ? { left: "376px", top: "822px", width: "300px" } : cmd ? { left: "1196px", top: "200px", width: "240px" } : { left: "376px", top: "414px", width: "300px" });
+  }
+
+  // the handle on the crack: the only way to pull the results down over the deck and back
+  function buildHandle(layer) {
+    const b = el("button", "dk-handle");
+    b.onclick = () => setBrowse(!s.browse);
+    layer.append(b);
+    nodes.handle = b;
+    handleAt();
+  }
+
+  function handleAt() {
+    const b = nodes.handle;
+    b.style.left = "868px";
+    b.style.top = px(Math.round(crackAt(crackY(), 910) - 22));
+    b.innerHTML = window.Skin.handle(s.browse);
+    b.setAttribute("aria-label", s.browse ? "Back to the deck" : "See more cards");
+  }
+
+  // the results are pulled down over the deck, or pushed back up; the choice is kept in the settings
+  function setBrowse(down) {
+    s.browse = down;
+    const set = window.Menus.state.settings;
+    if (set) { set.browse = down; host.invoke("save_settings", { settings: set }).catch(() => {}); }
+    // the deck waits as it is; what is only open over it is closed
+    if (down) { s.stats.on = false; s.types = false; }
+    grid = null;
+    nodes.layer.parentNode.firstChild.replaceWith(slab(crackY()));
+    warm();
+    headAt();
+    handleAt();
+    nodes.results.replaceChildren();
+    paintDeck();
+    search();
   }
 
   function paintDeck() {
@@ -489,6 +634,9 @@ window.Decks = (() => {
     const v = s.view;
     const cmd = commanderKind();
     if (nodes.name && document.activeElement !== nodes.name) nodes.name.value = d.name;
+    nodes.statsButton?.classList.toggle("on", s.stats.on);
+    nodes.statsButton?.setAttribute("aria-pressed", s.stats.on ? "true" : "false");
+    if (s.browse) { deckStrip(L); return; }
     // the format, or the Commander variants along the crack
     if (cmd) {
       const row = el("div", "dk-variants", { left: "376px", top: "208px" });
@@ -549,9 +697,30 @@ window.Decks = (() => {
     if (cmd) commandZone(L);
     piles(L);
     if (s.stats.on) statsPlate(L);
-    nodes.statsButton?.classList.toggle("on", s.stats.on);
-    nodes.statsButton?.setAttribute("aria-pressed", s.stats.on ? "true" : "false");
     if (s.types) typeList(L, cmd);
+  }
+
+  // the deck while the results are pulled down: how many cards, how many in each group of the piles, and Save if it is not
+  function deckStrip(L) {
+    const v = s.view;
+    const count = v?.count ?? 0, target = v?.target ?? (commanderKind() ? 100 : 60);
+    const row = el("div", "dk-strip", { left: "702px", top: "816px", width: "724px" });
+    const box = el("div", "dk-count");
+    box.setAttribute("aria-label", `${count} of ${target} cards`);
+    box.append(el("span", "dk-count-n", null, String(count)), el("span", "dk-count-of", null, `/ ${target}`));
+    const curve = el("div", "dk-curve");
+    for (const g of v ? groupsOf(v) : []) {
+      const one = el("span", "dk-chip");
+      one.append(dentMark(g), el("span", "dk-dent-n", null, String(g.total)));
+      curve.append(one);
+    }
+    row.append(box, curve);
+    if (dirty()) {
+      const b = el("button", "mbutton underlined dk-strip-save", null, v?.readOnly ? "Save a copy" : "Save");
+      b.onclick = save;
+      row.append(b);
+    }
+    L.append(row);
   }
 
   // ---- the stats: a steel plate pulled up over the piles -------------------------------------------------------------
@@ -561,7 +730,9 @@ window.Decks = (() => {
     s.stats.on = !s.stats.on;
     s.stats.rise = s.stats.on;
     if (s.stats.on) { s.stats.seed = Math.floor(Math.random() * 1e9); s.stats.drawn = 0; }
-    paintDeck();
+    // the stats are over the piles: the results go up first
+    if (s.browse) setBrowse(false);
+    else paintDeck();
   }
 
   // the plate's rim: a rough line along its top and down its two sides, a point every so often
@@ -787,11 +958,8 @@ window.Decks = (() => {
     paintDeck();
   }
 
-  // piles by mana value or by type, the sideboard last; a hollow over each pile as deep as the pile is big
-  function piles(L) {
-    const v = s.view;
-    if (!v) return;
-    const cmd = commanderKind();
+  // the deck's cards by mana value or by type, lands last
+  function groupsOf(v) {
     const keyOf = (c) => (s.by === "type" ? c.kind : c.kind === "land" ? "land" : Math.min(c.mv ?? 0, 6));
     const order = s.by === "type" ? [...KINDS.map((k) => k[0]), "other"] : [0, 1, 2, 3, 4, 5, 6, "land"];
     const lines = v.main.map((c, i) => ({ c, i, which: "main" }));
@@ -800,6 +968,21 @@ window.Decks = (() => {
       const es = lines.filter((e) => keyOf(e.c) === k).sort((a, b) => (a.c.mv ?? 0) - (b.c.mv ?? 0) || a.c.name.localeCompare(b.c.name));
       if (es.length) groups.push({ k, es, total: es.reduce((n, e) => n + e.c.count, 0) });
     }
+    return groups;
+  }
+
+  // the mana value or the type of a group, as a disc or a glyph
+  function dentMark(g) {
+    const glyph = s.by === "type" || g.k === "land";
+    return el("span", "dk-dent-glyph" + (glyph ? " typed" : ""), null, glyph ? GLYPH[s.by === "type" ? g.k : "land"] ?? "" : DIGIT[g.k]);
+  }
+
+  // piles of them, the sideboard last; a hollow over each pile as deep as the pile is big
+  function piles(L) {
+    const v = s.view;
+    if (!v) return;
+    const cmd = commanderKind();
+    const groups = groupsOf(v);
     const side = v.side.map((c, i) => ({ c, i, which: "side" })).sort((a, b) => (a.c.mv ?? 0) - (b.c.mv ?? 0) || a.c.name.localeCompare(b.c.name));
     if (side.length || !cmd) groups.push({ k: "side", es: side, total: side.reduce((n, e) => n + e.c.count, 0) });
     const top = cmd ? 330 : 548, foot = cmd ? 322 : 540, bottom = 892, x0 = 384, x1 = cmd ? 1190 : 1180;
@@ -826,10 +1009,7 @@ window.Decks = (() => {
         const h = sideDent ? 40 : Math.max(32, ((cmd ? 52 : 66) * g.total) / most);
         const dent = el("div", "dk-dent", { left: px(x - (sideDent ? 8 : 0)), top: px(foot - h), width: px(sideDent ? Math.max(size, 150) : size), height: px(h) });
         const row = el("div", "dk-dent-row");
-        if (!sideDent) {
-          const glyph = s.by === "type" || g.k === "land";
-          row.append(el("span", "dk-dent-glyph" + (glyph ? " typed" : ""), null, glyph ? GLYPH[s.by === "type" ? g.k : "land"] ?? "" : DIGIT[g.k]));
-        }
+        if (!sideDent) row.append(dentMark(g));
         row.append(el("span", "dk-dent-n", null, String(g.total)));
         if (sideDent) row.append(el("span", "dk-dent-word", null, "sideboard"));
         else if (!cmd && g.k === 6 && s.by === "mv") row.append(el("span", "dk-dent-word", null, "and up"));
@@ -1004,11 +1184,11 @@ window.Decks = (() => {
       row.append(el("span", "dk-step-label", null, label));
       const less = el("button", "dk-step", null, "−");
       less.setAttribute("aria-label", `One less ${which === "side" ? "in the sideboard" : "in the deck"}`);
-      less.onclick = () => { bump(c.name, -1, which); paintLook(); paintResults(); };
+      less.onclick = () => { bump(c.name, -1, which); paintLook(); paintResults(c.name); };
       const more = el("button", "dk-step", null, "+");
       more.setAttribute("aria-label", `One more ${which === "side" ? "in the sideboard" : "in the deck"}`);
       more.disabled = !c.playable;
-      more.onclick = () => { bump(c.name, 1, which, print); paintLook(); paintResults(); };
+      more.onclick = () => { bump(c.name, 1, which, print); paintLook(); paintResults(c.name); };
       row.append(less, el("div", "dk-step-n" + (n ? " on" : ""), { fontSize: px(size) }, String(n)), more);
       L.append(row);
     };
@@ -1458,6 +1638,7 @@ window.Decks = (() => {
       }
       if (typingIn) { e.target.blur(); return true; }
       if (s.stats.on) { toggleStats(); return true; }
+      if (s.browse) { setBrowse(false); return true; }
       leave();
       return true;
     }
