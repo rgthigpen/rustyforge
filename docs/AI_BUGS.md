@@ -304,6 +304,19 @@ errors 5%). Planning is off in the benchmark unless `--planning on|wait` is give
   version before, B 31.6% (27.0-36.1), C 75/75. On by default.
 - The crowded-board speedup: identical decisions, a table of 500 tokens went from 17 s to 7 ms.
 
+## Deck building for draft and sealed
+
+Read in Java (`LimitedDeckBuilder`, `CardRulesPredicates`); `forge_app::limited::build` does what Forge meant:
+
+- `CardRulesPredicates.IS_NON_LAND` is `coreType(Land)`, the test for a land. So the step "one more card when the deck is
+  cheap" takes a land (and counts it as a spell), and the third colour only ever looks at lands, which never has an
+  effect. Here both take cards that are not lands, and the third colour is a splash of at most four cards.
+- A deck of more than 40 cards loses a card at random, which is as likely a spell as a land; here basic lands go first.
+- `addLands` throws when the deck has no coloured symbol at all (a pool of artifacts); here it gets lands of its colours.
+- Its drafters ask `TokenDb.getToken` for the tokens that cards make, which draws a random number the first time a token
+  is asked for. That shifts every number drawn after it, so the same seed does not give the same decks twice in one
+  Forge session. Not copied; the tokens are followed as cards that make them, without the draw.
+
 ## Adding to this list
 
 Whoever adds an `AI_ODDITY` to the replayer adds a line here in the same commit: what the AI does, with

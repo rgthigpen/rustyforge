@@ -200,6 +200,21 @@ is gone from the list that `SubsForEach`, `UseDifferenceBetweenRolls` and `Store
 once for each of the cards, and the die stays. No recorded game can have these two cards.
 Monitor Monitor, which rolls dice again, has neither problem, but Forge's AI and random players never pay for it.
 
+## Booster draft and sealed
+
+`forge_app::limited` opens the same packs as Forge for the same seed (all 201 sets, `tools/limited/compare.sh`).
+Rulings that are worth knowing:
+
+| Forge does | Here |
+|---|---|
+| The cards of a print sheet come in the order of Java's `ConcurrentHashMap` (the hash of a `PaperCard`), so the order of packs depends on it | `java::Chm` goes through them in that order, so a seed gives the same pack |
+| A request in an edition's sheet that finds no card (a name with a space at its end) is a placeholder that is left out of the sheet but has its place in the pool | The same: it changes the order of the sheet |
+| Conspiracies, planes and schemes are in a card database of their own, and boosters made from "every card" do not have them | The same (`Rec::variant`) |
+| `.rnk` files that rank the same set (`one.rnk` has cards of KHM, NEO, SNC and DMU) are read in the order the system lists them, and the last wins | The file named like the set wins |
+| Draft effects of cards (Cogwork Librarian, Agent of Acquisitions, Canal Dredger and the rest) | Left out; the card is a card. A draft of Conspiracy and Conspiracy: Take the Crown therefore picks differently from Forge's |
+| Commander drafts (`DraftType=Commander`), fantasy blocks, blocks with a choice of premade packs (`Meta-`), import of a cube by address, Winston draft | Left out |
+| The computers' picks and decks are as Forge's, but see docs/AI_BUGS.md for what is better here | |
+
 ## Cards that wait
 
 Cards from the list of single pieces that are still refused, because each needs something of its own that no other

@@ -10,7 +10,19 @@ use forge_cards::db::pack;
 
 /// Folders the app reads from `res`, copied as they are (the card scripts are packed): editions and formats
 /// (`forge-app`'s printings, pictures and formats), Forge's decks (`decks.rs`).
-const FOLDERS: [&str; 5] = ["editions", "formats", "geneticaidecks", "quest/precons", "quest/commanderprecons"];
+const FOLDERS: [&str; 7] = [
+    "editions",
+    "formats",
+    "geneticaidecks",
+    "quest/precons",
+    "quest/commanderprecons",
+    // booster draft and sealed (`forge-app`'s `limited`): the cubes, the drafts that name them, and the rankings of the AI drafters
+    "cube",
+    "draft",
+];
+
+/// Files of `blockdata` that are read: the blocks, the print sheets, and the special packs (`limited`).
+const BLOCKDATA: [&str; 4] = ["blocks.txt", "printsheets.txt", "boosters-special.txt", "starters.txt"];
 
 /// Files of `lists` that are read: the type lists (`forge-cards`) and those of the Commander brackets (`deckgen.rs`).
 const LISTS: [&str; 6] = [
@@ -36,6 +48,10 @@ pub fn run(res: &Path, out: &Path) -> io::Result<ExitCode> {
     }
     for folder in FOLDERS {
         copy(&res.join(folder), &out.join(folder))?;
+    }
+    fs::create_dir_all(out.join("blockdata"))?;
+    for file in BLOCKDATA {
+        fs::copy(res.join("blockdata").join(file), out.join("blockdata").join(file))?;
     }
     fs::create_dir_all(out.join("lists"))?;
     for file in LISTS {
