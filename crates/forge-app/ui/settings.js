@@ -237,7 +237,7 @@ window.Settings = (() => {
     row(layer, "language", 1012, 226, 120, [[LANGS[at][1], true, () => change({ language: LANGS[(at + 1) % LANGS.length][0] })]], at ? small("names stay English for now") : null);
     row(layer, "kept", 1012, 272, 120, [], [el("span", "spath", null, cache ? size(cache.bytes) : "…"), clearButton()]);
     layer.append(el("span", "snote", { left: "1144px", top: "318px" }, shorten(cache?.dir)));
-    row(layer, "updates", 1012, 364, 120, [["by itself", s.auto_update !== false, () => change({ auto_update: true })], ["never", s.auto_update === false, () => change({ auto_update: false })]]);
+    row(layer, "updates", 1012, 338, 120, [["by itself", s.auto_update !== false, () => change({ auto_update: true })], ["never", s.auto_update === false, () => change({ auto_update: false })]]);
 
     // playing: the default stops by name, then how priority passes
     head(layer, "Playing", 40, 482, () => { api.state.screen = "settings-playing"; api.host.draw(); });

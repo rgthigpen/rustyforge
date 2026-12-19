@@ -41,6 +41,7 @@ window.__TAURI__ = {
         const format = args.kind === "duel" || args.kind === "ffa" ? args.format : "Any";
         return fetch(`menus/problems-${args.kind}-${format}.json`).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
       }
+      if (cmd === "update_ready") return params.get("update"); // ?update=0.2.0: that version waits for a restart
       if (cmd === "start") throw "The page without the app starts no games.";
       // the deck builder, from dev/decks: a few searches, a burn deck and a Commander deck as the app checked them
       const fx = (n) => fetch(`decks/${n}.json`).then((r) => r.json());
@@ -67,6 +68,7 @@ window.__TAURI__ = {
 <script src="../ui/skins/anvil/skin.js"></script>
 <script src="../ui/table.js"></script>
 <script src="../ui/settings.js"></script>
+<script src="../ui/update.js"></script>
 <script src="../ui/menus.js"></script>
 <script src="../ui/query.js"></script>
 <script src="../ui/stats.js"></script>

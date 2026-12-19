@@ -33,7 +33,7 @@ has to do what the Java code does, and `tools/lockstep.sh` checks that it does.
 
 The first release is not out yet. When it is, it will be on the
 [releases page](https://github.com/rgthigpen/rustyforge/releases): a `.dmg` for macOS, a setup
-program for Windows and an AppImage or `.deb` for Linux. The app brings its cards, and looks for a
+program for Windows and an AppImage for Linux. The app brings its cards, and looks for a
 newer version when it starts (it can be turned off in Settings). The installers are not signed with
 a paid certificate, so macOS and Windows ask you to confirm the first time: see
 [docs/RELEASING.md](docs/RELEASING.md).

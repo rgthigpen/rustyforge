@@ -55,4 +55,5 @@ thing), so the systems warn the first time.
   needed once; updates that the app installs for itself do not ask again.
 - **Windows**: SmartScreen says "Windows protected your PC". Choose "More info", then "Run anyway". The installer is
   for the current user only and needs no administrator rights.
-- **Linux**: make the AppImage executable (`chmod +x RustyForge_*.AppImage`) and run it, or install the `.deb`.
+- **Linux**: make the AppImage executable (`chmod +x RustyForge_*.AppImage`) and run it. There is no `.deb`: the updater
+  would hand it the AppImage.
