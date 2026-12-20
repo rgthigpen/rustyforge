@@ -479,3 +479,90 @@ fn a_big_cube_is_checked_in_a_blink() {
     // the editor asks after every click; even a test build must answer in well under a second
     assert!(ms < 1500, "{ms} ms");
 }
+
+/// A "Trash" that is a folder of the temp folder.
+fn bin(dir: &Path) -> impl Fn(&Path) -> Result<(), String> {
+    let to = dir.join("bin");
+    move |file: &Path| {
+        std::fs::create_dir_all(&to).map_err(|e| e.to_string())?;
+        std::fs::rename(file, to.join(file.file_name().unwrap())).map_err(|e| e.to_string())
+    }
+}
+
+#[test]
+fn a_cube_is_deleted_alone_and_is_gone_from_the_lists() {
+    let Some((l, dir)) = fresh("delete") else { return };
+    let hub = hub_in(&l, &dir, Arc::default());
+    let gone = bin(&dir);
+    let names = names_of(&l, "cube:Cube Tutor 360 Pauper");
+    let mut ids = Vec::new();
+    for (n, name) in ["One", "Two"].into_iter().enumerate() {
+        let mut d = l.cube_draft(None, false).expect("new");
+        d.name = name.into();
+        d.main = lines(&names[..60 + n], 1);
+        ids.push(l.save_cube(&d).expect("saved"));
+    }
+    assert_eq!(own_ids(&l).len(), 2);
+    // the built-in ones, odd ids and other files are refused; nothing moves
+    let builtin = "cube:Cube Tutor 360 Pauper";
+    for id in
+        [builtin, "own/One", "cube:own/../x", "cube:own/", "cube:own/a/b", "cube:own//etc/passwd", "cube:own/Nope"]
+    {
+        assert!(l.delete_cube(id, &gone).is_err(), "{id}");
+    }
+    assert!(!dir.join("bin").exists() && own_ids(&l).len() == 2);
+    // a Trash that cannot take it leaves the cube where it is
+    assert!(l.delete_cube(&ids[0], &|_: &Path| Err("no Trash".to_owned())).is_err());
+    assert_eq!(own_ids(&l).len(), 2);
+    // the one goes, from the folder, the products and the home; the other stays
+    assert!(own_ids(&l).contains(&ids[0]));
+    l.delete_cube(&ids[0], &gone).expect("deleted");
+    assert!(!dir.join("cubes/One.dck").exists() && dir.join("cubes/Two.dck").is_file());
+    assert!(dir.join("bin/One.dck").is_file());
+    assert_eq!(own_ids(&l), [ids[1].clone()]);
+    let home = hub.home();
+    let listed: Vec<&str> =
+        home["products"].as_array().expect("products").iter().filter_map(|p| p["id"].as_str()).collect();
+    assert!(!listed.contains(&ids[0].as_str()) && listed.contains(&ids[1].as_str()));
+    // opening or editing it is told, not a panic
+    assert!(l.cube_draft(Some(&ids[0]), false).is_err() && l.cube_draft(Some(&ids[0]), true).is_err());
+    assert!(hub.start(true, &ids[0], None, 4, 1).is_err());
+    assert!(l.delete_cube(&ids[0], &gone).is_err());
+}
+
+#[test]
+fn a_draft_of_a_deleted_cube_goes_on() {
+    let Some((l, dir)) = fresh("delete-draft") else { return };
+    let hub = hub_in(&l, &dir, Arc::default());
+    let mut d = l.cube_draft(None, false).expect("new");
+    d.name = "Short lived".into();
+    d.main = lines(&names_of(&l, "cube:Cube Tutor 360 Pauper")[..200], 1);
+    let id = l.save_cube(&d).expect("saved");
+    let view = hub.start(true, &id, None, 4, 7).expect("a draft");
+    let event = view["id"].as_str().expect("an id").to_owned();
+    let first = view["pack"][0]["name"].as_str().expect("a card").to_owned();
+    hub.pick(&event, 0).expect("a pick");
+    l.delete_cube(&id, &bin(&dir)).expect("deleted");
+    // the event is read again from its file, and the drafting goes on to the end
+    let reopened = hub.open(&event).expect("the event opens");
+    assert_eq!(reopened["phase"], "draft");
+    assert_eq!(reopened["picks"][0]["name"], first.as_str());
+    let mut view = reopened;
+    while view["phase"] == "draft" {
+        view = hub.pick(&event, 0).expect("a pick");
+    }
+    let build = hub.build(&event).expect("to build");
+    let pool: u64 =
+        build["draft"]["side"].as_array().expect("a pool").iter().map(|l| l["count"].as_u64().unwrap_or(0)).sum();
+    assert_eq!(pool, 45);
+    // sealed as well: the pool is kept, and the deck is built from it
+    let mut d2 = d.clone();
+    d2.name = "Sealed one".into();
+    let id2 = l.save_cube(&d2).expect("saved");
+    let view = hub.start(false, &id2, None, 4, 9).expect("a pool");
+    let event2 = view["id"].as_str().expect("an id").to_owned();
+    l.delete_cube(&id2, &bin(&dir)).expect("deleted");
+    assert!(hub.open(&event2).is_ok());
+    assert!(hub.build(&event2).is_ok());
+    assert!(hub.suggest(&event2).is_ok());
+}

@@ -44,6 +44,8 @@ tauri-plugin-dialog = "2"
 tauri-plugin-updater = "2"
 # card pictures from Scryfall, as Forge gets them; only the app needs it
 ureq = { version = "3", default-features = false, features = ["rustls"] }
+# a deleted deck or cube goes to the system's Trash
+trash = "5"
 
 [lints]
 workspace = true

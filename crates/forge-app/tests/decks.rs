@@ -407,3 +407,66 @@ fn marks_what_the_game_forbids() {
     assert!(fmts.iter().any(|f| f["name"] == "Modern" && f["legal"] == "legal"));
     assert!(fmts.iter().any(|f| f["name"] == "Vintage" && f["legal"] == "legal"));
 }
+
+/// A "Trash" that is a folder of the temp folder: what a delete moves is found there.
+fn bin(dir: &Path) -> impl Fn(&Path) -> Result<(), String> {
+    let to = dir.join("bin");
+    move |file: &Path| {
+        std::fs::create_dir_all(&to).map_err(|e| e.to_string())?;
+        std::fs::rename(file, to.join(file.file_name().unwrap())).map_err(|e| e.to_string())
+    }
+}
+
+#[test]
+fn only_one_own_deck_file_is_deleted() {
+    let dir = std::env::temp_dir().join(format!("rustyforge-delete-decks-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let own = dir.join("decks");
+    std::fs::create_dir_all(own.join("Modern")).unwrap();
+    std::fs::write(own.join("Modern/Burn.dck"), "[Main]\n4 Lightning Bolt\n").unwrap();
+    std::fs::write(own.join("Modern/Burn (2).dck"), "[Main]\n4 Lightning Bolt\n").unwrap();
+    std::fs::write(dir.join("outside.dck"), "[Main]\n").unwrap();
+    std::fs::write(own.join("notes.txt"), "x").unwrap();
+    let gone = bin(&dir);
+    // what is not the person's own, or not inside the folder, is refused and stays
+    for id in [
+        "forge-user:Modern/Burn.dck",
+        "precon:Modern/Burn.dck",
+        "own:../outside.dck",
+        "own:Modern/../../outside.dck",
+        "own:/etc/passwd",
+        "own:",
+        "own:Modern",
+        "own:Modern/",
+        "own:Modern//Burn.dck",
+        "own:notes.txt",
+        "own:Modern\\..\\..\\outside.dck",
+        "Modern/Burn.dck",
+        "own:Modern/Nothing.dck",
+    ] {
+        let err = builder::delete_in(&own, id, &gone).unwrap_err();
+        assert!(!err.is_empty(), "{id}");
+    }
+    assert!(dir.join("outside.dck").is_file() && own.join("notes.txt").is_file() && !dir.join("bin").exists());
+    // a link out of the folder is not followed, whether to a file or to a folder
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(dir.join("outside.dck"), own.join("Modern/Link.dck")).unwrap();
+        std::fs::create_dir_all(dir.join("elsewhere")).unwrap();
+        std::fs::write(dir.join("elsewhere/Far.dck"), "[Main]\n").unwrap();
+        std::os::unix::fs::symlink(dir.join("elsewhere"), own.join("Out")).unwrap();
+        assert!(builder::delete_in(&own, "own:Modern/Link.dck", &gone).is_err());
+        assert!(builder::delete_in(&own, "own:Out/Far.dck", &gone).is_err());
+        assert!(dir.join("outside.dck").is_file() && dir.join("elsewhere/Far.dck").is_file());
+    }
+    // the one deck goes; its neighbor and the folder stay
+    builder::delete_in(&own, "own:Modern/Burn.dck", &gone).unwrap();
+    assert!(!own.join("Modern/Burn.dck").exists() && own.join("Modern/Burn (2).dck").is_file());
+    assert!(dir.join("bin/Burn.dck").is_file());
+    // again: it is gone, which is told
+    assert!(builder::delete_in(&own, "own:Modern/Burn.dck", &gone).is_err());
+    // a Trash that cannot take it: the file stays, and nothing is erased instead
+    let refuse = |_: &Path| Err("The Trash cannot be used".to_owned());
+    assert_eq!(builder::delete_in(&own, "own:Modern/Burn (2).dck", &refuse).unwrap_err(), "The Trash cannot be used");
+    assert!(own.join("Modern/Burn (2).dck").is_file());
+}

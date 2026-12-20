@@ -32,12 +32,22 @@ const shot = fetch("fixtures/index.json").then((r) => r.json()).then(async (name
   const a = await fetch(`fixtures/${name}.json`).then((r) => r.json());
   return a;
 });
+// the decks of the menus, and three of "yours" (?longdeck: one with a very long name) until they are deleted here
+const goneDecks = new Set();
+async function catalogNow() {
+  const c = await fetch("menus/catalog.json").then((r) => r.json());
+  const top = c.decks[0].top;
+  const mine = [["Boros Burn", "Modern", "RW"], [params.has("longdeck") ? "Abcdefghij".repeat(6) : "Mono Green Stompy", "Modern", "G"], ["Izzet Tempo", "Pioneer", "UR"]];
+  const own = mine.map(([name, format, colors], i) => ({ colors, commanders: [], format, id: `own:${format}/${i}.dck`, name, size: 60, top, yours: true }));
+  c.decks = [...own, ...c.decks].filter((d) => !goneDecks.has(d.id));
+  return c;
+}
 window.__TAURI__ = {
   core: {
     convertFileSrc: (key, protocol) => `${protocol}-missing/${encodeURIComponent(key)}`,
     invoke: async (cmd, args) => {
       console.log("invoke", cmd, args);
-      if (cmd === "catalog") return fetch("menus/catalog.json").then((r) => r.json());
+      if (cmd === "catalog") return catalogNow();
       if (cmd === "problems") {
         const format = args.kind === "duel" || args.kind === "ffa" ? args.format : "Any";
         return fetch(`menus/problems-${args.kind}-${format}.json`).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
@@ -75,6 +85,11 @@ window.__TAURI__ = {
       if (cmd === "deck_check") { const all = await fx("check"); return args.draft.kind === "duel" ? all.duel : all.commander; }
       if (cmd === "deck_import") return fx("import");
       if (cmd === "deck_export") { const all = await fx("export"); return all[args.style]; }
+      if (cmd === "deck_delete") {
+        if (!args.id.startsWith("own:")) throw "Only your own decks can be deleted";
+        goneDecks.add(args.id);
+        return { catalog: await catalogNow() };
+      }
       if (cmd === "deck_save") return { id: "own:Boros Burn.dck" };
       if (cmd === "current") {
         // ?menu: the menus, with no game being played

@@ -39,6 +39,7 @@
 
   // ---- the cube editor: three cubes as the app opened and checked them, and what is saved here
   const saved = new Map();
+  const gone = new Set(); // cubes deleted on this page
   let known = null;
   async function cardsKnown() {
     if (known) return known;
@@ -75,6 +76,11 @@
       return { id };
     }
     if (cmd === "cube_check") return cubeView(args.draft, args.cards);
+    if (cmd === "cube_delete") {
+      if (!args.id.startsWith("cube:own/")) throw "Only your own cubes can be deleted";
+      gone.add(args.id);
+      return null;
+    }
     return undefined;
   }
 
@@ -100,6 +106,9 @@
     if (cmd === "deck_check" && args.draft.cube) return cubeView(args.draft, true);
     if (cmd === "limited_home") {
       const h = clone(await load("home"));
+      h.products = h.products.filter((p) => !gone.has(p.id));
+      // ?longcube: one cube with a very long name
+      if (params.has("longcube")) { const c = h.products.find((p) => p.own); if (c) c.name = "Abcdefghij".repeat(6); }
       const n = params.get("events");
       if (n != null) h.events = h.events.slice(0, +n);
       return h;

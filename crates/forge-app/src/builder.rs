@@ -5,7 +5,7 @@
 //! variants (`formats.rs`). A deck from Forge's own folders is only read: saving it writes a copy into RustyForge's.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -474,4 +474,56 @@ pub fn save_in(dir: &Path, d: &Draft) -> Result<String, String> {
         let _ = std::fs::remove_file(dir.join(old));
     }
     Ok(format!("own:{path}"))
+}
+
+/// What takes a file out of the way: the system's Trash in the app, a folder of the tests' in the tests.
+pub type Remove<'a> = &'a dyn Fn(&Path) -> Result<(), String>;
+
+/// Moves a file to the system's Trash, where the person can take it back. On a Mac through the file manager, so that
+/// Finder is not asked.
+pub fn to_trash(file: &Path) -> Result<(), String> {
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let mut ctx = trash::TrashContext::default();
+    #[cfg(target_os = "macos")]
+    {
+        use trash::macos::{DeleteMethod, TrashContextExtMacos};
+        ctx.set_delete_method(DeleteMethod::NsFileManager);
+    }
+    ctx.delete(file).map_err(|e| format!("{}: {e}", file.display()))
+}
+
+/// The `.dck` file that a path under a folder names, if it is one plain file that is really in the folder: no `..`,
+/// no absolute path, no link in the way.
+pub fn file_inside(dir: &Path, path: &str) -> Result<PathBuf, String> {
+    let bad = path.is_empty()
+        || path.starts_with(['/', '\\'])
+        || path.contains('\0')
+        || path.split(['/', '\\']).any(|p| p.is_empty() || p == "." || p == "..")
+        || !path.ends_with(".dck");
+    if bad {
+        return Err(format!("No deck at {path}"));
+    }
+    let file = dir.join(path);
+    let plain = file.symlink_metadata().is_ok_and(|m| m.is_file());
+    let inside = match (file.canonicalize(), dir.canonicalize()) {
+        (Ok(f), Ok(d)) => f.starts_with(d),
+        _ => false,
+    };
+    if !plain || !inside {
+        return Err(format!("No deck at {path}"));
+    }
+    Ok(file)
+}
+
+/// Takes one deck of RustyForge's folder (`own:Modern/Burn.dck`) out of it; nothing else is touched.
+pub fn delete_in(dir: &Path, id: &str, remove: Remove) -> Result<(), String> {
+    let path = id.strip_prefix("own:").ok_or("Only your own decks can be deleted")?;
+    remove(&file_inside(dir, path)?)
+}
+
+/// Deletes one of the person's own decks and reads the decks again.
+pub fn delete(world: &World, id: &str, remove: Remove) -> Result<(), String> {
+    let done = delete_in(&world.folders.own(), id, remove);
+    world.read_decks();
+    done
 }

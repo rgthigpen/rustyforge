@@ -98,6 +98,15 @@ window.Limited = (() => {
     }).catch((e) => { m.status = String(e); host.draw(); });
   }
 
+  // a cube of yours goes to the Trash; the list is drawn again where it was, and the one that took its place is chosen
+  function deleteCube(p) {
+    host.invoke("cube_delete", { id: p.id }).then(() => host.invoke("limited_home")).then((home) => {
+      m.home = home;
+      m.status = "";
+      host.draw();
+    }).catch((e) => { m.status = String(e); host.draw(); refresh(); });
+  }
+
   function build(id, started) {
     host.invoke("limited_build", { id }).then((data) => {
       window.Decks.openBuild(host, data, { ready: showRounds, leave: () => (started ? toRounds(host, id) : back()) });
@@ -312,7 +321,14 @@ window.Limited = (() => {
     // what is chosen can be changed: a cube is edited under its pack
     if (lead && p) {
       const slot = m.pick + lead - m.first;
-      if (slot >= 0 && slot < SLOTS) layer.append(link("Edit", 62 + slot * 168 + 40, 446 - (slot - 1) * 4, 25, { click: () => editCube(p) }));
+      if (slot >= 0 && slot < SLOTS) {
+        const y = 446 - (slot - 1) * 4, mid = 132 + slot * 168;
+        // a cube of yours can be deleted: both words sit centered under its pack
+        if (p.own) {
+          layer.append(link("Edit", mid - 70, y, 25, { click: () => editCube(p) }));
+          layer.append(link("Delete", mid, y, 25, { click: () => window.Menus.ask(`Delete ${p.name}?`, "Delete", "Keep", () => deleteCube(p)) }));
+        } else layer.append(link("Edit", 62 + slot * 168 + 40, y, 25, { click: () => editCube(p) }));
+      }
     }
     // draft or sealed, along the crack
     const draft = m.kind === "draft";

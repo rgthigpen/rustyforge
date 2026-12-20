@@ -188,6 +188,20 @@ impl Limited {
         Ok(Draft { id: own.then(|| format!("cube:{}", cube.id)), name: cube.name.clone(), main, meta, ..base })
     }
 
+    /// Takes one cube of the person's own out of the folder (`cube:own/Name`). The events that have its cards keep
+    /// them; nothing else is touched.
+    pub fn delete_cube(&self, id: &str, remove: crate::builder::Remove) -> Result<(), String> {
+        let stem = id
+            .strip_prefix("cube:")
+            .and_then(|i| i.strip_prefix(PREFIX))
+            .filter(|s| plain(s))
+            .ok_or("Only your own cubes can be deleted")?;
+        let mut own = self.own.lock().map_err(|_| "The cubes are busy")?;
+        let done = crate::builder::file_inside(&own.dir, &format!("{stem}.dck")).and_then(|f| remove(&f));
+        own.cache = None;
+        done
+    }
+
     /// A file of the cubes folder as a deck.
     fn read_file(&self, id: &str) -> Option<Deck> {
         let stem = id.strip_prefix(PREFIX)?;

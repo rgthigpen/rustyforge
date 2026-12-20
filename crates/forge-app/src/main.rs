@@ -646,6 +646,12 @@ fn cube_check(app: AppHandle, table: State<'_, Table>, draft: Draft, cards: bool
     Ok(hub(&app, &table)?.limited.cube_view(&draft, cards))
 }
 
+/// Moves one of the person's own cubes to the Trash.
+#[tauri::command(async)]
+fn cube_delete(app: AppHandle, table: State<'_, Table>, id: String) -> Result<(), String> {
+    hub(&app, &table)?.limited.delete_cube(&id, &builder::to_trash)
+}
+
 // ---- the deck builder ---------------------------------------------------------------------------------------
 
 /// A page of the cards a query in Scryfall's syntax finds, one per name, and the words it could not read.
@@ -710,6 +716,15 @@ fn deck_save(table: State<'_, Table>, draft: Draft) -> Result<Value, String> {
     let world = world(&table)?;
     let id = builder::save(&world, &draft)?;
     Ok(json!({ "id": id, "catalog": world.catalog() }))
+}
+
+/// Moves one of the person's own decks to the Trash. Every deck. A match that is under way keeps the decks it began
+/// with.
+#[tauri::command(async)]
+fn deck_delete(table: State<'_, Table>, id: String) -> Result<Value, String> {
+    let world = world(&table)?;
+    builder::delete(&world, &id, &builder::to_trash)?;
+    Ok(json!({ "catalog": world.catalog() }))
 }
 
 /// Reads a pasted list or a file, finding which program wrote it.
@@ -927,6 +942,7 @@ fn main() {
             deck_open,
             deck_check,
             deck_save,
+            deck_delete,
             deck_import,
             deck_export,
             deck_export_file,
@@ -936,6 +952,7 @@ fn main() {
             cube_open,
             cube_save,
             cube_check,
+            cube_delete,
             limited_home,
             limited_start,
             limited_open,

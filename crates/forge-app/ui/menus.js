@@ -135,13 +135,16 @@ window.Menus = (() => {
   function askPanel(layer) {
     const a = m.ask;
     layer.append(el("div", "mveil"));
-    layer.append(word(a.text, 420, 330, "ask-line"));
+    layer.append(word(a.text, 420, 330, "ask-line" + (a.text.length > 28 ? " long" : "")));
     layer.append(billet(a.yes, 586, 430, 268, 56, () => { m.ask = null; a.go(); }));
     layer.append(button(a.no, 586, 584, "underlined", () => { m.ask = null; host.draw(); }, { width: "268px", textAlign: "center" }));
   }
 
   // the game that is being played, if there is one, and not over
   const inGame = () => host.ui.board && !host.ui.over;
+
+  // the same question for another screen: `go` runs on yes
+  const ask = (text, yes, no, go) => { m.ask = { text, yes, no, go }; host.draw(); };
 
   function leaveFirst(text, go) {
     if (!inGame()) return go();
@@ -625,7 +628,24 @@ window.Menus = (() => {
       layer.append(sec);
     }
     layer.append(billet(m.pick.edit ? "Build" : "Choose", 1168, 706, 268, 60, choose));
-    layer.append(button("Close", 1168, 836, "underlined", closePicker, { width: "268px", textAlign: "center" }));
+    // a deck of yours can be deleted from the Decks screen: "Delete" and "Close" share the place of "Close"
+    const mine = m.pick.edit && deckById(m.pick.picked)?.yours ? deckById(m.pick.picked) : null;
+    if (mine) {
+      layer.append(button("Delete", 1168, 836, "underlined", () => ask(`Delete ${mine.name}?`, "Delete", "Keep", () => deleteDeck(mine)), { width: "134px", textAlign: "center" }));
+      layer.append(button("Close", 1302, 836, "underlined", closePicker, { width: "134px", textAlign: "center" }));
+    } else layer.append(button("Close", 1168, 836, "underlined", closePicker, { width: "268px", textAlign: "center" }));
+  }
+
+  // a deck of yours goes to the Trash; the seats that had it get another, as when a deck is missing
+  function deleteDeck(d) {
+    host.invoke("deck_delete", { id: d.id }).then((r) => {
+      m.catalog = { ...m.catalog, decks: r.catalog.decks };
+      m.pick.picked = null;
+      m.status = "";
+      if (m.setup) { fitDecks(); save(); }
+      refresh();
+      host.draw();
+    }).catch((e) => { m.status = String(e); refreshDecks(); });
   }
   let refocus = false;
   let typing = 0;
@@ -671,7 +691,11 @@ window.Menus = (() => {
       return;
     }
     if (m.screen === "decks") { window.Decks.draw(stage, host); return; }
-    if (m.screen === "limited") { window.Limited.draw(stage, host); return; }
+    if (m.screen === "limited") {
+      window.Limited.draw(stage, host);
+      if (m.ask) { const over = el("div", "layer menus"); stage.append(over); askPanel(over); }
+      return;
+    }
     if (m.screen === "setup" && m.setup) setupTable(layer, stage);
     else if (m.screen === "picker" && m.pick) picker(layer, stage);
     else if (m.screen.startsWith("settings") && m.settings) window.Settings.draw(layer, stage, api);
@@ -682,13 +706,13 @@ window.Menus = (() => {
 
   // Enter starts (or chooses), Escape goes back
   function key(e) {
-    if (m.screen === "decks") return window.Decks.key(e);
-    if (m.screen === "limited") return window.Limited.key(e);
     if (m.ask) {
       if (e.key === "Escape") { m.ask = null; host.draw(); }
       else if (e.key === "Enter") { const a = m.ask; m.ask = null; a.go(); }
       return true;
     }
+    if (m.screen === "decks") return window.Decks.key(e);
+    if (m.screen === "limited") return window.Limited.key(e);
     if (window.Settings.rebinding?.() && m.screen.startsWith("settings")) return window.Settings.key(e);
     if (e.key === "Escape") {
       if (m.more) m.more = false;
@@ -717,5 +741,5 @@ window.Menus = (() => {
   // a newer version was downloaded: its number
   const updated = (version) => { m.update = version; host?.draw(); };
 
-  return { draw, key, load, updated, state: m, openSetup, tryDeck, build, host: () => host, limited: () => window.Limited.open(host) };
+  return { draw, key, load, updated, ask, state: m, openSetup, tryDeck, build, host: () => host, limited: () => window.Limited.open(host) };
 })();

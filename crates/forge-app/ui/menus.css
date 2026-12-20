@@ -84,7 +84,9 @@
 .chance-n { width: 150px; height: 130px; text-align: center; font-size: 128px; line-height: 1; }
 
 /* a question before something is left */
-.ask-line { width: 600px; text-align: center; font-size: 40px; white-space: normal; }
+.ask-line { width: 600px; text-align: center; font-size: 40px; white-space: normal; overflow-wrap: anywhere; }
+/* a long name: smaller, and two lines at most, so that it stays clear of the button */
+.ask-line.long { font-size: 30px; line-height: 1.15; max-height: 70px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 
 /* settings and credits */
 .screen-title { margin: 0; font-size: 64px; line-height: 1; }
