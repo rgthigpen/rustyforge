@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/forge-cards", "crates/forge-engine", "crates/forge-ai", "crates/forge-ai-base", "crates/forge-cli", "crates/forge-app"]
+members = ["crates/forge-cards", "crates/forge-engine", "crates/forge-ai", "crates/forge-ai-base", "crates/forge-cli", "crates/forge-app", "crates/forge-net"]
 # the app needs a system web view to build; checks and tests run without it
 default-members = ["crates/forge-cards", "crates/forge-engine", "crates/forge-ai", "crates/forge-ai-base", "crates/forge-cli"]
 
@@ -26,3 +26,9 @@ overflow-checks = true
 inherits = "release"
 debug = false
 strip = "symbols"
+
+# the key derivation of forge-net is slow without optimisation, which would slow every test
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
