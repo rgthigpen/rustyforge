@@ -499,7 +499,7 @@ pub fn file_inside(dir: &Path, path: &str) -> Result<PathBuf, String> {
         || path.starts_with(['/', '\\'])
         || path.contains('\0')
         || path.split(['/', '\\']).any(|p| p.is_empty() || p == "." || p == "..")
-        || !path.ends_with(".dck");
+        || !Path::new(path).extension().is_some_and(|x| x.eq_ignore_ascii_case("dck"));
     if bad {
         return Err(format!("No deck at {path}"));
     }
