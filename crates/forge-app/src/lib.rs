@@ -18,5 +18,6 @@ pub mod setup;
 pub mod stats;
 pub mod stops;
 pub mod trial;
+pub mod undo;
 pub mod view;
 pub mod world;

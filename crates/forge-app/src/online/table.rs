@@ -214,6 +214,66 @@ impl Table {
         })
     }
 
+    /// The game was played again up to an answer of `who` that was taken back, when the log was `log` entries long:
+    /// what everybody was told stands, the log says what happened, and the watchers are shown the table anew.
+    pub fn played_again(&self, game: &Game, who: PlayerId, log: usize) {
+        for (seat, v) in self.views.iter().enumerate() {
+            let me = PlayerId(seat as u8);
+            v.lock().unwrap_or_else(|e| e.into_inner()).played_again(log, crate::undo::note(game, who, me));
+        }
+        for w in self.watchers.iter().flatten() {
+            if let Ok(mut sent) = w.sent.lock() {
+                sent.last = None;
+            }
+        }
+        self.changed();
+    }
+
+    /// The people who would have to agree before `me` takes an answer back: everybody else who is still in the game
+    /// (`out`, by seat).
+    fn voters(&self, me: PlayerId, out: &[bool]) -> impl Iterator<Item = &Watcher> {
+        self.watchers.iter().enumerate().filter_map(move |(i, w)| {
+            let w = w.as_ref()?;
+            let still = i != usize::from(me.0) && !out.get(i).copied().unwrap_or(false);
+            (still && !w.ctl.conceded.load(Ordering::SeqCst)).then_some(w)
+        })
+    }
+
+    /// Whether there is anybody to ask.
+    pub fn can_ask(&self, me: PlayerId, out: &[bool]) -> bool {
+        self.voters(me, out).next().is_some()
+    }
+
+    /// Asks the others whether `me` may take an answer back.
+    pub fn ask_undo(&self, me: PlayerId, out: &[bool]) {
+        let name = self.names[usize::from(me.0)].clone();
+        for w in self.voters(me, out) {
+            w.ctl.vote.store(0, Ordering::SeqCst);
+            w.line.undo_asked(Some(name.clone()));
+        }
+    }
+
+    /// What the others said: `None` while somebody has not answered yet. Somebody who is away says no.
+    pub fn undo_votes(&self, me: PlayerId, out: &[bool]) -> Option<bool> {
+        let mut all = true;
+        for w in self.voters(me, out) {
+            match w.ctl.vote.load(Ordering::SeqCst) {
+                _ if w.ctl.away.load(Ordering::SeqCst) => return Some(false),
+                2 => return Some(false),
+                1 => {}
+                _ => all = false,
+            }
+        }
+        all.then_some(true)
+    }
+
+    /// The asking is over.
+    pub fn undo_asked_over(&self, me: PlayerId, out: &[bool]) {
+        for w in self.voters(me, out) {
+            w.line.undo_asked(None);
+        }
+    }
+
     /// The seats whose people are away now.
     pub fn away_list(&self) -> Vec<usize> {
         self.watchers

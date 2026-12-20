@@ -82,6 +82,11 @@ impl Reader {
         out
     }
 
+    /// Reads no further back than `len`: what comes after it is new. For a game that was played again up to there.
+    pub fn read_from(&mut self, len: usize) {
+        self.cursor = len;
+    }
+
     /// Whether the game has entries that were not read.
     pub fn pending(&self, game: &Game) -> bool {
         game.log.as_ref().is_some_and(|l| l.len() != self.cursor)

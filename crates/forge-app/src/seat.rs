@@ -18,6 +18,7 @@ use crate::online::table::Table;
 use crate::setup::Settings;
 use crate::stops::{self, Facts, GameStops};
 use crate::trial;
+use crate::undo::{Undo, Verdict};
 
 /// Where a person's questions go, and the board while they wait: the window of the app, or a player on the internet.
 /// The seat does not know which.
@@ -31,6 +32,8 @@ pub trait Line: Send + Sync {
     /// Who is away now (seats), while this person is asked: their question stays as it is. Only rooms on the internet
     /// have anybody away.
     fn away(&self, _away: Vec<usize>) {}
+    /// Somebody asks to take an answer back (their name), or the asking is over (`None`). Only rooms on the internet.
+    fn undo_asked(&self, _by: Option<String>) {}
 }
 
 /// How a game ended, for one player.
@@ -56,6 +59,8 @@ pub enum Reply {
     Confirm,
     /// Take back what is being tried.
     Cancel,
+    /// Take back the last answer (`crate::undo`).
+    Undo,
 }
 
 /// A reply and the number of the question it answers. An answer to any other question is dropped.
@@ -74,11 +79,16 @@ pub struct Ctl {
     pub conceded: AtomicBool,
     /// Somebody's connection changed: the others are told how the table is at the next look.
     pub news: AtomicBool,
+    /// What they said when somebody asked to take an answer back: 0 nothing yet, 1 yes, 2 no.
+    pub vote: std::sync::atomic::AtomicU8,
 }
 
 /// How often the same question is asked again after answers that are none.
 const MOST_REFUSED: u32 = 20;
 const NO_ANSWER: &str = "That isn't an answer.";
+
+/// How long the others have to answer whether somebody may take an answer back.
+const UNDO_PATIENCE: Duration = Duration::from_secs(60);
 
 /// How long the seat waits for an answer before it looks at what else there is to do.
 const TICK: Duration = Duration::from_millis(100);
@@ -120,6 +130,10 @@ pub struct Seat {
     /// The stops of every player for this game, changed from the window; and the settings, which can change too.
     stops: Arc<Mutex<GameStops>>,
     settings: Arc<Mutex<Settings>>,
+    /// The journal of the game, to take answers back; and how often the game was begun anew when this seat last
+    /// looked, to forget what it kept of the game before.
+    undo: Arc<Undo>,
+    generation: u32,
 }
 
 /// What a seat is made from.
@@ -133,6 +147,7 @@ pub struct Wiring {
     pub online: bool,
     pub stops: Arc<Mutex<GameStops>>,
     pub settings: Arc<Mutex<Settings>>,
+    pub undo: Arc<Undo>,
 }
 
 /// What a seat does when it waits.
@@ -184,6 +199,8 @@ impl Seat {
             tries: chance::seed(),
             stops: w.stops,
             settings: w.settings,
+            undo: w.undo,
+            generation: 0,
         }
     }
 
@@ -217,6 +234,7 @@ impl Seat {
 
     /// Sends a question, numbered, to whoever is at the other end of the line.
     fn show(&mut self, game: &Game, mut ask: Value) {
+        self.undo.asked(game, self.me);
         self.q += 1;
         ask["q"] = json!(self.q);
         if let Ok(stops) = self.stops.lock() {
@@ -288,6 +306,11 @@ impl Seat {
         if !away.is_empty() {
             ask["away"] = json!(away);
         }
+        match self.undo.verdict(game, self.me, self.online && self.table.can_ask(self.me, &self.out)) {
+            Verdict::Free => ask["undo"] = json!("free"),
+            Verdict::Ask => ask["undo"] = json!("ask"),
+            Verdict::No => {}
+        }
         match d.question {
             Question::Attack if again => {
                 let picked: Vec<usize> =
@@ -334,6 +357,57 @@ impl Seat {
                 None
             }
         }
+    }
+
+    /// Takes back this person's last answer, if they may (`crate::undo`): the game stops, to be played again up to it.
+    /// In a room on the internet the others are asked first if they have to agree. `None` if it is not taken back, and
+    /// the question `ask` is shown again.
+    fn take_back(&mut self, game: &Game, ask: &Value) -> Option<Vec<usize>> {
+        let can_ask = self.online && self.table.can_ask(self.me, &self.out);
+        let allowed = match self.undo.verdict(game, self.me, can_ask) {
+            Verdict::Free => true,
+            Verdict::No => false,
+            Verdict::Ask => {
+                self.table.ask_undo(self.me, &self.out);
+                let mut asking = ask.clone();
+                asking["undo"] = json!("asking");
+                self.show(game, asking);
+                let end = std::time::Instant::now() + UNDO_PATIENCE;
+                let said = loop {
+                    if self.stop.load(Ordering::SeqCst) {
+                        self.table.undo_asked_over(self.me, &self.out);
+                        return Some(give_up());
+                    }
+                    self.table.flush(game);
+                    if let Some(said) = self.table.undo_votes(self.me, &self.out) {
+                        break said;
+                    }
+                    if std::time::Instant::now() > end || self.done() {
+                        break false;
+                    }
+                    // nothing else is answered meanwhile
+                    if let Err(mpsc::RecvTimeoutError::Disconnected) = self.answers.recv_timeout(TICK) {
+                        break false;
+                    }
+                };
+                self.table.undo_asked_over(self.me, &self.out);
+                if !said {
+                    let mut again = ask.clone();
+                    again["undo"] = json!("refused");
+                    self.show(game, again);
+                    return None;
+                }
+                true
+            }
+        };
+        if !allowed {
+            let mut again = ask.clone();
+            again.as_object_mut().map(|a| a.remove("undo"));
+            self.show(game, again);
+            return None;
+        }
+        self.undo.take_back(self.me);
+        Some(give_up())
     }
 
     /// The blocks a person declared, as cards; `None` if one of the numbers names no card they can name.
@@ -427,6 +501,15 @@ impl Agent for Seat {
         if self.stop.load(Ordering::SeqCst) {
             return give_up();
         }
+        // the game was begun anew to take an answer back: what was kept of it is of another game
+        let generation = self.undo.generation();
+        if generation != self.generation {
+            self.generation = generation;
+            (self.refusal, self.refused, self.blocks, self.pass_turn) = (None, None, None, None);
+            self.attacked.clear();
+            self.planned.clear();
+            self.replay.clear();
+        }
         self.table.observe(game);
         if let Some(answer) = self.replayed(d) {
             return answer;
@@ -496,6 +579,11 @@ impl Agent for Seat {
                 Reply::PassTurn if d.question == Question::Priority => {
                     self.pass_turn = Some(game.turn);
                     return vec![0];
+                }
+                Reply::Undo => {
+                    if let Some(answer) = self.take_back(game, &ask) {
+                        return answer;
+                    }
                 }
                 // an answer that is not allowed, or to another sort of question, or blocks with a number that names no
                 // card: said so, and asked again. Whoever goes on like that gets the plainest answer, so that the

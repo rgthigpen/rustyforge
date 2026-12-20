@@ -146,7 +146,7 @@ window.Menus = (() => {
     layer.append(el("div", "mveil"));
     layer.append(word(a.text, 420, 330, "ask-line" + (a.text.length > 28 ? " long" : "")));
     layer.append(billet(a.yes, 586, 430, 268, 56, () => { done(); a.go(); }));
-    layer.append(button(a.no, 586, 584, "underlined", () => { done(); host.draw(); }, { width: "268px", textAlign: "center" }));
+    layer.append(button(a.no, 586, 584, "underlined", () => { done(); a.nogo?.(); host.draw(); }, { width: "268px", textAlign: "center" }));
   }
 
   // a question over the table, which is not drawn here: `go` runs on yes, and `done` before it, on either answer

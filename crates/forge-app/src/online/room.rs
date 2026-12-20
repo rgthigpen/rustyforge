@@ -626,6 +626,11 @@ impl Room {
                     p.ctl.conceded.store(true, Ordering::SeqCst);
                 }
             }
+            ToHost::Vote { allow } => {
+                if let Some(p) = self.people.get(&key) {
+                    p.ctl.vote.store(if allow { 1 } else { 2 }, Ordering::SeqCst);
+                }
+            }
             ToHost::Leave => self.drop_person(key, why::LEFT),
         }
     }

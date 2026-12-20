@@ -12,7 +12,7 @@ use crate::seat::Reply;
 use crate::setup::{Settings, StopSet};
 
 /// The version of these messages.
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 4;
 
 /// A client may send this many messages that are not understood or not allowed; the next one drops it.
 pub const MOST_BAD: u32 = 36;
@@ -48,6 +48,8 @@ pub enum ToHost {
     Log { from: u32 },
     /// Gives up the game that is played. The person's seat is lost; the game goes on without them.
     Concede,
+    /// Whether somebody who asked may take an answer back (`Undo`).
+    Vote { allow: bool },
     /// Leaves the room for good.
     Leave,
 }
@@ -71,6 +73,8 @@ pub enum ToClient {
     Log { log: Value },
     /// Who is away now, by seat in the game, for somebody who is asked and so is not sent a `Watch`.
     Absent { away: Vec<usize> },
+    /// Somebody asks to take an answer back, by name; `None` when the asking is over. Answered with `Vote`.
+    Undo { by: Option<String> },
     /// The game is over: `text`, `won`, the final board (`view`) and the score of the match (`match`).
     Over { over: Value },
     /// What the host found of the deck that was sent: fine, or why not, in a few words and then all of them.

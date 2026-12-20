@@ -358,6 +358,10 @@ impl Line for Remote {
         self.tell(&ToClient::Absent { away });
     }
 
+    fn undo_asked(&self, by: Option<String>) {
+        self.tell(&ToClient::Undo { by });
+    }
+
     fn over(&self, over: Over) {
         let over = serde_json::json!({ "text": over.text, "won": over.won, "view": over.view, "match": over.score });
         self.keep(&ToClient::Over { over });

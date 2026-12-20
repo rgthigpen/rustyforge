@@ -59,6 +59,15 @@ impl JavaRandom {
         }
     }
 
+    /// Where the generator is at, which changes whenever it gives something: to tell whether anything was left to chance
+    /// in between. Nothing to go on from: not the 48 bits, nor the key.
+    pub fn place(&self) -> u128 {
+        match &self.secure {
+            Some(c) => c.borrow().rng.get_word_pos(),
+            None => u128::from(self.seed.get()),
+        }
+    }
+
     pub fn is_secure(&self) -> bool {
         self.secure.is_some()
     }

@@ -1068,8 +1068,23 @@
     const menu = el("button", "corner word", { left: "86px", color: "var(--ink-soft)", zIndex: 1600 }, "Menu");
     menu.onclick = () => { openMenu(); };
     out.push(log, menu);
-    if (ui.status) out.push(el("div", "word refusal", { left: "180px", bottom: "26px", top: "auto", fontSize: "19px", zIndex: 1600 }, ui.status));
+    // taking back the last answer: at once, or after the others agreed (a room); and while they are asked, what came of it
+    const undo = ui.ask?.undo;
+    const words = { free: "Undo", ask: "Ask to undo", asking: "Asking…", refused: "Refused" };
+    if (words[undo]) {
+      const live = undo === "free" || undo === "ask";
+      const b = el("button", "corner word" + (live ? "" : " dim"), { left: "160px", color: live ? "var(--ink-soft)" : "var(--ink-faint)", zIndex: 1600 }, words[undo]);
+      b.disabled = !live;
+      if (live) b.onclick = () => takeBack();
+      out.push(b);
+    }
+    if (ui.status) out.push(el("div", "word refusal", { left: words[undo] ? "320px" : "180px", bottom: "26px", top: "auto", fontSize: "19px", zIndex: 1600 }, ui.status));
     return out;
+  }
+
+  // takes back the last answer, if the question says it may be
+  function takeBack() {
+    if (ui.ask?.undo === "free" || ui.ask?.undo === "ask") sent("undo");
   }
 
   function overlay(build) {
@@ -1466,6 +1481,13 @@
   listen("verdict", (e) => window.Menus.room.verdict(e.payload));
   // who is away, said to somebody who is asked
   listen("away", (e) => { setAway(e.payload); draw(); });
+  // somebody in the room asks to take an answer back, or the asking is over
+  listen("undo_asked", (e) => {
+    const by = e.payload;
+    if (by) ui.question = { undo: true, text: `${by} asks to undo`, yes: "Allow", no: "Refuse", go: () => invoke("undo_vote", { allow: true }).catch(() => {}), nogo: () => invoke("undo_vote", { allow: false }).catch(() => {}) };
+    else if (ui.question?.undo) ui.question = null;
+    draw();
+  });
   // this person's own connection: cut and restored, or the room is over for good
   listen("link", (e) => { ui.link = e.payload === "away" ? "away" : null; draw(); });
   listen("gone", (e) => {
@@ -1509,7 +1531,7 @@
   });
 
   // the keys of what can be done with the keyboard, as the settings bind them (settings.js has the same list)
-  const KEYS = { molten: "Space", back: "Esc", passturn: "Ctrl+E", attackall: "Ctrl+A", log: "L", peek: "Z", concede: "Ctrl+Q" };
+  const KEYS = { molten: "Space", back: "Esc", undo: "Ctrl+Z", passturn: "Ctrl+E", attackall: "Ctrl+A", log: "L", peek: "Z", concede: "Ctrl+Q" };
 
   // the name of a key press as the settings write it: `Ctrl+Q`, `Space`, `Esc`, `L`
   function keyName(e) {
@@ -1569,6 +1591,9 @@
       else if (ui.log) { ui.log = false; draw(); }
       else if (ui.ask?.trying) cancel();
       else { openMenu(); }
+    } else if (does("undo")) {
+      e.preventDefault();
+      takeBack();
     } else if (does("passturn")) {
       if (ui.ask?.priority) { e.preventDefault(); sent("pass_turn"); }
     } else if (does("attackall")) {

@@ -36,6 +36,11 @@ pub struct Options {
     pub patience: Duration,
     /// Asks for the game's log, and keeps what comes (`Report::log`).
     pub reads_log: bool,
+    /// Asks to take its last answer back instead of answering, after it answered this many questions since the last
+    /// time (when the question offers it).
+    pub undo_every: Option<u64>,
+    /// What it says when somebody else asks to take an answer back.
+    pub allows_undo: bool,
 }
 
 impl Options {
@@ -51,6 +56,8 @@ impl Options {
             watch: None,
             patience: Duration::from_secs(120),
             reads_log: false,
+            undo_every: None,
+            allows_undo: true,
         }
     }
 }
@@ -75,6 +82,9 @@ pub struct Report {
     pub last: String,
     /// The entries of the log that it asked for, as they came.
     pub log: Vec<Value>,
+    /// How often it asked to take an answer back, and how often somebody else asked it.
+    pub undos: u64,
+    pub undo_asked: u64,
 }
 
 /// Asks for the log from `have` on, at most as often as the host allows.
@@ -98,6 +108,8 @@ pub fn run(link: Arc<dyn Link>, mut o: Options) -> Report {
     let mut report = Report::default();
     let mut last_q = 0u64;
     let mut conceded = false;
+    // answers given since the last one was taken back
+    let mut answered = 0u64;
     let mut cut_at = o.cut_every.map(|d| Instant::now() + d);
     // the log: how much of it was read, whether it is asked for now, and when it was asked for last
     let (mut have, mut asking, mut asked_at) = (0usize, false, None::<Instant>);
@@ -201,10 +213,24 @@ pub fn run(link: Arc<dyn Link>, mut o: Options) -> Report {
                     conceded = true;
                     client.concede();
                 }
+                let undo = ask["undo"].as_str();
+                if o.undo_every.is_some_and(|n| answered >= n) && matches!(undo, Some("free" | "ask")) {
+                    report.undos += 1;
+                    answered = 0;
+                    client.answer(q, Reply::Undo);
+                    continue;
+                }
+                answered += 1;
                 client.answer(q, brain.answer(&ask));
             }
             Event::Watch(_) => report.watches += 1,
             Event::Absent(_) => {}
+            Event::Undo(by) => {
+                if by.is_some() {
+                    report.undo_asked += 1;
+                    client.vote(o.allows_undo);
+                }
+            }
             Event::Over(v) => report.overs.push(v),
             Event::Gone(why) => {
                 report.ended = format!("gone: {why}");
@@ -230,6 +256,7 @@ fn describe(ev: &Event) -> String {
         Event::Ask(a) => json!({ "ask": a }).to_string(),
         Event::Watch(w) => json!({ "watch": w }).to_string(),
         Event::Absent(a) => json!({ "absent": a }).to_string(),
+        Event::Undo(by) => json!({ "undo": by }).to_string(),
         Event::Over(o) => json!({ "over": o }).to_string(),
         Event::Log(l) => json!({ "log": l }).to_string(),
         Event::Verdict { ok, short, long } => {

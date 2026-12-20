@@ -28,6 +28,8 @@ pub enum Event {
     Watch(Value),
     /// Who is away now (seats of the game), while this person is asked.
     Absent(Vec<usize>),
+    /// Somebody asks to take an answer back, or the asking is over (`None`).
+    Undo(Option<String>),
     Over(Value),
     /// Entries of the game's log: `from`, `total` and `entries`.
     Log(Value),
@@ -109,6 +111,11 @@ impl Client {
         self.send(&ToHost::Concede)
     }
 
+    /// Whether the person who asked may take an answer back.
+    pub fn vote(&self, allow: bool) -> bool {
+        self.send(&ToHost::Vote { allow })
+    }
+
     /// For tests and the robot: cuts the connection.
     pub fn cut(&self) {
         self.link.cut();
@@ -150,6 +157,7 @@ fn read(events: &Receiver<ClientEvent>, stop: &AtomicBool, sink: &mut dyn FnMut(
                     Ok(ToClient::Ask { ask }) => Event::Ask(ask),
                     Ok(ToClient::Watch { watch }) => Event::Watch(watch),
                     Ok(ToClient::Absent { away }) => Event::Absent(away),
+                    Ok(ToClient::Undo { by }) => Event::Undo(by),
                     Ok(ToClient::Over { over }) => Event::Over(over),
                     Ok(ToClient::Log { log }) => Event::Log(log),
                     Ok(ToClient::Verdict { ok, short, long }) => Event::Verdict { ok, short, long },

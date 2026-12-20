@@ -205,6 +205,15 @@ impl Viewer {
         self
     }
 
+    /// The game was played again up to an answer that was taken back: what was told up to `len` entries of its log
+    /// stands, nothing after it is told again, and `note` says what happened.
+    pub fn played_again(&mut self, len: usize, note: Value) {
+        self.reader.read_from(len);
+        if let Some(book) = &self.book {
+            book.add_all(vec![note]);
+        }
+    }
+
     /// Looks at the game, so that the numbers follow what this player can follow. Needs to be called often.
     /// Returns the entries of the log that this player was told now.
     pub fn observe(&mut self, game: &Game) -> Vec<Value> {

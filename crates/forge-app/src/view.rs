@@ -38,6 +38,12 @@ struct Eyes<'a> {
 /// The printing of each card of a deck, by lower-case name: its edition and art or collector number.
 pub type Printings = std::collections::HashMap<String, (String, String)>;
 
+/// For each card of the game, whether `me` may see its face where it is now.
+pub fn known_to(game: &Game, me: PlayerId) -> Vec<bool> {
+    let eyes = Eyes::new(game, me);
+    (0..game.cards.len()).map(|i| eyes.knows(CardId(i as u32))).collect()
+}
+
 impl<'a> Eyes<'a> {
     fn new(game: &'a Game, me: PlayerId) -> Self {
         Self::with(game, me, None, &[])

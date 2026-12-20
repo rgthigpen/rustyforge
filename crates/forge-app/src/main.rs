@@ -399,6 +399,50 @@ fn play_next(app: &AppHandle, table: &Table, world: &Arc<World>) -> Result<(), S
     Ok(())
 }
 
+/// Tauri's usual menu of a Mac without Undo and Redo, whose keys would never reach the page: there they take back an
+/// answer (`forge_app::undo`). Cut, copy and paste stay for the boxes that are typed in. Elsewhere there is no menu.
+#[cfg(target_os = "macos")]
+fn menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{AboutMetadata, Menu, PredefinedMenuItem as Item, Submenu};
+    let info = app.package_info();
+    let about =
+        AboutMetadata { name: Some(info.name.clone()), version: Some(info.version.to_string()), ..Default::default() };
+    let own = Submenu::with_items(
+        app,
+        info.name.clone(),
+        true,
+        &[
+            &Item::about(app, None, Some(about))?,
+            &Item::separator(app)?,
+            &Item::services(app, None)?,
+            &Item::separator(app)?,
+            &Item::hide(app, None)?,
+            &Item::hide_others(app, None)?,
+            &Item::separator(app)?,
+            &Item::quit(app, None)?,
+        ],
+    )?;
+    let edit = Submenu::with_items(
+        app,
+        "Edit",
+        true,
+        &[&Item::cut(app, None)?, &Item::copy(app, None)?, &Item::paste(app, None)?, &Item::select_all(app, None)?],
+    )?;
+    let view = Submenu::with_items(app, "View", true, &[&Item::fullscreen(app, None)?])?;
+    let window = Submenu::with_items(
+        app,
+        "Window",
+        true,
+        &[
+            &Item::minimize(app, None)?,
+            &Item::maximize(app, None)?,
+            &Item::separator(app)?,
+            &Item::close_window(app, None)?,
+        ],
+    )?;
+    Menu::with_items(app, &[&own, &edit, &view, &window])
+}
+
 /// The answer to the question that has this number; an answer to any other is dropped.
 #[tauri::command]
 fn answer(table: State<'_, Table>, q: u64, picks: Vec<usize>) -> Result<(), String> {
@@ -421,6 +465,19 @@ fn confirm(table: State<'_, Table>, q: u64) -> Result<(), String> {
 #[tauri::command]
 fn cancel(table: State<'_, Table>, q: u64) -> Result<(), String> {
     send(&table, q, Reply::Cancel)
+}
+
+/// Takes back the last answer, if it may be (`forge_app::undo`); in a room perhaps after the others agreed.
+#[tauri::command]
+fn undo(table: State<'_, Table>, q: u64) -> Result<(), String> {
+    send(&table, q, Reply::Undo)
+}
+
+/// Whether somebody who asked may take an answer back. False if this is not a room.
+#[tauri::command]
+fn undo_vote(table: State<'_, Table>, allow: bool) -> Result<bool, String> {
+    let joined = table.joined.lock().map_err(error)?;
+    Ok(joined.as_ref().is_some_and(|j| j.client.vote(allow)))
 }
 
 /// The entries of the game's log from number `from` on, a few at a time: what this player may read, kept as the game
@@ -529,6 +586,9 @@ fn page_gets(app: &AppHandle, asked: &Arc<Mutex<Option<Value>>>, ctx: &Ctx, ev: 
         }
         Event::Absent(away) => {
             let _ = app.emit("away", away);
+        }
+        Event::Undo(by) => {
+            let _ = app.emit("undo_asked", by);
         }
         Event::Room(r) => {
             remember(app, ctx, |s| s.kind = r.kind.clone());
@@ -1275,6 +1335,10 @@ fn main() {
     if updating {
         builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     }
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.menu(menu);
+    }
     builder
         .register_asynchronous_uri_scheme_protocol("card", move |_ctx, request, responder| {
             let pics = Arc::clone(&served);
@@ -1322,6 +1386,8 @@ fn main() {
             block,
             confirm,
             cancel,
+            undo,
+            undo_vote,
             pass_turn,
             game_log,
             leave,

@@ -20,7 +20,7 @@ window.Settings = (() => {
 
   // what the keys do, in the order they are listed; the same defaults as app.js
   const KEYS = [
-    ["molten", "molten button", "Space"], ["back", "take back", "Esc"], ["passturn", "pass the turn", "Ctrl+E"],
+    ["molten", "molten button", "Space"], ["back", "take back", "Esc"], ["undo", "undo", "Ctrl+Z"], ["passturn", "pass the turn", "Ctrl+E"],
     ["attackall", "attack with all", "Ctrl+A"], ["log", "log", "L"], ["peek", "look closer", "Z"], ["concede", "concede", "Ctrl+Q"],
   ];
   // the languages that Forge has card names for, and its own name for each

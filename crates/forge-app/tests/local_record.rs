@@ -117,10 +117,12 @@ fn a_local_game_asks_what_it_asked() {
     });
     big.unwrap().join().unwrap();
     let asks = rec.asks.lock().unwrap();
-    // how many lines the log has is not what is asked
+    // how many lines the log has, and whether an answer can be taken back, are not what is asked
     let bare = |ask: &Value| {
         let mut ask = ask.clone();
         ask["board"].as_object_mut().map(|b| b.remove("log_len"));
+        // nor whether an answer can be taken back
+        ask.as_object_mut().map(|a| a.remove("undo"));
         ask.to_string()
     };
     let text: Vec<String> = asks.iter().map(bare).collect();

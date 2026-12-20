@@ -17,6 +17,7 @@ use crate::formats::Kind;
 use crate::seat::{Answer, Ctl, Line, Over, Seat, Wiring};
 use crate::setup::{self, Settings};
 use crate::stops::GameStops;
+use crate::undo::{Kept, Undo};
 use crate::view::{Book, Printings};
 use crate::world::World;
 
@@ -152,13 +153,14 @@ pub fn play(world: &World, plan: Plan) -> Result<Option<Finished>, String> {
     let Plan { kind, entries, seed, online, planning, live, stop, spy, key } = plan;
     let players: Vec<(String, Deck)> = entries.iter().map(|e| (e.name.clone(), e.deck.clone())).collect();
     let prints = printings(&entries);
-    let mut game = if let Some(key) = key {
-        setup::keyed_game(&world.library, kind, players, &world.cards, true, key)?
-    } else if online {
-        setup::secure_game(&world.library, kind, players, &world.cards, true)?
-    } else {
-        setup::game(&world.library, kind, players, &world.cards, seed, true)?
+    // the same chance each time the game is begun anew to take an answer back (`crate::undo`): online a fresh key
+    let key = key.or_else(|| online.then(chance::key));
+    let begin = || match key {
+        Some(key) => setup::keyed_game(&world.library, kind, players.clone(), &world.cards, true, key),
+        None => setup::game(&world.library, kind, players.clone(), &world.cards, seed, true),
     };
+    let mut game = begin()?;
+    let undo = Arc::new(Undo::default());
     let names: Vec<String> = entries.iter().map(|e| e.name.clone()).collect();
     let persons: Vec<Option<super::table::Seated>> = entries
         .iter()
@@ -183,6 +185,7 @@ pub fn play(world: &World, plan: Plan) -> Result<Option<Finished>, String> {
                 online,
                 stops: p.stops,
                 settings: p.settings,
+                undo: Arc::clone(&undo),
             })),
             Who::Computer(ai) => {
                 let own = if online { chance::seed() } else { seed.wrapping_add(i as i64) };
@@ -192,7 +195,20 @@ pub fn play(world: &World, plan: Plan) -> Result<Option<Finished>, String> {
             }
         });
     }
-    let result = game.play(&mut agents, u32::MAX);
+    let mut agents: Vec<Box<dyn Agent>> = agents
+        .into_iter()
+        .enumerate()
+        .map(|(i, inner)| {
+            let kept = Kept { inner, undo: Arc::clone(&undo), table: Arc::clone(&table), me: PlayerId(i as u8) };
+            Box::new(kept) as Box<dyn Agent>
+        })
+        .collect();
+    let mut result = game.play(&mut agents, u32::MAX);
+    // an answer was taken back: the game is begun anew and played up to it
+    while !stop.load(Ordering::SeqCst) && undo.rewind() {
+        game = begin()?;
+        result = game.play(&mut agents, u32::MAX);
+    }
     if stop.load(Ordering::SeqCst) {
         return Ok(None);
     }
