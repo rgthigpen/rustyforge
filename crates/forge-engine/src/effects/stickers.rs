@@ -9,6 +9,7 @@ use forge_cards::{ApiType, TriggerType};
 use super::{Act, Io};
 use crate::decide::{Choice, Question, Wanted};
 use crate::layers::What;
+use crate::log::Kind;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{AbilityChange, Amount, CardRules, CounterKind, Defined, Filter, Gained, Op, Zone};
 use crate::state::{CardId, Cause, Ctx, Game, PlayerId, Step, Target};
@@ -295,7 +296,9 @@ impl Act for Put {
                 }
                 ctx.set("StickerUniqueVowels", sticker.vowels());
             }
-            g.say(|g| format!("{} puts a sticker on {}: {}", g.player(you).name, g.name(o.id), sticker.text));
+            g.note(Kind::Other, |s| {
+                s.player(you).verb("puts").t(" a sticker on ").card(o.id).t(": ").text(sticker.text.clone())
+            });
             let kind = sticker.kind;
             let time = g.tick();
             g.card_mut(o.id).stickers.push(Stuck { sticker, from, time, position });

@@ -1,5 +1,6 @@
 //! The flow of a game: turns, priority and state-based actions.
 
+use crate::log::Kind;
 use crate::watched::{Key, Thing};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -130,7 +131,8 @@ impl Game {
     /// Chooses who starts, shuffles, and deals opening hands (CR 103).
     fn begin(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
         self.active = PlayerId(self.rng.below(self.players.len()) as u8);
-        self.say(|g| format!("{} goes first", g.player(g.active).name));
+        let first = self.active;
+        self.note(Kind::Game, |s| s.player(first).verb("goes").t(" first"));
         self.mark_colors(io)?;
         self.opening_hands(io, true)
     }
@@ -150,6 +152,10 @@ impl Game {
 
     /// Hands out opening hands. The libraries may have been shuffled already.
     fn opening_hands(&mut self, io: Io<'_, '_>, shuffle: bool) -> Result<(), Stop> {
+        self.hushed(None, |g| g.deal_opening_hands(io, shuffle))
+    }
+
+    fn deal_opening_hands(&mut self, io: Io<'_, '_>, shuffle: bool) -> Result<(), Stop> {
         // Java: `MulliganService.initializeMulligans`: the first mulligan costs no card
         let free = self.players.len() > 2 || self.variant == crate::commander::Variant::Brawl;
         for p in self.alive() {
@@ -167,6 +173,7 @@ impl Game {
                     break;
                 }
                 mulligans += 1;
+                self.note(Kind::Game, |s| s.player(p).verb("takes").t(" a mulligan"));
             }
             let choices: Vec<_> = self.player(p).hand.iter().copied().map(Choice::Card).collect();
             // Java: `LondonMulligan.tuckCardsDuringMulligan`
@@ -176,6 +183,10 @@ impl Game {
                 let how = crate::events::Arrival { position: -1, ..Default::default() };
                 self.move_cards_with(io, &[id], Zone::Library, &how)?;
             }
+            let kept = self.player(p).hand.len();
+            self.note(Kind::Game, |s| {
+                s.player(p).verb("keeps").text(format!(" {kept} card{}", if kept == 1 { "" } else { "s" }))
+            });
         }
         Ok(())
     }
@@ -209,7 +220,9 @@ impl Game {
                 for (effect, later) in self.card(id).rules.opening.clone() {
                     if self.card(id).zone == Zone::Hand && (!later || p != first) {
                         let ctx = Ctx { you: p, ..self.ctx(id) };
-                        self.say(|g| format!("{} uses {} in the opening hand", g.player(p).name, g.name(id)));
+                        self.note(Kind::Other, |s| {
+                            s.player(p).verb("uses").t(" ").real(id).t(" from the opening hand")
+                        });
                         self.run_now(io, &effect, ctx)?;
                     }
                 }
@@ -237,7 +250,10 @@ impl Game {
         self.players.iter_mut().for_each(|q| q.reigns.retain(|r| r.combat || !r.begun));
         self.player_mut(p).reigns.iter_mut().filter(|r| !r.combat).for_each(|r| r.begun = true);
         self.player_mut(p).turns += 1;
-        self.say(|g| format!("--- Turn {}: {} ---", g.turn, g.player(p).name));
+        self.note(Kind::Turn, |s| {
+            let turn = s.g.turn;
+            s.text(format!("Turn {turn}, ")).of(p).t(" turn")
+        });
         for p in &mut self.players {
             (p.lands_played, p.damage_taken, p.life_lost, p.expended) = (0, 0, 0, 0);
             (p.drawn, p.drawn_in_step, p.crimes, p.ventured) = (0, 0, 0, 0);
@@ -1191,7 +1207,10 @@ impl Game {
         {
             return Ok(false);
         }
-        self.say(|g| format!("{} {}", g.player(p).name, if conceded { "concedes" } else { "loses the game" }));
+        self.note(Kind::Game, |s| {
+            let said = s.player(p).verb(if conceded { "concedes" } else { "loses" });
+            if conceded { said } else { said.t(" the game") }
+        });
         self.player_mut(p).lost = true;
         // what was there is known to what triggers, although the cards of that player leave at once
         let field: Vec<_> = self.battlefield.iter().map(|id| Thing::Card(self.snap(*id))).collect();

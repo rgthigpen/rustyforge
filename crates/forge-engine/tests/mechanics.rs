@@ -1035,7 +1035,7 @@ fn the_blessing_comes_between_the_parts_of_an_effect() {
     p.moves(ME, &["attack Ocelot Pride"]);
     p.run(1);
     // the first Cat is the tenth permanent, so that it is copied at once
-    assert_eq!(p.log().matches("Cat Token").count(), 2, "{}", p.log());
+    assert_eq!(p.log().matches("creates a Cat token").count(), 2, "{}", p.log());
 }
 
 #[test]
@@ -1136,13 +1136,8 @@ fn dice_are_counted_and_added_up() {
     let (saur, puzzle) = (p.field(ME, &["Resolute Veggiesaur"])[0], p.field(ME, &["Vexing Puzzlebox"])[0]);
     p.moves(ME, &["use Chicken à la King"; 4]);
     p.run(1);
-    let rolled: Vec<i32> = p
-        .game
-        .log
-        .iter()
-        .flatten()
-        .filter_map(|l| l.split_once("rolls [")?.1.strip_suffix(']')?.parse().ok())
-        .collect();
+    let rolled: Vec<i32> =
+        p.game.log.iter().flatten().filter_map(|l| l.to_string().split_once(" rolls ")?.1.parse().ok()).collect();
     assert_eq!(rolled.len(), 4, "{}", p.log());
     assert_eq!(p1p1(&p, saur), 1, "only for the third one\n{}", p.log());
     assert_eq!(p1p1(&p, king), rolled.iter().filter(|r| **r == 6).count() as i32, "{}", p.log());
@@ -1193,8 +1188,8 @@ fn the_lowest_die_does_not_count() {
     p.moves(ME, &["use Chicken à la King"]);
     p.run(1);
     let rolls =
-        p.game.log.iter().flatten().find_map(|l| l.split_once("rolls [")?.1.strip_suffix(']').map(str::to_owned));
-    let rolls: Vec<i32> = rolls.iter().flat_map(|r| r.split(", ")).map(|n| n.parse().unwrap()).collect();
+        p.game.log.iter().flatten().find_map(|l| l.to_string().split_once(" rolls ").map(|(_, r)| r.to_owned()));
+    let rolls: Vec<i32> = rolls.iter().flat_map(|r| r.split([',', ' '])).filter_map(|n| n.parse().ok()).collect();
     assert_eq!(rolls.len(), 2, "{}", p.log());
     let charge = p.game.snap(puzzle).counters(&forge_engine::rules::CounterKind::Named("CHARGE".into()));
     assert_eq!(Some(&charge), rolls.iter().max(), "{}", p.log());

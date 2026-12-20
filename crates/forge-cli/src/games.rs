@@ -344,7 +344,7 @@ fn one_stress_game(pool: &Pool, seed: i64, format: Format, show: bool) -> (i64, 
         let mut agents: Vec<_> = (0..format.players as i64).map(timed).collect();
         let play = std::panic::AssertUnwindSafe(|| game.play(&mut agents, 600));
         let result = std::panic::catch_unwind(play);
-        game.log.iter().flatten().for_each(|l| println!("{l}"));
+        game.log.iter().flatten().for_each(|l| println!("{}", l.line()));
         result.unwrap_or_else(|why| std::panic::resume_unwind(why))
     };
     let result = match std::panic::catch_unwind(run) {

@@ -45,7 +45,7 @@ impl Act for CounterCause {
             return Ok(());
         }
         let gone = g.stack.remove(at);
-        g.say(|_| format!("{} is countered", gone.text));
+        g.said_counter(&gone);
         Ok(())
     }
 }

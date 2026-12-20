@@ -270,7 +270,7 @@ impl Game {
         }
         self.designate(p, Kind::Monarch, fixed(Fixed::Monarch));
         self.monarch = Some(p);
-        self.say(|g| format!("{} becomes the monarch", g.player(p).name));
+        self.note(crate::log::Kind::Game, |s| s.player(p).verb("becomes").t(" the monarch"));
         self.deed_event(Deed::BecomeMonarch, p, Vec::new(), 0);
     }
 
@@ -312,7 +312,7 @@ impl Game {
         if own().any(|id| self.has(id, Kw::Storied)) && historic().count() >= 3 {
             self.designate(p, Kind::Story, fixed(Fixed::Story));
             self.player_mut(p).standing.storied = true;
-            self.say(|g| format!("{} has an enduring story", g.player(p).name));
+            self.note(crate::log::Kind::Game, |s| s.player(p).verb("has").t(" an enduring story"));
             self.refresh();
         }
     }
@@ -322,7 +322,7 @@ impl Game {
         if permanents >= 10 && !self.player(p).standing.blessed {
             self.designate(p, Kind::Blessing, fixed(Fixed::Blessing));
             self.player_mut(p).standing.blessed = true;
-            self.say(|g| format!("{} gets the city's blessing", g.player(p).name));
+            self.note(crate::log::Kind::Game, |s| s.player(p).verb("gets").t(" the city's blessing"));
             self.refresh();
         }
     }
@@ -353,7 +353,7 @@ impl Game {
         if before == Some(night) {
             return;
         }
-        self.say(|_| format!("it becomes {}", if night { "night" } else { "day" }));
+        self.note(crate::log::Kind::Game, |s| s.t(if night { "It becomes night" } else { "It becomes day" }));
         if before.is_some() {
             self.deed_event(Deed::ChangeTime, self.active, Vec::new(), 0);
         }
@@ -377,7 +377,7 @@ impl Game {
             return;
         }
         self.player_mut(p).standing.speed = new;
-        self.say(|g| format!("{} has speed {new}", g.player(p).name));
+        self.note(crate::log::Kind::Game, |s| s.player(p).verb("has").text(format!(" speed {new}")));
         let kind = if new == MAX { Fixed::MaxSpeed } else { Fixed::Speed };
         self.designate(p, Kind::Speed, fixed(kind));
     }

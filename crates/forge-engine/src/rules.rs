@@ -203,6 +203,22 @@ impl CounterKind {
         crate::lower::counter_kind(name).unwrap_or_else(|_| Self::Named(name.into()))
     }
 
+    /// As people say it: "+1/+1", "loyalty", "stun".
+    pub fn said(&self) -> String {
+        match self {
+            Self::P1P1 => "+1/+1".to_owned(),
+            Self::M1M1 => "-1/-1".to_owned(),
+            Self::Named(n) => match n.as_bytes() {
+                [a @ (b'P' | b'M'), p @ b'0'..=b'9', b @ (b'P' | b'M'), t @ b'0'..=b'9'] => {
+                    let sign = |s: &u8| if *s == b'P' { '+' } else { '-' };
+                    format!("{}{}/{}{}", sign(a), char::from(*p), sign(b), char::from(*t))
+                }
+                _ => n.to_lowercase(),
+            },
+            other => other.name().to_lowercase().replace('_', " "),
+        }
+    }
+
     /// As Forge writes it.
     pub fn name(&self) -> &str {
         match self {

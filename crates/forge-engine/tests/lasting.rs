@@ -259,7 +259,7 @@ fn an_extra_turn_comes_before_the_next_player() {
     p.moves(ME, &["cast Time Walk"]);
     p.run(2);
     assert_eq!(p.game.active, YOU, "{}", p.log());
-    assert_eq!(p.log().matches("--- Turn 2: me ---").count(), 1, "{}", p.log());
+    assert_eq!(p.log().matches("Turn 2, me's turn").count(), 1, "{}", p.log());
 }
 
 #[test]
@@ -269,7 +269,7 @@ fn a_skipped_turn_does_not_happen() {
     p.moves(ME, &["cast Meditate"]);
     p.run(3);
     let log = p.log();
-    assert!(log.contains("--- Turn 2: you ---") && log.contains("--- Turn 3: you ---"), "{log}");
+    assert!(log.contains("Turn 2, you's turn") && log.contains("Turn 3, you's turn"), "{log}");
 }
 
 #[test]
@@ -409,7 +409,7 @@ fn an_effect_lasts_until_the_next_turn_of_its_controller() {
     p.moves(YOU, &["attack Grizzly Bears"]);
     p.run(3);
     assert_eq!(p.life(ME), 18, "{}", p.log());
-    assert!(p.log().contains("--- Turn 4: you ---\nyou draws a card\nGrizzly Bears attacks me"), "{}", p.log());
+    assert!(p.log().contains("Turn 4, you's turn\nyou draws a card\nGrizzly Bears (2/2) attacks me"), "{}", p.log());
     assert!(p.game.cards_in(Zone::Command).is_empty());
 }
 
@@ -888,7 +888,7 @@ fn only_one_creature_attacks_a_planeswalker_of_tomik() {
         p.field(ME, &["Grizzly Bears", "Grizzly Bears"]);
         let mut agents = [attacker(jace), attacker(jace)].map(|a| Box::new(a) as Box<dyn forge_engine::Agent>);
         p.game.resume(&mut agents, p.game.turn + 1).unwrap_or_else(|e| panic!("{e:?}"));
-        assert_eq!(p.log().matches("Grizzly Bears attacks Jace Beleren").count(), left, "{}", p.log());
+        assert_eq!(p.log().matches("Grizzly Bears (2/2) attacks Jace Beleren").count(), left, "{}", p.log());
     }
 }
 

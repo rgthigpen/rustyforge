@@ -8,6 +8,7 @@ use super::{Act, Io};
 use crate::decide::Question;
 use crate::events::Arrival;
 use crate::faces::Looks;
+use crate::log::Kind;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{Amount, Defined, Face, Filter, Op, Zone};
 use crate::state::{Ctx, Game, Paid, Step, Target};
@@ -110,7 +111,7 @@ impl Act for SetState {
             if let Some(only) = &self.shown {
                 let shown = g.as_face(o.id, Face::Original);
                 g.reveal_cards(&[o.id]);
-                g.say(|g| format!("{} reveals {}", g.player(ctx.you).name, shown.rules.name));
+                g.note(Kind::Other, |s| s.player(ctx.you).verb("reveals").t(" ").named(o.id, &shown.rules.name));
                 if only.as_ref().is_some_and(|f| !g.matches(f, &shown, ctx)) {
                     continue;
                 }

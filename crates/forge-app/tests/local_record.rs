@@ -95,6 +95,7 @@ fn a_local_game_asks_what_it_asked() {
         stops: Arc::new(Mutex::new(GameStops::start(2, &settings))),
         settings: Arc::new(Mutex::new(settings.clone())),
         ctl: Arc::new(Ctl::default()),
+        book: Arc::default(),
     };
     let entries = vec![
         Entry { name: "You".into(), deck: d1, who: Who::Person(person) },
@@ -129,5 +130,6 @@ fn a_local_game_asks_what_it_asked() {
     assert_eq!((asks.len(), fnv(&joined)), BEFORE);
 }
 
-/// How many questions, and their hash, as the base commit recorded them.
-const BEFORE: (usize, u64) = (81, 0x384c_e9cb_6c38_51d1);
+/// How many questions, and their hash, as the last commit recorded them. The log is not in the questions any more
+/// (only how many entries there are), which changed the hash once.
+const BEFORE: (usize, u64) = (81, 0xd3bf_ae47_3fed_ae83);

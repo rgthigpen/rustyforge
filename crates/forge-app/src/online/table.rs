@@ -13,7 +13,7 @@ use forge_engine::{Agent, Decision, Game, PlayerId};
 use serde_json::{Value, json};
 
 use crate::seat::{Ctl, Line};
-use crate::view::Viewer;
+use crate::view::{Book, Viewer};
 
 /// Sees every message that goes to a person, with the game as it is at that moment. For tests, which check that nothing
 /// hidden is sent against what is true in the game.
@@ -22,13 +22,15 @@ pub trait Spy: Send + Sync {
     fn sent(&self, seat: usize, game: &Game, message: &Value, kind: &str);
     /// The game as it is at a question of anybody: for a spy that keeps track of what was seen.
     fn look(&self, _game: &Game) {}
+    /// Entries of the log that were just made for the person in this seat, as they will read them.
+    fn told(&self, _seat: usize, _game: &Game, _entries: &[Value]) {}
 }
 
 /// The shortest time between two `watch` messages to one player.
 const EVERY: Duration = Duration::from_millis(100);
 
 /// The line and control of a person at a seat.
-pub type Seated = (Arc<dyn Line>, Arc<Ctl>);
+pub type Seated = (Arc<dyn Line>, Arc<Ctl>, Arc<Book>);
 
 /// A person who watches, and the state of what they were sent.
 struct Watcher {
@@ -48,6 +50,8 @@ struct Sent {
 pub struct Table {
     names: Vec<String>,
     views: Vec<Mutex<Viewer>>,
+    /// Whose view keeps a log, and so looks at the game whenever the table does.
+    keeps: Vec<bool>,
     /// By seat: persons who are told how the table is, or nobody.
     watchers: Vec<Option<Watcher>>,
     /// Who the game waits for now.
@@ -58,10 +62,21 @@ pub struct Table {
 }
 
 impl Table {
-    /// A game on this computer's window: the engine's numbers, and nobody watches.
-    pub fn local(names: Vec<String>) -> Self {
-        let views = (0..names.len()).map(|i| Mutex::new(Viewer::local(PlayerId(i as u8)))).collect();
+    /// A game on this computer's window: the engine's numbers, and nobody watches. `books` are the logs of the seats
+    /// that people sit in.
+    pub fn local(names: Vec<String>, books: Vec<Option<Arc<Book>>>) -> Self {
+        let keeps = books.iter().map(Option::is_some).collect();
+        let views = (0..names.len())
+            .map(|i| {
+                let view = Viewer::local(PlayerId(i as u8));
+                Mutex::new(match books.get(i).cloned().flatten() {
+                    Some(book) => view.reading(book),
+                    None => view,
+                })
+            })
+            .collect();
         Self {
+            keeps,
             watchers: names.iter().map(|_| None).collect(),
             names,
             views,
@@ -82,18 +97,27 @@ impl Table {
         let views = (0..names.len())
             .map(|i| {
                 let me = PlayerId(i as u8);
-                Mutex::new(if persons[i].is_some() {
-                    Viewer::online(me, printings.to_vec())
-                } else {
-                    Viewer::local(me)
+                Mutex::new(match &persons[i] {
+                    Some((_, _, book)) => Viewer::online(me, printings.to_vec()).reading(Arc::clone(book)),
+                    None => Viewer::local(me),
                 })
             })
             .collect();
+        let keeps = persons.iter().map(Option::is_some).collect();
         let watchers = persons
             .into_iter()
-            .map(|p| p.map(|(line, ctl)| Watcher { line, ctl, sent: Mutex::new(Sent::default()) }))
+            .map(|p| p.map(|(line, ctl, _)| Watcher { line, ctl, sent: Mutex::new(Sent::default()) }))
             .collect();
-        Self { names, views, watchers, asked: Mutex::new(None), stale: AtomicBool::new(false), spy }
+        Self { names, views, keeps, watchers, asked: Mutex::new(None), stale: AtomicBool::new(false), spy }
+    }
+
+    /// Entries of the log that this person will read, as they were just made.
+    pub fn told(&self, seat: usize, game: &Game, entries: &[Value]) {
+        if let Some(spy) = &self.spy
+            && !entries.is_empty()
+        {
+            spy.told(seat, game, entries);
+        }
     }
 
     /// A message to the person in this seat is about to go: a test looks at it.
@@ -114,9 +138,10 @@ impl Table {
         if let Some(spy) = &self.spy {
             spy.look(game);
         }
-        for (v, w) in self.views.iter().zip(&self.watchers) {
-            if w.is_some() {
-                v.lock().unwrap_or_else(|e| e.into_inner()).observe(game);
+        for (seat, (v, keeps)) in self.views.iter().zip(&self.keeps).enumerate() {
+            if *keeps {
+                let new = v.lock().unwrap_or_else(|e| e.into_inner()).observe(game);
+                self.told(seat, game, &new);
             }
         }
     }

@@ -4837,7 +4837,7 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
     let problem = problem.filter(|p| !(left == 0 && unfinished(p)));
     let problem = problem.map(|p| {
         let log = game.log.as_deref().unwrap_or_default();
-        let recent: Vec<_> = log.iter().rev().take(6).rev().map(|l| format!("    {l}")).collect();
+        let recent: Vec<_> = log.iter().rev().take(6).rev().map(|l| format!("    {}", l.line())).collect();
         format!("{p}\n  in turn {} {:?}, after:\n{}", game.turn, game.phase, recent.join("\n"))
     });
     let (offers, other_x, notes) = (f.offers.clone(), f.other_x.clone(), f.notes.clone());

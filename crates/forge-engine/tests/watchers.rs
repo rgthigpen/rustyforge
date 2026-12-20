@@ -1283,7 +1283,7 @@ fn a_copy_of_a_back_side_is_sacrificed_as_well() {
     let copier = find(&p, "Notorious Copier");
     p.game.show_face(copier, forge_engine::rules::Face::Backside);
     p.run(1);
-    assert!(p.log().contains("creates 1"), "{}", p.log());
+    assert!(p.log().contains("creates a "), "{}", p.log());
     assert_eq!(p.board(ME).iter().filter(|n| **n == "Notorious Auntie").count(), 1, "{}", p.log());
 }
 

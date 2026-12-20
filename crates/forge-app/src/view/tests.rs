@@ -17,7 +17,10 @@ use forge_engine::decide::Choice;
 use forge_engine::state::{Attack, Combat, Target};
 use forge_engine::{Decision, Question};
 
-use super::{ask, board};
+use forge_engine::log::{Entry as Line, Kind, Own, Part};
+use forge_engine::rules::Phase;
+
+use super::{ask, board, log_entries};
 
 const TYPES: &str = "[BasicTypes]\nForest\n[CreatureTypes]\nBeast\nBear\n";
 
@@ -160,8 +163,6 @@ fn game() -> Game {
     game.card_mut(both).seen_by = vec![THEM, ME];
     let morph = put(&mut game, "Beast Face Down On Their Side", Zone::Battlefield);
     face_down(&mut game, morph);
-    // the log is written for everybody: it names no hidden card
-    game.log = Some(vec!["Them draws a card".to_owned(), "Me draws a card".to_owned()]);
     game
 }
 
@@ -174,7 +175,6 @@ fn no_card_of_another_hand_or_of_a_library() {
     assert!(!mine.contains("Beast In Their Library"), "{mine}");
     // nobody looks at a library, not even its owner
     assert!(!mine.contains("Beast In My Library"), "{mine}");
-    assert!(mine.contains("Me draws a card"), "{mine}");
     let theirs = board(&game, THEM, None).to_string();
     assert!(theirs.contains("Beast In Their Hand"), "{theirs}");
     assert!(!theirs.contains("Bear In My Hand"), "{theirs}");
@@ -348,39 +348,85 @@ fn the_cards_of_their_hand_offered_to_them_only() {
     assert!(!board(&game, ME, None).to_string().contains("Beast In Their Hand"));
 }
 
+/// An entry made of these parts, for the turn and step that it is.
+fn said(kind: Kind, parts: Vec<Part>) -> Line {
+    Line { kind, parts, detail: None, item: 0, during: 0, turn: 1, phase: Phase::Main1, own: None }
+}
+
+fn person(p: PlayerId, name: &str) -> Part {
+    Part::Player(p, name.to_owned())
+}
+
+fn text(t: &str) -> Part {
+    Part::Text(t.to_owned())
+}
+
+/// What a person reads of an entry, as words.
+fn read(entry: &serde_json::Value) -> String {
+    let parts = entry["p"].as_array().cloned().unwrap_or_default();
+    parts.iter().map(|p| p.as_str().or_else(|| p["p"].as_str()).or_else(|| p["c"].as_str()).unwrap_or("?")).collect()
+}
+
 #[test]
 fn the_log_speaks_to_you() {
     let library = library();
     let deck = vec![rules(&library, "Beast In My Library"); 3];
-    let mut game = Game::new(library, vec![("You".into(), deck.clone()), ("Them".into(), deck)], 7, false);
+    let mut game = Game::new(library, vec![("Me".into(), deck.clone()), ("Them".into(), deck)], 7, false);
+    let verb = |v: &str| Part::Verb(v.to_owned());
     game.log = Some(vec![
-        "You plays Island".to_owned(),
-        "You casts Lightning Bolt".to_owned(),
-        "Lightning Bolt deals 3 damage to You".to_owned(),
-        "You loses 3 life".to_owned(),
-        "You has no cards in hand; You's library is empty".to_owned(),
-        "You searches; You copies it".to_owned(),
-        "Young Pyromancer attacks".to_owned(),
-        "Them plays Island".to_owned(),
+        said(Kind::Zone, vec![person(ME, "Me"), text(" "), verb("plays"), text(" Island")]),
+        said(Kind::Life, vec![person(ME, "Me"), text(" "), verb("loses"), text(" 3 life (17)")]),
+        said(
+            Kind::Other,
+            vec![person(ME, "Me"), text(" "), verb("has"), text(" no cards in "), Part::Their(ME), text(" hand")],
+        ),
+        said(Kind::Damage, vec![text("Lightning Bolt deals 3 damage to "), person(ME, "Me")]),
+        said(Kind::Other, vec![Part::Of(ME, "Me's".into()), text(" library is empty")]),
+        said(Kind::Zone, vec![person(THEM, "Them"), text(" "), verb("plays"), text(" Island")]),
     ]);
-    let log = board(&game, ME, None)["log"].clone();
-    let lines: Vec<&str> = log.as_array().map(|l| l.iter().filter_map(|v| v.as_str()).collect()).unwrap_or_default();
+    let mine: Vec<String> = log_entries(&game, ME, &[]).iter().map(read).collect();
     assert_eq!(
-        lines,
+        mine,
         [
             "You play Island",
-            "You cast Lightning Bolt",
-            "Lightning Bolt deals 3 damage to You",
-            "You lose 3 life",
-            "You have no cards in hand; Your library is empty",
-            "You search; You copy it",
-            "Young Pyromancer attacks",
+            "You lose 3 life (17)",
+            "You have no cards in your hand",
+            "Lightning Bolt deals 3 damage to you",
+            "Your library is empty",
             "Them plays Island",
         ]
     );
-    // the other player reads it as it is written
-    let theirs = board(&game, THEM, None)["log"].clone();
-    assert_eq!(theirs[0], "You plays Island");
+    // the other player reads the same of the others, and of this player by name
+    let theirs: Vec<String> = log_entries(&game, THEM, &[]).iter().map(read).collect();
+    assert_eq!(theirs[0], "Me plays Island");
+    assert_eq!(theirs[5], "You play Island");
+    assert_eq!(theirs[2], "Me has no cards in their hand");
+}
+
+/// What only some players know is read by them, and only by them.
+#[test]
+fn a_private_line_is_read_by_those_it_is_for() {
+    let library = library();
+    let deck = vec![rules(&library, "Beast In My Library"); 3];
+    let mut game = Game::new(library, vec![("Me".into(), deck.clone()), ("Them".into(), deck)], 7, false);
+    let hidden = game.player(THEM).library[0];
+    let mut draw = said(Kind::Draw, vec![person(THEM, "Them"), text(" "), Part::Verb("draws".into()), text(" a card")]);
+    draw.own = Some(Own {
+        who: vec![THEM],
+        parts: vec![
+            person(THEM, "Them"),
+            text(" "),
+            Part::Verb("draws".into()),
+            text(" "),
+            Part::Card(hidden, "Beast In Their Hand".into()),
+        ],
+    });
+    game.log = Some(vec![draw]);
+    let mine = serde_json::to_string(&log_entries(&game, ME, &[])).unwrap();
+    assert!(mine.contains("Them draws a card") || mine.contains("draws"), "{mine}");
+    assert!(!mine.contains("Beast In Their Hand"), "{mine}");
+    let theirs = serde_json::to_string(&log_entries(&game, THEM, &[])).unwrap();
+    assert!(theirs.contains("Beast In Their Hand"), "{theirs}");
 }
 
 #[test]
@@ -401,23 +447,31 @@ fn piles_are_named_card_by_card() {
     assert_eq!(asked["choices"][1]["pile"], serde_json::json!([]));
 }
 
-/// A line about a card that is public is kept, although another card of that name is hidden: the log names no hidden
-/// card, so the name alone gives nothing away.
+/// A card in the log has its name and its picture, and no number of the engine.
 #[test]
-fn the_log_keeps_what_was_played_although_a_card_of_that_name_is_hidden() {
+fn the_log_names_a_card_with_its_picture_and_no_number() {
     let library = library();
     let deck = vec![rules(&library, "Beast In My Library"); 3];
-    let mut game = Game::new(library, vec![("You".into(), deck.clone()), ("Them".into(), deck)], 7, false);
-    // one of theirs in their hand, hidden from me, and one on the battlefield
+    let mut game = Game::new(library, vec![("Me".into(), deck.clone()), ("Them".into(), deck)], 7, false);
     let theirs = game.player(THEM).library.clone();
-    game.player_mut(THEM).library.retain(|c| !theirs[..2].contains(c));
-    game.player_mut(THEM).hand.push(theirs[0]);
-    game.card_mut(theirs[0]).zone = Zone::Hand;
-    game.battlefield.push(theirs[1]);
-    game.card_mut(theirs[1]).zone = Zone::Battlefield;
-    game.log = Some(vec!["Them plays Beast In My Library".to_owned()]);
-    let log = board(&game, ME, None)["log"].clone();
-    assert_eq!(log, serde_json::json!(["Them plays Beast In My Library"]));
+    game.player_mut(THEM).library.retain(|c| !theirs[..1].contains(c));
+    game.battlefield.push(theirs[0]);
+    game.card_mut(theirs[0]).zone = Zone::Battlefield;
+    game.log = Some(vec![said(
+        Kind::Zone,
+        vec![
+            person(THEM, "Them"),
+            text(" "),
+            Part::Verb("plays".into()),
+            text(" "),
+            Part::Card(theirs[0], "Beast In My Library".into()),
+        ],
+    )]);
+    let log = log_entries(&game, ME, &[]);
+    assert_eq!(read(&log[0]), "Them plays Beast In My Library");
+    assert_eq!(log[0]["p"][1], serde_json::json!(" plays "));
+    assert_eq!(log[0]["p"][2]["img"], "c|Beast In My Library|");
+    assert!(!log[0].to_string().contains("\"id\""), "{}", log[0]);
 }
 
 #[test]

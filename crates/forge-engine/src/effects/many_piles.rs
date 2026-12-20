@@ -6,6 +6,7 @@ use std::sync::Arc;
 use forge_cards::ApiType;
 
 use super::{Act, Io};
+use crate::log::Kind;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{Defined, Effect, Filter, Op, Zone};
 use crate::state::{Ctx, Game, Step, Target};
@@ -64,9 +65,12 @@ impl Act for ManyPiles {
             let places: Vec<_> = (0..piles.len()).collect();
             let Some(i) = g.random_one("MultiplePilesEffect", &places) else { continue };
             let pile = piles.swap_remove(i);
-            let names = pile.iter().map(|t| g.target_name(*t)).collect::<Vec<_>>().join(", ");
-            g.say(|g| {
-                format!("the pile of {} is {}", g.player(p).name, if names.is_empty() { "empty" } else { &names })
+            g.note(Kind::Other, |s| {
+                let said = s.t("The pile of ").player(p).t(" is ");
+                if pile.is_empty() {
+                    return said.t("empty");
+                }
+                pile.iter().enumerate().fold(said, |said, (i, t)| said.t(if i > 0 { ", " } else { "" }).target(*t))
             });
             g.remember(ctx, pile);
         }

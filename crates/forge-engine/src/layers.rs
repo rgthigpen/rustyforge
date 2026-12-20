@@ -14,6 +14,7 @@ use forge_cards::{CoreType, Supertype};
 use crate::cost::{Bill, Of};
 use crate::effects::stickers::renamed;
 use crate::lasting::Until;
+use crate::log::Kind;
 use crate::lower::{activated, simple};
 use crate::replace::Replacement;
 use crate::rules::{
@@ -1641,7 +1642,8 @@ impl Game {
             if let Some(combat) = &mut self.combat {
                 combat.withdraw(o);
             }
-            self.say(|g| format!("{} gets control of {}", g.player(g.card(id).controller).name, g.name(id)));
+            let new = self.card(id).controller;
+            self.note(Kind::Other, |s| s.player(new).verb("gets").t(" control of ").card(id));
             self.changed_sides_event(id, from);
         }
         !moved.is_empty()

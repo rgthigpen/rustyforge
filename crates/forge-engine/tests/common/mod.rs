@@ -396,7 +396,8 @@ impl Position {
     }
 
     pub fn log(&self) -> String {
-        self.game.log.as_deref().unwrap_or_default().join("\n")
+        let lines: Vec<String> = self.game.log.iter().flatten().map(forge_engine::log::Entry::line).collect();
+        lines.join("\n")
     }
 
     pub fn life(&self, p: PlayerId) -> i32 {

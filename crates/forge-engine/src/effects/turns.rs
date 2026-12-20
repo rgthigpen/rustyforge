@@ -9,6 +9,7 @@ use super::{Act, Io, effect_rules};
 use crate::decide::Question;
 use crate::events::Arrival;
 use crate::lasting::Until;
+use crate::log::Kind;
 use crate::lower::{Aim, Lower, Lowered, Reader, phases, simple};
 use crate::replace::{Attempt, Layer, Loss, Occasion, Outcome, Replacement, What};
 use crate::rules::{Amount, Base, CardRules, Defined, Duration, Event, Filter, Op, Phase, Trigger, Zone};
@@ -321,7 +322,7 @@ impl Act for Over {
         for p in g.defined_players(&self.who, ctx, steps) {
             if self.wins {
                 if g.winner.is_none() && g.replace(io, &mut Attempt::about_player(p, What::WinGame))?.is_none() {
-                    g.say(|g| format!("{} wins the game", g.player(p).name));
+                    g.note(Kind::Game, |s| s.player(p).verb("wins").t(" the game"));
                     g.winner = Some(Some(p));
                     // Java: `GameAction.checkGameOverCondition`: all the others lose, and nothing can stop that
                     let others: Vec<_> = g.alive().into_iter().filter(|q| *q != p).collect();

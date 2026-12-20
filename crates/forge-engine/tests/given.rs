@@ -290,7 +290,10 @@ fn the_turn_is_upside_down() {
     p.run(1);
     let log = p.log();
     let at = |text: &str| log.find(text).unwrap_or_else(|| panic!("no {text}\n{log}"));
-    assert!(at("casts Ornithopter") < at("Grizzly Bears attacks") && at("Grizzly Bears attacks") < at("casts Memnite"));
+    assert!(
+        at("casts Ornithopter") < at("Grizzly Bears (2/2) attacks")
+            && at("Grizzly Bears (2/2) attacks") < at("casts Memnite")
+    );
 }
 
 #[test]
@@ -799,7 +802,7 @@ fn two_topsy_turvies_are_as_good_as_none() {
         p.moves(ME, &if n == 1 { [moves[1], moves[2], moves[0]] } else { moves });
         p.run(1);
         let cast = p.log().find("casts Ornithopter");
-        let attack = p.log().find("Grizzly Bears attacks");
+        let attack = p.log().find("Grizzly Bears (2/2) attacks");
         assert_eq!(cast < attack, n == 1, "{}", p.log());
     }
 }

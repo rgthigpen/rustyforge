@@ -33,6 +33,7 @@ pub mod lasting;
 pub mod layers;
 mod leaving;
 pub mod library;
+pub mod log;
 pub mod looks;
 pub mod lower;
 pub mod mana;

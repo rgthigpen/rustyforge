@@ -10,6 +10,7 @@ use forge_cards::keyword::KeywordLine;
 
 use crate::decide::{Choice, Question, Wanted};
 use crate::effects::Io;
+use crate::log::Kind;
 use crate::lower::{Lower, Lowered};
 use crate::rules::{CardRules, Face, Filter, Zone};
 use crate::state::{CardId, Game, PlayerId};
@@ -132,6 +133,6 @@ impl Game {
         self.player_mut(owner).command.push(id);
         let card = self.card_mut(id);
         (card.zone, card.companion) = (Zone::Command, true);
-        self.say(|g| format!("{} starts with {} as a companion", g.player(owner).name, g.name(id)));
+        self.note(Kind::Game, |s| s.player(owner).verb("starts").t(" with ").real(id).t(" as a companion"));
     }
 }

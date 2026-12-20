@@ -10,6 +10,7 @@ use forge_cards::{ApiType, CoreType};
 use super::{Act, Io};
 use crate::decide::{Choice, Question};
 use crate::events::Arrival;
+use crate::log::Kind;
 use crate::lower::{Aim, Lower, Lowered, Reader, zone};
 use crate::rules::{Amount, Defined, Filter, Op, Zone};
 use crate::state::{CardId, Ctx, Game, Step, Target};
@@ -176,7 +177,7 @@ impl Act for Peek {
             if reveals {
                 g.reveal_cards(&cards);
                 for id in &cards {
-                    g.say(|g| format!("{} reveals {}", g.player(p).name, g.name(*id)));
+                    g.note(Kind::Other, |s| s.player(p).verb("reveals").t(" ").real(*id));
                 }
             }
             if if reveals { self.remember_revealed } else { self.remember_peeked } {
@@ -234,7 +235,7 @@ impl Act for Reveal {
             };
             g.reveal_cards(&cards);
             for id in &cards {
-                g.say(|g| format!("{} reveals {}", g.player(p).name, g.name(*id)));
+                g.note(Kind::Other, |s| s.player(p).verb("reveals").t(" ").real(*id));
             }
             if self.remember {
                 g.remember(ctx, objects(g, &cards));
@@ -258,7 +259,7 @@ impl Act for RevealHand {
             } else {
                 g.reveal_cards(&hand);
             }
-            g.say(|g| format!("{} reveals their hand", g.player(p).name));
+            g.note(Kind::Other, |s| s.player(p).verb("reveals").t(" ").their(p).t(" hand"));
             if self.remember {
                 g.remember(ctx, objects(g, &hand));
             }

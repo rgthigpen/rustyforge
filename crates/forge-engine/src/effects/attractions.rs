@@ -7,6 +7,7 @@ use forge_cards::{ApiType, TriggerType};
 
 use super::{Act, Io};
 use crate::events::Arrival;
+use crate::log::Kind;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{Amount, Defined, Op, Trigger, Zone};
 use crate::state::{CardId, Cause, Ctx, Game, PlayerId, Step, Target};
@@ -59,7 +60,7 @@ impl Act for Open {
         for p in g.defined_players(&self.who, ctx, steps) {
             for _ in 0..n {
                 let Some(id) = g.player(p).attraction_deck.first().copied() else { break };
-                g.say(|g| format!("{} opens {}", g.player(p).name, g.name(id)));
+                g.note(Kind::Other, |s| s.player(p).verb("opens").t(" ").real(id));
                 let there = g.arrive(io, &[id], Zone::Battlefield, Arrival::default())?;
                 if self.remember {
                     g.remember(ctx, there.into_iter().map(Target::Card));
@@ -110,7 +111,7 @@ impl Game {
         for id in self.battlefield.iter().copied().filter(lit).collect::<Vec<_>>() {
             let first = !std::mem::replace(&mut self.card_mut(id).marks.visited, true);
             self.player_mut(p).attractions_visited += i32::from(first);
-            self.say(|g| format!("{} visits {}", g.player(p).name, g.name(id)));
+            self.note(Kind::Other, |s| s.player(p).verb("visits").t(" ").card(id));
             self.about_card_and_player(TriggerType::VisitAttraction, p, id);
         }
     }

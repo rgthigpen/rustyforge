@@ -5,6 +5,7 @@ use std::sync::Arc;
 use forge_cards::{ApiType, CoreType};
 
 use super::{Act, Io};
+use crate::log::Kind;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{Op, Zone};
 use crate::state::{CardId, Ctx, Game, Snap, Step, Target};
@@ -87,7 +88,7 @@ impl Act for FlipOnto {
         let times = if flipped { g.roll(BY, 2) + 1 } else { 0 };
         ctx.set("TimesFlipped", times as i32);
         if !flipped {
-            g.say(|g| format!("{} does not turn over", g.name(ctx.source.obj.id)));
+            g.note(Kind::Other, |s| s.card(ctx.source.obj.id).verb("does").t(" not turn over"));
             return Ok(());
         }
         let outcome = g.roll_float(BY);
@@ -109,13 +110,9 @@ impl Act for FlipOnto {
                 }
             }
         }
-        let names: Vec<_> = hit.iter().map(|id| g.name(*id).to_owned()).collect();
-        g.say(|g| {
-            format!(
-                "{} lands on {}",
-                g.name(ctx.source.obj.id),
-                if names.is_empty() { "nothing".to_owned() } else { names.join(", ") }
-            )
+        g.note(Kind::Other, |s| {
+            let said = s.card(ctx.source.obj.id).verb("lands").t(" on ");
+            if hit.is_empty() { said.t("nothing") } else { said.cards(&hit) }
         });
         let hit: Vec<_> = hit.into_iter().map(|id| Target::Card(g.obj(id))).collect();
         g.remember(ctx, hit);

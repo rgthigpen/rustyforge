@@ -34,7 +34,7 @@ impl Human {
     pub fn show_log(game: &Game, from: &mut usize) {
         let log = game.log.as_deref().unwrap_or_default();
         // taking back an action also takes back its log
-        log.iter().skip((*from).min(log.len())).for_each(|l| println!("  {l}"));
+        log.iter().skip((*from).min(log.len())).for_each(|l| println!("  {}", l.line()));
         *from = log.len();
     }
 

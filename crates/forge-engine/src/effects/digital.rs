@@ -7,6 +7,7 @@ use forge_cards::{ApiType, CoreType};
 use super::{Act, Io};
 use crate::decide::{Choice, Question};
 use crate::events::Arrival;
+use crate::log::Kind;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{Amount, CardRules, Defined, Effect, Face, Filter, Op, Zone};
 use crate::state::{CardId, Ctx, Game, Step, Target};
@@ -150,7 +151,9 @@ impl Act for Draft {
         }
         for id in drafted {
             // it goes to a hand: nobody else is told which
-            g.say(|g| format!("{} drafts a card", g.player(p).name));
+            g.note(Kind::Other, |s| {
+                s.player(p).verb("drafts").t(" a card").own(vec![p]).player(p).verb("drafts").t(" ").real(id)
+            });
             let made = g.move_cards(io, &[id], Zone::Hand)?;
             if self.remember {
                 g.remember(ctx, made.into_iter().map(Target::Card));

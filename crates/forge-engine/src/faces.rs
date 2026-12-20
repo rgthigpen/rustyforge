@@ -9,6 +9,7 @@ use forge_cards::types::{TypeLine, TypeLists};
 use forge_cards::{CoreType, Keyword, TriggerType};
 
 use crate::decide::Agent;
+use crate::log::Kind;
 use crate::lower::{CARD, Lower, Lowered, Missing, Reader, Tokens};
 use crate::quirks::Quirk;
 use crate::replace::{Attempt, Occasion, Replacement, What};
@@ -314,7 +315,7 @@ impl Game {
         self.card_mut(id).marks.turned_up = true;
         let o = self.obj(id);
         self.end(|u| *u == crate::lasting::Until::TurnsUp(o));
-        self.say(|g| format!("{} is turned face up", g.name(id)));
+        self.note(Kind::Zone, |s| s.real(id).verb("is").t(" turned face up"));
         if counter {
             let puts = vec![(Target::Card(self.obj(id)), CounterKind::P1P1, 1)];
             self.put_counters_by(io, puts, (self.card(id).controller, false))?;
@@ -359,7 +360,7 @@ impl Game {
         let same = Arc::ptr_eq(card.original(), &card.whole) && card.parts.is_empty() && card.zone != Zone::PhasedOut;
         let Some(new) = card.whole.face(Face::Specialized(into)).filter(|_| same).cloned() else { return false };
         let old = Arc::clone(&card.whole);
-        self.say(|g| format!("{} specializes into {}", g.name(id), new.name));
+        self.note(Kind::Zone, |s| s.card(id).verb("specializes").t(" into ").named(id, &new.name));
         self.card_mut(id).specialized = Some((into, old));
         self.becomes(id, Arc::new(CardRules { face: Face::Original, ..CardRules::clone(&new) }));
         let card = self.snap(id);
@@ -378,7 +379,7 @@ impl Game {
         if Arc::ptr_eq(&front, &self.card(id).whole) {
             return false;
         }
-        self.say(|g| format!("{} unspecializes", g.name(id)));
+        self.note(Kind::Zone, |s| s.card(id).verb("unspecializes"));
         self.becomes(id, front);
         true
     }
@@ -437,7 +438,7 @@ impl Game {
             return false;
         }
         let face = if self.card(id).face == Face::Backside { Face::Original } else { Face::Backside };
-        self.say(|g| format!("{} transforms", g.name(id)));
+        self.note(Kind::Zone, |s| s.card(id).verb("transforms"));
         self.show_face(id, face);
         self.merge_again(id);
         let time = self.tick();

@@ -9,6 +9,7 @@ use super::{Act, Io};
 use crate::decide::{Choice, Question, Wanted};
 use crate::events::Arrival;
 use crate::layers::What;
+use crate::log::Kind;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::replace::{self, Attempt};
 use crate::rules::{Amount, Defined, Op, Zone};
@@ -96,7 +97,7 @@ impl Act for Assemble {
                         continue;
                     }
                     let Some(id) = g.player(p).contraption_deck.first().copied() else { break };
-                    g.say(|g| format!("{} assembles {}", g.player(p).name, g.name(id)));
+                    g.note(Kind::Other, |s| s.player(p).verb("assembles").t(" ").real(id));
                     let there = g.arrive(io, &[id], Zone::Battlefield, Arrival::default())?;
                     g.choose_sprocket(io, id, vec![1, 2, 3])?;
                     if self.remember {
@@ -124,7 +125,7 @@ impl Game {
         if self.card(id).zone == Zone::Battlefield {
             let n = self.choose_number(io, self.card(id).controller, id, sprockets)?;
             self.card_mut(id).marks.sprocket = n;
-            self.say(|g| format!("{} is on sprocket {n}", g.name(id)));
+            self.note(Kind::Other, |s| s.card(id).verb("is").text(format!(" on sprocket {n}")));
         }
         Ok(())
     }
@@ -157,7 +158,7 @@ impl Game {
         }
         let (most, choices) = (here.len(), here.into_iter().map(Choice::Card).collect());
         for id in self.ask_cards(io, p, Question::Choose(Wanted::Objects), None, choices, 0, most)? {
-            self.say(|g| format!("{} cranks {}", g.player(p).name, g.name(id)));
+            self.note(Kind::Other, |s| s.player(p).verb("cranks").t(" ").card(id));
             self.about_card_and_player(TriggerType::CrankContraption, p, id);
         }
         Ok(())

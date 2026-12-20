@@ -6,6 +6,7 @@ use std::sync::Mutex;
 
 use forge_app::online::table::Spy;
 use forge_app::world::World;
+use forge_engine::log::Part;
 use forge_engine::rules::Zone;
 use forge_engine::state::CardId;
 use forge_engine::{Game, PlayerId};
@@ -31,6 +32,8 @@ struct State {
     /// By seat: which card a number was given for.
     numbers: Vec<HashMap<u32, u32>>,
     names: Option<(Regex, usize)>,
+    /// Names of faces of cards (the halves of a split card, an Adventure) that are no card's name, as it is called.
+    halves: HashSet<String>,
     pub bad: Vec<String>,
     pub count: BTreeMap<&'static str, u64>,
     pub messages: BTreeMap<String, (u64, u64)>,
@@ -244,30 +247,19 @@ impl Spy for Watchdog {
                 }
             }
         }
-        // what the engine says a player reveals is shown to all, even if the card is back in a library by the next look
-        for line in g.log.iter().flatten() {
-            // a name that is said out loud is said (an ability used from a hand, such as ninjutsu, shows its card): naming a card is announced (a card that the engine names at random,
-            // from the cards of the game, tells that it is in a deck: noted as not solved)
-            // what enters the battlefield, a graveyard or the stack is there for all to see (a card that goes to exile may be
-            // face down, so that is not taken as said). The engine does not name a card that comes out of a hidden place to
-            // go into another, so what goes to a library or hand under its name came out of a public place (milled and
-            // shuffled back, say, between two looks)
-            for end in
-                [" goes to Battlefield", " goes to Graveyard", " goes to Stack", " goes to Library", " goes to Hand"]
-            {
-                if let Some(name) = line.strip_suffix(end) {
-                    st.public.insert(name.trim().to_owned());
+        // What the engine says to everybody is public: the cards that its words name (the engine names a card there only
+        // if all players may know it), and what is said out loud (naming a card). What it says only to some (`own`) is
+        // no proof: that is checked against what the person may know, like everything else.
+        for entry in g.log.iter().flatten() {
+            for part in &entry.parts {
+                if let Part::Card(_, name) = part {
+                    st.public.insert(name.clone());
                 }
             }
-            // a replacement that says "reveal CARDNAME" (Blightsteel Colossus and the like) shows it
-            if line.contains("reveal CARDNAME")
-                && let Some((name, _)) = line.split_once(": ")
-            {
-                st.public.insert(name.to_owned());
-            }
-            for verb in [" reveals ", " names ", " activates ", " discards ", " casts ", " plays ", " sacrifices "] {
+            let line = entry.to_string();
+            for verb in [" reveals ", " names "] {
                 if let Some((_, what)) = line.split_once(verb) {
-                    st.public.insert(what.split(" targeting ").next().unwrap_or(what).trim().to_owned());
+                    st.public.insert(what.trim().to_owned());
                 }
             }
         }
@@ -284,8 +276,29 @@ impl Spy for Watchdog {
             if public {
                 st.public.insert(c.whole.name.clone());
                 st.public.insert(c.rules.name.clone());
+                st.public.extend(c.whole.faces.iter().map(|f| f.name.clone()));
             }
         }
+    }
+
+    fn told(&self, seat: usize, g: &Game, entries: &[Value]) {
+        // the log that this person reads: the names in it are looked at like those of any other message, and it holds no
+        // number of a card
+        // The text of a turn is no card (a card may be called "Turn"), and the text of an ability that is said with its
+        // card, which the engine only names where everybody knows it, may hold the names of keywords and the like.
+        let scanned: Vec<Value> = entries
+            .iter()
+            .filter(|e| e["k"] != "turn")
+            .map(|e| {
+                let mut e = e.clone();
+                let named = e["p"].as_array().is_some_and(|p| p.iter().any(|x| x.get("c").is_some()));
+                if named && let Some(m) = e.as_object_mut() {
+                    m.remove("d");
+                }
+                e
+            })
+            .collect();
+        self.sent(seat, g, &serde_json::json!({ "log": scanned }), "log");
     }
 
     fn sent(&self, seat: usize, g: &Game, message: &Value, kind: &str) {
@@ -318,7 +331,11 @@ impl Spy for Watchdog {
             let mut all: Vec<&str> = g
                 .cards
                 .iter()
-                .flat_map(|c| [c.whole.name.as_str(), c.rules.name.as_str()])
+                .flat_map(|c| {
+                    [c.whole.name.as_str(), c.rules.name.as_str()]
+                        .into_iter()
+                        .chain(c.whole.faces.iter().map(|f| f.name.as_str()))
+                })
                 .filter(|n| !n.is_empty())
                 .collect();
             all.sort_unstable();
@@ -326,6 +343,14 @@ impl Spy for Watchdog {
             all.sort_by_key(|n| std::cmp::Reverse(n.len()));
             let pattern = all.iter().map(|n| regex::escape(n)).collect::<Vec<_>>().join("|");
             st.names = Some((Regex::new(&pattern).unwrap(), g.cards.len()));
+            let whole: HashSet<&str> =
+                g.cards.iter().flat_map(|c| [c.whole.name.as_str(), c.rules.name.as_str()]).collect();
+            st.halves = g
+                .cards
+                .iter()
+                .flat_map(|c| c.whole.faces.iter().map(|f| f.name.clone()))
+                .filter(|n| !whole.contains(n.as_str()))
+                .collect();
         }
         let mut allowed: HashSet<&str> = HashSet::new();
         // somebody who decides for another player (a turn that is taken over) is shown that player's side of the table
@@ -340,6 +365,7 @@ impl Spy for Watchdog {
                 if c.token || c.owner == who || identified(g, who, id, &shown) || g.knows_card(who, id) {
                     allowed.insert(c.whole.name.as_str());
                     allowed.insert(c.rules.name.as_str());
+                    allowed.extend(c.whole.faces.iter().map(|f| f.name.as_str()));
                 }
             }
         }
@@ -379,6 +405,9 @@ impl Spy for Watchdog {
             let (re, _) = st.names.as_ref().unwrap();
             re.find_iter(&text)
                 .filter(|m| stands_in(&text, m.as_str()))
+                // half of a split card, in words ("Order on top of your library"): only the long names of halves count,
+                // which are there to make the longest name win
+                .filter(|m| m.as_str().contains(' ') || !st.halves.contains(m.as_str()))
                 // an ability word that is also a card's name ("Disappear — At the beginning of...")
                 .filter(|m| !text[m.end()..].starts_with(" — "))
                 .map(|m| m.as_str().to_owned())

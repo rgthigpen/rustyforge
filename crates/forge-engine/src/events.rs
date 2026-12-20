@@ -8,6 +8,7 @@ use crate::chars::ability_id;
 use crate::decide::{Choice, Question, Wanted};
 use crate::effects::Io;
 use crate::lasting::Until;
+use crate::log::Kind;
 use crate::quirks::Quirk;
 use crate::replace::{Attempt, Doing, Outcome, What};
 use crate::rules::{
@@ -801,6 +802,8 @@ impl Game {
             card.attached_to = how.hosts.iter().find(|(c, _)| *c == id).map(|(_, host)| *host).or(how.attach_to);
         }
         self.ghosts.extend(before);
+        let land = how.by.is_some_and(|(by, _)| by == By::Land);
+        self.said_move(id, old, to, how.how, land);
         let parts = if old.zone == Zone::Battlefield { self.come_apart(id, to) } else { vec![id] };
         for part in parts {
             // Java: `Zone.add` leaves out tokens, although they know where they went until they cease to exist
@@ -1366,7 +1369,7 @@ impl Game {
         self.card_mut(id).exerted_by.push(player);
         self.annals.exerted.push(self.obj(id));
         let card = self.snap(id);
-        self.say(|g| format!("{} exerts {}", g.player(player).name, g.name(id)));
+        self.note(Kind::Other, |s| s.player(player).verb("exerts").t(" ").card(id));
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(player), ..Cause::default() };
         self.happen(Happened::Exerted { card, player }, cause);
     }
@@ -1724,7 +1727,7 @@ impl Game {
             self.repeats.clear();
         }
         if repeats || self.stack.len() > DEPTH {
-            self.say(|_| "the game is a draw, as this would never end".to_owned());
+            self.note(Kind::Game, |s| s.t("The game is a draw, as this would never end"));
             self.winner = Some(None);
             return true;
         }
@@ -1852,7 +1855,10 @@ impl Game {
             player.life = player.life.saturating_add(n);
             let first = player.life_gained_this_turn == 0;
             player.life_gained_this_turn = player.life_gained_this_turn.saturating_add(n);
-            self.say(|g| format!("{} gains {n} life ({})", g.player(p).name, g.player(p).life));
+            self.note(Kind::Life, |s| {
+                let life = s.g.player(p).life;
+                s.player(p).verb("gains").text(format!(" {n} life ({life})"))
+            });
             let spell = self.resolving_item.as_ref().is_some_and(|i| i.spell.is_some());
             let cause = Cause { player: Some(p), amount: n, ..Cause::default() }
                 .flag(Flag::FirstTime, first)
@@ -1883,7 +1889,12 @@ impl Game {
             (player.life, player.life_lost) = (player.life.saturating_sub(n), player.life_lost.saturating_add(n));
             // Java: what costs life ends by itself
             self.repeats.clear();
-            self.say(|g| format!("{} loses {n} life ({})", g.player(p).name, g.player(p).life));
+            if !damage {
+                self.note(Kind::Life, |s| {
+                    let life = s.g.player(p).life;
+                    s.player(p).verb("loses").text(format!(" {n} life ({life})"))
+                });
+            }
             let cause = Cause { player: Some(p), amount: n, ..Cause::default() }
                 .flag(Flag::FirstTime, first)
                 .with(Key::Player, [Thing::Player(p)])
@@ -1917,7 +1928,7 @@ impl Game {
                 break;
             };
             let before = self.table.moves.len();
-            drawn.extend(self.move_cards(io, &[id], Zone::Hand)?);
+            drawn.extend(self.hushed(Some(Zone::Hand), |g| g.move_cards(io, &[id], Zone::Hand))?);
             // drawing is not one of the moves that effects make together
             self.table.moves.truncate(before);
             let first = self.phase == Phase::Draw && self.active == p && self.player(p).drawn_in_step == 0;
@@ -1930,7 +1941,14 @@ impl Game {
             self.annals.drawn.push(new);
             self.drawn_anyway.iter_mut().for_each(|all| all.push(new));
             self.past_mut(p).last_drawn = Some(id);
-            self.say(|g| format!("{} draws a card", g.player(p).name));
+            self.note(Kind::Draw, |s| {
+                let who = s.g.those_who_know(id);
+                let said = s.player(p).verb("draws").t(" a card");
+                match who {
+                    Some(who) => said.own(who).player(p).verb("draws").t(" ").real(id),
+                    None => said,
+                }
+            });
             let card = self.snap(id);
             let cause = Cause { card: Some(Arc::clone(&card)), player: Some(p), ..Cause::default() };
             if number == 1 {
@@ -1964,9 +1982,11 @@ impl Game {
         let ids = &ids[..];
         let snaps: Vec<_> = ids.iter().map(|id| self.snap(*id)).collect();
         for s in &snaps {
-            self.say(|g| format!("{} sacrifices {}", g.player(s.controller).name, s.rules.name));
+            self.note(Kind::Zone, |say| {
+                say.player(s.controller).verb("sacrifices").t(" ").named(s.obj.id, &s.rules.name)
+            });
         }
-        self.move_cards(io, ids, Zone::Graveyard)?;
+        self.hushed(Some(Zone::Graveyard), |g| g.move_cards(io, ids, Zone::Graveyard))?;
         let all = snaps.clone();
         for s in snaps {
             let player = s.controller;
@@ -2026,12 +2046,21 @@ impl Game {
                 counting: None,
             };
             if self.replace(io, &mut event)?.is_none() {
-                self.say(|g| format!("{} is destroyed", g.name(id)));
+                // a creature that the rules destroy (lethal damage) dies, unless it goes elsewhere; what an effect destroys
+                // is destroyed
+                let dies = self.settling && self.card(id).rules.is(CoreType::Creature);
+                if !dies {
+                    self.note(Kind::Zone, |s| s.card(id).verb("is").t(" destroyed"));
+                }
                 let cause = Cause { player: by, ..Cause::default() }
                     .with(Key::Card, [Thing::Card(self.snap(id))])
                     .with(Key::Causer, by.map(Thing::Player));
                 self.happen_watched(TriggerType::Destroyed, cause);
-                self.move_one(io, id, Zone::Graveyard, &Arrival::default())?;
+                let told = (!dies).then_some(Zone::Graveyard);
+                match told {
+                    Some(to) => self.hushed(Some(to), |g| g.move_one(io, id, to, &Arrival::default()))?,
+                    None => self.move_one(io, id, Zone::Graveyard, &Arrival::default())?,
+                };
                 self.look_between(n);
             }
         }
@@ -2051,13 +2080,16 @@ impl Game {
         ids: &[CardId],
         by: Option<PlayerId>,
     ) -> Result<Vec<Obj>, Stop> {
-        for id in ids {
-            self.say(|g| format!("{} discards {}", g.player(g.card(*id).owner).name, g.name(*id)));
-        }
         let mut cards = Vec::new();
         let behind = by.map(|p| (By::Effect, p));
         let how = Arrival { how: Some(Moved::Discarded), by: behind, ..Arrival::default() };
         self.move_cards_with(io, ids, Zone::Graveyard, &how)?;
+        for p in self.alive() {
+            let own: Vec<CardId> = ids.iter().copied().filter(|id| self.card(*id).owner == p).collect();
+            if !own.is_empty() {
+                self.note(Kind::Zone, |s| s.player(p).verb("discards").t(" ").cards(&own));
+            }
+        }
         for id in ids {
             let card = self.snap(*id);
             let player = card.owner;
@@ -2147,14 +2179,8 @@ impl Game {
             if let Some(steps) = self.choose_steps(io, p, &t.trigger.effect, &t.ctx)? {
                 // a card that triggers from a hand or library (a miracle, say) is not named until it is shown
                 let unseen = matches!(t.ctx.source.zone, Zone::Hand | Zone::Library);
-                self.say(|_| {
-                    if unseen && !t.ctx.source.rules.name.is_empty() {
-                        // the text of such a trigger names the card, too
-                        let text = t.trigger.text.replace(t.ctx.source.rules.name.as_str(), "this card");
-                        return format!("A card triggers: {text}");
-                    }
-                    format!("{} triggers: {}", t.ctx.source.rules.name, t.trigger.text)
-                });
+                let source = Arc::clone(&t.ctx.source);
+                let aimed: Vec<Target> = steps.iter().flat_map(|s| &s.targets).copied().collect();
                 // Java: `Card.setSplitStateToPlayAbility`, which does nothing on the battlefield. Its AI does not
                 // get there: `ComputerUtil.playStack`
                 let card = self.card(t.ctx.source.obj.id);
@@ -2167,6 +2193,7 @@ impl Game {
                     self.show_face(t.ctx.source.obj.id, Face::Original);
                 }
                 let (text, tag) = (t.trigger.text.clone(), t.trigger.tag);
+                let said_text = if self.log.is_some() { crate::log::with_modes(&text, &steps) } else { String::new() };
                 let item = StackItem {
                     spell: None,
                     lost_card: false,
@@ -2189,6 +2216,20 @@ impl Game {
                 if self.stack.last().is_some_and(|top| !self.lined_up.contains(&top.ctx.item)) {
                     self.number_top();
                 }
+                let key = self.stack.last().map_or(0, |top| top.ctx.item);
+                self.note(Kind::Trigger, |s| {
+                    let (id, name) = (source.obj.id, source.rules.name.as_str());
+                    let who = s.g.those_who_know(id);
+                    if unseen && !name.is_empty() && who.is_some() {
+                        // the text of such a trigger names the card, too
+                        let plain = said_text.replace(name, "this card");
+                        let said = s.t("A card").verb("triggers").aimed(&aimed).detail(&plain).item(key);
+                        let own = who.unwrap_or_default();
+                        return said.own(own).named(id, name).verb("triggers").aimed(&aimed).item(key);
+                    }
+                    let said = if name.is_empty() { s.t("A face-down card") } else { s.named(id, name) };
+                    said.verb("triggers").aimed(&aimed).detail(&said_text).item(key)
+                });
                 if let Some(top) = self.stack.last() {
                     let source = Arc::clone(&top.ctx.source);
                     let source = self.known(source.obj).unwrap_or(source);

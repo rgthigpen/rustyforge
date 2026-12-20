@@ -10,6 +10,7 @@ use forge_cards::mana::Colors;
 
 use crate::decide::Question;
 use crate::effects::Io;
+use crate::log::Kind;
 use crate::rules::{CardRules, Zone};
 use crate::state::{CardId, Game, PlayerId, Snap};
 use crate::turn::Stop;
@@ -107,7 +108,7 @@ impl Game {
         if on {
             self.player_mut(owner).commanders.push(id);
             self.allow_commanders(owner);
-            self.say(|g| format!("{} is a commander now", g.name(id)));
+            self.note(Kind::Game, |s| s.card(id).verb("is").t(" a commander now"));
         } else {
             self.player_mut(owner).commanders.retain(|c| *c != id);
         }

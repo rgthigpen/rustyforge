@@ -820,8 +820,8 @@ fn a_false_peace_begins_with_the_next_turn() {
     p.moves(ME, &["attack Grizzly Bears"]);
     p.run(4);
     let log = p.log();
-    let second = log.rfind("Grizzly Bears attacks").expect("an attack");
-    assert!(second > log.find("--- Turn 5").expect("a fifth turn"), "{log}");
+    let second = log.rfind("Grizzly Bears (2/2) attacks").expect("an attack");
+    assert!(second > log.find("Turn 5, ").expect("a fifth turn"), "{log}");
     assert_eq!(p.life(YOU), 16, "{log}");
 }
 

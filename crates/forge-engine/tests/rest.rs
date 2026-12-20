@@ -406,7 +406,7 @@ fn cards_with_different_names_or_the_right_mana_value() {
     p.moves(ME, &["use Ormos, Archive Keeper", "Shock", "Shock", "Grizzly Bears"]);
     p.run(1);
     // two Shocks will not do, so it is the first three that have different names
-    assert!(p.log().contains("me discards Murder"), "{}", p.log());
+    assert!(p.log().lines().any(|l| l.starts_with("me discards ") && l.contains("Murder")), "{}", p.log());
 
     let mut p = with("Plains", 3, &["Fabrication Foundry", "Frogmite", "Ornithopter"]);
     let back = p.put(ME, Zone::Graveyard, &["Vulshok Morningstar"])[0];

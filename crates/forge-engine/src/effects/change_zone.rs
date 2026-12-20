@@ -14,6 +14,7 @@ use crate::chars::{mana_value, same_land_type};
 use crate::decide::{Choice, Question};
 use crate::events::{Arrival, Joins};
 use crate::faces::Looks;
+use crate::log::Kind;
 use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind, zone, zones};
 use crate::replace::What as Attempted;
 use crate::rules::{Amount, CardRules, Condition, CounterKind, Defined, Effect, Face, Filter, Op, Static, Zone};
@@ -465,7 +466,6 @@ impl Landing {
         let copy = |g: &Game, id: CardId| g.card(id).zone == Zone::Stack && g.card(id).token && to != Zone::Battlefield;
         let (copies, able): (Vec<_>, Vec<_>) = able.into_iter().partition(|id| self.ends_spell && copy(g, *id));
         for id in copies {
-            g.say(|g| format!("{} is gone", g.name(id)));
             let gone = g.stack.iter().filter(|s| s.spell == Some(id)).cloned().map(Arc::new);
             let gone: Vec<_> = gone.collect();
             g.taken_off_stack.extend(gone);
@@ -491,15 +491,6 @@ impl Landing {
                     (s.spell, s.lost_card) = (None, true);
                 }
             }
-            // a card that moves from one place nobody can see into to another, or turns face down on the way, is not named:
-            // the log is for everybody. One that was revealed is.
-            let from = g.card(*id).zone;
-            let unseen = matches!(from, Zone::Hand | Zone::Library)
-                && !g.player_ids().all(|p| g.knows_card(p, *id))
-                && (matches!(to, Zone::Hand | Zone::Library)
-                    || how.face.is_some_and(|f| f.is_down())
-                    || (self.hides.face_down && to == Zone::Exile));
-            g.say(|g| format!("{} goes to {to:?}", if unseen { "a card" } else { g.name(*id) }));
         }
         let (mut how, mut entering) = (Arrival { with_spell: self.ends_spell, ..how }, Vec::new());
         for id in ids {
@@ -1076,7 +1067,7 @@ impl Act for Search {
         }
         if self.nowhere {
             for id in found.iter().flat_map(|f| &f.ids) {
-                g.say(|g| format!("{} is revealed", g.name(*id)));
+                g.note(Kind::Other, |s| s.real(*id).verb("is").t(" revealed"));
                 g.reveal_cards(&[*id]);
                 let o = g.obj(*id);
                 self.landing.memory.note(g, ctx, o, o);
@@ -1511,9 +1502,6 @@ impl Game {
                     let next = Obj { stay: o.stay + 1, ..o };
                     self.run_nested(io, &effect, &mut Ctx { recalled: vec![Target::Card(next)], ..ctx }, &[])?;
                 }
-            }
-            for id in &ids {
-                self.say(|g| format!("{} returns to {to:?}", g.name(*id)));
             }
             self.arrive(io, &ids, to, Arrival::default())?;
         }

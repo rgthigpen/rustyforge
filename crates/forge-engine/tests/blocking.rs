@@ -197,7 +197,13 @@ fn whatever_blocks_can_trigger() {
     p.moves(YOU, &["cast Battle Cry", "Elite Vanguard blocks Grizzly Bears"]);
     p.moves(ME, &["attack Grizzly Bears"]);
     p.run(1);
-    let n = p.game.log.iter().flatten().filter(|l| l.contains("Whenever a creature blocks this turn")).count();
+    let n = p
+        .game
+        .log
+        .iter()
+        .flatten()
+        .filter(|l| l.detail.as_deref().is_some_and(|d| d.contains("Whenever a creature blocks this turn")))
+        .count();
     assert_eq!(n, 1, "{}", p.log());
     assert!(!p.game.battlefield.contains(&theirs[0]));
 }

@@ -96,6 +96,7 @@ pub fn play(
         let deck = deck_text(world, kind, seed * 100 + i as i64);
         let mut o = Options::new(names[i], &deck, (seed * 7 + i as i64) as u64);
         o.patience = Duration::from_secs(90);
+        o.reads_log = true;
         tweak(i, &mut o);
         let link = Arc::clone(link);
         handles.push(std::thread::spawn(move || bot::run(link, o)));
@@ -198,6 +199,7 @@ impl Rig {
                 let deck = deck_text(&self.world, self.kind, seed * 100 + i as i64);
                 let mut o = Options::new(&format!("bot{i}"), &deck, (seed * 7 + i as i64) as u64);
                 o.patience = Duration::from_secs(90);
+                o.reads_log = true;
                 tweak(i, &mut o);
                 let link: Arc<dyn Link> = link.clone();
                 std::thread::spawn(move || bot::run(link, o))

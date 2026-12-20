@@ -1202,7 +1202,9 @@ pub struct Game {
     /// An effect has begun the game again, and it goes on with opening hands.
     pub restarted: bool,
     /// What happened, for people. Off in automatic games.
-    pub log: Option<Vec<String>>,
+    pub log: Option<Vec<crate::log::Entry>>,
+    /// What moves to this zone, or at all, is not logged by itself: whoever moves it has said so (`Game::hushed`).
+    pub(crate) hush: Option<Option<Zone>>,
 }
 
 impl Game {
@@ -1325,6 +1327,7 @@ impl Game {
             winner: None,
             restarted: false,
             log: keep_log.then(Vec::new),
+            hush: None,
         };
         for (i, (name, deck)) in decks.into_iter().enumerate() {
             let owner = PlayerId(u8::try_from(i).expect("at most 256 players"));
@@ -1807,13 +1810,6 @@ impl Game {
     pub fn tick(&mut self) -> u64 {
         self.timestamp += 1;
         self.timestamp
-    }
-
-    pub fn say(&mut self, text: impl FnOnce(&Self) -> String) {
-        if self.log.is_some() {
-            let line = text(self);
-            self.log.iter_mut().for_each(|l| l.push(line.clone()));
-        }
     }
 
     pub fn name(&self, id: CardId) -> &str {

@@ -17,7 +17,7 @@ use crate::formats::Kind;
 use crate::seat::{Answer, Ctl, Line, Over, Seat, Wiring};
 use crate::setup::{self, Settings};
 use crate::stops::GameStops;
-use crate::view::Printings;
+use crate::view::{Book, Printings};
 use crate::world::World;
 
 /// A person at a seat: where their questions go and answers come from.
@@ -28,6 +28,8 @@ pub struct Person {
     pub stops: Arc<Mutex<GameStops>>,
     pub settings: Arc<Mutex<Settings>>,
     pub ctl: Arc<Ctl>,
+    /// What they are told of the game's log, as it is made.
+    pub book: Arc<Book>,
 }
 
 pub enum Who {
@@ -73,7 +75,8 @@ impl Finished {
     pub fn over(&self, seat: usize, score: Value) -> Over {
         let me = PlayerId(seat as u8);
         let mut view = self.table.view(me);
-        view.observe(&self.game);
+        let new = view.observe(&self.game);
+        self.table.told(seat, &self.game, &new);
         let over =
             Over { text: self.text.clone(), won: self.winner == Some(seat), view: view.board(&self.game, None), score };
         let shown = serde_json::json!({ "text": over.text, "won": over.won, "view": over.view, "match": over.score });
@@ -159,11 +162,12 @@ pub fn play(world: &World, plan: Plan) -> Result<Option<Finished>, String> {
     let persons: Vec<Option<super::table::Seated>> = entries
         .iter()
         .map(|e| match &e.who {
-            Who::Person(p) => Some((Arc::clone(&p.line), Arc::clone(&p.ctl))),
+            Who::Person(p) => Some((Arc::clone(&p.line), Arc::clone(&p.ctl), Arc::clone(&p.book))),
             Who::Computer(_) => None,
         })
         .collect();
-    let table = Arc::new(if online { Table::online(names, persons, &prints, spy) } else { Table::local(names) });
+    let books: Vec<Option<Arc<Book>>> = persons.iter().map(|p| p.as_ref().map(|s| Arc::clone(&s.2))).collect();
+    let table = Arc::new(if online { Table::online(names, persons, &prints, spy) } else { Table::local(names, books) });
     let mut agents: Vec<Box<dyn Agent>> = Vec::new();
     for (i, e) in entries.into_iter().enumerate() {
         let me = PlayerId(i as u8);

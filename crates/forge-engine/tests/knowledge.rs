@@ -80,8 +80,8 @@ fn what_is_fetched_is_shown_to_everybody_if_it_had_to_be_of_some_kind() {
     };
     // "search for a land card, reveal it"
     let (known, log) = fetch("Sylvan Scrying", &["Swamp", "Forest"], "Forest");
-    assert!(known && log.contains("Forest goes to Hand"), "{log}");
+    assert!(known && log.contains("me puts Forest into their hand"), "{log}");
     // nobody is shown what a tutor found, and the log does not tell
     let (known, log) = fetch("Demonic Tutor", &["Swamp", "Swamp"], "Grizzly Bears");
-    assert!(!known && log.contains("a card goes to Hand") && !log.contains("Grizzly Bears"), "{log}");
+    assert!(!known && log.contains("me puts a card into their hand") && !log.contains("Grizzly Bears"), "{log}");
 }

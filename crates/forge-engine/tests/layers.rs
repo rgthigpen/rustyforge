@@ -290,7 +290,7 @@ fn everything_that_can_has_to_block_a_lure() {
     p.moves(ME, &["attack Taunting Elf", "attack Craw Wurm"]);
     p.run(1);
     assert_eq!(p.life(YOU), 14, "{}", p.log());
-    assert!(p.log().contains("Grizzly Bears blocks Taunting Elf"), "{}", p.log());
+    assert!(p.log().contains("Grizzly Bears (2/2) blocks Taunting Elf"), "{}", p.log());
 }
 
 #[test]

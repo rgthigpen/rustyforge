@@ -1,5 +1,6 @@
 //! Resolving spells and abilities.
 
+use crate::log::Kind;
 use crate::watched::{Key, Spell, Thing};
 use std::sync::Arc;
 
@@ -344,7 +345,8 @@ impl Game {
             self.show_face(id, Face::Original);
             item.steps.clear();
         } else if lost {
-            self.say(|_| format!("{} has no legal target left", item.text));
+            let key = crate::log::item_key(self, item);
+            self.note(Kind::Fizzle, |s| s.stacked(item).verb("has").t(" no legal target left").item(key));
             return Ok(true);
         }
 
@@ -362,19 +364,22 @@ impl Game {
             };
             if !checked || t.recheck && !self.all_hold(&t.conditions, &owner) || self.resolved_too_often(&t, &item.ctx)
             {
+                self.said_nothing(item);
                 return Ok(false);
             }
             if !self.pay_for_trigger(io, &t.clone(), &mut item.ctx, &item.steps, false)? {
+                self.said_nothing(item);
                 return Ok(false);
             }
         }
 
+        let key = crate::log::item_key(self, item);
+        self.note(Kind::Resolve, |s| s.stacked(item).verb("resolves").item(key));
         if let Some(id) = item.spell
             && self.card(id).rules.is_permanent()
             && !(mutating && !lost)
         {
             let attach_to = item.steps.first().and_then(|s| s.targets.first()).and_then(|t| self.target_card(*t));
-            self.say(|g| format!("{} enters the battlefield", g.name(id)));
             let sneaks = self.card(id).cast.is_some_and(|c| c.alt == Some(Alt::Sneak));
             let by = item.ctx.source.cast.is_some_and(|c| !c.copied).then_some((By::Cast, item.ctx.you));
             let thanks_to = item.ctx.source.cast.and_then(|c| c.way.allowed_by());
@@ -903,7 +908,16 @@ impl Game {
     pub(crate) fn new_tokens(&mut self, list: Vec<(Arc<CardRules>, PlayerId, i32)>) -> Vec<CardId> {
         let mut made = Vec::new();
         for (token, p, n) in list {
-            self.say(|g| format!("{} creates {n} {}", g.player(p).name, token.name));
+            self.note(Kind::Zone, |s| {
+                let said = s.player(p).verb("creates");
+                // some are called "Clue Token"
+                let name = token.name.strip_suffix(" Token").unwrap_or(&token.name);
+                if n == 1 {
+                    said.text(format!(" {} token", crate::log::with_article(name)))
+                } else {
+                    said.text(format!(" {n} {name} tokens"))
+                }
+            });
             let batch = (n > 1).then(|| self.tick());
             for _ in 0..n {
                 let id = self.create(Arc::clone(&token), p, Zone::Nowhere, true);
@@ -941,7 +955,9 @@ impl Game {
             }
         }
         let item = self.stack.iter().find(|s| s.spell == Some(o.id)).cloned();
-        self.say(|g| format!("{} is countered", g.name(o.id)));
+        if let Some(item) = &item {
+            self.said_counter(item);
+        }
         self.stack.retain(|s| s.spell != Some(o.id));
         if self.card(o.id).token {
             self.end_spell_copy(o.id);
@@ -1091,6 +1107,9 @@ impl Game {
 
     pub(crate) fn shuffle(&mut self, io: Io<'_, '_>, p: PlayerId) {
         self.new_order(io, p);
+        if self.hush != Some(None) {
+            self.note(Kind::Other, |s| s.player(p).verb("shuffles").t(" ").their(p).t(" library"));
+        }
         self.deed_event(Deed::Shuffle, p, Vec::new(), 0);
     }
 

@@ -11,11 +11,10 @@ use forge_engine::state::{CardId, StackItem, Target};
 use forge_engine::{Decision, Game, PlayerId, Question};
 use serde_json::{Map, Value, json};
 
+mod log;
 mod numbers;
+pub use log::{Book, CHUNK, CHUNK_BYTES, all as log_entries};
 pub use numbers::{Numbers, Viewer};
-
-/// How many lines of the game's log the window gets.
-const LOG_LINES: usize = 60;
 
 /// The steps on the turn line (`crate::stops::NAMES`), and which one each phase is: the untap step shows as the first.
 fn step(phase: Phase) -> usize {
@@ -365,81 +364,6 @@ impl<'a> Eyes<'a> {
             })
             .collect()
     }
-
-    /// The last lines of the game's log. Like Java's `GameLog`, the engine writes it for everybody: it never names a
-    /// card in a hidden zone (a draw is "draws a card", a foretold card "a card", a face-down permanent "a face-down
-    /// card"), and the cards it does name are public or being revealed. So every player gets all of it.
-    fn log(&self) -> Vec<String> {
-        let game = self.game;
-        let Some(log) = game.log.as_deref() else { return Vec::new() };
-        let lines: Vec<&String> = log.iter().collect();
-        let you = game.player(self.me).name == "You";
-        lines[lines.len().saturating_sub(LOG_LINES)..]
-            .iter()
-            .map(|l| if you { second_person(l) } else { (*l).clone() })
-            .collect()
-    }
-}
-
-/// A line of the log about a player called "You", as people say it: "You play Island", not "You plays Island". The
-/// engine writes every line about a player in the third person.
-fn second_person(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    let mut rest = line;
-    while let Some(at) = rest.find("You") {
-        let (before, after) = rest.split_at(at);
-        out.push_str(before);
-        let after = &after[3..];
-        // only the word "You" itself, as the subject or the owner of something
-        let alone = before.chars().last().is_none_or(|c| !c.is_alphanumeric());
-        if !alone {
-            out.push_str("You");
-            rest = after;
-            continue;
-        }
-        if let Some(more) = after.strip_prefix("'s") {
-            out.push_str("Your");
-            rest = more;
-            continue;
-        }
-        out.push_str("You");
-        let Some(words) = after.strip_prefix(' ') else {
-            rest = after;
-            continue;
-        };
-        let end = words.find(|c: char| !c.is_ascii_lowercase()).unwrap_or(words.len());
-        let (verb, tail) = words.split_at(end);
-        out.push(' ');
-        out.push_str(&verb_for_you(verb));
-        rest = tail;
-    }
-    out.push_str(rest);
-    out
-}
-
-/// "plays" as "play", "is" as "are"; any other word stays.
-fn verb_for_you(word: &str) -> String {
-    match word {
-        "is" => return "are".to_owned(),
-        "has" => return "have".to_owned(),
-        "does" => return "do".to_owned(),
-        "goes" => return "go".to_owned(),
-        "dies" => return "die".to_owned(),
-        "was" => return "were".to_owned(),
-        _ => {}
-    }
-    if word.len() < 3 || !word.ends_with('s') || word.ends_with("ss") {
-        return word.to_owned();
-    }
-    for ending in ["sses", "shes", "ches", "xes"] {
-        if word.ends_with(ending) {
-            return word[..word.len() - 2].to_owned();
-        }
-    }
-    if let Some(stem) = word.strip_suffix("ies") {
-        return format!("{stem}y");
-    }
-    word[..word.len() - 1].to_owned()
 }
 
 /// How much mana of each kind is in a pool: W, U, B, R, G and colourless.
@@ -509,7 +433,6 @@ fn board_in(eyes: &Eyes, priority: Option<PlayerId>) -> Value {
         "priority": priority.map(|p| p.0),
         "players": players,
         "stack": eyes.stack(),
-        "log": eyes.log(),
     })
 }
 

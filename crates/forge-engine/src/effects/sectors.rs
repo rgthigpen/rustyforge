@@ -6,6 +6,7 @@ use forge_cards::{ApiType, CoreType};
 
 use super::{Act, Aim, Io};
 use crate::decide::{Choice, Question, Wanted};
+use crate::log::Kind;
 use crate::lower::{Lower, Lowered, Reader};
 use crate::rules::Op;
 use crate::state::{CardId, Ctx, Game, PlayerId, Step};
@@ -54,7 +55,9 @@ impl Game {
                 if c.controller == p && c.rules.is(CoreType::Creature) && c.marks.sector == 0 {
                     let sector = self.choose_sector(io, p, id)?;
                     self.card_mut(id).marks.sector = sector;
-                    self.say(|g| format!("{} is in sector {}", g.name(id), SECTORS[usize::from(sector) - 1]));
+                    self.note(Kind::Other, |s| {
+                        s.card(id).verb("is").text(format!(" in sector {}", SECTORS[usize::from(sector) - 1]))
+                    });
                     changed = true;
                 }
             }

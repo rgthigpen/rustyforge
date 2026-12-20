@@ -11,6 +11,7 @@ use forge_cards::{ApiType, CoreType, Keyword};
 use crate::cost::{Bill, Of};
 use crate::decide::Agent;
 use crate::effects::play::{Price, Terms};
+use crate::log::Kind;
 use crate::lower::{Lower, Lowered, Reader, activated, simple};
 use crate::rules::{
     ALL_MODES, Activated, Alt, AltCast, Amount, Base, CardRules, Cmp, Condition, Cost, Count, CounterKind, Defined,
@@ -1113,7 +1114,7 @@ impl Game {
         };
         self.show_face(id, left);
         self.refresh();
-        self.say(|g| format!("a door of {} is locked", g.name(id)));
+        self.note(Kind::Other, |s| s.t("A door of ").card(id).t(" is locked"));
     }
 
     /// What `p` can do now without using the stack.
@@ -1186,12 +1187,12 @@ impl Game {
                     Some(host) => self.ignoring.push((self.obj(id), self.obj(host))),
                     None => self.ignoring_players.push((self.obj(id), p)),
                 }
-                self.say(|g| format!("{} ignores {} this turn", g.player(p).name, g.name(id)));
+                self.note(Kind::Other, |s| s.player(p).verb("ignores").t(" ").card(id).t(" this turn"));
             }
             Special::UnlockLeft => self.unlock(id, p, Face::LeftSplit),
             Special::UnlockRight => self.unlock(id, p, Face::RightSplit),
             Special::Companion => {
-                self.say(|g| format!("{} takes {} into the hand", g.player(p).name, g.name(id)));
+                self.note(Kind::Zone, |s| s.player(p).verb("takes").t(" ").real(id).t(" into ").their(p).t(" hand"));
                 self.move_cards(io, &[id], Zone::Hand)?;
             }
             Special::TurnUp => {
@@ -1200,14 +1201,18 @@ impl Game {
             }
             Special::Suspend => {
                 let counters = self.card(id).whole.suspend.clone().map_or(0, |(n, _)| self.amount(&n, &ctx, &[]));
-                self.say(|g| format!("{} suspends {}", g.player(p).name, g.name(id)));
+                self.note(Kind::Other, |s| s.player(p).verb("suspends").t(" ").real(id));
                 self.suspend(io, id, counters)?;
             }
             Special::Foretell | Special::Plot => {
                 // nobody else sees what was foretold
-                self.say(|g| {
-                    let name = if kind == Special::Plot { g.name(id) } else { "a card" };
-                    format!("{} exiles {name} for later ({kind:?})", g.player(p).name)
+                let plot = kind == Special::Plot;
+                self.note(Kind::Zone, |s| {
+                    if plot {
+                        return s.player(p).verb("plots").t(" ").real(id);
+                    }
+                    let said = s.player(p).verb("foretells").t(" a card");
+                    said.own(vec![p]).player(p).verb("foretells").t(" ").real(id)
                 });
                 let own = self.card(id).rules.ways.iter().any(|w| w.alt == Alt::Foretold);
                 self.move_cards(io, &[id], Zone::Exile)?;

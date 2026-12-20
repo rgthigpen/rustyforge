@@ -313,7 +313,7 @@ fn what_a_loser_had_exiled_comes_back_at_once() {
     assert_eq!(p.zone(bears), Zone::Battlefield, "{}", p.log());
     // even before there is another monarch
     let log = p.log();
-    let (back, monarch) = (log.find("Grizzly Bears returns"), log.find("becomes the monarch"));
+    let (back, monarch) = (log.find("Grizzly Bears enters the battlefield"), log.find("becomes the monarch"));
     assert!(back.is_some() && back < monarch, "{log}");
 }
 

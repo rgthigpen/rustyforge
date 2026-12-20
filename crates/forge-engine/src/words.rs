@@ -10,6 +10,7 @@ use forge_cards::script::{FaceSlot, Line, RawCard, RawFace};
 use forge_cards::types::TypeLine;
 
 use crate::layers::What;
+use crate::log::Kind;
 use crate::rules::{CardRules, Effect, Op, Zone};
 use crate::state::{CardId, Game, StackItem};
 
@@ -264,7 +265,7 @@ impl Game {
         let new = match self.library.reworded(&now, &words) {
             Ok(new) => new,
             Err(why) => {
-                self.say(|g| format!("The text of {} stays as it is: {why}", g.name(id)));
+                self.note(Kind::Other, |s| s.t("The text of ").card(id).text(format!(" stays as it is: {why}")));
                 Arc::clone(&now)
             }
         };

@@ -14,6 +14,7 @@ use crate::decide::{Choice, Question};
 use crate::events::{Arrival, Joins};
 use crate::lasting::Until;
 use crate::layers::What;
+use crate::log::Kind;
 use crate::lower::{Aim, Lower, Lowered, Reader, simple};
 use crate::rules::{
     AbilityChange, Alt, Amount, CardRules, Condition, Cost, CounterKind, Defined, Event, Face, Filter, Kw, KwSet, Op,
@@ -299,7 +300,7 @@ impl Act for Play {
                 Some(name) => match g.library.find(&name) {
                     Ok(rules) => vec![g.create(rules, p, Zone::Nowhere, true)],
                     Err(why) => {
-                        g.say(|_| format!("{name} cannot be cast: {why}"));
+                        g.note(Kind::Other, |s| s.text(format!("{name} cannot be cast: {why}")));
                         Vec::new()
                     }
                 },

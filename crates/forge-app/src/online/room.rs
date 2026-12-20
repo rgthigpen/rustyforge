@@ -21,6 +21,7 @@ use crate::formats::Kind;
 use crate::seat::{Answer, Ctl, Over, Reply};
 use crate::setup::{self, Settings};
 use crate::stops::GameStops;
+use crate::view::Book;
 use crate::world::World;
 
 /// What a game's thread leaves when it is over: the game, nothing if it was stopped, or what went wrong.
@@ -107,6 +108,11 @@ struct Person {
     line: Arc<Remote>,
     /// Where answers go while a game is played.
     answers: Option<SyncSender<Answer>>,
+    /// What they are told of the log of the game that is played, or of the last one.
+    book: Arc<Book>,
+    last_log: Option<Instant>,
+    /// How often they asked for it too soon, less the times they did not: a few are a slow connection.
+    log_rush: u32,
     last_deck: Option<Instant>,
     /// Said goodbye, or was dropped: gone when the game is over.
     leaving: bool,
@@ -116,6 +122,8 @@ struct Person {
 const MOST_WAITING: usize = 64;
 /// The shortest time between two decks from one person.
 const DECK_EVERY: Duration = Duration::from_millis(250);
+/// The shortest time between two asks for the log from one person.
+const LOG_EVERY: Duration = Duration::from_millis(40);
 
 pub struct Room {
     world: Arc<World>,
@@ -331,6 +339,9 @@ impl Room {
             ctl,
             line: Arc::clone(&line),
             answers: None,
+            book: Arc::default(),
+            last_log: None,
+            log_rush: 0,
             last_deck: None,
             leaving: false,
         };
@@ -412,6 +423,21 @@ impl Room {
                 if !ok {
                     self.strike(key);
                 }
+            }
+            ToHost::Log { from } => {
+                let Some(p) = self.people.get_mut(&key) else { return };
+                // nobody needs the log more often than that, though a slow connection may bring two at once
+                if p.last_log.is_some_and(|t| t.elapsed() < LOG_EVERY) {
+                    p.log_rush += 1;
+                    if p.log_rush > 20 {
+                        self.strike(key);
+                    }
+                    return;
+                }
+                p.log_rush = p.log_rush.saturating_sub(1);
+                p.last_log = Some(Instant::now());
+                let log = p.book.chunk(from as usize);
+                p.line.tell(&ToClient::Log { log });
             }
             ToHost::Concede => {
                 if let Some(p) = self.people.get(&key)
@@ -638,6 +664,7 @@ impl Room {
                     let p = self.people.get_mut(k).ok_or("A person is missing.")?;
                     let (tx, rx) = mpsc::sync_channel(MOST_WAITING);
                     p.answers = Some(tx);
+                    p.book = Arc::default();
                     p.ctl.conceded.store(false, Ordering::SeqCst);
                     p.ctl.auto.store(false, Ordering::SeqCst);
                     p.line.forget();
@@ -655,6 +682,7 @@ impl Room {
                             stops: Arc::clone(&p.stops),
                             settings: Arc::clone(&p.settings),
                             ctl: Arc::clone(&p.ctl),
+                            book: Arc::clone(&p.book),
                         }),
                     }
                 }

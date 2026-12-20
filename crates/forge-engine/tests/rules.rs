@@ -1134,7 +1134,7 @@ fn a_disturbed_creature_never_returns_to_the_graveyard() {
     p.moves(ME, &["cast Baithook Angler with Disturb"]);
     p.moves(YOU, &["main2", "cast Shock", "Hook-Haunt Drifter"]);
     p.run(1);
-    assert!(p.log().contains("Hook-Haunt Drifter enters"), "{}", p.log());
+    assert!(p.log().contains("Hook-Haunt Drifter resolves"), "{}", p.log());
     assert_eq!(p.zone(angler), Zone::Exile);
 }
 
@@ -1174,7 +1174,7 @@ fn a_morph_is_turned_up_without_the_stack() {
     let goat = p.hand(ME, &["Battering Craghorn"])[0];
     p.moves(ME, &["cast Battering Craghorn with FaceDown", "main2", "special TurnUp Battering Craghorn"]);
     p.run(1);
-    assert!(p.log().contains("a face-down card enters"), "{}", p.log());
+    assert!(p.log().contains("a face-down card resolves"), "{}", p.log());
     assert_eq!((p.game.name(goat), p.game.card(goat).now.power), ("Battering Craghorn", 3));
 }
 

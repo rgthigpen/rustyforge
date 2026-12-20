@@ -8,6 +8,7 @@ use forge_cards::{ApiType, TriggerType};
 use super::{Act, Io};
 use crate::cost::{Bill, Of};
 use crate::decide::{Choice, Question, Wanted};
+use crate::log::{Kind, said_rolls};
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::quirks::Quirk;
 use crate::replace::{Attempt, Rolling, What};
@@ -185,7 +186,7 @@ impl Game {
         let What::Roll(rolling) = event.what else { return Ok(Vec::new()) };
         let mut rolls: Vec<i32> = (0..rolling.dice).map(|_| self.roll_die(io, p, sides)).collect();
         rolls.sort_unstable();
-        self.say(|g| format!("{} rolls {rolls:?}", g.player(p).name));
+        self.note(Kind::Other, |s| s.player(p).verb("rolls").text(format!(" {}", said_rolls(&rolls))));
         rolls.drain(..rolls.len().min(rolling.ignored.max(0) as usize));
         for (chooser, n) in rolling.chosen {
             for _ in 0..n {
@@ -228,7 +229,7 @@ impl Game {
     }
 
     /// Pays to roll some of the dice again. Java: the reroll phase of `RollDiceEffect.rollDiceForPlayer`.
-    fn roll_again(&mut self, io: Io<'_, '_>, p: PlayerId, sides: i32, rolls: &mut Vec<i32>) -> Result<(), Stop> {
+    fn roll_again(&mut self, io: Io<'_, '_>, p: PlayerId, sides: i32, rolls: &mut [i32]) -> Result<(), Stop> {
         for id in self.battlefield.clone() {
             let card = self.card(id);
             let Some(cost) = card.rules.rolls_again.clone().filter(|_| card.controller == p) else { continue };
@@ -247,7 +248,9 @@ impl Game {
                 rolls[i] = self.roll_die(io, p, sides);
             }
             rolls.sort_unstable();
-            self.say(|g| format!("{}: {} has {rolls:?} now", g.name(id), g.player(p).name));
+            self.note(Kind::Other, |s| {
+                s.card(id).t(": ").player(p).verb("has").text(format!(" {} now", said_rolls(rolls)))
+            });
         }
         Ok(())
     }
@@ -290,7 +293,7 @@ impl Game {
                 let choices = vec![Choice::Text("increase".to_owned()), Choice::Text("decrease".to_owned())];
                 let up = self.ask(io, p, Question::Choose(Wanted::Either), Some(id), choices, 1, 1)? == [0];
                 rolls[places[at]] += if up { 1 } else { -1 };
-                self.say(|g| format!("{}: {} is now {}", g.name(id), open[at], rolls[places[at]]));
+                self.note(Kind::Other, |s| s.card(id).text(format!(": {} is now {}", open[at], rolls[places[at]])));
                 changed[places[at]] = true;
                 any = true;
             }
@@ -330,7 +333,7 @@ impl Game {
         };
         let won = heads == call;
         self.past_mut(p).flips += 1;
-        self.say(|g| format!("{} {} a coin flip", g.player(p).name, if won { "wins" } else { "loses" }));
+        self.note(Kind::Other, |s| s.player(p).verb(if won { "wins" } else { "loses" }).t(" a coin flip"));
         if !no_call || fixed {
             self.player_event(TriggerType::FlippedCoin, p, 0, won.then_some(Flag::Won));
         }

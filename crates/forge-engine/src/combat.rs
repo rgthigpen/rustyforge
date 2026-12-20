@@ -7,6 +7,7 @@ use forge_cards::CoreType;
 use forge_cards::mana::Colors;
 
 use crate::decide::{Agent, Choice, Question, Refusal, Then};
+use crate::log::Kind;
 use crate::quirks::Quirk;
 use crate::replace::{self, Attempt};
 use crate::rules::{CounterKind, Kw, Static, Zone};
@@ -186,7 +187,7 @@ impl Game {
         self.tapped_together(&tapped);
         self.attackers_event(&attacks);
         for (id, defender) in &attacks {
-            self.say(|g| format!("{} attacks {}", g.name(*id), g.target_name(*defender)));
+            self.note(Kind::Attack, |s| s.card(*id).size(*id).verb("attacks").t(" ").target(*defender));
             let others: Vec<_> = attacks.iter().map(|(o, _)| *o).filter(|o| o != id).collect();
             let card = self.card_mut(*id);
             card.attacks_this_turn += 1;
@@ -612,12 +613,17 @@ impl Game {
             for b in &a.blockers {
                 self.blocked_this_turn.push(*b);
                 self.blocks_this_turn.push([self.snap(b.id), self.snap(a.attacker.id)]);
-                self.say(|g| format!("{} blocks {}", g.name(b.id), g.name(a.attacker.id)));
+                self.note(Kind::Block, |s| s.card(b.id).size(b.id).verb("blocks").t(" ").card(a.attacker.id));
                 match blocked.iter_mut().find(|(o, _)| o == b) {
                     Some((_, attackers)) => attackers.push(a.attacker.id),
                     None => blocked.push((*b, vec![a.attacker.id])),
                 }
             }
+        }
+        let open: Vec<CardId> = combat.attacks.iter().filter(|a| !a.blocked).map(|a| a.attacker.id).collect();
+        let open: Vec<CardId> = open.into_iter().filter(|id| self.card(*id).zone == Zone::Battlefield).collect();
+        for id in open {
+            self.note(Kind::Block, |s| s.card(id).verb("is").t(" not blocked"));
         }
         if !blocked.is_empty() {
             let blockers: Vec<_> = blocked.iter().map(|(b, _)| b.id).collect();

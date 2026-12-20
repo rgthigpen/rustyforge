@@ -8,6 +8,7 @@ use super::{Act, Io};
 use crate::decide::{Choice, Question, Wanted};
 use crate::events::Arrival;
 use crate::layers::What;
+use crate::log::Kind;
 use crate::lower::{Aim, Lower, Lowered, Reader, zone};
 use crate::rules::{Amount, CounterKind, Defined, Duration, Effect, Filter, Op, Zone};
 use crate::state::{CardId, Cause, Ctx, Game, PlayerId, Reign, Step, Target};
@@ -343,7 +344,7 @@ impl Act for TakeSpell {
             if self.remember {
                 g.remember(ctx, [Target::Card(o)]);
             }
-            g.say(|g| format!("{} gets control of {}", g.player(who).name, g.name(o.id)));
+            g.note(Kind::Other, |s| s.player(who).verb("gets").t(" control of ").card(o.id));
             g.stack[item].ctx.you = who;
             let card = g.card_mut(o.id);
             (card.controller, card.own_controller, card.side) = (who, who, who);

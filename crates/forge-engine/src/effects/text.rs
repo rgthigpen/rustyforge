@@ -8,6 +8,7 @@ use super::{Act, Io};
 use crate::decide::{Choice, Question, Wanted};
 use crate::lasting::Until;
 use crate::layers::What;
+use crate::log::Kind;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{Defined, Op};
 use crate::state::{Ctx, Game, Step};
@@ -82,7 +83,7 @@ impl Act for ChangeText {
             let Some(old) = pick(g, &change.old.iter().collect::<Vec<_>>())? else { continue };
             let others: Vec<_> = change.new.iter().filter(|w| **w != old).collect();
             let Some(new) = pick(g, &others)? else { continue };
-            g.say(|_| format!("{old} becomes {new}"));
+            g.note(Kind::Other, |s| s.text(format!("{old} becomes {new}")));
             what.push(What::Words(Arc::new(Reworded { color: change.color, old, new })));
         }
         let cards = g.defined_cards(&self.what, ctx, steps);

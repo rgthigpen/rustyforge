@@ -5,6 +5,7 @@ use std::sync::Arc;
 use forge_cards::{ApiType, CoreType};
 
 use super::{Act, Io};
+use crate::log::Kind;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::replace::What;
 use crate::rules::{Defined, Op};
@@ -91,7 +92,7 @@ impl Game {
     fn note_block(&mut self, blocker: CardId, attacker: CardId) {
         self.blocked_this_turn.push(self.obj(blocker));
         self.blocks_this_turn.push([self.snap(blocker), self.snap(attacker)]);
-        self.say(|g| format!("{} blocks {}", g.name(blocker), g.name(attacker)));
+        self.note(Kind::Block, |s| s.card(blocker).size(blocker).verb("blocks").t(" ").card(attacker));
     }
 
     /// A creature enters blocking. Java: `SpellAbilityEffect.addToCombat`.

@@ -15,6 +15,7 @@ use crate::damage::{Damage, can_take};
 use crate::decide::{Choice, Question};
 use crate::effects::Io;
 use crate::events::{Arrival, By};
+use crate::log::Kind;
 use crate::lower::{Lower, Lowered, Reader, any_counter_kind, any_zones, phases};
 use crate::rules::{Amount, CardRules, Cmp, Condition, CounterKind, Defined, Effect, Filter, Phase, Prop, Zone};
 use crate::state::{Card, CardId, Chars, Ctx, Game, Moved, Obj, PlayerId, Snap, Target};
@@ -1090,7 +1091,7 @@ impl Game {
             return Ok(None);
         }
         crate::seen::worked(&**r);
-        self.say(|_| format!("{}: {}", host.rules.name, r.text));
+        self.note(Kind::Other, |s| s.card(host.obj.id).verb("applies").ability(host.obj.id, &r.text));
         let Some(effect) = &r.effect else { return Ok(Some(r.outcome)) };
         let mut ctx = Ctx { before_event: true, ..ctx };
         if let Some(cost) = &r.cost {

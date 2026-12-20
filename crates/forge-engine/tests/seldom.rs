@@ -494,8 +494,8 @@ fn peace_talks_last_until_the_end_of_the_next_turn() {
     p.run(4);
     let log = p.log();
     let (talks, shock) = (log.find("casts Peace Talks"), log.find("casts Shock"));
-    let fourth = log.find("--- Turn 4");
-    assert!(talks < shock && shock < fourth && fourth < log.find("Grizzly Bears attacks"), "{log}");
+    let fourth = log.find("Turn 4, ");
+    assert!(talks < shock && shock < fourth && fourth < log.find("Grizzly Bears (2/2) attacks"), "{log}");
     assert_eq!(p.life(ME), 16, "{log}");
 }
 
@@ -2836,7 +2836,7 @@ fn a_trouble_in_pairs_skips_extra_turns() {
     p.hand(ME, &["Time Walk"]);
     p.moves(ME, &["cast Time Walk"]);
     p.run(2);
-    assert!(p.log().contains("Turn 2: you"), "{}", p.log());
+    assert!(p.log().contains("Turn 2, you's turn"), "{}", p.log());
 }
 
 #[test]
@@ -3858,7 +3858,7 @@ fn the_beamtown_bullies_lend_a_creature() {
     p.moves(ME, &["use The Beamtown Bullies"]);
     p.run(2);
     assert_eq!(p.zone(wurm), Zone::Exile, "{}", p.log());
-    assert!(p.log().contains("Craw Wurm attacks"), "{}", p.log());
+    assert!(p.log().contains("Craw Wurm (6/4) attacks"), "{}", p.log());
 }
 
 #[test]
@@ -3868,7 +3868,7 @@ fn a_cosmic_intervention_brings_the_fallen_back() {
     p.hand(ME, &["Cosmic Intervention", "Pyroclasm"]);
     p.moves(ME, &["cast Cosmic Intervention", "main2", "cast Pyroclasm"]);
     p.run(1);
-    assert_eq!((p.zone(bears), p.log().contains("is destroyed")), (Zone::Battlefield, true), "{}", p.log());
+    assert_eq!((p.zone(bears), p.log().contains("Grizzly Bears is exiled")), (Zone::Battlefield, true), "{}", p.log());
 }
 
 #[test]
@@ -4189,7 +4189,7 @@ fn a_sage_of_hours_wants_five_counters_for_a_turn() {
         p.game.card_mut(sage).counters = vec![(forge_engine::rules::CounterKind::P1P1, counters)];
         p.moves(ME, &["use Sage of Hours"]);
         p.run(2);
-        assert!(p.log().contains(if whose == ME { "Turn 2: me" } else { "Turn 2: you" }), "{}", p.log());
+        assert!(p.log().contains(if whose == ME { "Turn 2, me's turn" } else { "Turn 2, you's turn" }), "{}", p.log());
     }
 }
 
@@ -4379,7 +4379,7 @@ fn a_master_hypnotises_the_weak() {
     p.moves(ME, &["use The Master, Mesmerist"]);
     p.run(1);
     p.run(1);
-    assert!(p.log().contains("Grizzly Bears attacks me"), "{}", p.log());
+    assert!(p.log().contains("Grizzly Bears (2/2) attacks me"), "{}", p.log());
     assert_eq!(p.zone(bears), Zone::Battlefield, "{}", p.log());
 }
 
@@ -4490,7 +4490,7 @@ fn a_timestream_navigator_wants_the_blessing() {
     let pirate = p.field(ME, &["Timestream Navigator"])[0];
     p.moves(ME, &["use Timestream Navigator"]);
     p.run(2);
-    assert!(p.log().contains("Turn 2: me"), "{}", p.log());
+    assert!(p.log().contains("Turn 2, me's turn"), "{}", p.log());
     assert_ne!(p.zone(pirate), Zone::Battlefield, "{}", p.log());
 }
 
@@ -4655,7 +4655,9 @@ fn a_mr_house_rolls_a_die_for_each_treasure() {
     p.field(ME, &["Treasure Token"; 4]);
     p.moves(ME, &["use Mr. House, President and CEO"]);
     p.run(1);
-    let rolls = p.log().lines().find_map(|l| Some(l.strip_prefix("me rolls ")?.split(',').count()));
+    let rolls = p.log().lines().find_map(|l| {
+        Some(l.strip_prefix("me rolls ")?.split([',', ' ']).filter(|n| n.parse::<i32>().is_ok()).count())
+    });
     assert_eq!(rolls, Some(5), "{}", p.log());
 }
 
@@ -4771,6 +4773,6 @@ fn the_replicate_trigger_says_what_it_does() {
         &["cast Twin Drowse", "2", "yes", "Hill Giant", "Grizzly Bears", "Craw Wurm", "Serra Angel", "Hill Giant"],
     );
     p.run(1);
-    assert!(p.log().contains("triggers: Copy Twin Drowse for each time you paid its replicate cost."), "{}", p.log());
+    assert!(p.log().contains("triggers: Copy Twin Drowse for each time you paid its replicate cost"), "{}", p.log());
     assert_eq!(p.log().matches("me copies Twin Drowse").count(), 3, "{}", p.log());
 }

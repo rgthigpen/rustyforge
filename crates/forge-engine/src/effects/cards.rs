@@ -7,6 +7,7 @@ use forge_cards::{ApiType, CoreType};
 use super::{Act, Io};
 use crate::decide::{Choice, Question};
 use crate::events::Arrival;
+use crate::log::Kind;
 use crate::lower::{Aim, Lower, Lowered, Reader, zone};
 use crate::quirks::Quirk;
 use crate::replace::Doing;
@@ -405,9 +406,12 @@ impl Act for Mill {
             if self.to == Zone::Graveyard {
                 top = g.in_graveyard_order(io, &top);
             }
-            g.say(|g| format!("{} mills {} cards", g.player(p).name, top.len()));
             let how = Arrival { how: Some(Moved::Milled), ..Arrival::default() };
             let now = g.move_cards_with(io, &top, self.to, &how)?;
+            if self.to == Zone::Graveyard {
+                let ids: Vec<_> = now.iter().map(|o| o.id).collect();
+                g.said_mill(p, &ids);
+            }
             let cards: Vec<_> = now.iter().map(|o| g.snap(o.id)).collect();
             g.mills_event(p, &cards);
             milled.extend(now);
@@ -489,7 +493,23 @@ impl Act for LookAtTop {
                 g.player_mut(p).scried += 1;
                 g.scry_event(p, top.len() as i32, away.len() as i32);
             }
-            g.say(|g| format!("{} {name}s {n}", g.player(p).name));
+            g.note(Kind::Other, |s| {
+                let mut said = s.player(p).verb(if self.surveil { "surveils" } else { "scries" }).text(format!(" {n}"));
+                let mut sep = ": ";
+                if !stay.is_empty() {
+                    said = said.t(sep).text(format!("{} on top", stay.len()));
+                    sep = ", ";
+                }
+                if !away.is_empty() {
+                    said = said.t(sep);
+                    said = if self.surveil {
+                        said.cards(&away).t(" into the graveyard")
+                    } else {
+                        said.text(format!("{} on the bottom", away.len()))
+                    };
+                }
+                said
+            });
         }
         Ok(())
     }
@@ -518,7 +538,7 @@ impl Act for Explore {
                 let top = g.player(p).library.first().copied();
                 let land = top.is_some_and(|id| g.card(id).rules.is(CoreType::Land));
                 if let Some(id) = top {
-                    g.say(|g| format!("{} explores and reveals {}", g.name(o.id), g.name(id)));
+                    g.note(Kind::Other, |s| s.card(o.id).verb("explores").t(" and reveals ").real(id));
                     g.reveal_cards(&[id]);
                     if land {
                         g.move_cards(io, &[id], Zone::Hand)?;

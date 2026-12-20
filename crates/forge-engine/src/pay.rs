@@ -10,6 +10,7 @@ use crate::chars::shares;
 use crate::cost::{Bill, Of, Owed, waits_for_targets};
 use crate::decide::{Agent, Choice, Paying, Question, Wanted};
 use crate::events::Arrival;
+use crate::log::Kind;
 use crate::mana::{ManaUse, Plan, Spend};
 use crate::quirks::Quirk;
 use crate::replace::{Attempt, Doing, What as About};
@@ -1072,7 +1073,7 @@ impl Game {
                 note(self, Paid::Revealed, &cards);
                 self.reveal_cards(&cards);
                 for id in &cards {
-                    self.say(|g| format!("{} reveals {}", g.player(p).name, g.name(*id)));
+                    self.note(Kind::Other, |s| s.player(p).verb("reveals").t(" ").real(*id));
                 }
             }
             Pay::Counters(kind, what) => {

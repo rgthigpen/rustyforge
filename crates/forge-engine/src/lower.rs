@@ -435,7 +435,62 @@ impl<'a> Lower<'a> {
     /// `CARDNAME` stays in the text of an ability that other cards get.
     pub(crate) fn text(self, text: Option<&str>) -> String {
         let text = text.unwrap_or_default();
-        if self.giving > 0 { text.to_owned() } else { text.replace("CARDNAME", &self.face.name) }
+        if self.giving > 0 {
+            return text.to_owned();
+        }
+        text.replace("CARDNAME", &self.face.name).replace("NICKNAME", nickname(&self.face.name))
+    }
+
+    /// The text of a triggered ability. "ABILITY" in it stands for what the effect says that it does: its modes, or its
+    /// own words. Java: `Trigger.replaceAbilityText`
+    fn trigger_text(self, r: &Reader<'_>) -> String {
+        let text = self.text(r.get("TriggerDescription"));
+        if !text.contains("ABILITY") {
+            return text;
+        }
+        match r.peek("Execute").and_then(|name| self.says(name)) {
+            Some(what) => text.replace("ABILITY", self.text(Some(&what)).trim_end_matches('.')),
+            None => text.replace(", ABILITY", "").replace("ABILITY", "").trim().to_owned(),
+        }
+    }
+
+    /// What the effect of this name says that it does, from a small letter: the modes to choose from if there are any
+    /// in it, or the first words that it or what follows has.
+    fn says(self, name: &str) -> Option<String> {
+        let (mut own, mut next) = (None, Some(name));
+        // scripts are short: this only ends what would go round in a circle
+        for _ in 0..8 {
+            let Some(SVar::Ability(a)) = next.and_then(|name| self.face.svars.get(name)) else { break };
+            if let Some(modes) = a.params.get("Choices").filter(|_| a.api == ApiType::Charm) {
+                let max = a.params.get("CharmNum").unwrap_or("1");
+                let min = a.params.get("MinCharmNum").unwrap_or(max);
+                let word = |n: &str| match n {
+                    "1" => "one".to_owned(),
+                    "2" => "two".to_owned(),
+                    "3" => "three".to_owned(),
+                    n if n.parse::<u32>().is_ok() => n.to_owned(),
+                    _ => "any number".to_owned(),
+                };
+                let modes: Vec<String> =
+                    modes.split(',').map(|m| self.description(m).trim_end_matches('.').to_owned()).collect();
+                let choose = match (min, max) {
+                    (min, max) if min == max => word(max),
+                    ("0", max) => format!("up to {}", word(max)),
+                    (min, _) => format!("{} or more", word(min)),
+                };
+                return Some(format!("choose {choose} \u{2014} {}", modes.join("; or ")));
+            }
+            own = own.or_else(|| a.params.get("SpellDescription"));
+            next = a.params.get("SubAbility").or_else(|| a.params.get("Execute"));
+        }
+        let own = own?.trim();
+        let first = own.chars().next()?;
+        // a name keeps its capital
+        Some(if own.starts_with("CARDNAME") || own.starts_with("NICKNAME") {
+            own.to_owned()
+        } else {
+            format!("{}{}", first.to_lowercase(), &own[first.len_utf8()..])
+        })
     }
 
     /// The card without any abilities.
@@ -3567,7 +3622,7 @@ impl<'a> Lower<'a> {
                 None => None,
                 Some(n) => Some(n.parse().map_err(|_| r.bad("ActivationLimit", n))?),
             },
-            text: self.text(r.get("TriggerDescription")),
+            text: self.trigger_text(r),
             zones,
             once: r.get("OneOff").is_some(),
             immediate,
@@ -4155,6 +4210,17 @@ impl Effect {
             next: None,
         }
     }
+}
+
+/// What a card calls itself in its text: "Hylda of the Icy Crown" is "Hylda". Java: `Lang.getNickName`
+pub(crate) fn nickname(name: &str) -> &str {
+    if let Some((first, _)) = name.split_once(',').or_else(|| name.split_once(':')) {
+        return first;
+    }
+    let mut words = name.split(' ');
+    let first = words.next().unwrap_or(name);
+    // "Dr. Beverly Crusher" is not "Dr."
+    if first.ends_with('.') { words.next().unwrap_or(first) } else { first }
 }
 
 pub(crate) fn simple(op: Op) -> Arc<Effect> {

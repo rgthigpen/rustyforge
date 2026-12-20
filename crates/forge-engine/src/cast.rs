@@ -14,6 +14,7 @@ use crate::effects::play::{Price, Terms};
 use crate::events::{Arrival, By};
 use crate::filters::Fact;
 use crate::layers::Casting;
+use crate::log::{Kind, Say};
 use crate::looks::Look;
 use crate::mana::ManaUse;
 use crate::quirks::Quirk;
@@ -623,7 +624,10 @@ impl Game {
         let land = self.snap(id);
         self.past_mut(p).lands.push(land);
         self.use_permit(way.permit);
-        self.say(|g| format!("{} plays {}", g.player(p).name, g.as_face(id, way.face).rules.name));
+        self.note(Kind::Zone, |s| {
+            let name = s.g.as_face(id, way.face).rules.name.clone();
+            s.player(p).verb("plays").t(" ").named(id, &name)
+        });
         let by = Some((By::Land, p));
         let how = Arrival {
             face: Some(way.face),
@@ -963,8 +967,26 @@ impl Game {
         self.card_mut(id).paid_when_cast.clone_from(&ctx.paid);
         ctx.counters_paid = receipt.counters;
         ctx.life_paid = receipt.life;
-        let aimed = self.aimed(&steps);
-        self.say(|g| format!("{} casts {}{aimed}", g.player(p).name, g.name(id)));
+        let aimed: Vec<Target> = steps.iter().flat_map(|s| &s.targets).copied().collect();
+        let (x, free) = (cost.x.is_some().then_some(ctx.x), terms.is_some_and(|t| t.price == Price::Free));
+        let key = self.card(id).timestamp;
+        let modes = if self.log.is_some() { crate::log::with_modes("", &steps) } else { String::new() };
+        self.note(Kind::Cast, |s| {
+            let said = s.player(p).verb("casts");
+            // the card is face down on the stack, which its controller knows
+            if face.is_down() {
+                let said = cast_how(said.t(" a face-down card"), alt, x, free, &aimed);
+                let own = cast_how(
+                    said.own(vec![p]).player(p).verb("casts").t(" ").real(id).t(" face down"),
+                    alt,
+                    x,
+                    free,
+                    &aimed,
+                );
+                return own.item(key);
+            }
+            cast_how(said.t(" ").card(id), alt, x, free, &aimed).ability(id, &modes).item(key)
+        });
         let item = StackItem {
             spell: Some(id),
             lost_card: false,
@@ -1074,7 +1096,6 @@ impl Game {
             self.card_mut(id).loyal_twice = true;
         }
         if ability.immediate {
-            self.say(|g| format!("{}: {}", g.player(p).name, ability.text));
             self.run_steps(io, &mut ctx, &steps, 0, &ability.text)?;
             self.refresh();
             self.unfreeze(io)?;
@@ -1086,8 +1107,7 @@ impl Game {
         let source = self.snap(id);
         let targets = steps.iter().flat_map(|s| &s.targets).copied().collect();
         self.annals.used.push(Used { ability: Arc::clone(&ability), source, by: p, targets });
-        let aimed = self.aimed(&steps);
-        self.say(|g| format!("{} activates {}{aimed}", g.player(p).name, g.name(id)));
+        let aimed: Vec<Target> = steps.iter().flat_map(|s| &s.targets).copied().collect();
         let x = ctx.x;
         let item = StackItem {
             spell: None,
@@ -1107,6 +1127,12 @@ impl Game {
         }
         self.stack.push(item);
         self.number_top();
+        let key = self.stack.last().map_or(0, |top| top.ctx.item);
+        let text = self.stack.last().filter(|_| self.log.is_some());
+        let text = text.map_or_else(String::new, |top| crate::log::with_modes(&ability.text, &top.steps));
+        self.note(Kind::Activate, |s| {
+            s.player(p).verb("activates").t(" ").card(id).aimed(&aimed).ability(id, &text).item(key)
+        });
         self.rode_event(id, &ability, &riders);
         self.show_stacked(io, p);
         self.activated_event();
@@ -1218,11 +1244,6 @@ impl Game {
         let choices = amounts.iter().copied().map(Choice::Number).collect();
         let picked = self.ask(io, p, Question::X, Some(ctx.source.obj.id), choices, 1, 1)?;
         Ok(picked.first().map_or(0, |i| amounts[*i]))
-    }
-
-    fn aimed(&self, steps: &[Step]) -> String {
-        let names: Vec<_> = steps.iter().flat_map(|s| &s.targets).map(|t| self.target_name(*t)).collect();
-        if names.is_empty() { String::new() } else { format!(" targeting {}", names.join(", ")) }
     }
 
     // --- targets ---
@@ -1923,4 +1944,42 @@ fn describe(f: &Filter) -> String {
         base => format!("{base:?}").to_lowercase(),
     });
     names.collect::<Vec<_>>().join(" or ")
+}
+
+/// How a spell is cast when it is not the usual way: " with flashback", " for X=3", " without paying its mana cost".
+fn cast_how<'a>(s: Say<'a>, alt: Option<Alt>, x: Option<i32>, free: bool, aimed: &[Target]) -> Say<'a> {
+    let how = alt.and_then(|alt| {
+        Some(match alt {
+            Alt::Flashback => " with flashback",
+            Alt::Foretold => " from foretell",
+            Alt::Escape => " with escape",
+            Alt::Overload => " with overload",
+            Alt::Evoke => " with evoke",
+            Alt::Dash => " with dash",
+            Alt::Blitz => " with blitz",
+            Alt::Madness => " with madness",
+            Alt::Disturb => " with disturb",
+            Alt::Bestow => " with bestow",
+            Alt::Retrace => " with retrace",
+            Alt::Harmonize => " with harmonize",
+            Alt::Prototype => " as a prototype",
+            Alt::Cleave => " with cleave",
+            Alt::Surge => " with surge",
+            Alt::Spectacle => " with spectacle",
+            Alt::Prowl => " with prowl",
+            Alt::Emerge => " with emerge",
+            Alt::Awaken => " with awaken",
+            Alt::Entwine => " with entwine",
+            Alt::Buyback => " with buyback",
+            Alt::Plotted => " from plot",
+            Alt::Freerunning => " with freerunning",
+            Alt::Impending => " with impending",
+            Alt::Warp => " with warp",
+            _ => return None,
+        })
+    });
+    let s = if let Some(how) = how { s.t(how) } else { s };
+    let s = if let Some(x) = x { s.text(format!(" for X={x}")) } else { s };
+    let s = if free { s.t(" without paying its mana cost") } else { s };
+    s.aimed(aimed)
 }

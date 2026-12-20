@@ -9,6 +9,7 @@ use crate::chars::mana_value;
 use crate::decide::{Choice, Question, Wanted};
 use crate::lasting::Until;
 use crate::layers::What;
+use crate::log::Kind;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::replace::Doing;
 use crate::rules::{Amount, CardRules, CounterKind, Defined, Duration, Effect, Op};
@@ -236,7 +237,7 @@ impl Act for Clash {
         };
         for (p, id) in tops {
             let Some(id) = id else { continue };
-            g.say(|g| format!("{} reveals {}", g.player(p).name, g.name(id)));
+            g.note(Kind::Other, |s| s.player(p).verb("reveals").t(" ").real(id));
             g.reveal_cards(&[id]);
             let choices = vec![Choice::Text("top".to_owned()), Choice::Text("bottom".to_owned())];
             let bottom = g.ask(io, p, Question::Choose(Wanted::Either), Some(id), choices, 1, 1)? == [1];
@@ -290,7 +291,7 @@ impl Act for Goad {
                 }
                 continue;
             }
-            g.say(|g| format!("{} goads {}", g.player(ctx.you).name, g.name(o.id)));
+            g.note(Kind::Other, |s| s.player(ctx.you).verb("goads").t(" ").card(o.id));
             let host = ctx.source.obj;
             let until = match self.duration {
                 // Java does not ask whether it can begin: Vislor Turlough is another player's by now

@@ -10,7 +10,7 @@ use forge_engine::state::Reign;
 const FOURTH: forge_engine::PlayerId = forge_engine::PlayerId(3);
 
 fn said(p: &Position, line: &str) -> bool {
-    p.game.log.as_deref().unwrap_or_default().iter().any(|l| l == line)
+    p.game.log.as_deref().unwrap_or_default().iter().any(|l| l.to_string() == line)
 }
 
 #[test]

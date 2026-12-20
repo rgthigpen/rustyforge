@@ -88,6 +88,8 @@ struct Repeat {
 /// Java: `ChooseGenericEffect`.
 #[derive(Debug)]
 struct Generic {
+    /// Only the one who chooses knows what. Only for the log.
+    secret: bool,
     who: Defined,
     /// What each does and says, and when it can be chosen.
     choices: Vec<(Arc<Effect>, String, Vec<Condition>)>,
@@ -228,7 +230,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             // for what people see
             r.get("ShowChoice");
             r.get("ShowCurrentCard");
-            r.get("Secretly");
+            let secret = r.get("Secretly").is_some();
             r.get("Guess");
             let who = match r.get("Defined") {
                 Some(d) => {
@@ -244,6 +246,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 Ok((effect, l.description(name), conditions))
             });
             Arc::new(Generic {
+                secret,
                 who,
                 choices: choices.collect::<Lowered<_>>()?,
                 fallback: nested("FallbackAbility")?,
@@ -265,6 +268,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
 /// These players choose one of these effects, or get the last one if they can choose none.
 pub(crate) fn either(who: Defined, choices: Vec<(Arc<Effect>, String)>, fallback: Arc<Effect>) -> Arc<dyn Act> {
     Arc::new(Generic {
+        secret: false,
         offered: None,
         sets_mode: false,
         who,
@@ -569,6 +573,15 @@ impl Act for Generic {
                     }
                     picked
                 };
+                for i in &picked {
+                    let text = open[*i].1.clone();
+                    let name = g.card(ctx.source.obj.id).rules.name.clone();
+                    g.said_choice(
+                        p,
+                        &format!("\u{201c}{}\u{201d}", crate::log::in_own_words(&text, &name)),
+                        self.secret,
+                    );
+                }
                 let mode = picked.last().map(|i| open[*i].1.clone()).filter(|_| self.sets_mode);
                 if mode.is_some() {
                     g.chosen_mut(ctx).mode = mode;

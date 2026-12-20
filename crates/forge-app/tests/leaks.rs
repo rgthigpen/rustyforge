@@ -64,6 +64,15 @@ pub fn run(games: usize, threads: usize, offset: usize) -> Found {
                         f.0.push(format!("game {seed}: {} ended: {}", r.name, r.ended));
                     }
                     f.3 += r.bytes;
+                    // the log came, and each entry is words and nothing else: a kind, parts, and no number of a card
+                    if r.log.is_empty() {
+                        f.0.push(format!("game {seed}: {} was told no log", r.name));
+                    }
+                    for e in &r.log {
+                        if e["k"].as_str().is_none() || !e["p"].is_array() || e.get("id").is_some() {
+                            f.0.push(format!("game {seed}: {} got a strange log entry {e}", r.name));
+                        }
+                    }
                 }
                 f.0.extend(dog.bad().into_iter().map(|b| format!("game {seed}: {b}")));
                 for (k, v) in dog.counts() {

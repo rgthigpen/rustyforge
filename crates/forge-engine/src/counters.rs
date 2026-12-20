@@ -10,6 +10,7 @@ use forge_cards::{CoreType, TriggerType};
 use crate::effects::{Act, Io};
 use crate::lasting::Until;
 use crate::layers::What;
+use crate::log::Kind;
 use crate::lower::{activated, simple};
 use crate::replace::{self, Attempt, Occasion, Outcome, Replacement};
 use crate::rules::{
@@ -251,7 +252,7 @@ impl Game {
                 Target::Player(p) => change(&mut self.player_mut(*p).counters, kind, *n),
                 Target::Ability(_) => {}
             }
-            self.say(|g| format!("{n} {} on {}", kind.name(), g.target_name(*t)));
+            self.note(Kind::Other, |s| s.target(*t).verb("gets").text(counters_said(*n, kind)));
             self.counters_added(*t, kind, *n, by);
         }
         if together.is_empty() {
@@ -348,6 +349,7 @@ impl Game {
         }
         let suspended = self.is_suspended(id);
         self.raise_counters(id, kind, -n);
+        self.note(Kind::Other, |s| s.card(id).verb("loses").text(counters_said(n, kind)));
         let after = self.snap(id);
         self.annals.removed.push((kind.clone(), t, Some(after), n));
         let cause = |g: &Self, amount: i32| {
@@ -444,4 +446,15 @@ impl Game {
             self.happen_watched(TriggerType::TapAll, cause);
         }
     }
+}
+
+/// " two +1/+1 counters", " an age counter".
+pub(crate) fn counters_said(n: i32, kind: &crate::rules::CounterKind) -> String {
+    let words = ["no", "", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+    let name = kind.said();
+    if n == 1 {
+        return format!(" {} counter", crate::log::with_article(&name));
+    }
+    let count = usize::try_from(n).ok().and_then(|n| words.get(n)).map_or_else(|| n.to_string(), |w| (*w).to_owned());
+    format!(" {count} {name} counters")
 }

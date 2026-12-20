@@ -6,6 +6,7 @@ use forge_cards::ApiType;
 
 use super::{Act, Io};
 use crate::decide::{Choice, Question};
+use crate::log::Kind;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{Defined, Filter, Op, TargetSpec, Zone};
 use crate::state::{Ctx, Game, PlayerId, StackItem, Step, Target};
@@ -167,8 +168,8 @@ impl Act for ChangeTargets {
                     }
                 }
             }
-            let names: Vec<_> = g.stack[at].steps.iter().flat_map(|s| &s.targets).map(|t| g.target_name(*t)).collect();
-            g.say(|_| format!("{name} now targets {}", names.join(", ")));
+            let now: Vec<Target> = g.stack[at].steps.iter().flat_map(|s| &s.targets).copied().collect();
+            g.note(Kind::Other, |s| s.text(name.to_string()).t(" now targets ").list(&now));
             let (by, number) = (g.stack[at].ctx.you, g.stack[at].ctx.item);
             let cards = new_ones.iter().filter_map(|t| if let Target::Card(o) = t { Some(*o) } else { None });
             g.notice_targets(by, number, cards.collect());

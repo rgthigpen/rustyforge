@@ -670,12 +670,6 @@ fn choosing(library: &Library, out: &Path) -> Vec<String> {
     for name in ["Lightning Bolt", "Searing Blaze", "Mountain", "Skewer the Critics"] {
         put(&mut game, them, name, Zone::Hand);
     }
-    game.log = Some(vec![
-        "You plays Island".to_owned(),
-        "You casts Thought-Knot Seer".to_owned(),
-        "Opponent plays Mountain".to_owned(),
-        "You draws a card".to_owned(),
-    ]);
     let named = |game: &Game, zone: Zone, who: PlayerId, name: &str| -> Option<forge_engine::state::CardId> {
         let p = game.player(who);
         let list = match zone {
@@ -797,7 +791,138 @@ fn choosing(library: &Library, out: &Path) -> Vec<String> {
     let board = view::board(&game, me, None);
     write("ask-23-won", json!({ "over": "You won on turn 9.", "board": board }));
     write("ask-24-lost", json!({ "over": "Opponent won on turn 7.", "board": board }));
+    // a game with a rich log: the board says how many entries there are, and the page asks for them (`game_log`)
+    let log = rich_log();
+    let mut with_log = board.clone();
+    with_log["log_len"] = json!(log.len());
+    write("ask-25-log", json!({ "over": "You won on turn 9.", "board": with_log, "log_entries": log }));
     written
+}
+
+/// A log as the page gets it (`src/view/log.rs`): a counterspell, a fizzle, a trigger, an ability, a combat with blocks and
+/// a table of four.
+fn rich_log() -> Vec<Value> {
+    let me = |s: &str| json!({ "p": s, "s": 0, "me": true });
+    let who = |s: &str, i: u8| json!({ "p": s, "s": i });
+    let card = |s: &str| json!({ "c": s, "img": format!("c|{s}|") });
+    let mut out: Vec<Value> = Vec::new();
+    let mut put = |k: &str, parts: Vec<Value>, i: u32, u: u32, t: u32, f: &str, d: Option<&str>| {
+        let mut e = json!({ "k": k, "p": parts, "t": t, "f": f });
+        if i != 0 {
+            e["i"] = json!(i);
+        }
+        if u != 0 {
+            e["u"] = json!(u);
+        }
+        if let Some(d) = d {
+            e["d"] = json!(d);
+        }
+        out.push(e);
+    };
+    let t = |s: &str| json!(s);
+    put("turn", vec![t("Turn 7, "), t("Bo's turn")], 0, 0, 7, "Untap", None);
+    put("draw", vec![who("Bo", 1), t(" draws a card")], 0, 0, 7, "Draw", None);
+    put("zone", vec![who("Bo", 1), t(" plays "), card("Mountain")], 0, 0, 7, "Main1", None);
+    put(
+        "cast",
+        vec![who("Bo", 1), t(" casts "), card("Lightning Bolt"), t(" targeting "), card("Grizzly Bears")],
+        1,
+        0,
+        7,
+        "Main1",
+        None,
+    );
+    put(
+        "cast",
+        vec![me("You"), t(" cast "), card("Counterspell"), t(" targeting "), card("Lightning Bolt")],
+        2,
+        0,
+        7,
+        "Main1",
+        None,
+    );
+    put("resolve", vec![card("Counterspell"), t(" resolves")], 2, 0, 7, "Main1", None);
+    put("counter", vec![card("Lightning Bolt"), t(" is countered by "), card("Counterspell")], 1, 2, 7, "Main1", None);
+    put("cast", vec![who("Bo", 1), t(" casts "), card("Elvish Visionary")], 3, 0, 7, "Main1", None);
+    put("resolve", vec![card("Elvish Visionary"), t(" resolves")], 3, 0, 7, "Main1", None);
+    put(
+        "trigger",
+        vec![card("Elvish Visionary"), t(" triggers")],
+        4,
+        0,
+        7,
+        "Main1",
+        Some("When Elvish Visionary enters the battlefield, draw a card"),
+    );
+    put("resolve", vec![card("Elvish Visionary"), t("'s trigger resolves")], 4, 0, 7, "Main1", None);
+    put("draw", vec![who("Bo", 1), t(" draws a card")], 0, 4, 7, "Main1", None);
+    put(
+        "activate",
+        vec![who("Di", 3), t(" activates "), card("Prodigal Sorcerer"), t(" targeting "), me("you")],
+        5,
+        0,
+        7,
+        "Main1",
+        Some("Prodigal Sorcerer deals 1 damage to any target"),
+    );
+    put(
+        "cast",
+        vec![who("Cy", 2), t(" casts "), card("Murder"), t(" targeting "), card("Wall of Wood")],
+        6,
+        0,
+        7,
+        "Main1",
+        None,
+    );
+    put("zone", vec![card("Wall of Wood"), t(" dies")], 0, 0, 7, "Main1", None);
+    put("fizzle", vec![card("Murder"), t(" has no legal target left")], 6, 0, 7, "Main1", None);
+    put("resolve", vec![card("Prodigal Sorcerer"), t("'s ability resolves")], 5, 0, 7, "Main1", None);
+    put(
+        "damage",
+        vec![card("Prodigal Sorcerer"), t(" deals 1 damage to "), me("you"), t(" (19 life left)")],
+        0,
+        5,
+        7,
+        "Main1",
+        None,
+    );
+    for _ in 0..8 {
+        put("attack", vec![card("Goblin"), t(" (1/1) attacks "), me("you")], 0, 0, 7, "DeclareAttackers", None);
+    }
+    put("attack", vec![card("Grizzly Bears"), t(" (2/2) attacks "), me("you")], 0, 0, 7, "DeclareAttackers", None);
+    put(
+        "block",
+        vec![card("Wall of Wood"), t(" (0/3) blocks "), card("Grizzly Bears")],
+        0,
+        0,
+        7,
+        "DeclareBlockers",
+        None,
+    );
+    put("block", vec![card("Goblin"), t(" is not blocked")], 0, 0, 7, "DeclareBlockers", None);
+    put(
+        "damage",
+        vec![card("Goblin"), t(" deals 1 damage to "), me("you"), t(" (18 life left)")],
+        0,
+        0,
+        7,
+        "CombatDamage",
+        None,
+    );
+    put(
+        "damage",
+        vec![card("Grizzly Bears"), t(" deals 2 damage to "), card("Wall of Wood")],
+        0,
+        0,
+        7,
+        "CombatDamage",
+        None,
+    );
+    put("turn", vec![t("Turn 8, "), t("your turn")], 0, 0, 8, "Untap", None);
+    put("draw", vec![me("You"), t(" draw "), card("Island")], 0, 0, 8, "Draw", None);
+    put("life", vec![me("You"), t(" gain 3 life (21)")], 0, 0, 8, "Main1", None);
+    put("other", vec![t("It becomes night")], 0, 0, 8, "Main1", None);
+    out
 }
 
 /// What the menus get from the app (`catalog`, `problems`), with Forge's own decks only: `dev/menus`.

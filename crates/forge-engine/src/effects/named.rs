@@ -10,6 +10,7 @@ use crate::decide::{Choice, Question};
 use crate::events::Arrival;
 use crate::lasting::Until;
 use crate::layers::What;
+use crate::log::Kind;
 use crate::lower::{Aim, Lower, Lowered, Reader, simple};
 use crate::mechanics::Marks;
 use crate::poison::rad;
@@ -241,10 +242,11 @@ impl Game {
     fn mill(&mut self, io: Io<'_, '_>, p: PlayerId, n: usize) -> Result<Vec<Arc<crate::state::Snap>>, Stop> {
         let top: Vec<_> = self.player(p).library.iter().take(n).copied().collect();
         let top = self.in_graveyard_order(io, &top);
-        self.say(|g| format!("{} mills {} cards", g.player(p).name, top.len()));
         let how = Arrival { how: Some(Moved::Milled), ..Arrival::default() };
-        let milled: Vec<_> =
-            self.move_cards_with(io, &top, Zone::Graveyard, &how)?.iter().map(|o| self.snap(o.id)).collect();
+        let moved = self.move_cards_with(io, &top, Zone::Graveyard, &how)?;
+        let ids: Vec<_> = moved.iter().map(|o| o.id).collect();
+        self.said_mill(p, &ids);
+        let milled: Vec<_> = moved.iter().map(|o| self.snap(o.id)).collect();
         self.milled_event(p, milled.clone());
         Ok(milled)
     }
@@ -394,7 +396,7 @@ impl Act for Become {
                 g.refresh();
                 let bearer: Vec<_> = bearer.into_iter().map(|id| g.snap(id)).collect();
                 let name = bearer.first().map_or("nobody", |b| b.rules.name.as_str());
-                g.say(|g| format!("the Ring tempts {} and chooses {name}", g.player(you).name));
+                g.note(Kind::Other, |s| s.t("The Ring tempts ").player(you).text(format!(" and chooses {name}")));
                 g.deed_event(Deed::Tempt, you, bearer.clone(), 0);
             }
         }
@@ -509,7 +511,7 @@ impl Game {
                     let shown = self.ask_cards(io, you, Question::Reveal, Some(id), choices, 0, most)?;
                     self.reveal_cards(&shown);
                     for c in &shown {
-                        self.say(|g| format!("{} reveals {}", g.player(you).name, g.name(*c)));
+                        self.note(Kind::Other, |s| s.player(you).verb("reveals").t(" ").real(*c));
                     }
                     counters(CounterKind::P1P1, shown.len() as i32 * n);
                 }

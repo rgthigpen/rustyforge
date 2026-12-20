@@ -34,6 +34,8 @@ pub struct Options {
     pub watch: Option<Watch>,
     /// Gives up waiting after this long without any message.
     pub patience: Duration,
+    /// Asks for the game's log, and keeps what comes (`Report::log`).
+    pub reads_log: bool,
 }
 
 impl Options {
@@ -48,6 +50,7 @@ impl Options {
             prefs: None,
             watch: None,
             patience: Duration::from_secs(120),
+            reads_log: false,
         }
     }
 }
@@ -70,6 +73,17 @@ pub struct Report {
     pub cuts: u32,
     /// The last message that came, cut short: to see where a game stopped.
     pub last: String,
+    /// The entries of the log that it asked for, as they came.
+    pub log: Vec<Value>,
+}
+
+/// Asks for the log from `have` on, at most as often as the host allows.
+fn more_log(client: &Client, have: usize, last: &mut Option<Instant>) {
+    if let Some(t) = last {
+        std::thread::sleep(Duration::from_millis(60).saturating_sub(t.elapsed()));
+    }
+    *last = Some(Instant::now());
+    client.log(u32::try_from(have).unwrap_or(u32::MAX));
 }
 
 /// Plays until the match is over, the bot is out of the room, or nothing comes for `patience`.
@@ -85,6 +99,8 @@ pub fn run(link: Arc<dyn Link>, mut o: Options) -> Report {
     let mut last_q = 0u64;
     let mut conceded = false;
     let mut cut_at = o.cut_every.map(|d| Instant::now() + d);
+    // the log: how much of it was read, whether it is asked for now, and when it was asked for last
+    let (mut have, mut asking, mut asked_at) = (0usize, false, None::<Instant>);
     loop {
         if let (Some(t), Some(every)) = (cut_at, o.cut_every)
             && Instant::now() >= t
@@ -124,7 +140,26 @@ pub fn run(link: Arc<dyn Link>, mut o: Options) -> Report {
             Event::Watch(w) => format!("watch waiting {} away {}", w["waiting"], w["away"]),
             other => describe(other).chars().take(200).collect(),
         };
+        let told = match &ev {
+            Event::Ask(a) => a["board"]["log_len"].as_u64(),
+            Event::Watch(w) => w["board"]["log_len"].as_u64(),
+            Event::Over(o) => o["view"]["log_len"].as_u64(),
+            _ => None,
+        };
+        if o.reads_log && !asking && told.is_some_and(|n| n as usize > have) {
+            asking = true;
+            more_log(&client, have, &mut asked_at);
+        }
         match ev {
+            Event::Log(l) => {
+                let entries = l["entries"].as_array().cloned().unwrap_or_default();
+                have = l["from"].as_u64().unwrap_or(0) as usize + entries.len();
+                report.log.extend(entries);
+                asking = o.reads_log && l["total"].as_u64().is_some_and(|n| n as usize > have);
+                if asking {
+                    more_log(&client, have, &mut asked_at);
+                }
+            }
             Event::Welcome { name } => {
                 report.name = name;
                 if let Some(p) = o.prefs.clone() {
@@ -178,7 +213,8 @@ pub fn run(link: Arc<dyn Link>, mut o: Options) -> Report {
                 report.ended = format!("closed: {why}");
                 break;
             }
-            Event::Away | Event::Back => {}
+            Event::Back => asking = false,
+            Event::Away => {}
         }
     }
     let _ = Reply::Cancel;
@@ -193,6 +229,7 @@ fn describe(ev: &Event) -> String {
         Event::Ask(a) => json!({ "ask": a }).to_string(),
         Event::Watch(w) => json!({ "watch": w }).to_string(),
         Event::Over(o) => json!({ "over": o }).to_string(),
+        Event::Log(l) => json!({ "log": l }).to_string(),
         Event::Verdict { ok, short, long } => {
             json!({ "verdict": { "ok": ok, "short": short, "long": long } }).to_string()
         }

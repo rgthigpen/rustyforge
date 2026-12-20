@@ -9,6 +9,7 @@ use super::change_zone::Host;
 use super::{Act, Io};
 use crate::decide::{Choice, Question};
 use crate::events::Arrival;
+use crate::log::Kind;
 use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind, zone};
 use crate::rules::{Amount, CardRules, CounterKind, Deed, Defined, Face, Filter, Op, Zone};
 use crate::state::{Ctx, Game, PlayerId, Step, Target};
@@ -155,7 +156,7 @@ impl MakeCard {
                 for name in g.chosen(ctx).names.clone() {
                     match g.library.find(&name) {
                         Ok(card) => cards.push(card),
-                        Err(why) => g.say(|_| format!("{name} cannot be made: {why}")),
+                        Err(why) => g.note(Kind::Other, |s| s.text(format!("{name} cannot be made: {why}"))),
                     }
                 }
                 cards
@@ -252,7 +253,10 @@ impl Act for MakeCard {
                 g.card_mut(*id).token_card = self.token_card;
                 // what is made into a hand or library, or face down, is not named
                 let hidden = matches!(self.to, Zone::Hand | Zone::Library) || self.face_down;
-                g.say(|g| format!("{} makes {}", g.player(p).name, if hidden { "a card" } else { g.name(*id) }));
+                g.note(Kind::Zone, |s| {
+                    let said = s.player(p).verb("makes").t(" ");
+                    if hidden { said.t("a card") } else { said.card(*id) }
+                });
             }
             let how = Arrival { tapped: self.tapped, counters: counters.into_iter().collect(), ..Arrival::default() };
             let made = match &self.position {

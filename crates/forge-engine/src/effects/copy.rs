@@ -13,6 +13,7 @@ use crate::continuous::{colors, lost_keywords};
 use crate::decide::{Choice, Question, Wanted};
 use crate::events::Arrival;
 use crate::layers::{Memory, What};
+use crate::log::Kind;
 use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind, zone};
 use crate::mechanics::Marks;
 use crate::replace::Replacement;
@@ -726,7 +727,7 @@ impl Act for Become {
         };
         cards.retain(|o| self.zone.is_none_or(|z| g.card(o.id).zone == z) && !(self.others && of == Some(*o)));
         for o in cards {
-            g.say(|g| format!("{} becomes a copy of {}", g.name(o.id), rules.name));
+            g.note(Kind::Other, |s| s.card(o.id).verb("becomes").t(" a copy of ").named(o.id, &rules.name));
             let card = g.card_mut(o.id);
             let mut memory = Memory {
                 remembered: std::mem::take(&mut card.remembered),

@@ -32,6 +32,9 @@
     // the menu screen in front of the table (menus.js), or null for the table
     screen: "main",
     log: false,
+    // the entries of the game's log that were read, how many there are, where the window was scrolled to and whether it
+    // follows the newest, and how many there were when the last question was answered
+    logs: [], logTotal: 0, logTop: 0, logFollow: true, logSeen: 0, logBusy: false, logAt: 0,
     over: null,
     won: false,
     // the match the game is in: games, played, wins, names, over
@@ -77,6 +80,7 @@
   function sent(command, args) {
     // the answer carries the number of the question it answers; the host drops any other
     args = { ...args, q: ui.ask?.q ?? 0 };
+    ui.logSeen = ui.logs.length;
     ui.ask = null;
     ui.picks = [];
     ui.plan = [];
@@ -1060,17 +1064,191 @@
     return veil;
   }
 
+  // ---- the log -----------------------------------------------------------------------------------------------------
+
+  // the board says how many entries there are; the ones that are not read yet are asked for, one chunk after the other,
+  // never sooner than the host allows
+  function wantLog(board) {
+    const total = board?.log_len;
+    if (total == null) return;
+    // fewer than were read: a new game
+    if (total < ui.logs.length) { ui.logs = []; ui.logSeen = 0; ui.logFollow = true; }
+    ui.logTotal = total;
+    askLog();
+  }
+
+  function askLog() {
+    const from = window.Log.missing(ui.logs, ui.logTotal);
+    if (from < 0 || ui.logBusy) return;
+    ui.logBusy = true;
+    const wait = Math.max(0, 70 - (Date.now() - ui.logAt));
+    setTimeout(() => {
+      ui.logAt = Date.now();
+      invoke("game_log", { from }).then((chunk) => { if (chunk) gotLog(chunk); else setTimeout(() => { ui.logBusy = false; askLog(); }, 3000); })
+        .catch(() => { ui.logBusy = false; });
+    }, wait);
+  }
+
+  function gotLog(chunk) {
+    ui.logBusy = false;
+    ui.logs = window.Log.merge(ui.logs, chunk);
+    ui.logTotal = Math.max(ui.logTotal, chunk.total ?? 0);
+    if (ui.log || settings().log === "beside") draw();
+    askLog();
+  }
+
+  // a line of the log: words, and players and cards that are named in their own ink; pointing at a card shows it
+  function say(parts, where) {
+    const out = el("span", "lg-line");
+    for (const x of parts) {
+      if (typeof x === "string") { out.append(document.createTextNode(x)); continue; }
+      if (x.c != null) {
+        const c = el("span", "lg-card", null, x.c);
+        if (where) {
+          c.onmouseenter = () => showCard(where, x, c);
+          c.onmouseleave = () => hideCard(where);
+        }
+        out.append(c);
+      } else out.append(el("span", "lg-who" + (x.me ? " me" : ""), null, x.p));
+    }
+    return out;
+  }
+
+  // the card that a name in the log is, as it is shown elsewhere: its picture, beside the log
+  function showCard(where, x, from) {
+    hideCard(where);
+    const r = from.getBoundingClientRect(), s = stage.getBoundingClientRect();
+    const k = s.width / 1440;
+    const left = (r.left - s.left) / k < 720 ? 1010 : 70;
+    const top = Math.min(520, Math.max(70, (r.top - s.top) / k - 140));
+    const c = window.Table.card({ name: x.c, img: x.img }, 280, { x: left, y: top }, { layer: where, at: new Map(), lit: new Map(), marks: new Map(), picture: ui.picture });
+    c.classList.add("lg-pic");
+  }
+
+  function hideCard(where) { where.querySelectorAll(".lg-pic").forEach((n) => n.remove()); }
+
+  // one entry as a row: bright if it is new since the last answer, softer if not
+  function row(line, parts, count, where) {
+    const r = el("div", "lg-row" + (line.index >= ui.logSeen ? " new" : ""));
+    if (count) r.append(el("span", "lg-n", null, count + " × "));
+    r.append(say(parts, where));
+    if (line.e.d) r.append(el("div", "lg-text", null, line.e.d));
+    return r;
+  }
+
+  function spellBlock(node, where) {
+    const b = el("div", "lg-block");
+    const head = row(node.cast, node.cast.e.p, null, where);
+    if (node.outcome) {
+      const o = el("span", "lg-out " + node.outcome.kind, null, " — ");
+      o.append(say(node.outcome.parts, where));
+      head.firstChild.append(o);
+    }
+    b.append(head);
+    if (node.below.length) {
+      const under = el("div", "lg-below");
+      for (const l of node.below) under.append(row(l, l.e.p, null, where));
+      b.append(under);
+    }
+    return b;
+  }
+
+  function laterBlock(node, where) {
+    const b = el("div", "lg-block");
+    b.append(row(node.cast, node.cast.e.p, null, where));
+    const under = el("div", "lg-below");
+    for (const l of node.below) under.append(row(l, l.e.p, null, where));
+    b.append(under);
+    return b;
+  }
+
+  function nodeView(n, where) {
+    if (n.type === "spell") return spellBlock(n, where);
+    if (n.type === "later") return laterBlock(n, where);
+    if (n.type === "combat") {
+      const b = el("div", "lg-block lg-combat");
+      for (const a of n.attacks) {
+        const m = window.Log.merged(a.line.e, 1);
+        const r = row(a.line, m.parts, a.n > 1 ? a.n : null, where);
+        for (const bl of a.blocks) {
+          const under = el("div", "lg-below");
+          under.append(row(bl, bl.e.p, null, where));
+          r.append(under);
+        }
+        if (a.unblocked) r.append(el("div", "lg-below lg-soft", null, "not blocked"));
+        b.append(r);
+      }
+      for (const m of n.nodes) b.append(nodeView(m, where));
+      return b;
+    }
+    const m = window.Log.merged(n.line.e, n.n);
+    return row(n.line, m.parts, m.count, where);
+  }
+
+  // made anew only when there is more to read: late in a game it has thousands of lines
+  let logMade = null;
   function logPanel() {
+    if (logMade?.logs === ui.logs && logMade.seen === ui.logSeen) return logMade.veil;
+    logMade = { logs: ui.logs, seen: ui.logSeen, veil: makeLog() };
+    return logMade.veil;
+  }
+
+  function makeLog() {
     const veil = overlay((inner) => {
-      inner.append(el("div", "panel-title", { position: "absolute", left: "40px", top: "24px", fontSize: "40px" }, "Log"));
-      const lines = ui.board?.log ?? [];
-      inner.append(el("div", "log word", { position: "absolute", color: "var(--ink-soft)" }, lines.join("\n")));
+      inner.style.minHeight = "0";
+      const scroll = el("div", "lg-scroll");
+      const turns = window.Log.group(ui.logs);
+      for (const t of turns) {
+        if (t.head) {
+          const h = el("div", "lg-turn");
+          h.append(say(t.head.e.p));
+          scroll.append(h);
+        }
+        for (const n of t.nodes) scroll.append(nodeView(n, inner));
+      }
+      if (!ui.logs.length) scroll.append(el("div", "lg-row"));
+      scroll.onscroll = () => {
+        ui.logTop = scroll.scrollTop;
+        ui.logFollow = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 6;
+      };
+      inner.append(scroll);
       const shut = second("Close", () => { ui.log = false; draw(); });
       Object.assign(shut.style, { position: "absolute", right: "40px", top: "24px", left: "auto", bottom: "auto", width: "auto" });
       inner.append(shut);
     });
     veil.dataset.win = "log";
     return veil;
+  }
+
+  // the panel opens at the newest and follows it, unless it was scrolled away from the end
+  function placeLog() {
+    const scroll = stage.querySelector(".lg-scroll");
+    if (!scroll) return;
+    scroll.scrollTop = ui.logFollow ? scroll.scrollHeight : ui.logTop;
+  }
+
+  // the log at the side of the table: the last lines, the newest at the bottom
+  function besideLog() {
+    const box = el("div", "log-beside");
+    const turns = window.Log.group(ui.logs);
+    const flat = [];
+    for (const t of turns) {
+      if (t.head) flat.push([t.head, null]);
+      const take = (n) => {
+        if (n.type === "spell" || n.type === "later") { flat.push([n.cast, null]); n.below.forEach((l) => flat.push([l, null])); }
+        else if (n.type === "combat") { n.attacks.forEach((a) => { flat.push([a.line, a.n > 1 ? a.n : null]); a.blocks.forEach((b) => flat.push([b, null])); }); n.nodes.forEach(take); }
+        else flat.push([n.line, n.n > 1 ? n.n : null]);
+      };
+      t.nodes.forEach(take);
+    }
+    for (const [l, n] of flat.slice(-14)) {
+      const m = window.Log.merged(l.e, n ?? 1);
+      const r = el("div", "lg-row" + (l.index >= ui.logSeen ? " new" : ""));
+      if (m.count) r.append(el("span", "lg-n", null, m.count + " × "));
+      r.append(say(m.parts));
+      box.append(r);
+    }
+    return box;
   }
 
   let drawn = null;
@@ -1098,18 +1276,18 @@
     back: () => { ui.screen = null; draw(); },
     // a new match: the table is cleared first, since its first question can come before the answer does
     start: (setup) => {
-      ui.board = null; ui.stopWin = null; ui.ask = null; ui.over = null; ui.match = null; ui.status = ""; ui.stops = null;
+      ui.board = null; ui.stopWin = null; ui.ask = null; ui.over = null; ui.match = null; ui.status = ""; ui.stops = null; ui.logs = []; ui.logTotal = 0; ui.logSeen = 0; ui.logFollow = true;
       return invoke("start", { setup }).then(() => { ui.screen = null; draw(); });
     },
     // the person's match of a draft or sealed event
     play: (id) => {
-      ui.board = null; ui.stopWin = null; ui.ask = null; ui.over = null; ui.match = null; ui.status = ""; ui.stops = null;
+      ui.board = null; ui.stopWin = null; ui.ask = null; ui.over = null; ui.match = null; ui.status = ""; ui.stops = null; ui.logs = []; ui.logTotal = 0; ui.logSeen = 0; ui.logFollow = true;
       return invoke("limited_play", { id }).then(() => { ui.screen = null; draw(); });
     },
   };
 
   function nextGame() {
-    ui.board = null; ui.stopWin = null; ui.ask = null; ui.over = null; ui.status = "Shuffling…";
+    ui.board = null; ui.stopWin = null; ui.ask = null; ui.over = null; ui.status = "Shuffling…"; ui.logs = []; ui.logTotal = 0; ui.logSeen = 0; ui.logFollow = true;
     draw();
     invoke("next_game").then(() => { ui.status = ""; draw(); }).catch((e) => { ui.status = String(e); draw(); });
   }
@@ -1157,10 +1335,8 @@
       const sc = score();
       if (sc) stage.append(sc);
     }
-    if (ui.log) stage.append(logPanel());
-    else if (settings().log === "beside" && ui.board?.log?.length) {
-      stage.append(el("div", "log-beside", null, ui.board.log.slice(-14).join("\n")));
-    }
+    if (ui.log) { stage.append(logPanel()); placeLog(); }
+    else if (settings().log === "beside" && ui.logs.length) stage.append(besideLog());
     // the motion: only what changed since the last drawing looks as if it came from elsewhere
     ui.arrowsSeen = drawn.arrowKeys;
     window.Motion.arrows(stage);
@@ -1177,6 +1353,7 @@
     ui.ways = null;
     const who = w.waiting?.name;
     const away = who != null && (w.away ?? []).includes(w.waiting.id);
+    wantLog(w.board);
     ui.board = { ...w.board, waiting: who == null ? null : away ? `${who} is away` : `Waiting for ${who}` };
     ui.status = "";
     draw();
@@ -1186,6 +1363,7 @@
   function asked(a) {
     ui.ask = a;
     ui.board = a.board;
+    wantLog(a.board);
     ui.picks = (a.picked ?? []).slice();
     ui.plan = (a.planned ?? []).slice();
     ui.many = null;
@@ -1214,6 +1392,8 @@
   });
   // while somebody else is asked: the board as it is, and who is waited for where whose turn it is is said
   listen("watch", (e) => watching(e.payload));
+  // entries of the log that a room's host sent
+  listen("log", (e) => gotLog(e.payload));
   // who sits where in a room: nothing is drawn of it until its screens exist
   listen("room", (e) => { ui.room = e.payload; });
   // a deck file dropped on the window goes to the deck builder's import
@@ -1227,6 +1407,7 @@
   listen("over", (e) => {
     ui.ask = null;
     ui.board = e.payload.view;
+    wantLog(ui.board);
     ui.over = e.payload.text;
     ui.won = e.payload.won;
     ui.match = e.payload.match ?? null;
@@ -1288,6 +1469,16 @@
     const does = (what) => name === bound[what] || (what === "molten" && e.key === "Enter") || (what === "back" && e.key === "Escape");
     // what is typed to find a name goes there, except that Escape still closes what is open
     if (typing && e.key !== "Escape") return;
+    // with the log open the keys of the log scroll it, and Enter and Space do not answer what is behind it
+    const scroll = ui.log ? stage.querySelector(".lg-scroll") : null;
+    const move = scroll && { PageUp: -0.9, PageDown: 0.9 }[e.key];
+    if (scroll && (move || e.key === "Home" || e.key === "End")) {
+      e.preventDefault();
+      if (move) scroll.scrollBy(0, move * scroll.clientHeight);
+      else scroll.scrollTop = e.key === "Home" ? 0 : scroll.scrollHeight;
+      return;
+    }
+    if (does("molten") && ui.log) return;
     if (does("molten")) {
       const button = stage.querySelector("#ask .act:not([disabled])");
       if (button) { e.preventDefault(); button.click(); }
@@ -1340,6 +1531,7 @@
       ui.over = a.over;
       ui.won = a.won;
       ui.board = a.board;
+      wantLog(a.board);
       ui.screen = null;
       draw();
     } else if (a?.watch) { watching(a.watch); ui.screen = null; }

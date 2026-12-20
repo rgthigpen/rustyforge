@@ -6,6 +6,7 @@ use forge_cards::{ApiType, CoreType, TriggerType};
 
 use super::{Act, Io};
 use crate::decide::{Choice, Question, Wanted};
+use crate::log::Kind;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{CardRules, Defined, Op, Zone};
 use crate::state::{CardId, Cause, Ctx, Game, PlayerId, Step};
@@ -142,7 +143,7 @@ impl Act for Venture {
                 }
             };
             g.card_mut(dungeon).marks.room = Some(room);
-            g.say(|g| format!("{} enters {}", g.player(p).name, rules.rooms[room].name));
+            g.note(Kind::Other, |s| s.player(p).verb("enters").text(format!(" {}", rules.rooms[room].name)));
             let card = g.snap(dungeon);
             let number = i32::try_from(room).unwrap_or(0);
             let cause = Cause { player: Some(p), amount: number, ..Cause::default() };
@@ -175,7 +176,7 @@ impl Game {
     /// Java: `GameAction.completeDungeon`.
     fn complete_dungeon(&mut self, p: PlayerId, id: CardId) {
         let card = self.snap(id);
-        self.say(|g| format!("{} completes {}", g.player(p).name, card.rules.name));
+        self.note(Kind::Other, |s| s.player(p).verb("completes").t(" ").named(id, &card.rules.name));
         self.player_mut(p).command.retain(|c| *c != id);
         self.player_mut(p).completed.push(Arc::clone(&card));
         let gone = self.card_mut(id);
@@ -214,7 +215,7 @@ impl Game {
             self.pass_initiative(p, Arc::clone(rules));
             self.initiative = Some(p);
         }
-        self.say(|g| format!("{} takes the initiative", g.player(p).name));
+        self.note(Kind::Game, |s| s.player(p).verb("takes").t(" the initiative"));
         self.player_event(TriggerType::TakesInitiative, p, 0, None);
     }
 

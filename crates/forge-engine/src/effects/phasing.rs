@@ -1,5 +1,6 @@
 //! Permanents that phase out and in again.
 
+use crate::log::Kind;
 use crate::watched::{Key, Thing};
 use std::sync::Arc;
 
@@ -121,7 +122,7 @@ impl Game {
         self.collect_triggers(true);
         let after = self.battlefield[at + 1..].to_vec();
         self.battlefield.remove(at);
-        self.say(|g| format!("{} phases out", g.name(id)));
+        self.note(Kind::Zone, |s| s.card(id).verb("phases").t(" out"));
         // links like this one break. Java: `Card.switchPhaseState`
         if let Some(partner) = self.card_mut(id).marks.paired.take() {
             self.card_mut(partner.id).marks.paired = None;
@@ -163,7 +164,7 @@ impl Game {
         let was = self.phased.remove(i);
         let at = self.battlefield.iter().position(|c| was.after.contains(c)).unwrap_or(self.battlefield.len());
         self.battlefield.insert(at, id);
-        self.say(|g| format!("{} phases in", g.name(id)));
+        self.note(Kind::Zone, |s| s.card(id).verb("phases").t(" in"));
         self.card_mut(id).zone = Zone::Battlefield;
         let indirect = |g: &Self, p: &PhasedOut| !p.direct && g.card(p.card).attached_to == Some(id);
         for c in self.phased.iter().filter(|p| indirect(self, p)).map(|p| p.card).collect::<Vec<_>>() {

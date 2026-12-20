@@ -8,6 +8,7 @@ use forge_cards::{CoreType, TriggerType};
 use crate::decide::{Choice, Question};
 use crate::effects::Io;
 use crate::events::Happened;
+use crate::log::Kind;
 use crate::quirks::Quirk;
 use crate::replace::{Applied, Attempt, Layer, Outcome, Replacement, Split, What, applied_as};
 use crate::rules::{CounterKind, Event, Kw, Zone};
@@ -202,7 +203,18 @@ impl Game {
                     _ => continue,
                 };
                 sum += n;
-                self.say(|g| format!("{} deals {n} damage to {}", source.rules.name, g.target_name(*target)));
+                self.note(Kind::Damage, |s| {
+                    let g = s.g;
+                    let said = s.named(source.obj.id, &source.rules.name).verb("deals");
+                    let said = said.text(format!(" {n} damage to ")).target(*target);
+                    match target {
+                        Target::Player(p) => {
+                            let left = g.player(*p).life - lost[usize::from(p.0)];
+                            said.text(format!(" ({left} life left)"))
+                        }
+                        _ => said,
+                    }
+                });
                 self.damage_this_turn.push((source.obj, *target, *n));
                 let (by, snap_then) = (Arc::clone(&source), snap.clone());
                 self.note_damage(crate::annals::Dealt { by, to: *target, snap: snap_then, n: *n, combat });

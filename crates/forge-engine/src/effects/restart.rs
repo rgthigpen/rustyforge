@@ -5,6 +5,7 @@ use std::sync::Arc;
 use forge_cards::ApiType;
 
 use super::{Act, Io};
+use crate::log::Kind;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{Face, Filter, Op, Zone};
 use crate::state::{CardId, Ctx, Game, Player, PlayerId, Step};
@@ -29,7 +30,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, _: &Aim<'_, '_>)
 
 impl Act for Restart {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
-        g.say(|_| "The game begins again".to_owned());
+        g.note(Kind::Game, |s| s.t("The game begins again"));
         g.forget_the_game();
         for p in g.alive() {
             let mut cards: Vec<CardId> =

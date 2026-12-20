@@ -418,7 +418,7 @@ fn a_mystic_barrier_protects_all_but_the_next() {
         let to = if safe { "attack Raging Goblin" } else { "attack Raging Goblin at third" };
         p.moves(ME, &[to]);
         p.run(1);
-        assert!(p.log().contains("Raging Goblin attacks"), "{way} {}", p.log());
+        assert!(p.log().contains("Raging Goblin (1/1) attacks"), "{way} {}", p.log());
     }
 }
 
@@ -502,7 +502,7 @@ fn a_kenessos_looks_one_deeper() {
     p.hand(ME, &["Opt"]);
     p.moves(ME, &["cast Opt"]);
     p.run(1);
-    assert!(p.log().contains("me scrys 2"), "{}", p.log());
+    assert!(p.log().contains("me scries 2"), "{}", p.log());
 }
 
 #[test]
@@ -643,7 +643,7 @@ fn an_aeon_engine_turns_the_order_around() {
     p.field(ME, &["Aeon Engine"]);
     p.moves(ME, &["use Aeon Engine"]);
     p.run(2);
-    assert!(p.log().contains("Turn 2: third"), "{}", p.log());
+    assert!(p.log().contains("Turn 2, third's turn"), "{}", p.log());
 }
 
 // --- what cards do themselves about where they go ---
@@ -1461,7 +1461,7 @@ fn savor_the_moment_gives_a_turn_without_untapping() {
     p.hand(ME, &["Savor the Moment"]);
     p.moves(ME, &["attack Raging Goblin", "main2", "cast Savor the Moment"]);
     p.run(2);
-    assert!(p.log().contains("Turn 2: me") && p.game.card(goblin).tapped, "{}", p.log());
+    assert!(p.log().contains("Turn 2, me's turn") && p.game.card(goblin).tapped, "{}", p.log());
     p.run(2);
     assert!(!p.game.card(goblin).tapped, "{}", p.log());
 }
@@ -1751,7 +1751,7 @@ fn ugins_nexus_gives_a_turn_to_whoever_had_it() {
     p.run(1);
     p.moves(YOU, &["cast Naturalize"]);
     p.run(3);
-    assert!(p.log().contains("Turn 3: me") && p.log().contains("Turn 4: me"), "{}", p.log());
+    assert!(p.log().contains("Turn 3, me's turn") && p.log().contains("Turn 4, me's turn"), "{}", p.log());
 }
 
 /// A Curse that is not on that player yet.
@@ -2215,7 +2215,7 @@ fn night_shift_changes_a_die() {
     };
     let (life, p) = game(&[]);
     let log = p.log();
-    let at = log.find("rolls [").expect("a die is rolled") + "rolls [".len();
+    let at = log.find(" rolls ").expect("a die is rolled") + " rolls ".len();
     let n: i32 = log[at..=at].parse().expect("one die");
     assert_eq!(life, 20, "{log}");
     for (way, then) in [("increase", n + 1), ("decrease", n - 1)] {
@@ -2408,7 +2408,7 @@ fn monitor_monitor_rolls_again() {
     };
     let rolled = |p: &Position| {
         let log = p.log();
-        let at = log.find("rolls [").expect("a die is rolled") + "rolls [".len();
+        let at = log.find(" rolls ").expect("a die is rolled") + " rolls ".len();
         log[at..=at].to_owned()
     };
     let p = game(&[]);
@@ -2416,7 +2416,7 @@ fn monitor_monitor_rolls_again() {
     let n = rolled(&p);
     // once each turn, so the second die stays
     let p = game(&[&format!("then {n}"), "use Chicken à la King"]);
-    assert_eq!(p.log().matches("Monitor Monitor: me has [").count(), 1, "{}", p.log());
+    assert_eq!(p.log().matches("Monitor Monitor: me has ").count(), 1, "{}", p.log());
     let tapped = p.game.battlefield.iter().filter(|id| p.game.card(**id).tapped).count();
     assert_eq!(tapped, 3, "{}", p.log());
 }
@@ -2556,7 +2556,7 @@ fn ghost_ark_gives_unearth() {
     let golem = p.put(ME, Zone::Graveyard, &["Emblazoned Golem"])[0];
     p.moves(ME, &["use Ghost Ark", "Hill Giant", "use Emblazoned Golem"]);
     p.run(1);
-    assert!(p.log().contains("Emblazoned Golem goes to Battlefield") || p.zone(golem) == Zone::Exile, "{}", p.log());
+    assert!(p.log().contains("Emblazoned Golem enters the battlefield") || p.zone(golem) == Zone::Exile, "{}", p.log());
 }
 
 #[test]

@@ -8,6 +8,7 @@ use forge_cards::{ApiType, CoreType};
 use super::{Act, Io};
 use crate::decide::{Choice, Question};
 use crate::events::{Arrival, Joins};
+use crate::log::Kind;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{CardRules, Face, Op, Trigger, Zone};
 use crate::state::{CardId, Ctx, Game, Obj, Step, Target};
@@ -61,7 +62,7 @@ impl Act for Meld {
         if !(ready(source.id, &self.primary) && ready(other, &self.secondary)) {
             return Ok(());
         }
-        g.say(|g| format!("{} and {} meld", g.name(source.id), g.name(other)));
+        g.note(Kind::Other, |s| s.card(source.id).t(" and ").card(other).t(" meld"));
         let owner = g.card(other).owner;
         g.zone_list(owner, Zone::Exile).into_iter().for_each(|l| l.retain(|c| *c != other));
         let c = g.card_mut(other);
@@ -89,7 +90,7 @@ impl Act for Mutate {
         let question = Question::Find("which one is on top".to_owned());
         let top = g.ask_cards(io, g.card(host).controller, question, Some(host), choices, 1, 1)?;
         let below = target.id;
-        g.say(|g| format!("{} mutates with {}", g.name(host), g.name(below)));
+        g.note(Kind::Other, |s| s.card(host).verb("mutates").t(" with ").card(below));
         if g.card(below).merged.is_empty() {
             let c = g.card_mut(below);
             (c.merged, c.own_token) = (vec![below], c.token);

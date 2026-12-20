@@ -9,6 +9,7 @@ use forge_cards::script::Layout;
 use super::{Act, Io};
 use crate::chars::creature_types;
 use crate::decide::{Choice, Question, Wanted};
+use crate::log::Kind;
 use crate::lower::{Aim, Lower, Lowered, Reader, zone};
 use crate::rules::{Amount, Defined, Effect, Face, Filter, Op, Zone};
 use crate::state::{CardId, Ctx, Game, Obj, PlayerId, Step, Target};
@@ -63,6 +64,8 @@ enum Apart {
 /// Java: `ChoosePlayerEffect`.
 #[derive(Debug)]
 struct ChoosePlayer {
+    /// Only the one who chooses knows whom. Only for the log.
+    secret: bool,
     who: Defined,
     choices: Defined,
     at_random: bool,
@@ -84,6 +87,8 @@ struct ChooseSource {
 /// Java: `ChooseTypeEffect`.
 #[derive(Debug)]
 struct ChooseType {
+    /// Only the one who chooses knows what. Only for the log.
+    secret: bool,
     who: Defined,
     types: Vec<String>,
     /// Those of certain cards instead.
@@ -367,9 +372,9 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             })
         }
         ApiType::ChoosePlayer => Arc::new(ChoosePlayer {
+            secret: r.get("Secretly").is_some(),
             who: {
-                // a secret is only one for people, until a cost reveals it, and the rest is only whether others are told
-                r.get("Secretly");
+                // the rest is only whether others are told
                 r.get("DontNotify");
                 aim.targets_first("You")?
             },
@@ -388,9 +393,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         }),
         ApiType::ChooseType => {
             // only for people and Forge's AI
-            for key in ["ETB", "Secretly"] {
-                r.get(key);
-            }
+            r.get("ETB");
+            let secret = r.get("Secretly").is_some();
             let from = match r.need("Type")? {
                 "CreatureInTargetedDeck" => Some(TypesOf::Decks),
                 "Shared" => Some(TypesOf::Shared(l.defined(r.need("TypesFromDefined")?)?)),
@@ -431,6 +435,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 return Err("param ChooseType TypesFromDefined".to_owned());
             }
             Arc::new(ChooseType {
+                secret,
                 who: aim.who("You")?,
                 types,
                 from,
@@ -778,6 +783,7 @@ impl Act for Parity {
             let question = Question::Choose(Wanted::Either);
             let odd = g.ask(io, p, question, Some(ctx.source.obj.id), choices, 1, 1)? == [0];
             g.chosen_mut(ctx).odd = Some(odd);
+            g.said_choice(p, if odd { "odd" } else { "even" }, false);
         }
         Ok(())
     }
@@ -876,10 +882,10 @@ impl Act for Name {
                     g.random_one("ChooseCardNameEffect", &all)
                 };
                 if let Some(i) = picked {
-                    g.say(|g| format!("{} names {}", g.player(p).name, names[i]));
+                    g.note(Kind::Other, |s| s.player(p).verb("names").text(format!(" {}", names[i])));
                     g.chosen_mut(ctx).names.push(names[i].clone());
                 } else {
-                    g.say(|g| format!("{}: there is no such card to name", g.name(ctx.source.obj.id)));
+                    g.note(Kind::Other, |s| s.card(ctx.source.obj.id).t(": there is no such card to name"));
                 }
                 continue;
             }
@@ -890,7 +896,7 @@ impl Act for Name {
             if self.at_random {
                 let all: Vec<_> = (0..names.len()).collect();
                 if let Some(i) = g.random_one("ChooseCardNameEffect", &all) {
-                    g.say(|g| format!("{} names {}", g.player(p).name, names[i]));
+                    g.note(Kind::Other, |s| s.player(p).verb("names").text(format!(" {}", names[i])));
                     g.chosen_mut(ctx).names.push(names[i].clone());
                 }
                 continue;
@@ -898,7 +904,7 @@ impl Act for Name {
             let question = Question::Choose(Wanted::Name);
             let picked = g.ask(io, p, question, Some(ctx.source.obj.id), choices.collect(), 1, 1)?;
             if let Some(i) = picked.first() {
-                g.say(|g| format!("{} names {}", g.player(p).name, names[*i]));
+                g.note(Kind::Other, |s| s.player(p).verb("names").text(format!(" {}", names[*i])));
                 g.chosen_mut(ctx).names.push(names[*i].clone());
                 g.player_mut(p).named.clone_from(&names[*i]);
             }
@@ -967,6 +973,8 @@ impl Act for ChoosePlayer {
                 continue;
             };
             g.chosen_mut(ctx).player = Some(chosen);
+            let name = g.player(chosen).name.clone();
+            g.said_choice(p, &name, self.secret);
             if self.forget_others {
                 g.forget_all(ctx);
             }
@@ -1030,6 +1038,7 @@ impl ChooseType {
             let question = Question::Choose(Wanted::Type);
             let picked = g.ask(io, p, question, Some(ctx.source.obj.id), choices, 1, 1)?;
             let picked = picked.first().map(|i| types[*i].clone());
+            picked.iter().for_each(|t| g.said_choice(p, t, self.secret));
             if self.note.is_some() {
                 g.chosen_mut(ctx).noted_types.extend(picked.clone());
             }
@@ -1091,6 +1100,7 @@ impl Act for ChooseType {
                 g.ask(io, p, question, Some(ctx.source.obj.id), choices, 1, 1)?.first().copied()
             };
             let chosen = chosen.map(|i| types[i].clone());
+            chosen.iter().for_each(|t| g.said_choice(p, t, self.secret));
             if self.note.is_some() {
                 g.chosen_mut(ctx).noted_types.extend(chosen.clone());
             }
@@ -1105,6 +1115,12 @@ impl Act for ChooseType {
         }
         Ok(())
     }
+}
+
+/// "white and blue"
+fn said_colors(mask: u8) -> String {
+    let names: Vec<&str> = COLORS.iter().enumerate().filter(|(k, _)| mask >> k & 1 == 1).map(|(_, c)| *c).collect();
+    names.join(" and ")
 }
 
 impl Act for ChooseColor {
@@ -1143,6 +1159,7 @@ impl Act for ChooseColor {
                     return Ok(());
                 }
                 g.chosen_mut(ctx).colors = Some(Colors(mask));
+                g.said_choice(p, &said_colors(mask), false);
                 continue;
             }
             let choices = colors.iter().map(|c| Choice::Text((*c).to_owned())).collect();
@@ -1160,6 +1177,9 @@ impl Act for ChooseColor {
                 return Ok(());
             }
             g.chosen_mut(ctx).colors = Some(Colors(mask));
+            if settled.is_none() {
+                g.said_choice(p, &said_colors(mask), false);
+            }
         }
         Ok(())
     }
@@ -1187,6 +1207,7 @@ impl Act for ChooseNumber {
             if self.secretly.is_none() {
                 g.chosen_mut(ctx).number = Some(n);
             }
+            g.said_choice(p, &n.to_string(), self.secretly.is_some());
             chosen.push((p, n));
             if let Some(Guess { who, .. }) = self.secretly.as_ref().and_then(|s| s.guess.as_ref()) {
                 let who: Vec<_> = g.defined_players(who, ctx, steps).into_iter().map(Target::Player).collect();

@@ -52,6 +52,11 @@ window.__TAURI__ = {
         const format = args.kind === "duel" || args.kind === "ffa" ? args.format : "Any";
         return fetch(`menus/problems-${args.kind}-${format}.json`).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
       }
+      if (cmd === "game_log") {
+        const a = await shot;
+        const all = a.log_entries ?? [];
+        return { from: args.from, total: all.length, entries: all.slice(args.from, args.from + 120) };
+      }
       if (cmd === "update_ready") return params.get("update"); // ?update=0.2.0: that version waits for a restart
       // draft and sealed, from dev/limited (limited-mock.js)
       if (cmd.startsWith("limited_") || cmd.startsWith("cube_") || (cmd === "search_cards" && args.within) || (cmd === "deck_check" && args.draft.limited) || (cmd === "deck_import" && args.cube)) {
@@ -118,6 +123,7 @@ window.__TAURI__ = {
 <script src="../ui/decks.js"></script>
 <script src="../ui/limited.js"></script>
 <script src="limited-mock.js"></script>
+<script src="../ui/log.js"></script>
 <script src="../ui/order.js"></script>
 <script src="../ui/app.js"></script>
 <script src="../ui/raise.js"></script>

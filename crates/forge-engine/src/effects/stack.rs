@@ -9,6 +9,7 @@ use super::{Act, Io};
 use crate::chars::mana_value;
 use crate::decide::{Choice, Question, Wanted};
 use crate::events::Arrival;
+use crate::log::Kind;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::quirks::Quirk;
 use crate::replace::{self, Attempt};
@@ -425,7 +426,9 @@ impl Game {
                 }
             }
         }
-        self.say(|g| format!("{} copies {}", g.player(you).name, ctx.source.rules.name));
+        let copied = ctx.source.obj.id;
+        let name = ctx.source.rules.name.clone();
+        self.note(Kind::Other, |s| s.player(you).verb("copies").t(" ").named(copied, &name));
         let item = StackItem { spell, ctx, steps, ..item.clone() };
         if self.ends_in_a_draw(&item) {
             return Ok(());
@@ -585,7 +588,7 @@ impl Act for Counter {
                     }
                     let gone = g.stack.iter().position(same).map(|at| g.stack.remove(at));
                     if let Some(gone) = &gone {
-                        g.say(|_| format!("{} is countered", gone.text));
+                        g.said_counter(gone);
                         let source = g.known(gone.ctx.source.obj).unwrap_or_else(|| Arc::clone(&gone.ctx.source));
                         g.countered_event(gone, source);
                     }

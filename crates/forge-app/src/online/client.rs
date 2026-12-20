@@ -23,6 +23,8 @@ pub enum Event {
     Ask(Value),
     Watch(Value),
     Over(Value),
+    /// Entries of the game's log: `from`, `total` and `entries`.
+    Log(Value),
     Verdict {
         ok: bool,
         short: Option<String>,
@@ -79,6 +81,11 @@ impl Client {
         self.send(&ToHost::Prefs(prefs))
     }
 
+    /// Asks for the log from this entry on; the answer comes as `Event::Log`.
+    pub fn log(&self, from: u32) -> bool {
+        self.send(&ToHost::Log { from })
+    }
+
     pub fn concede(&self) -> bool {
         self.send(&ToHost::Concede)
     }
@@ -124,6 +131,7 @@ fn read(events: &Receiver<ClientEvent>, stop: &AtomicBool, sink: &mut dyn FnMut(
                     Ok(ToClient::Ask { ask }) => Event::Ask(ask),
                     Ok(ToClient::Watch { watch }) => Event::Watch(watch),
                     Ok(ToClient::Over { over }) => Event::Over(over),
+                    Ok(ToClient::Log { log }) => Event::Log(log),
                     Ok(ToClient::Verdict { ok, short, long }) => Event::Verdict { ok, short, long },
                     Ok(ToClient::Gone { why }) => Event::Gone(why),
                     Err(_) => continue,

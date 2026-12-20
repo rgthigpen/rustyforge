@@ -1954,7 +1954,7 @@ fn a_creature_sees_the_aura_enter_that_takes_its_abilities() {
     p.moves(ME, &["cast Heliod's Punishment", "Ghostly Dancers"]);
     p.run(1);
     assert!(p.game.card(dancers).rules.triggers.is_empty());
-    assert_eq!(p.log().matches("me creates 1 ").count(), 1, "{}", p.log());
+    assert_eq!(p.log().matches("me creates a ").count(), 1, "{}", p.log());
 }
 
 /// Java: `GameAction.checkGameOverCondition`.

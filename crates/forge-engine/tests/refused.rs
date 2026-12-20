@@ -317,8 +317,8 @@ fn camouflage_has_the_defender_divide_creatures_into_piles() {
     p.run(1);
     // only the spider can block a creature with flying
     assert_eq!(p.zone(blockers[0]), Zone::Battlefield, "{}", p.log());
-    assert!(p.log().contains("Giant Spider blocks Serra Angel"), "{}", p.log());
-    assert!(!p.log().contains("Grizzly Bears blocks"), "{}", p.log());
+    assert!(p.log().contains("Giant Spider (2/4) blocks Serra Angel"), "{}", p.log());
+    assert!(!p.log().contains("Grizzly Bears (2/2) blocks"), "{}", p.log());
 }
 
 /// Java: `ReplaceProduceMana` with `ValidSA$ SpellAbility.YouCtrl` changes mana that any spell or ability of its

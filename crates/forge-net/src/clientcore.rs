@@ -80,6 +80,12 @@ impl ClientCore {
         let _ = self.events.send(e);
     }
 
+    /// Over for good. Whoever hears of it finds that nothing can be sent any more.
+    fn over(&self, why: String) {
+        self.stop.send_replace(true);
+        self.emit(ClientEvent::Closed(why));
+    }
+
     pub fn send(&self, bytes: Vec<u8>) -> Result<(), Error> {
         if bytes.len() > MAX_PAYLOAD {
             return Err(Error::TooBig);
@@ -200,12 +206,12 @@ impl ClientCore {
             let welcomed = match reply {
                 Some(Reply::Refused(why)) => {
                     let error = Error::from(why);
+                    (conn.close)(true).await;
                     if reported {
-                        self.emit(ClientEvent::Closed(error.to_string()));
+                        self.over(error.to_string());
                     } else {
                         let _ = first.send(Err(error));
                     }
-                    (conn.close)(true).await;
                     return;
                 }
                 Some(Reply::Welcome { session, received }) => {
@@ -250,7 +256,7 @@ impl ClientCore {
             match end {
                 End::PeerBye(reason) => {
                     (conn.close)(false).await;
-                    self.emit(ClientEvent::Closed(clean_reason(&reason)));
+                    self.over(clean_reason(&reason));
                     return;
                 }
                 End::WeBye => {

@@ -27,6 +27,7 @@ use forge_app::savefile;
 use forge_app::seat::{Answer, Ctl, Line, Over, Reply};
 use forge_app::setup::{self, Settings, Setup, StopSet};
 use forge_app::stops::GameStops;
+use forge_app::view::Book;
 use forge_app::world::World;
 use forge_engine::rng::JavaRandom;
 use serde_json::{Value, json};
@@ -52,6 +53,8 @@ struct Table {
     hub: OnceLock<Arc<Hub>>,
     /// The room this window plays in, if it is not a game on this computer.
     joined: Arc<Mutex<Option<Joined>>>,
+    /// What the player at this window was told of the log of the game here, which stays until the next game begins.
+    book: Arc<Mutex<Arc<Book>>>,
 }
 
 /// The window as a person's line: questions and the end of the game go to the page, and the last of them is kept for a
@@ -338,6 +341,8 @@ fn play_next(app: &AppHandle, table: &Table, world: &Arc<World>) -> Result<(), S
     }
     let (tx, rx) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
+    let book = Arc::new(Book::default());
+    *table.book.lock().map_err(error)? = Arc::clone(&book);
     *table.game.lock().map_err(error)? = Some(Running { answers: tx, stop: Arc::clone(&stop) });
     let settings = table.live.lock().map(|s| s.clone()).unwrap_or_default();
     if let Ok(mut stops) = table.stops.lock() {
@@ -365,6 +370,7 @@ fn play_next(app: &AppHandle, table: &Table, world: &Arc<World>) -> Result<(), S
                         stops: Arc::clone(&stops),
                         settings: Arc::clone(&live),
                         ctl: Arc::new(Ctl::default()),
+                        book: Arc::clone(&book),
                     }),
                     None => Who::Computer(ais.get(i - 1).cloned().unwrap_or_else(|| "Default".to_owned())),
                 };
@@ -412,6 +418,17 @@ fn confirm(table: State<'_, Table>, q: u64) -> Result<(), String> {
 #[tauri::command]
 fn cancel(table: State<'_, Table>, q: u64) -> Result<(), String> {
     send(&table, q, Reply::Cancel)
+}
+
+/// The entries of the game's log from number `from` on, a few at a time: what this player may read, kept as the game
+/// went on. In a room on the internet the host answers with a `log` event, and this returns nothing.
+#[tauri::command]
+fn game_log(table: State<'_, Table>, from: u32) -> Result<Option<Value>, String> {
+    if let Some(j) = table.joined.lock().map_err(error)?.as_ref() {
+        return if j.client.log(from) { Ok(None) } else { Err("The host can't be reached.".to_owned()) };
+    }
+    let book = Arc::clone(&*table.book.lock().map_err(error)?);
+    Ok(Some(book.chunk(from as usize)))
 }
 
 /// Passes until the next turn, unless something is on the stack.
@@ -490,6 +507,9 @@ fn page_gets(app: &AppHandle, asked: &Arc<Mutex<Option<Value>>>, ev: Event) {
             keep(json!({ "over": o["text"], "won": o["won"], "board": o["view"], "match": o["match"] }));
             let _ =
                 app.emit("over", json!({ "text": o["text"], "won": o["won"], "view": o["view"], "match": o["match"] }));
+        }
+        Event::Log(l) => {
+            let _ = app.emit("log", l);
         }
         Event::Room(r) => {
             let _ = app.emit("room", json!(r));
@@ -1042,6 +1062,7 @@ fn main() {
                 live,
                 hub: OnceLock::new(),
                 joined: Arc::default(),
+                book: Arc::default(),
             });
             join_from_env(app.handle());
             Ok(())
@@ -1062,6 +1083,7 @@ fn main() {
             confirm,
             cancel,
             pass_turn,
+            game_log,
             leave,
             quit_match,
             update_ready,

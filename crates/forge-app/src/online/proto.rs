@@ -12,7 +12,7 @@ use crate::seat::Reply;
 use crate::setup::{Settings, StopSet};
 
 /// The version of these messages.
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 
 /// A client may send this many messages that are not understood or not allowed; the next one drops it.
 pub const MOST_BAD: u32 = 36;
@@ -42,6 +42,9 @@ pub enum ToHost {
     Prefs(Prefs),
     /// Turns one stop on or off, for the turns of the player in seat `whose`: the person's own, for them only.
     Stop { whose: usize, step: usize, on: bool },
+    /// Asks for the entries of the game's log from number `from` on. The host answers from what it kept for the
+    /// person's own seat, a few at a time, and at most so often (`LOG_EVERY` of the room).
+    Log { from: u32 },
     /// Gives up the game that is played. The person's seat is lost; the game goes on without them.
     Concede,
     /// Leaves the room for good.
@@ -61,6 +64,8 @@ pub enum ToClient {
     /// How the table is while somebody else is asked: the person's own view of the board, who is waited for
     /// (`waiting`), and who is away (`away`, seats). Nothing about the question.
     Watch { watch: Value },
+    /// Entries of the game's log, as the person reads them: `from`, `total` and `entries`.
+    Log { log: Value },
     /// The game is over: `text`, `won`, the final board (`view`) and the score of the match (`match`).
     Over { over: Value },
     /// What the host found of the deck that was sent: fine, or why not, in a few words and then all of them.

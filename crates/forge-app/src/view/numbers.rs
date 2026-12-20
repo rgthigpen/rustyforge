@@ -15,12 +15,14 @@
 //! unseen and returns between two messages cannot keep its number.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use forge_engine::rules::Zone;
 use forge_engine::state::CardId;
 use forge_engine::{Decision, Game, PlayerId};
 use serde_json::Value;
 
+use super::log::{Book, Reader};
 use super::{Eyes, Printings};
 
 /// Numbers of cards that were seen: random ones are drawn from here up to `PLACES`, a place gets one from `PLACES` on,
@@ -181,25 +183,49 @@ pub struct Viewer {
     pub me: PlayerId,
     numbers: Option<Numbers>,
     printings: Vec<Printings>,
+    /// What this player was told of the game's log, if they read one.
+    book: Option<Arc<Book>>,
+    reader: Reader,
 }
 
 impl Viewer {
     /// For the window of a game on this computer: the engine's numbers.
     pub fn local(me: PlayerId) -> Self {
-        Self { me, numbers: None, printings: Vec::new() }
+        Self { me, numbers: None, printings: Vec::new(), book: None, reader: Reader::default() }
     }
 
     /// For a player of a game over the internet. `printings` are those of every deck, by seat.
     pub fn online(me: PlayerId, printings: Vec<Printings>) -> Self {
-        Self { me, numbers: Some(Numbers::default()), printings }
+        Self { me, numbers: Some(Numbers::default()), printings, book: None, reader: Reader::default() }
+    }
+
+    /// The same, and it keeps this player's log in `book`.
+    pub fn reading(mut self, book: Arc<Book>) -> Self {
+        self.book = Some(book);
+        self
     }
 
     /// Looks at the game, so that the numbers follow what this player can follow. Needs to be called often.
-    pub fn observe(&mut self, game: &Game) {
+    /// Returns the entries of the log that this player was told now.
+    pub fn observe(&mut self, game: &Game) -> Vec<Value> {
         let me = self.me;
         if let Some(n) = &mut self.numbers {
             n.observe(game, me, &self.printings);
         }
+        if let Some(book) = &self.book
+            && self.reader.pending(game)
+        {
+            let eyes = Eyes::with(game, me, self.numbers.as_ref(), &self.printings);
+            let new = self.reader.read(&eyes);
+            book.add_all(new.clone());
+            return new;
+        }
+        Vec::new()
+    }
+
+    /// How many entries of the log this player was told.
+    fn log_len(&self) -> usize {
+        self.book.as_ref().map_or(0, |b| b.len())
     }
 
     fn eyes<'a>(&'a self, game: &'a Game, me: PlayerId) -> Eyes<'a> {
@@ -220,11 +246,15 @@ impl Viewer {
     }
 
     pub fn board(&self, game: &Game, priority: Option<PlayerId>) -> Value {
-        super::board_in(&self.eyes(game, self.me), priority)
+        let mut board = super::board_in(&self.eyes(game, self.me), priority);
+        board["log_len"] = self.log_len().into();
+        board
     }
 
     pub fn ask(&self, game: &Game, d: &Decision, refusal: Option<String>) -> Value {
-        super::ask_in(&self.eyes(game, d.player), d, refusal)
+        let mut ask = super::ask_in(&self.eyes(game, d.player), d, refusal);
+        ask["board"]["log_len"] = self.log_len().into();
+        ask
     }
 
     pub fn target(&self, game: &Game, t: forge_engine::state::Target) -> Value {

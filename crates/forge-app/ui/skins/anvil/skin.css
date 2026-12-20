@@ -364,8 +364,29 @@ body[data-sick=faded] .card.sick > .face { filter: saturate(.55) brightness(.82)
 body[data-sick=grey] .card.sick > .face { filter: grayscale(1) brightness(.62); }
 /* the speed of what moves on the table (the settings) */
 .card { transition: box-shadow var(--move, .25s) ease, filter var(--move, .25s) ease; }
-/* the log, beside the table */
-.log-beside { position: absolute; left: 1120px; top: 230px; width: 310px; height: 440px; overflow: hidden; box-sizing: border-box; padding: 10px 12px; border-radius: 4px; background: rgba(6, 7, 8, .62); color: var(--ink-soft); font: 600 15px/1.3 var(--face); white-space: pre-wrap; pointer-events: none; z-index: 1500; display: flex; flex-direction: column; justify-content: flex-end; }
+/* the log: text on the dark, in the table's own ink. New lines are bright, older ones softer; cards and players have their own ink. */
+.log-beside { position: absolute; left: 1120px; top: 230px; width: 310px; height: 440px; overflow: hidden; box-sizing: border-box; padding: 10px 12px; border-radius: 4px; background: rgba(6, 7, 8, .72); color: var(--ink-faint); font: 600 15px/1.3 var(--face); text-shadow: var(--shadow); pointer-events: none; z-index: 1500; display: flex; flex-direction: column; justify-content: flex-end; }
+.log-beside .lg-row { white-space: normal; }
+.lg-scroll { position: absolute; left: 0; top: 0; width: 1440px; height: 900px; box-sizing: border-box; padding: 84px 120px 60px 140px; overflow-y: auto; overflow-x: hidden; user-select: text; }
+.lg-turn { margin: 30px 0 8px -40px; font: 700 34px/1.1 var(--gothic); color: var(--gold); text-shadow: var(--shadow); }
+.lg-turn .lg-who, .lg-turn .lg-who.me { color: inherit; font-weight: inherit; }
+.lg-block { margin: 7px 0; }
+.lg-combat { padding-left: 0; }
+.lg-row { font: 500 21px/1.3 var(--face); color: var(--ink-faint); text-shadow: var(--shadow); white-space: normal; }
+.lg-row.new { color: var(--ink); }
+.lg-card { font-weight: 800; color: var(--ink-soft); cursor: default; }
+.lg-row.new .lg-card { color: var(--gold); }
+.lg-card:hover { color: var(--ember) !important; }
+.lg-who { color: inherit; font-weight: 600; opacity: .9; }
+.lg-who.me { font-weight: 700; }
+.lg-below { margin: 1px 0 3px 34px; }
+.lg-below .lg-row { font-size: 19px; opacity: .78; }
+.lg-text { margin: 0 0 0 28px; font-size: 17px; font-style: italic; line-height: 1.25; color: var(--ink-faint); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.lg-out { color: var(--ink-dim); font-style: italic; }
+.lg-out.counter, .lg-out.fizzle { color: var(--done-step); }
+.lg-n { color: var(--ink-dim); font-weight: 700; }
+.lg-soft { font-size: 17px; opacity: .7; }
+.lg-pic { z-index: 2300; pointer-events: none; }
 
 /* the settings */
 .sheading { color: #c4bfb7; text-shadow: 0 -3px 2px #050506, 0 2px 1px rgba(255, 255, 255, .28); }
