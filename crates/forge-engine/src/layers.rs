@@ -978,6 +978,7 @@ impl Card {
 impl Game {
     /// Works out again what every card is.
     pub fn refresh(&mut self) {
+        self.shaken();
         let known = self.known_triggers();
         self.end_stale();
         let before = self.sayings();
@@ -1820,8 +1821,12 @@ impl Game {
         let counts = |(i, c): &(usize, &Card)| {
             *i == id.0 as usize || matches!(c.zone, Zone::Battlefield | Zone::Command) && !c.rules.statics.is_empty()
         };
-        let mut could = self.cards.iter().enumerate().filter(counts);
-        let asks = !rules.enters.is_empty() || self.cards.iter().any(about_entering);
+        // while a crowd enters, only the cards that could matter (see `crowd`)
+        let all = || (0..self.cards.len()).map(|i| CardId(i as u32)).collect();
+        let ids: Vec<CardId> = self.could_matter(&[id]).unwrap_or_else(all);
+        let cards = || ids.iter().map(|i| (i.0 as usize, self.card(*i)));
+        let mut could = cards().filter(counts);
+        let asks = !rules.enters.is_empty() || cards().any(|(_, c)| about_entering(c));
         if !asks || !could.any(|(_, c)| c.rules.statics.iter().any(changes)) {
             return Arc::clone(rules);
         }

@@ -564,8 +564,15 @@ impl Game {
         let about = |c: &Card| c.rules.replacements.iter().any(|r| r.on.is_about(what));
         let leaves = matches!(what, What::Move { from: Zone::Stack, .. }) && !self.exits.is_empty();
         let safe = matches!(what, What::Damage(_)) && self.players.iter().any(|p| !p.guards.is_empty());
-        let moves = matches!(what, What::Move { .. }) && self.cards.iter().any(|c| self.minds_moving(c));
-        leaves || safe || moves || self.cards.iter().any(|c| about(c) || shielded(c) || counters(c))
+        let moving = matches!(what, What::Move { .. });
+        let moves = |c: &Card| moving && self.minds_moving(c);
+        let matters = |c: &Card| !crate::crowd::plain(c) && (moves(c) || about(c) || shielded(c) || counters(c));
+        leaves
+            || safe
+            || match self.could_matter(&[]) {
+                Some(ids) => ids.iter().any(|id| matters(self.card(*id))),
+                None => self.cards.iter().any(matters),
+            }
     }
 
     /// Whether something says that this can't happen.
@@ -580,6 +587,8 @@ impl Game {
         if possible.is_empty() {
             return Ok(None);
         }
+        // what replaces this can change other cards
+        self.shaken();
         let decider = self.decider(event);
         let chosen = if layer == Layer::CantHappen {
             0
@@ -779,8 +788,15 @@ impl Game {
         let there = || there.get_or_init(|| started.into_iter().flatten().copied().collect());
         // Java: `Game.forEachCardInGame`, which leaves cards out that are no part of the game
         let outside = matches!(event.affected, Target::Card(o) if self.card(o.id).zone == Zone::Sideboard);
-        for (i, c) in self.cards.iter().enumerate().filter(|(_, c)| outside || c.zone != Zone::Sideboard) {
-            let id = CardId(i as u32);
+        // while a crowd moves, only the cards that could matter (see `crowd`)
+        let mut also: Vec<CardId> = able.iter().copied().chain(new).collect();
+        if let Target::Card(o) = event.affected {
+            also.push(o.id);
+        }
+        let ids = self.could_matter(&also).unwrap_or_else(|| (0..self.cards.len()).map(|i| CardId(i as u32)).collect());
+        for (id, c) in
+            ids.into_iter().map(|id| (id, self.card(id))).filter(|(_, c)| outside || c.zone != Zone::Sideboard)
+        {
             let now = !c.rules.replacements.is_empty() || !c.counters.is_empty() || new == Some(id);
             if !now && !able.contains(&id) {
                 continue;

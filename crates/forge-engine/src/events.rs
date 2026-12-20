@@ -375,10 +375,17 @@ impl Game {
         // Java: `SimultaneousETB`
         let entering = if to == Zone::Battlefield { ids.to_vec() } else { Vec::new() };
         let before_them = std::mem::replace(&mut self.entering, entering);
-        for id in ids {
-            self.move_one(io, *id, to, how)?;
-            self.look_between(ids.len());
-        }
+        let crowd = self.crowd_starts();
+        let moved = (|| {
+            for id in ids {
+                self.move_one(io, *id, to, how)?;
+                self.moved_in_crowd(*id);
+                self.look_between(ids.len());
+            }
+            Ok(())
+        })();
+        self.crowd_ends(crowd);
+        moved?;
         self.entering = before_them;
         self.enter_attacking(io, &how.attacks)?;
         self.close_batch(opened);
@@ -399,7 +406,9 @@ impl Game {
     /// effects move instead belongs to it too. False if that was already so.
     pub(crate) fn open_batch(&mut self, ids: &[CardId]) -> bool {
         let leaving = ids.iter().any(|id| self.card(*id).zone == Zone::Battlefield);
-        let field = if leaving { self.battlefield.iter().map(|id| self.snap(*id)).collect() } else { Vec::new() };
+        // one look at the battlefield: a crowd that dies together is not looked at again for each of them
+        let field =
+            if leaving { self.at_rest(|g| g.battlefield.iter().map(|id| g.snap(*id)).collect()) } else { Vec::new() };
         match &mut self.open_batch {
             Some(open) => {
                 if open.field.is_empty() && leaving {
@@ -1532,10 +1541,12 @@ impl Game {
         self.happen(Happened::Transformed { card }, cause);
     }
 
-    pub(crate) fn attack_event(&mut self, id: CardId, defender: Target, others: &[CardId], first: bool) {
-        let card = self.snap(id);
+    /// The attack of the `i`th of these attackers, as they all look now that they attack.
+    pub(crate) fn attack_event(&mut self, attackers: &[Arc<Snap>], i: usize, defender: Target, first: bool) {
+        let card = Arc::clone(&attackers[i]);
         let player = self.defending_player(defender);
-        let others_here: Vec<_> = others.iter().map(|o| Thing::Card(self.snap(*o))).collect();
+        let others = attackers.iter().enumerate().filter(|(o, _)| *o != i);
+        let others_here: Vec<_> = others.map(|(_, a)| Thing::Card(Arc::clone(a))).collect();
         let mut attacked: Vec<Target> = Vec::new();
         for a in self.combat.iter().flat_map(|c| &c.attacks) {
             if !attacked.contains(&a.defender) {
@@ -1554,7 +1565,7 @@ impl Game {
         };
         let cause = cause.with(Key::Attacked, self.as_thing(defender)).with(Key::OtherAttackers, others_here);
         let cause = cause.flag(Flag::FirstTime, first);
-        self.happen(Happened::Attacks { card, alone: others.is_empty() }, cause);
+        self.happen(Happened::Attacks { card, alone: attackers.len() == 1 }, cause);
     }
 
     /// All attacks together, and then those on each player or planeswalker.

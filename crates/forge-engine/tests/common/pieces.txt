@@ -2338,3 +2338,34 @@ S:Mode$ Continuous | AffectedDefined$ Self | AddType$ ChosenType | Description$ 
 S:Mode$ Continuous | Affected$ Creature.ChosenType+Other+YouCtrl | AddPower$ 1 | AddToughness$ 1 | Description$ Other creatures you control of the chosen type get +1/+1.
 SVar:PlayMain1:TRUE
 Oracle:As Adaptive Automaton enters, choose a creature type.\nAdaptive Automaton is the chosen type in addition to its other types.\nOther creatures you control of the chosen type get +1/+1.
+
+Name:The Unbeatable Squirrel Girl
+ManaCost:1 G G G
+Types:Legendary Creature Squirrel Human Hero
+PT:4/4
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigToken | TriggerDescription$ Do You Like Squirrels? — Whenever CARDNAME enters or attacks, create a 1/1 green Squirrel creature token.
+T:Mode$ Attacks | ValidCard$ Card.Self | Execute$ TrigToken | Secondary$ True | TriggerZones$ Battlefield | TriggerDescription$ Do You Like Squirrels? — Whenever CARDNAME enters or attacks, create a 1/1 green Squirrel creature token.
+SVar:TrigToken:DB$ Token | TokenScript$ g_1_1_squirrel | TokenOwner$ You
+A:AB$ Token | PrecostDesc$ I LOVE Squirrels! — | Cost$ 1 G G G | TokenAmount$ X | TokenScript$ g_1_1_squirrel | TokenOwner$ You | SpellDescription$ Create X 1/1 green Squirrel creature tokens, where X is the number of Squirrels you control.
+SVar:X:Count$Valid Squirrel.YouCtrl
+SVar:HasAttackEffect:TRUE
+Oracle:Do You Like Squirrels? — Whenever The Unbeatable Squirrel Girl enters or attacks, create a 1/1 green Squirrel creature token.\nI LOVE Squirrels! — {1}{G}{G}{G}: Create X 1/1 green Squirrel creature tokens, where X is the number of Squirrels you control.
+
+Name:g_1_1_squirrel
+ManaCost:no cost
+Colors:green
+Types:Creature Squirrel
+PT:1/1
+
+Name:t_1_1_welcomer
+ManaCost:no cost
+Colors:green
+Types:Creature Elf
+PT:1/1
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Creature.Other+YouCtrl | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Whenever another creature you control enters, you gain 1 life.
+SVar:TrigGain:DB$ GainLife | Defined$ You | LifeAmount$ 1
+
+Name:Welcome Party
+ManaCost:G
+Types:Sorcery
+A:SP$ Token | TokenAmount$ 4 | TokenScript$ t_1_1_welcomer | TokenOwner$ You | SpellDescription$ Create four 1/1 green Elf creature tokens with "Whenever another creature you control enters, you gain 1 life."

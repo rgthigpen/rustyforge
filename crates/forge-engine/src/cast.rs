@@ -259,7 +259,8 @@ impl Game {
         if c.face == Face::FaceDown && snap.zone == Zone::Exile && !snap.rules.one_of.is_empty() {
             Arc::make_mut(&mut Arc::make_mut(&mut snap).rules).one_of.clear();
         }
-        if !matches!(snap.zone, Zone::Battlefield | Zone::Stack) {
+        // what can be paid to cast it, which is nothing to a token that is being made
+        if !matches!(snap.zone, Zone::Battlefield | Zone::Stack | Zone::Nowhere) {
             let offered = self.offered_extras(&snap);
             if !offered.is_empty() {
                 Arc::make_mut(&mut Arc::make_mut(&mut snap).rules).optional.splice(0..0, offered);

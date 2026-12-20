@@ -542,8 +542,13 @@ impl Blocks<'_> {
 
     /// Java: `CombatUtil.canBeBlocked(Card, List, Combat)`.
     fn can_be_blocked_by(&self, attacker: CardId, blockers: &[CardId]) -> bool {
-        let n = blockers.iter().filter(|b| self.g.can_block(**b, attacker)).count();
         let (min, max) = self.g.blocker_limits(attacker);
+        let able = |b: &&CardId| self.g.can_block(**b, attacker);
+        // without limits one that can is enough, and a crowd is not counted
+        if min <= 1 && max == usize::MAX {
+            return blockers.iter().any(|b| able(&b));
+        }
+        let n = blockers.iter().filter(able).count();
         n > 0 && (min..=max).contains(&n)
     }
 

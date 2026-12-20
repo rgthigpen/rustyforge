@@ -436,6 +436,13 @@ impl Game {
     /// Settles what is chosen while these cards enter, before they do. Java does this in their
     /// replacement effects, when they are still where they came from.
     pub(crate) fn choose_entry(&mut self, io: Io<'_, '_>, ids: &[CardId], how: &mut Arrival) -> Result<(), Stop> {
+        let crowd = self.crowd_starts();
+        let chosen = self.choose_entries(io, ids, how);
+        self.crowd_ends(crowd);
+        chosen
+    }
+
+    fn choose_entries(&mut self, io: Io<'_, '_>, ids: &[CardId], how: &mut Arrival) -> Result<(), Stop> {
         for &id in ids {
             let face = self.face_entering(id, how);
             if self.cant_enter(id, face, how) {

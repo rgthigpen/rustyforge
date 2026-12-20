@@ -333,7 +333,7 @@ impl Game {
 }
 
 impl CardRules {
-    fn guards(&self) -> impl Iterator<Item = &Guard> {
+    pub(crate) fn guards(&self) -> impl Iterator<Item = &Guard> {
         self.statics.iter().filter_map(|s| match &**s {
             Static::Guard(g) => Some(g),
             _ => None,

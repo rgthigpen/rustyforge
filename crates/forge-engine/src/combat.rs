@@ -1,6 +1,6 @@
 //! Attacking, blocking and combat damage (CR 506 to 511).
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use forge_cards::CoreType;
@@ -12,6 +12,7 @@ use crate::quirks::Quirk;
 use crate::replace::{self, Attempt};
 use crate::rules::{CounterKind, Kw, Static, Zone};
 use crate::state::{Asking, Attack, CardId, Combat, Game, Midway, Obj, PendingTrigger, PlayerId, Snap, Target};
+use crate::statics::Rule;
 use crate::turn::Stop;
 
 /// Who deals damage to whom, and how much.
@@ -27,15 +28,14 @@ const MOST_REFUSALS: usize = 1000;
 
 impl Game {
     /// Whether it can attack at all. Rules can still forbid it to attack certain players.
-    pub(crate) fn can_attack(&self, id: CardId) -> bool {
+    /// `defenders` is whom its controller can attack, which is only worked out if it is needed.
+    fn can_attack_any(&self, id: CardId, defenders: impl FnOnce() -> Vec<Target>) -> bool {
         let c = self.card(id);
         c.zone == Zone::Battlefield
             && c.rules.is(CoreType::Creature)
             && !c.rules.is(CoreType::Battle)
             && !c.tapped
-            && (c.settled
-                || self.has(id, Kw::Haste)
-                || self.defenders(c.controller).iter().any(|t| self.attacks_as_if_haste(id, *t)))
+            && (c.settled || self.has(id, Kw::Haste) || defenders().iter().any(|t| self.attacks_as_if_haste(id, *t)))
             && c.detained.is_empty()
     }
 
@@ -55,21 +55,25 @@ impl Game {
 
     /// Whether these rules allow the block, leaving aside how many blockers menace needs.
     pub fn can_block(&self, blocker: CardId, attacker: CardId) -> bool {
-        let (b, a) = (self.snap(blocker), self.snap(attacker));
+        self.can_block_as(&self.snap(blocker), &self.snap(attacker))
+    }
+
+    /// [`Game::can_block`] for the cards as they look now.
+    pub(crate) fn can_block_as(&self, b: &Snap, a: &Snap) -> bool {
         let (has, can) = (|k| a.now.kws.has(k), |k| b.now.kws.has(k));
         let artifact = b.types().is(CoreType::Artifact);
-        self.blocks_at_all(&b)
+        self.blocks_at_all(b)
             && (!has(Kw::Flying)
                 || can(Kw::Flying)
                 || can(Kw::Reach)
-                || self.is_odd_towards(Quirk::ReachesFlyers, Some(&b), Some(&a), None))
-            && (has(Kw::Shadow) == can(Kw::Shadow) || has(Kw::Shadow) && self.blocks_shadow(&a, &b))
+                || self.is_odd_towards(Quirk::ReachesFlyers, Some(b), Some(a), None))
+            && (has(Kw::Shadow) == can(Kw::Shadow) || has(Kw::Shadow) && self.blocks_shadow(a, b))
             && (!has(Kw::Horsemanship) || can(Kw::Horsemanship))
             && (!has(Kw::Fear) || artifact || b.rules.colors.intersects(Colors::BLACK))
             && (!has(Kw::Intimidate) || artifact || b.rules.colors.intersects(a.rules.colors))
             && !(a.marks.ring_bearer && b.now.power > a.now.power)
             && (!has(Kw::Skulk) || b.now.power <= a.now.power)
-            && !self.cant_block_by(&a, &b)
+            && !self.cant_block_by(a, b)
     }
 
     pub(crate) fn creatures_of(&self, p: PlayerId) -> usize {
@@ -186,14 +190,21 @@ impl Game {
         let tapped = taps;
         self.tapped_together(&tapped);
         self.attackers_event(&attacks);
-        for (id, defender) in &attacks {
+        // all of them have attacked before any is looked at, as in Java, where `checkDeclaredAttacker` comes after the
+        // whole declaration. Each is looked at once: a crowd of thousands would take minutes otherwise
+        let firsts: Vec<bool> = attacks
+            .iter()
+            .map(|(id, _)| {
+                let card = self.card_mut(*id);
+                card.attacks_this_turn += 1;
+                card.attacks_this_turn == 1
+            })
+            .collect();
+        let snaps: Vec<_> = self.at_rest(|g| attacks.iter().map(|(id, _)| g.snap(*id)).collect());
+        for (i, (id, defender)) in attacks.iter().enumerate() {
             self.note(Kind::Attack, |s| s.card(*id).size(*id).verb("attacks").t(" ").target(*defender));
-            let others: Vec<_> = attacks.iter().map(|(o, _)| *o).filter(|o| o != id).collect();
-            let card = self.card_mut(*id);
-            card.attacks_this_turn += 1;
-            let first = card.attacks_this_turn == 1;
-            self.attack_event(*id, *defender, &others, first);
-            self.attacked_this_turn.push((self.snap(*id), *defender));
+            self.attack_event(&snaps, i, *defender, firsts[i]);
+            self.attacked_this_turn.push((Arc::clone(&snaps[i]), *defender));
             let o = self.obj(*id);
             match self.annals.attacks.iter_mut().find(|(a, _)| *a == o) {
                 Some((_, n)) => *n += 1,
@@ -210,7 +221,8 @@ impl Game {
 
     fn attack_options_now(&self, p: PlayerId) -> (Vec<CardId>, Vec<(CardId, Target)>) {
         let defenders = self.defenders(p);
-        let able = |id: &CardId| self.card(*id).controller == p && self.can_attack(*id);
+        // whom it can attack is worked out once, and not for each creature that has just come
+        let able = |id: &CardId| self.card(*id).controller == p && self.can_attack_any(*id, || defenders.clone());
         let able: Vec<_> = self.battlefield.iter().copied().filter(able).collect();
         let of = |id: &CardId| self.defenders_for(*id, &defenders);
         let options = able.iter().flat_map(|id| of(id).into_iter().map(move |d| (*id, d))).collect();
@@ -472,6 +484,9 @@ impl Game {
     /// CR 702.22: the number of the band each attacker is in, which is that of its first member.
     fn form_bands(&self, io: Io<'_, '_>, p: PlayerId, attacks: &[(CardId, Target)]) -> Result<Vec<usize>, Stop> {
         let mut bands: Vec<_> = (0..attacks.len()).collect();
+        // without banding no band can form, and it is not worked out for each pair of a crowd of attackers
+        let bands_with = |id: CardId| self.card(id).rules.statics.iter().any(|s| matches!(&**s, Static::BandsWith(_)));
+        let any = attacks.iter().any(|(id, _)| self.has(*id, Kw::Banding) || bands_with(*id));
         let members = |bands: &[usize], band: usize| (0..bands.len()).filter(|i| bands[*i] == band).collect::<Vec<_>>();
         for i in 0..attacks.len() {
             if members(&bands, bands[i]).len() > 1 {
@@ -479,13 +494,13 @@ impl Game {
             }
             // only one of them can be without banding
             let fits = |j: &usize| {
+                if !any || *j == i || bands[*j] != *j || attacks[*j].1 != attacks[i].1 {
+                    return false;
+                }
                 let mut all = members(&bands, *j);
                 all.push(i);
                 let all: Vec<_> = all.iter().map(|m| attacks[*m].0).collect();
-                *j != i
-                    && bands[*j] == *j
-                    && attacks[*j].1 == attacks[i].1
-                    && self.is_band(&all, all.len().saturating_sub(1))
+                self.is_band(&all, all.len().saturating_sub(1))
             };
             let open: Vec<_> = (0..attacks.len()).filter(fits).collect();
             let choices = open.iter().map(|j| Choice::Card(attacks[*j].0)).collect();
@@ -671,6 +686,10 @@ impl Game {
                 None
             }
         };
+        // how an attacker looks only changes when something blocks it, and a crowd of them is not looked at again for
+        // each blocker
+        let mut looks: Vec<Option<Arc<Snap>>> = vec![None; combat.attacks.len()];
+        let kind_of = self.attacker_kinds(combat);
         for id in self.battlefield.clone() {
             let all = combat.attacks.iter().flat_map(|a| &a.blockers).map(|o| o.id);
             let others = all.filter(|b| *b != id && self.card(*b).controller == p).collect::<BTreeSet<_>>();
@@ -678,10 +697,21 @@ impl Game {
                 continue;
             }
             let open: Vec<_> = self.at_rest(|g| {
-                let can = |a: &Attack| {
-                    g.defends(p, combat, a) && g.on_battlefield(a.attacker) && g.can_block(id, a.attacker.id)
-                };
-                (0..combat.attacks.len()).filter(|i| can(&combat.attacks[*i])).collect()
+                let blocker = g.snap(id);
+                let mut open = Vec::new();
+                let mut verdicts: Vec<Option<bool>> = vec![None; combat.attacks.len()];
+                for (i, a) in combat.attacks.iter().enumerate() {
+                    if g.defends(p, combat, a) && g.on_battlefield(a.attacker) {
+                        let can = *verdicts[kind_of[i]].get_or_insert_with(|| {
+                            let attacker = looks[i].get_or_insert_with(|| g.snap(a.attacker.id));
+                            g.can_block_as(&blocker, attacker)
+                        });
+                        if can {
+                            open.push(i);
+                        }
+                    }
+                }
+                open
             });
             if open.is_empty() {
                 continue;
@@ -708,14 +738,44 @@ impl Game {
             for i in picked {
                 let band = combat.attacks[open[i]].band;
                 let o = self.obj(id);
-                for a in combat.attacks.iter_mut().filter(|a| a.band == band && !a.blockers.contains(&o)) {
-                    a.blockers.push(o);
+                for (a, look) in combat.attacks.iter_mut().zip(&mut looks) {
+                    if a.band == band && !a.blockers.contains(&o) {
+                        a.blockers.push(o);
+                        *look = None;
+                    }
                 }
             }
             // let the next decision see this block
             self.combat = Some(combat.clone());
         }
         Ok(())
+    }
+
+    /// For each attack, the first attack of its kind ([`crate::kinds`]): identical attackers that no rule on the table
+    /// could tell apart when it comes to what may block them, so that a crowd of tokens is judged once. Every attack is
+    /// its own kind when some rule could, and so is an attacker with protection or landwalk.
+    fn attacker_kinds(&self, combat: &Combat) -> Vec<usize> {
+        let n = combat.attacks.len();
+        let telling = self.knows(|r| match r {
+            Rule::CantBlockBy { .. } | Rule::BlocksShadow { .. } => true,
+            Rule::Odd(odd) => odd.quirk == Quirk::ReachesFlyers,
+            _ => false,
+        });
+        if telling || n < 2 {
+            return (0..n).collect();
+        }
+        let ids: Vec<CardId> = combat.attacks.iter().map(|a| a.attacker.id).collect();
+        let guarded = |id: CardId| self.card(id).rules.guards().next().is_some().then_some(id);
+        let mut first: HashMap<CardId, usize> = HashMap::new();
+        for (i, id) in ids.iter().enumerate() {
+            first.entry(*id).or_insert(i);
+        }
+        let mut rep: HashMap<CardId, usize> = HashMap::new();
+        for kind in crate::kinds::kinds(self, &ids, guarded) {
+            let k = first[&kind[0]];
+            rep.extend(kind.into_iter().map(|id| (id, k)));
+        }
+        ids.iter().map(|id| rep[id]).collect()
     }
 
     /// What each creature of `p` could block if it were asked now, and how many attackers at most: the attackers that

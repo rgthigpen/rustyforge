@@ -1009,6 +1009,7 @@ pub struct Game {
     /// goes on. Copies of the game, such as those that a player thinks with, look at the same one.
     pub leave: Arc<AtomicBool>,
     pub(crate) still: crate::still::Still,
+    pub(crate) shortlist: crate::crowd::Shortlist,
     /// What the copies that were made last say. See [`Game::share_rules`].
     pub(crate) copied: Vec<Arc<CardRules>>,
     pub players: Vec<Player>,
@@ -1223,6 +1224,7 @@ impl Game {
             nested: 0,
             leave: Arc::default(),
             still: crate::still::Still::default(),
+            shortlist: crate::crowd::Shortlist::default(),
             copied: Vec::new(),
             players: Vec::new(),
             cards: Vec::new(),
@@ -1635,7 +1637,10 @@ impl Game {
     pub fn snap(&self, id: CardId) -> Arc<Snap> {
         self.kept_snap(id, || {
             let mut snap = self.fresh_look(id);
-            let attached = self.kept_attached(id).unwrap_or_else(|| self.attached_to(id));
+            // nothing can be attached to what has never been anywhere yet, such as a token being made
+            let fresh = self.card(id).zone == Zone::Nowhere && self.card(id).last.is_none();
+            let attached =
+                self.kept_attached(id).unwrap_or_else(|| if fresh { Vec::new() } else { self.attached_to(id) });
             let there = self.card(id).zone == Zone::Battlefield;
             let has = |kind: &str| there && attached.iter().any(|a| self.card(*a).rules.types.has_subtype(kind));
             let attachments = Some((has("Aura"), has("Equipment")));
