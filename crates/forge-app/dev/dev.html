@@ -44,7 +44,7 @@ window.__TAURI__ = {
       }
       if (cmd === "update_ready") return params.get("update"); // ?update=0.2.0: that version waits for a restart
       // draft and sealed, from dev/limited (limited-mock.js)
-      if (cmd.startsWith("limited_") || (cmd === "search_cards" && args.within) || (cmd === "deck_check" && args.draft.limited)) {
+      if (cmd.startsWith("limited_") || cmd.startsWith("cube_") || (cmd === "search_cards" && args.within) || (cmd === "deck_check" && args.draft.limited) || (cmd === "deck_import" && args.cube)) {
         const answered = await window.__limited(cmd, args);
         if (answered !== undefined) return answered;
       }
@@ -99,6 +99,7 @@ window.__TAURI__ = {
 <script src="../ui/query.js"></script>
 <script src="../ui/stats.js"></script>
 <script src="../ui/browse.js"></script>
+<script src="../ui/cube.js"></script>
 <script src="../ui/decks.js"></script>
 <script src="../ui/limited.js"></script>
 <script src="limited-mock.js"></script>

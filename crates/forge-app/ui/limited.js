@@ -46,8 +46,32 @@ window.Limited = (() => {
   function refresh() {
     host.invoke("limited_home").then((home) => {
       m.home = home;
+      if (m.want) wanted();
       if (m.screen === "start" && window.Menus.state.screen === "limited") host.draw();
     }).catch((e) => { m.status = String(e); host.draw(); });
+  }
+
+  // the cube that was edited is the one chosen on the Cubes tab
+  function wanted() {
+    const at = visible().findIndex((p) => p.id === m.want);
+    m.want = null;
+    if (at < 0) return;
+    m.pick = at;
+    // the hollow of a new cube is the first place
+    m.first = at + 1 < SLOTS ? 0 : at + 2 - SLOTS;
+  }
+
+  function cubesBack(id) {
+    window.Menus.state.screen = "limited";
+    m.screen = "start";
+    m.tab = "cubes";
+    m.q = "";
+    m.first = 0;
+    m.pick = 0;
+    m.want = id;
+    m.status = "";
+    host.draw();
+    refresh();
   }
 
   function back() {
@@ -65,6 +89,13 @@ window.Limited = (() => {
     if (view.phase === "draft") window.Decks.openDraft(host, view, { over: go, leave: back });
     else if (view.phase === "build") build(view.id, false);
     else showRounds(view);
+  }
+
+  // a cube to edit: a new one, or the chosen one (a built-in cube is opened as a copy)
+  function editCube(p) {
+    host.invoke("cube_open", { id: p?.id ?? null, copy: false }).then((draft) => {
+      window.Decks.openCube(host, draft, { leave: cubesBack, draft: go });
+    }).catch((e) => { m.status = String(e); host.draw(); });
   }
 
   function build(id, started) {
@@ -208,7 +239,7 @@ window.Limited = (() => {
         img.src = url;
       }
     }
-    const code = random ? "" : p.code ?? p.name.split(" ").map((x) => x[0]).join("").slice(0, 5).toUpperCase();
+    const code = random || p.own ? "" : p.code ?? p.name.split(" ").map((x) => x[0]).join("").slice(0, 5).toUpperCase();
     b.append(el("span", "lm-code", { fontSize: px(Math.round(w * (code.length > 4 ? 0.143 : 0.178))) }, code));
     b.append(el("span", "lm-pname", { fontSize: px(Math.round(w * 0.113 * (p.name.length > 24 ? 0.8 : 1) * 10) / 10) }, p.name));
     return b;
@@ -216,10 +247,21 @@ window.Limited = (() => {
 
   const crackAt = (x) => 560 - (x * 46) / 1440;
 
+  // the hollow of a new cube, at the front of the row of cubes
+  function hollow(slot) {
+    const b = el("button", "hollow lm-new", { left: px(62 + slot * 168), top: px(204 - slot * 4), width: "140px", height: "217px" });
+    b.setAttribute("aria-label", "New cube");
+    b.append(el("span", "lm-new-plus", null, "+"), el("span", "lm-new-word", null, "New cube"));
+    b.onclick = () => editCube(null);
+    return b;
+  }
+
   function drawStart(stage) {
     const list = visible();
+    // on the Cubes tab the hollow of a new cube is the first place of the row, and goes along with it
+    const lead = m.tab === "cubes" && !mixing() ? 1 : 0, places = list.length + lead;
     m.pick = Math.max(0, Math.min(m.pick, list.length - 1));
-    m.first = Math.max(0, Math.min(m.first, Math.max(0, list.length - SLOTS)));
+    m.first = Math.max(0, Math.min(m.first, Math.max(0, places - SLOTS)));
     const p = chosen(list);
     slab(stage, crackPts(560, 46), 400);
     const layer = el("div", "layer menus lm");
@@ -245,8 +287,10 @@ window.Limited = (() => {
     if (m.refocus) { m.refocus = false; setTimeout(() => { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }, 0); }
     // the packs: only those that show are drawn, and only they ask for their pictures
     const row = el("div", "lm-row");
-    list.slice(m.first, m.first + SLOTS).forEach((q, i) => {
-      const at = m.first + i, node = pack(q, i, !mixing() && at === m.pick);
+    for (let slot = 0; slot < SLOTS && m.first + slot < places; slot += 1) {
+      const place = m.first + slot, at = place - lead;
+      if (at < 0) { row.append(hollow(slot)); continue; }
+      const q = list[at], node = pack(q, slot, !mixing() && at === m.pick);
       node.onclick = () => {
         if (mixing()) { lay(q, node); return; }
         m.pick = at;
@@ -254,17 +298,22 @@ window.Limited = (() => {
         host.draw();
       };
       row.append(node);
-    });
+    }
     layer.append(row);
-    if (!list.length) layer.append(word(m.home ? "Nothing like that" : m.status || "Looking for packs…", 64, 260, "dim big-word"));
+    if (!list.length) layer.append(word(m.home ? "Nothing like that" : m.status || "Looking for packs…", lead ? 232 : 64, 260, "dim big-word"));
     row.addEventListener("wheel", (e) => {
       const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
       if (Math.abs(d) < 4) return;
       e.preventDefault();
-      scroll(d > 0 ? 1 : -1, list.length);
+      scroll(d > 0 ? 1 : -1, places);
     }, { passive: false });
-    if (m.first + SLOTS < list.length) layer.append(link("›", 1396, 270, 72, { goth: true, plain: true, label: "More", click: () => scroll(SLOTS - 1, list.length) }));
-    if (m.first > 0) layer.append(link("‹", 6, 270, 72, { goth: true, plain: true, label: "Back along the row", click: () => scroll(-(SLOTS - 1), list.length) }));
+    if (m.first + SLOTS < places) layer.append(link("›", 1396, 270, 72, { goth: true, plain: true, label: "More", click: () => scroll(SLOTS - 1, places) }));
+    if (m.first > 0) layer.append(link("‹", 6, 270, 72, { goth: true, plain: true, label: "Back along the row", click: () => scroll(-(SLOTS - 1), places) }));
+    // what is chosen can be changed: a cube is edited under its pack
+    if (lead && p) {
+      const slot = m.pick + lead - m.first;
+      if (slot >= 0 && slot < SLOTS) layer.append(link("Edit", 62 + slot * 168 + 40, 446 - (slot - 1) * 4, 25, { click: () => editCube(p) }));
+    }
     // draft or sealed, along the crack
     const draft = m.kind === "draft";
     layer.append(link("Draft", 60, crackAt(60) + 18, draft ? 62 : 40, { goth: true, on: draft, tf: "rotate(-1.8deg)", click: () => { m.kind = "draft"; m.cur = 0; host.draw(); } }));
@@ -495,5 +544,5 @@ window.Limited = (() => {
     return false;
   }
 
-  return { open, draw, key, updated, toRounds, state: m, back };
+  return { open, draw, key, updated, toRounds, state: m, back, enter: go };
 })();

@@ -51,3 +51,8 @@
 .lm-hole { position: absolute; border-radius: 7px; pointer-events: none; }
 .lm-placen { text-align: center; font-size: 22px; line-height: 1; white-space: nowrap; }
 .lm-art.random { display: flex; align-items: center; justify-content: center; line-height: 1; }
+
+/* the hollow of a new cube, the first place of the row of cubes */
+.lm-new { position: absolute; display: block; padding: 0 !important; }
+.lm-new-plus { position: absolute; left: 0; right: 0; top: 42px; font-size: 84px; line-height: 1; text-align: center; }
+.lm-new-word { position: absolute; left: 0; right: 0; top: 160px; font-size: 22px; line-height: 1; text-align: center; font-family: var(--face, inherit); }

@@ -643,14 +643,7 @@ fn cube_save(app: AppHandle, table: State<'_, Table>, draft: Draft) -> Result<Va
 /// are not known; with `cards`, also its cards as the deck builder shows a deck's.
 #[tauri::command(async)]
 fn cube_check(app: AppHandle, table: State<'_, Table>, draft: Draft, cards: bool) -> Result<Value, String> {
-    let limited = Arc::clone(&hub(&app, &table)?.limited);
-    let checked = limited.check_cube(&draft);
-    let mut v = if cards { builder::check(&limited.world, limited.world.index(), &draft) } else { json!({}) };
-    v["count"] = json!(checked.count);
-    v["draft"] = json!(checked.draft);
-    v["sealed"] = json!(checked.sealed);
-    v["unknown"] = json!(checked.unknown);
-    Ok(v)
+    Ok(hub(&app, &table)?.limited.cube_view(&draft, cards))
 }
 
 // ---- the deck builder ---------------------------------------------------------------------------------------

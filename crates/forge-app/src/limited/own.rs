@@ -240,6 +240,19 @@ impl Limited {
         }
     }
 
+    /// What the editor shows of a cube as it is now: its numbers (`count`, `draft`, `sealed`, `unknown`) and, with
+    /// `cards`, its cards as the deck builder shows a deck's.
+    pub fn cube_view(&self, d: &Draft, cards: bool) -> serde_json::Value {
+        let checked = self.check_cube(d);
+        let mut v =
+            if cards { crate::builder::check(&self.world, self.world.index(), d) } else { serde_json::json!({}) };
+        v["count"] = serde_json::json!(checked.count);
+        v["draft"] = serde_json::json!(checked.draft);
+        v["sealed"] = serde_json::json!(checked.sealed);
+        v["unknown"] = serde_json::json!(checked.unknown);
+        v
+    }
+
     /// The card that a cube's pack shows: the one that `Deck::top` picks.
     pub fn cube_art(&self, cube: &Cube) -> Option<String> {
         cube.art

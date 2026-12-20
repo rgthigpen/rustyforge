@@ -36,6 +36,8 @@ window.Decks = (() => {
     look: null, adv: null, imp: null, armed: null, lists: { sets: [] },
     // a draft or the deck built from a pool (limited.js): { kind: "draft" | "build", id, api, ... }, else null
     lim: null,
+    // a cube being edited (cube.js), else null
+    cube: null,
     status: "", ask: null, busy: false, types: false,
     // the results pulled down over the deck, kept in the settings
     browse: false,
@@ -52,7 +54,10 @@ window.Decks = (() => {
   const drafting = () => s.lim?.kind === "draft";
   const building = () => s.lim?.kind === "build";
   const BASICS = ["Plains", "Island", "Swamp", "Mountain", "Forest"];
-  const commanderKind = () => !s.lim && s.draft && s.draft.kind !== "duel" && s.draft.kind !== "ffa";
+  const commanderKind = () => !s.lim && !s.cube && s.draft && s.draft.kind !== "duel" && s.draft.kind !== "ffa";
+  const cubing = () => !!s.cube;
+  // the layout with the results in one row on top: a Commander deck, and a cube
+  const wide = () => commanderKind() || cubing();
   const strip = (d) => JSON.stringify({ ...d, id: undefined });
   const dirty = () => !s.saved || strip(s.draft) !== s.saved;
   const isOath = () => s.draft?.kind === "oathbreaker";
@@ -69,6 +74,7 @@ window.Decks = (() => {
   function open(h, id) {
     host = h;
     s.lim = null;
+    s.cube = null;
     s.busy = true;
     s.status = ""; s.wrote = "";
     window.Menus.state.screen = "decks";
@@ -93,17 +99,21 @@ window.Decks = (() => {
   }
 
   let checking = 0;
-  function check() {
+  // `cards` is false for a cube that was changed here, which only needs its numbers again (the cards are as they were)
+  function check(cards = true) {
     const n = ++checking;
-    return host.invoke("deck_check", { draft: s.draft }).then((v) => {
+    const light = cubing() && !cards && s.view?.main;
+    const asked = cubing() ? host.invoke("cube_check", { draft: s.draft, cards: !light }) : host.invoke("deck_check", { draft: s.draft });
+    return asked.then((v) => {
       if (n !== checking) return;
-      s.view = v;
+      s.view = light ? { ...s.view, count: v.count, draft: v.draft, sealed: v.sealed, unknown: v.unknown } : v;
       paintDeck();
     }).catch((e) => { s.status = String(e); paintDeck(); });
   }
 
   // a change to the deck: drawn again once the app has looked at it
   function changed() {
+    if (cubing()) { window.Cube.changed(true); return; }
     paintDeck();
     check();
     if (building()) persist();
@@ -118,6 +128,7 @@ window.Decks = (() => {
 
   // one more (or less) of a card in a section; a new line gets the printing given, else the card's default
   function bump(name, d, which = "main", print = null) {
+    if (cubing()) { window.Cube.bump(name, d, print); return; }
     if (building()) { moveCard(name, d, which); return; }
     const list = section(which);
     let line = list.find((l) => l.name === name);
@@ -158,7 +169,7 @@ window.Decks = (() => {
   const within = () => (building() ? { within: [...new Set(s.draft.side.filter((l) => l.count > 0).map((l) => l.name))] } : {});
   let searching = 0;
   let typing = 0;
-  const per = () => (commanderKind() ? 7 : 14);
+  const per = () => (wide() ? 7 : 14);
   // one row of results or two over the deck; pulled down, the first page of all of them
   function search() {
     const n = ++searching;
@@ -278,7 +289,7 @@ window.Decks = (() => {
   }
 
   // the crack is at the top of the deck, or at the bottom of the screen while the results are pulled down
-  const crackY = (down = s.browse) => (down ? 794 : commanderKind() ? 198 : 398);
+  const crackY = (down = s.browse) => (down ? 794 : wide() ? 198 : 398);
   // where it is at x as `slab` draws it
   function crackAt(y0, x) {
     const pts = crackPts(y0, 6);
@@ -338,7 +349,7 @@ window.Decks = (() => {
     nodes.results = part(layer, "dk-results");
     nodes.deck = part(layer, "dk-deck");
     if (!drafting()) buildHead(layer);
-    if (!drafting()) buildHandle(layer);
+    if (!drafting() && !cubing()) buildHandle(layer);
     const corner = el("div", "dk-corner", { left: "14px", top: "838px" });
     const buttons = s.lim ? [["Leave", leave], ["Stats", toggleStats]] : [["Back", leave], ["Import", () => openImport("import")], ["Export", () => openImport("export")], ["Stats", toggleStats]];
     for (const [text, go] of buttons) {
@@ -498,8 +509,9 @@ window.Decks = (() => {
     const inDeck = building()
       ? s.draft.side.filter((l) => l.name === c.name).reduce((n, l) => n + l.count, 0)
       : [...s.draft.main, ...s.draft.side].filter((l) => l.name === c.name).reduce((n, l) => n + l.count, 0);
-    const full = building() ? false : inDeck >= mostOf(c) || s.draft.commander.some((l) => l.name === c.name);
-    const later = !c.playable;
+    const full = building() || cubing() ? false : inDeck >= mostOf(c) || s.draft.commander.some((l) => l.name === c.name);
+    // a cube may have cards that cannot be played yet
+    const later = !cubing() && !c.playable;
     card(L, c, size, x, y, TILT[i % TILT.length], {
       op: full ? 0.42 : 1, look: later ? "dim" : s.armed != null ? "usable" : undefined,
       title: c.name + (later ? "\ncan't be played yet" : ""),
@@ -530,7 +542,7 @@ window.Decks = (() => {
     const f = s.found;
     if (!f || f.browse) return;
     L.replaceChildren();
-    const cmd = commanderKind();
+    const cmd = wide();
     f.cards.forEach((c, i) => {
       const size = cmd ? 110 : 118;
       result(L, c, i, cmd ? 384 + i * 144 : 384 + (i % 7) * 148, cmd ? 24 : 24 + Math.floor(i / 7) * 184, size);
@@ -636,7 +648,7 @@ window.Decks = (() => {
     bump(c.name, 1, "main");
     paintResults(c.name);
     if (a) {
-      const to = nodes.deck.querySelector(`:scope > .card[data-k="main|${c.name.replace(/"/g, '\\"')}"]`);
+      const to = nodes.deck.querySelector(`.card[data-k="main|${c.name.replace(/"/g, '\\"')}"]`);
       const b = to ? M.place(to) : s.browse && nodes.deck.querySelector(".dk-count-n") ? M.rect(nodes.deck.querySelector(".dk-count-n")) : null;
       if (b) M.flight(from, a, to ? b : { ...b, x: b.x - 10, y: b.y - 10, w: a.w * 0.35 }, { time: 200 });
     }
@@ -657,8 +669,8 @@ window.Decks = (() => {
   // the name is over the deck at the crack, or at the left of the strip while the results are pulled down
   function headAt() {
     const cmd = commanderKind();
-    nodes.name.className = "dk-name" + (s.browse ? " strip" : cmd ? " small" : "");
-    Object.assign(nodes.name.style, s.browse ? { left: "376px", top: "822px", width: "300px" } : cmd ? { left: "1196px", top: "200px", width: "240px" } : { left: "376px", top: "414px", width: building() ? px(nameWidth()) : "300px" });
+    nodes.name.className = "dk-name" + (cubing() ? "" : s.browse ? " strip" : cmd ? " small" : "");
+    Object.assign(nodes.name.style, cubing() ? { left: "376px", top: "208px", width: "420px", height: "50px" } : s.browse ? { left: "376px", top: "822px", width: "300px" } : cmd ? { left: "1196px", top: "200px", width: "240px" } : { left: "376px", top: "414px", width: building() ? px(nameWidth()) : "300px" });
   }
 
   // the handle on the crack: the only way to pull the results down over the deck and back
@@ -736,6 +748,13 @@ window.Decks = (() => {
   function paintDeck() {
     const L = nodes.deck;
     if (!L) return;
+    if (cubing()) {
+      if (nodes.name && document.activeElement !== nodes.name) nodes.name.value = s.draft.name;
+      nodes.statsButton?.classList.toggle("on", s.stats.on);
+      nodes.statsButton?.setAttribute("aria-pressed", s.stats.on ? "true" : "false");
+      window.Cube.paint(L);
+      return;
+    }
     const was = pileCards(L);
     L.replaceChildren();
     const d = s.draft;
@@ -877,7 +896,7 @@ window.Decks = (() => {
   };
 
   function statsPlate(L) {
-    const cmd = commanderKind();
+    const cmd = wide();
     const x0 = 368, x1 = cmd ? 1188 : 1172, y0 = cmd ? 266 : 480;
     const top = rim(x0, y0, x1, y0, 3);
     const right = rim(x1, y0, x1, 930, 5).slice(1);
@@ -901,7 +920,8 @@ window.Decks = (() => {
       : { x: 394, right: 1166, head: 498, base: 654, high: 100, step: 40, axis: 948, row: 46, wide: 104, card: 96, hand: 700 };
     statsCurve(body, t, g);
     statsColors(body, t, g);
-    statsHand(body, g, cmd);
+    // a cube has no opening hand
+    if (!cubing()) statsHand(body, g, cmd);
     if (rose) {
       // the plate rises and its bars grow from their base
       const M = window.Motion;
@@ -951,12 +971,13 @@ window.Decks = (() => {
     const gap = Math.min(g.row, Math.floor((g.base + 34 - g.head - 30) / Math.max(1, rows.length))), bh = Math.min(26, gap - 10);
     if (rows.length) {
       say(layer, "in costs", ax - 222, g.head, 200, "right", "dk-st-word");
-      say(layer, "mana sources", ax + 24, g.head, 200, "left", "dk-st-word");
+      if (!cubing()) say(layer, "mana sources", ax + 24, g.head, 200, "left", "dk-st-word");
     }
     rows.forEach(({ k, need, have }, i) => {
       const y = g.head + 34 + i * gap, d = bh + 4;
       disc(layer, ax - d / 2, y - 2, d, k);
-      [[need, t.needs, -1, "symbols in costs"], [have, t.haves, 1, "sources"]].forEach(([n, of, dir, what]) => {
+      // what a cube's cards make is not what its drafters will play with: the costs only
+      [[need, t.needs, -1, "symbols in costs"], [have, t.haves, 1, "sources"]].slice(0, cubing() ? 1 : 2).forEach(([n, of, dir, what]) => {
         if (!n) return;
         const w = Math.max(4, Math.round((g.wide * (n / of)) / biggest)), x = dir < 0 ? ax - 24 - w : ax + 24;
         const bar = el("div", "dk-st dk-st-bar color", { left: px(x), top: px(y), width: px(w), height: px(bh) });
@@ -1233,11 +1254,11 @@ window.Decks = (() => {
   function leave() {
     if (s.lim) { leaveLimited(); return; }
     if (s.draft && dirty() && (s.draft.main.length || s.draft.commander.length)) {
-      s.ask = { text: "Leave without saving?", yes: "Leave", no: "Stay", go: really };
+      s.ask = { text: "Leave without saving?", yes: "Leave", no: "Stay", go: cubing() ? window.Cube.leave : really };
       paintAsk();
       return;
     }
-    really();
+    if (cubing()) window.Cube.leave(); else really();
   }
 
   function really() {
@@ -1352,12 +1373,13 @@ window.Decks = (() => {
       less.onclick = () => { bump(c.name, -1, which); paintLook(); paintResults(c.name); };
       const more = el("button", "dk-step", null, "+");
       more.setAttribute("aria-label", `One more ${which === "side" ? "in the sideboard" : "in the deck"}`);
-      more.disabled = !c.playable;
+      more.disabled = !c.playable && !cubing();
       more.onclick = () => { bump(c.name, 1, which, print); paintLook(); paintResults(c.name); };
       row.append(less, el("div", "dk-step-n" + (n ? " on" : ""), { fontSize: px(size) }, String(n)), more);
       L.append(row);
     };
     if (building()) limitedStepper(L, c);
+    else if (cubing()) stepper("Cube", "main", 548, 84);
     else if (!s.lim) {
       stepper("Deck", "main", 548, 84);
       stepper("Sideboard", "side", 650, 60);
@@ -1371,7 +1393,7 @@ window.Decks = (() => {
         t();
       }));
     }
-    if (!c.playable) L.append(el("div", "dk-badnote", { left: "62px", top: "760px", width: "340px" }, "can't be played yet"));
+    if (!c.playable && !cubing()) L.append(el("div", "dk-badnote", { left: "62px", top: "760px", width: "340px" }, "can't be played yet"));
     if (!s.lim) L.append(el("div", "dk-tag", { left: "454px", top: "24px" }, "printing"));
     const PER = 16, pages = Math.max(1, Math.ceil(P.length / PER)), page = s.look.page % pages;
     const GEMS = { C: "c", U: "u", R: "r", M: "m", S: "s", L: "c", T: "c" };
@@ -1541,7 +1563,7 @@ window.Decks = (() => {
     s.imp.text = text;
     s.imp.source = source;
     s.imp.note = "";
-    return host.invoke("deck_import", { text, commander: commanderKind() }).then((r) => {
+    return host.invoke("deck_import", { text, commander: commanderKind(), cube: cubing() }).then((r) => {
       s.imp.read = r;
       host.draw();
     }).catch((e) => { s.imp.note = String(e); host.draw(); });
@@ -1567,6 +1589,8 @@ window.Decks = (() => {
   // the deck that an import makes, as a draft
   function importedDraft() {
     const r = s.imp.read;
+    // a cube keeps what it is dealt as; its cards are what was read
+    if (cubing()) return { ...s.draft, name: r.name || s.draft.name, main: r.main, side: [], commander: [] };
     const kind = s.draft.kind;
     const d = { id: null, name: r.name || s.draft.name || "Imported deck", kind, format: s.draft.format, main: r.main, side: r.side, commander: commanderKind() ? r.commander : [], meta: [], extra: [] };
     if (!commanderKind() && r.commander.length) d.main = [...r.commander, ...d.main];
@@ -1672,7 +1696,7 @@ window.Decks = (() => {
         layer.append(billet("Make deck", 1168, 706, 268, 50, () => {
           const d = importedDraft();
           s.draft = d;
-          s.saved = "";
+          if (!cubing()) s.saved = "";
           s.imp = null;
           s.view = null;
           s.q = startQuery();
@@ -1741,9 +1765,9 @@ window.Decks = (() => {
       name.value = d.name;
       name.oninput = () => { if (paste) { s.imp.read.name = name.value; } else s.draft.name = name.value; };
       L.append(name);
-      L.append(el("div", "dk-format static", { left: "740px", top: "82px" }, commanderKind() ? (VARIANTS.find((x) => x[0] === d.kind)?.[1] ?? "") : d.format || "Any"));
+      if (!cubing()) L.append(el("div", "dk-format static", { left: "740px", top: "82px" }, commanderKind() ? (VARIANTS.find((x) => x[0] === d.kind)?.[1] ?? "") : d.format || "Any"));
       const box = el("div", "dk-count", { left: "1230px", top: "12px" });
-      box.append(el("span", "dk-count-n", null, String(v.count)), el("span", "dk-count-of", null, `/ ${v.target}`));
+      box.append(el("span", "dk-count-n", null, String(v.count)), el("span", "dk-count-of", null, cubing() ? "cards" : `/ ${v.target}`));
       L.append(box);
       const keyOf = (c) => (c.kind === "land" ? "land" : Math.min(c.mv ?? 0, 6));
       const groups = [];
@@ -1768,6 +1792,8 @@ window.Decks = (() => {
         L.append(dent);
         g.es.forEach((c, j) => {
           const y = 216 + j * strip, last = j === g.es.length - 1;
+          // a cube is long: what is under the screen is not drawn
+          if (y > 900) return;
           const bad = c.bad && /banned|not legal|restricted/.test(c.bad) ? c.bad : null;
           card(L, c, size, x, y, 0, { title: c.name + (bad ? "\n" + bad : "") });
           if (bad) ember(L, x + 4, y + 2, size - 8, last ? cardH - 4 : strip - 2);
@@ -1790,7 +1816,7 @@ window.Decks = (() => {
   const fresh = (name) => ({ id: null, name, kind: "duel", format: "Any", main: [], side: [], commander: [], meta: [], extra: [], limited: true });
 
   function clearScreen() {
-    Object.assign(s, { look: null, adv: null, imp: null, armed: null, page: 0, mode: {}, ask: null, types: false, by: "mv", q: "", busy: false, status: "", found: null, view: null });
+    Object.assign(s, { look: null, adv: null, imp: null, armed: null, page: 0, mode: {}, ask: null, types: false, by: "mv", q: "", busy: false, status: "", found: null, view: null, cube: null });
     s.stats.on = false;
     grid = null;
     first = null;
@@ -1918,6 +1944,25 @@ window.Decks = (() => {
     // the pack comes from the seat that passes to us: from the right when packs go left
     const side = next.direction === "left" ? 1 : -1;
     window.Motion.go(nodes.results, [{ transform: `translateX(${side * 150}px)`, opacity: 0 }, { transform: "none", opacity: 1 }], 200, { kind: "pack" });
+  }
+
+  // a cube to edit (cube.js): `draft` is what the app made of it (src/limited/own.rs); `api` is what limited.js does when it is
+  // left (`leave`, given the cube's id if it has one) and when a draft of it is opened (`draft`)
+  function openCube(h, draft, api) {
+    host = h;
+    window.Menus.state.screen = "decks";
+    clearScreen();
+    s.lim = null;
+    s.draft = draft;
+    s.draft.cube = true;
+    s.draft.limited = true;
+    // a cube that was not saved yet has something to save
+    s.saved = draft.id ? strip(draft) : "";
+    s.cube = window.Cube.opened(api);
+    s.browse = false;
+    host.draw();
+    check();
+    search();
   }
 
   // a deck to build: `data` is the pool and the deck so far, `api` what limited.js does when it is ready or left
@@ -2142,5 +2187,10 @@ window.Decks = (() => {
 
   window.addEventListener("paste", pasted);
 
-  return { open, openDraft, openBuild, draw, key, dropped, state: s };
+  window.Cube.attach({
+    s, el, px, host: () => host, card, badge, ember, word, billet, check, paintDeck, paintResults, paintPanel, lookOr, lookAt, cardOf,
+    statsPlate, tally, dirty, strip, G, GLYPH, DIGIT,
+  });
+
+  return { open, openDraft, openBuild, openCube, draw, key, dropped, state: s };
 })();

@@ -977,6 +977,7 @@ fn limited(res: &Path, out: &Path) {
         hub.pick(&wid, 0).expect("a pick");
     }
     let _ = hub.start(false, "set:FDN", None, 6, 8).expect("sealed");
+    cubes(&l, out);
     write("home.json", &hub.home());
 
     // a pool of six packs to build from, and the deck the computer would make of it
@@ -1056,4 +1057,38 @@ fn limited(res: &Path, out: &Path) {
     write("rounds.json", &Value::Object(rounds));
     let _ = std::fs::remove_dir_all(&dir);
     eprintln!("draft and sealed fixtures in {}", out.display());
+}
+
+/// The cube editor's: two of the person's own cubes (a copy of the 360 card Pauper cube, and a small one that cannot be
+/// drafted), and a 540 card cube, as the app opens and checks them. The own ones are saved in a folder of their own.
+fn cubes(l: &Arc<forge_app::limited::Limited>, out: &Path) {
+    let dir = std::env::temp_dir().join(format!("rustyforge-limited-fixtures-cubes-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    l.set_cubes_dir(dir.clone());
+    let open = |id: &str| l.cube_draft(Some(id), true).expect("a cube");
+    let mut pauper = open("cube:Cube Tutor 360 Pauper");
+    // 358 cards, as the board says
+    pauper.main.truncate(358);
+    pauper.name = "Pauper night".to_owned();
+    let small = {
+        let mut d = open("cube:Cube Tutor 360 Pauper");
+        d.main.truncate(40);
+        d.name = "Dad\u{2019}s cube".to_owned();
+        d
+    };
+    let big = open("cube:Old School 93-94 (540 Cards, Cube Cobra)");
+    // the older first: what is saved last is first in the list
+    let small_id = l.save_cube(&small).expect("saved");
+    let pauper_id = l.save_cube(&pauper).expect("saved");
+    let kept = |d: &forge_app::builder::Draft, id: Option<&str>| {
+        let mut d = d.clone();
+        d.id = id.map(str::to_owned);
+        json!({ "draft": d, "view": l.cube_view(&d, true) })
+    };
+    let all = json!({
+        "own": kept(&pauper, Some(&pauper_id)),
+        "small": kept(&small, Some(&small_id)),
+        "big": kept(&big, None),
+    });
+    std::fs::write(out.join("cubes.json"), all.to_string()).expect("a fixture");
 }

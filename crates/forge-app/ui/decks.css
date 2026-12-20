@@ -156,3 +156,26 @@
 .dk-st-pct { font-size: 17px; line-height: 1; white-space: nowrap; }
 .dk-stats-hand { display: flex; gap: 18px; }
 .dk-st-button { height: 34px; padding: 0 6px; font-size: 22px; line-height: 34px; white-space: nowrap; }
+
+/* the cube editor (cube.js): the whole cube in columns under the crack; only the strips in view are in the page */
+.dk-part > .cu-cols { left: 0; top: 0; width: 1440px; height: 900px; pointer-events: none; }
+.cu-cols > * { position: absolute; }
+.cu-clip { left: 362px; top: 330px; width: 800px; height: 570px; overflow: hidden; pointer-events: auto; }
+.cu-strips { position: absolute; left: -362px; top: -330px; width: 0; height: 0; will-change: transform; }
+.cu-strips > .dk-badge { position: absolute; pointer-events: none; }
+.cu-strips > .dk-ember { pointer-events: none; }
+.cu-track { left: 1172px; top: 330px; height: 540px; }
+.cu-nub { left: 1168px; pointer-events: auto; }
+.cu-ways { gap: 12px; }
+.cu-ways .dk-way { font-size: 22px; }
+.cu-count .dk-count-n { font-size: 84px; letter-spacing: -2px; }
+.cu-count .dk-count-of { font-size: 24px; }
+.cu-small { font-size: 22px; line-height: 1; }
+.cu-big { font-size: 38px; line-height: 1; }
+.cu-num { font-size: 30px; line-height: 1; }
+.cu-few { font-size: 20px; line-height: 1.5; }
+.dk-part > .cu-small, .dk-part > .cu-big, .dk-part > .cu-num, .dk-part > .cu-few, .dk-part > .lm-stud { pointer-events: none; }
+.cu-step { width: 34px; height: 40px; padding: 0 !important; font-size: 40px; line-height: 40px; text-align: center !important; }
+.cu-step[disabled] { opacity: .3; }
+.cu-pip { flex: none; }
+.dk-dent-glyph.cu-multi { font-size: 15px; }

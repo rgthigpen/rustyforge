@@ -1,7 +1,9 @@
 // What the app answers to draft and sealed, from dev/limited (written by `fixtures --limited` from the real code): a
 // whole draft (the packs are those of a draft where every pick was the first card, whatever is taken here), a pool of
 // ninety cards, and the rounds of tables of two, five and eight in each state. `?limited=start|mix|draft|build|rounds`
-// goes there; `&pod=8|5|2` and `&r=1|1b|1c|2|2b|3|over` say which rounds.
+// goes there; `&pod=8|5|2` and `&r=1|1b|1c|2|2b|3|over` say which rounds. `?limited=cubes` is the Cubes tab and
+// `?limited=cube` the editor of the first cube (a copy of the 360 card Pauper cube); `&cube=small|big|empty` opens another
+// (40 cards, 534, none), and `&by=mv|type` lays it out so.
 "use strict";
 (() => {
   const params = new URLSearchParams(location.search);
@@ -35,7 +37,67 @@
     });
   }
 
+  // ---- the cube editor: three cubes as the app opened and checked them, and what is saved here
+  const saved = new Map();
+  let known = null;
+  async function cardsKnown() {
+    if (known) return known;
+    const all = await load("cubes"), map = new Map();
+    for (const c of Object.values(all)) for (const x of c.view.main) map.set(x.name, x);
+    const found = await fetch("decks/search.json").then((r) => r.json()).catch(() => ({}));
+    for (const v of Object.values(found)) for (const x of v.cards ?? []) if (!map.has(x.name)) map.set(x.name, x);
+    return (known = map);
+  }
+  // how many can sit down: a pack may be one card short (src/limited/products.rs, cube_players)
+  const seatsFor = (cards, packs, size) => { for (let n = 8; n >= 2; n -= 1) if (Math.floor(cards / (n * packs)) + 1 >= size) return n; return 0; };
+  const metaOf = (d, key, def) => Number(d.meta.find(([k]) => k === key)?.[1] ?? def);
+  async function cubeView(d, cards) {
+    const map = await cardsKnown();
+    const n = d.main.reduce((t, l) => t + l.count, 0), size = metaOf(d, "Cards", 15), packs = metaOf(d, "Packs", 3);
+    const v = { count: n, draft: seatsFor(n, packs, size), sealed: seatsFor(n, 6, size), unknown: [] };
+    if (!cards) return v;
+    const main = d.main.map((l) => ({ ...(map.get(l.name) ?? { name: l.name, img: `c|${l.name}|`, kind: "other", mv: 0, colors: "", playable: true, cost: null, types: "" }), count: l.count, own: l.set, art: l.art, bad: null, makes: "" }));
+    return { ...v, main, side: [], commander: [], target: 40, shards: [], identity: null, slots: [], problem: null, bracket: null, readOnly: false };
+  }
+  async function cubeCommand(cmd, args) {
+    const all = await load("cubes");
+    if (cmd === "cube_open") {
+      const pick = params.get("cube") ?? (args.id === null ? "empty" : args.id === "cube:own/Dads cube" ? "small" : args.id === "cube:own/Pauper night" ? "own" : args.id === "cube:Cube Tutor 360 Pauper" ? "pauper" : "big");
+      const empty = { id: null, name: "New cube", kind: "duel", format: "Any", main: [], side: [], commander: [], meta: [["Packs", "3"], ["Cards", "15"]], extra: [], limited: true, cube: true };
+      if (pick === "empty") return empty;
+      const c = clone(all[pick === "pauper" ? "own" : pick]);
+      if (pick === "pauper") c.draft.id = null;
+      return c.draft;
+    }
+    if (cmd === "cube_save") {
+      const d = args.draft, id = d.id ?? `cube:own/${d.name}`;
+      saved.set(id, clone({ ...d, id }));
+      return { id };
+    }
+    if (cmd === "cube_check") return cubeView(args.draft, args.cards);
+    return undefined;
+  }
+
+  // a list of names or a CubeCobra export, read as the app reads it
+  function readList(text) {
+    const lines = text.split("\n").map((t) => t.replace(/\r$/, ""));
+    const main = [];
+    const shown = lines.map((t) => {
+      if (!t.trim()) return { text: t, what: "blank", card: null, fix: null };
+      const m = /^(\d+)x?\s+(.+)$/.exec(t.trim());
+      const [count, name] = m ? [+m[1], m[2]] : [1, t.trim().replace(/^"|".*$/g, "")];
+      if (/^(sideboard|maybeboard)/i.test(name)) return { text: t, what: "header", card: null, fix: null };
+      if (/fake|nothing/i.test(name)) return { text: t, what: "unknown", card: null, fix: null };
+      main.push({ name, count, set: null, art: null });
+      return { text: t, what: "card", card: name, fix: null };
+    });
+    return { style: "mtgo", styleName: "MTGO list", name: null, lines: shown, main, side: [], commander: [] };
+  }
+
   window.__limited = async (cmd, args) => {
+    if (cmd.startsWith("cube_")) return cubeCommand(cmd, args);
+    if (cmd === "deck_import" && args.cube) return readList(args.text);
+    if (cmd === "deck_check" && args.draft.cube) return cubeView(args.draft, true);
     if (cmd === "limited_home") {
       const h = clone(await load("home"));
       const n = params.get("events");
@@ -124,6 +186,18 @@
     window.Menus.limited();
     if (what === "start") return;
     if (what === "mix") { setTimeout(() => click("Mix"), 600); return; }
+    // the Cubes tab, and the editor of its first cube, or of a new one
+    if (what === "cubes" || what === "cube") {
+      setTimeout(() => {
+        click("Cubes");
+        if (what === "cube") {
+          setTimeout(() => click(params.get("cube") === "empty" ? "+" : "Edit"), 300);
+          const by = params.get("by");
+          if (by) setTimeout(() => click(by === "mv" ? "Mana value" : "Type"), 1200);
+        }
+      }, 600);
+      return;
+    }
     (async () => {
       await wait(() => 0, 500);
       if (what === "draft") { click("Open"); return; }

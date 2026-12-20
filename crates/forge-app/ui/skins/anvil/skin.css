@@ -518,3 +518,16 @@ h2.lm-start { color: #c4bfb7; }
 .lm-stand { color: #d9d2c6; font-weight: 600; text-shadow: var(--shadow); }
 .lm-stand.rec { color: #b9b4ac; }
 .lm-stand.me { color: var(--gold); }
+
+/* the cube editor */
+.cu-small { color: #b9b4ac; font-weight: 600; text-shadow: 0 2px 3px #000; }
+.cu-big, .cu-num { color: #f4efe6; font-family: var(--gothic); font-weight: 700; text-shadow: 0 2px 3px #000; }
+.cu-few { color: #ffa65a; font-weight: 600; text-shadow: var(--shadow); }
+.cu-step { color: #efe9df; font-family: var(--gothic); font-weight: 700; text-shadow: 0 2px 3px #000; }
+.cu-step:hover:not([disabled]) { color: var(--gold); }
+.cu-pip { box-shadow: 0 0 0 2px #0b0c0e; }
+.dk-dent-glyph.cu-multi { background: #d8c07a; color: #14120d; font-family: Mana; }
+.lm-new { color: #efe9df; }
+.lm-new-plus { font-family: var(--gothic); font-weight: 700; text-shadow: 0 2px 3px #000; }
+.lm-new-word { font-weight: 600; color: #d9d2c6; text-shadow: 0 2px 3px #000; }
+.lm-new:hover { color: var(--gold); }
