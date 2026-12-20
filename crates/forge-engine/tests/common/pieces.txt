@@ -2279,3 +2279,17 @@ PT:1/1
 T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Creature.Other+YouCtrl | TriggerZones$ Battlefield | Execute$ TrigHit | TriggerDescription$ Whenever another creature you control enters, CARDNAME deals damage equal to your life total to target opponent.
 SVar:TrigHit:DB$ DealDamage | ValidTgts$ Opponent | NumDmg$ X
 SVar:X:Count$YourLifeTotal
+
+Name:Sylvan Scrying
+ManaCost:1 G
+Types:Sorcery
+A:SP$ ChangeZone | Origin$ Library | Destination$ Hand | ChangeType$ Land | ChangeNum$ 1 | SpellDescription$ Search your library for a land card, reveal it, put it into your hand, then shuffle.
+Oracle:Search your library for a land card, reveal it, put it into your hand, then shuffle.
+
+Name:Demonic Tutor
+ManaCost:1 B
+Types:Sorcery
+A:SP$ ChangeZone | Origin$ Library | Destination$ Hand | ChangeType$ Card | ChangeNum$ 1 | Mandatory$ True | StackDescription$ SpellDescription | SpellDescription$ Search your library for a card, put that card into your hand, then shuffle.
+# TODO: Improve the tutoring logic for the AI. Currently will generally look for the most expensive castable thing in the library (which can, of course, be used to advantage in properly constructed AI decks).
+AI:RemoveDeck:Random
+Oracle:Search your library for a card, put that card into your hand, then shuffle.

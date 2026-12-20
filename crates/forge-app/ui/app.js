@@ -75,6 +75,8 @@
 
   // the question is answered: nothing is asked until the game asks again
   function sent(command, args) {
+    // the answer carries the number of the question it answers; the host drops any other
+    args = { ...args, q: ui.ask?.q ?? 0 };
     ui.ask = null;
     ui.picks = [];
     ui.plan = [];
@@ -1097,7 +1099,7 @@
     // a new match: the table is cleared first, since its first question can come before the answer does
     start: (setup) => {
       ui.board = null; ui.stopWin = null; ui.ask = null; ui.over = null; ui.match = null; ui.status = ""; ui.stops = null;
-      return invoke("start", { setup, seed: Date.now() % 1000000000 }).then(() => { ui.screen = null; draw(); });
+      return invoke("start", { setup }).then(() => { ui.screen = null; draw(); });
     },
     // the person's match of a draft or sealed event
     play: (id) => {
@@ -1166,6 +1168,20 @@
     before = window.Motion.glide(stage, before, belonging(ui.play?.board ?? ui.board));
   }
 
+  // the board with nobody asked: no question, and the name of who is waited for in place of whose turn it is
+  function watching(w) {
+    ui.ask = null;
+    ui.picks = [];
+    ui.plan = [];
+    ui.many = null;
+    ui.ways = null;
+    const who = w.waiting?.name;
+    const away = who != null && (w.away ?? []).includes(w.waiting.id);
+    ui.board = { ...w.board, waiting: who == null ? null : away ? `${who} is away` : `Waiting for ${who}` };
+    ui.status = "";
+    draw();
+  }
+
   // a new question: what combat starts from
   function asked(a) {
     ui.ask = a;
@@ -1196,6 +1212,10 @@
     ui.status = "";
     draw();
   });
+  // while somebody else is asked: the board as it is, and who is waited for where whose turn it is is said
+  listen("watch", (e) => watching(e.payload));
+  // who sits where in a room: nothing is drawn of it until its screens exist
+  listen("room", (e) => { ui.room = e.payload; });
   // a deck file dropped on the window goes to the deck builder's import
   listen("tauri://drag-drop", (e) => {
     if (ui.screen && window.Menus.state.screen === "decks") window.Decks.dropped(e.payload?.paths);
@@ -1322,6 +1342,7 @@
       ui.board = a.board;
       ui.screen = null;
       draw();
-    } else if (a) { asked(a); ui.screen = null; draw(); }
+    } else if (a?.watch) { watching(a.watch); ui.screen = null; }
+    else if (a) { asked(a); ui.screen = null; draw(); }
   });
 })();

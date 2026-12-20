@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use forge_engine::commander::Variant;
+use forge_engine::rng::JavaRandom;
 use forge_engine::rules::CardRules;
 use forge_engine::{Game, Library};
 use serde::{Deserialize, Serialize};
@@ -266,16 +267,75 @@ pub fn game(
     seed: i64,
     log: bool,
 ) -> Result<Game, String> {
+    make(library, kind, players, cards, seed, log, None)
+}
+
+/// The same for a game over the internet: the chance of the whole game is secure and new, and the cards of each deck
+/// are given to the engine in an order that nobody knows, so that a card's number says nothing about where it was in
+/// the deck list.
+pub fn secure_game(
+    library: &Library,
+    kind: Kind,
+    players: Vec<(String, Deck)>,
+    cards: &Cards,
+    log: bool,
+) -> Result<Game, String> {
+    make(library, kind, players, cards, crate::online::chance::seed(), log, Some(crate::online::chance::key()))
+}
+
+/// The same game again: all of its chance comes from `key`. For tests, which play a game twice.
+pub fn keyed_game(
+    library: &Library,
+    kind: Kind,
+    players: Vec<(String, Deck)>,
+    cards: &Cards,
+    log: bool,
+    key: [u8; 32],
+) -> Result<Game, String> {
+    make(library, kind, players, cards, 0, log, Some(key))
+}
+
+fn make(
+    library: &Library,
+    kind: Kind,
+    players: Vec<(String, Deck)>,
+    cards: &Cards,
+    seed: i64,
+    log: bool,
+    key: Option<[u8; 32]>,
+) -> Result<Game, String> {
+    let secure = key.is_some();
     let mut built = Vec::new();
     for (name, deck) in &players {
         let (main, side, leaders) = engine_cards(library, deck, cards).map_err(|e| format!("{}: {e}", deck.name))?;
         if main.is_empty() {
             return Err(format!("{} has no cards", deck.name));
         }
+        let mut main = main;
+        if let Some(key) = key {
+            // the order of the cards given to the engine: with the key, a fixed order of a fixed key's own
+            let mut ordering = key;
+            ordering[0] ^= 0x5a;
+            ordering[1] ^= built.len() as u8;
+            JavaRandom::secure(ordering).shuffle(&mut main);
+        }
         built.push((name.clone(), main, side, leaders));
     }
     let decks = built.iter().map(|(n, m, _, _)| (n.clone(), m.clone())).collect();
     let mut game = Game::new(library.clone(), decks, seed, log);
+    if secure {
+        // nothing before this point used chance that matters: `Game::new` only shuffles the attraction and
+        // contraption decks, which are shuffled again here
+        game.rng = JavaRandom::secure(key.unwrap_or_default());
+        for p in game.player_ids().collect::<Vec<_>>() {
+            let (mut a, mut c) = (std::mem::take(&mut game.player_mut(p).attraction_deck), Vec::new());
+            std::mem::swap(&mut c, &mut game.player_mut(p).contraption_deck);
+            game.rng.shuffle(&mut a);
+            game.rng.shuffle(&mut c);
+            game.player_mut(p).attraction_deck = a;
+            game.player_mut(p).contraption_deck = c;
+        }
+    }
     if let Some(v) = variant(kind) {
         game.variant = v;
     }

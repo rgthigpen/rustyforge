@@ -250,7 +250,9 @@ impl Act for MakeCard {
             }
             for id in &made {
                 g.card_mut(*id).token_card = self.token_card;
-                g.say(|g| format!("{} makes {}", g.player(p).name, g.name(*id)));
+                // what is made into a hand or library, or face down, is not named
+                let hidden = matches!(self.to, Zone::Hand | Zone::Library) || self.face_down;
+                g.say(|g| format!("{} makes {}", g.player(p).name, if hidden { "a card" } else { g.name(*id) }));
             }
             let how = Arrival { tapped: self.tapped, counters: counters.into_iter().collect(), ..Arrival::default() };
             let made = match &self.position {

@@ -4,7 +4,6 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod seat;
 mod update;
 
 use std::path::PathBuf;
@@ -19,20 +18,20 @@ use forge_app::formats::Kind;
 use forge_app::limited::Limited;
 use forge_app::limited::events;
 use forge_app::limited::hub::Hub;
+use forge_app::online::chance;
+use forge_app::online::client::{self, Client, Event};
+use forge_app::online::room::{Config, Server};
+use forge_app::online::runner::{self, Entry, Person, Plan, Who};
 use forge_app::pics::{self, Pics, Want};
 use forge_app::savefile;
+use forge_app::seat::{Answer, Ctl, Line, Over, Reply};
 use forge_app::setup::{self, Settings, Setup, StopSet};
 use forge_app::stops::GameStops;
-use forge_app::view;
 use forge_app::world::World;
-use forge_engine::agents::Simple;
 use forge_engine::rng::JavaRandom;
-use forge_engine::{Agent, Decision, Game, Outcome, PlayerId, Question};
 use serde_json::{Value, json};
 use tauri::http::Response;
 use tauri::{AppHandle, Emitter, Manager, State};
-
-use crate::seat::{Reply, Seat};
 
 /// Everything the window can ask for.
 struct Table {
@@ -51,56 +50,56 @@ struct Table {
     live: Arc<Mutex<Settings>>,
     /// Draft and sealed, loaded when first asked for.
     hub: OnceLock<Arc<Hub>>,
+    /// The room this window plays in, if it is not a game on this computer.
+    joined: Arc<Mutex<Option<Joined>>>,
 }
 
-/// The computer player with a pause before what it does, so that it can be followed (the settings' pace).
-struct Paced {
-    inner: Box<dyn Agent>,
-    live: Arc<Mutex<Settings>>,
-    stop: Arc<AtomicBool>,
+/// The window as a person's line: questions and the end of the game go to the page, and the last of them is kept for a
+/// page that is reloaded.
+struct WindowLine {
+    app: AppHandle,
+    asked: Arc<Mutex<Option<Value>>>,
 }
 
-impl Agent for Paced {
-    fn decide(&mut self, game: &Game, d: &Decision) -> Vec<usize> {
-        let answer = self.inner.decide(game, d);
-        // only what it does is worth a pause: not passing, and not what it is asked in between
-        if d.question == Question::Priority && answer.first().is_some_and(|i| *i != 0) {
-            let ms = self.live.lock().map_or(250, |s| s.pace_ms());
-            let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
-            while std::time::Instant::now() < end && !self.stop.load(Ordering::SeqCst) {
-                thread::sleep(std::time::Duration::from_millis(25));
-            }
+impl WindowLine {
+    fn keep(&self, v: &Value) {
+        if let Ok(mut asked) = self.asked.lock() {
+            *asked = Some(v.clone());
         }
-        answer
-    }
-
-    fn concedes(&mut self, game: &Game, player: PlayerId) -> bool {
-        self.inner.concedes(game, player)
-    }
-
-    fn has_priority(&mut self, game: &Game, player: PlayerId, choices: &[forge_engine::Choice]) -> bool {
-        self.inner.has_priority(game, player, choices)
-    }
-
-    fn settled(&mut self, game: &Game, d: &Decision, answer: &[usize]) {
-        self.inner.settled(game, d, answer);
     }
 }
 
-/// The computer player that a seat chose: the AI of `forge-ai`, or the engine's simple one.
-fn computer(ai: &str, seed: i64, planning: bool) -> Box<dyn Agent> {
-    if ai == "Simple" {
-        return Box::new(Simple::default());
+impl Line for WindowLine {
+    fn ask(&self, ask: Value) {
+        self.keep(&ask);
+        let _ = self.app.emit("ask", ask);
     }
-    let mut player = forge_ai::Ai::new(seed);
-    player.planning = planning;
-    Box::new(player)
+
+    fn watch(&self, watch: Value) {
+        self.keep(&json!({ "watch": watch }));
+        let _ = self.app.emit("watch", watch);
+    }
+
+    fn over(&self, over: Over) {
+        self.keep(&json!({ "over": over.text, "won": over.won, "board": over.view, "match": over.score }));
+        let _ = self
+            .app
+            .emit("over", json!({ "text": over.text, "won": over.won, "view": over.view, "match": over.score }));
+    }
 }
 
 /// A game being played: where answers go, and the flag that ends it.
 struct Running {
-    answers: mpsc::Sender<Reply>,
+    answers: mpsc::Sender<Answer>,
     stop: Arc<AtomicBool>,
+}
+
+/// A room that this window is in: joined by a code, or opened here (then `server` is the room, and this window's player
+/// is a client of it like any other).
+struct Joined {
+    client: Client,
+    #[allow(dead_code)]
+    server: Option<Server>,
 }
 
 /// One, three or five games with the same decks, and who won which.
@@ -219,12 +218,18 @@ fn save_settings(table: State<'_, Table>, settings: Settings) -> Result<(), Stri
     if let Ok(mut live) = table.live.lock() {
         *live = settings.clone();
     }
+    if let Some(j) = table.joined.lock().map_err(error)?.as_ref() {
+        j.client.prefs(forge_app::online::proto::Prefs::of(&settings));
+    }
     setup::save(&setup::settings_file(), &settings)
 }
 
 /// Turns a stop on or off for one player, for this game only. Everyone's stops, by seat.
 #[tauri::command]
 fn set_stop(table: State<'_, Table>, player: usize, step: usize, on: bool) -> Result<Vec<StopSet>, String> {
+    if let Some(j) = table.joined.lock().map_err(error)?.as_ref() {
+        j.client.send(&forge_app::online::proto::ToHost::Stop { whose: player, step, on });
+    }
     let mut stops = table.stops.lock().map_err(error)?;
     if !stops.set(player, step, on) {
         return Err("No such stop.".into());
@@ -268,7 +273,9 @@ fn move_decks(app: AppHandle, table: State<'_, Table>) -> Result<Option<String>,
 /// Starts a match as the setup table says: the decks are read or made, checked as Forge checks them, and the first
 /// game begins.
 #[tauri::command(async)]
-fn start(app: AppHandle, table: State<'_, Table>, setup: Setup, seed: i64) -> Result<Value, String> {
+fn start(app: AppHandle, table: State<'_, Table>, setup: Setup, seed: Option<i64>) -> Result<Value, String> {
+    // the page's seed is not used: a game's chance comes from the system
+    let seed = seed.map_or_else(fresh_seed, |_| fresh_seed());
     leave(table.clone());
     let _ = setup::save(&setup::setup_file(), &setup);
     let world = world(&table)?;
@@ -326,102 +333,108 @@ fn play_next(app: &AppHandle, table: &Table, world: &Arc<World>) -> Result<(), S
         }
     }
     let opponents = players.len() - 1;
-    let mut game = setup::game(&world.library, kind, players, &world.cards, seed, true)?;
     if let Ok(mut asked) = table.asked.lock() {
         *asked = None;
     }
     let (tx, rx) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
     *table.game.lock().map_err(error)? = Some(Running { answers: tx, stop: Arc::clone(&stop) });
+    let settings = table.live.lock().map(|s| s.clone()).unwrap_or_default();
     if let Ok(mut stops) = table.stops.lock() {
-        let settings = table.live.lock().map(|s| s.clone()).unwrap_or_default();
         *stops = GameStops::start(opponents + 1, &settings);
     }
     let (stops, live) = (Arc::clone(&table.stops), Arc::clone(&table.live));
     let asked = Arc::clone(&table.asked);
-    let asked_after = Arc::clone(&table.asked);
     let matchup = Arc::clone(&table.matchup);
     let hub = table.hub.get().cloned();
     let app = app.clone();
+    let world = Arc::clone(world);
     thread::Builder::new()
         .name("game".into())
         .stack_size(64 << 20)
         .spawn(move || {
-            let seat = Seat::new(app.clone(), rx, Arc::clone(&stop), asked, stops, Arc::clone(&live));
-            let mut agents: Vec<Box<dyn Agent>> = vec![Box::new(seat)];
-            // the computer players: what each seat chose, planning ahead if the settings say so
+            let line: Arc<dyn Line> = Arc::new(WindowLine { app, asked: Arc::clone(&asked) });
             let planning = live.lock().map_or(true, |s| s.planning);
-            agents.extend((0..opponents).map(|i| {
-                let ai = ais.get(i).map_or("Default", String::as_str);
-                let inner = computer(ai, seed.wrapping_add(i as i64), planning);
-                Box::new(Paced { inner, live: Arc::clone(&live), stop: Arc::clone(&stop) }) as Box<dyn Agent>
-            }));
-            let result = game.play(&mut agents, u32::MAX);
-            if stop.load(Ordering::SeqCst) {
-                return;
+            let mut rx = Some(rx);
+            let mut entries: Vec<Entry> = Vec::new();
+            for (i, (name, deck)) in players.into_iter().enumerate() {
+                let who = match rx.take_if(|_| i == 0) {
+                    Some(answers) => Who::Person(Person {
+                        line: Arc::clone(&line),
+                        answers,
+                        stops: Arc::clone(&stops),
+                        settings: Arc::clone(&live),
+                        ctl: Arc::new(Ctl::default()),
+                    }),
+                    None => Who::Computer(ais.get(i - 1).cloned().unwrap_or_else(|| "Default".to_owned())),
+                };
+                entries.push(Entry { name, deck, who });
             }
-            let (text, winner) = match result {
-                Ok(Outcome::Finished(Some(p))) => {
-                    (format!("{} won on turn {}.", game.player(p).name, game.turn), Some(p))
+            let plan = Plan { kind, entries, seed, online: false, planning, live, stop, spy: None, key: None };
+            let finished = match runner::play(&world, plan) {
+                Ok(Some(f)) => f,
+                Ok(None) => return,
+                Err(e) => {
+                    line.over(Over { text: e, won: false, view: Value::Null, score: Value::Null });
+                    return;
                 }
-                Ok(_) => ("The game is a draw.".to_owned(), None),
-                Err(e) => (format!("The game cannot go on: {e:?}"), None),
             };
             let score = matchup.lock().ok().and_then(|mut m| {
                 let m = m.as_mut()?;
-                m.count(winner.map(|p| usize::from(p.0)), hub.as_ref());
+                m.count(finished.winner, hub.as_ref());
                 Some(m.json())
             });
-            let board = view::board(&game, PlayerId(0), None);
-            let won = winner == Some(PlayerId(0));
-            let over = json!({ "over": text, "won": won, "board": board, "match": score });
-            if let Ok(mut asked) = asked_after.lock() {
-                *asked = Some(over);
-            }
-            let _ = app.emit("over", json!({ "text": text, "won": won, "view": board, "match": score }));
+            line.over(finished.over(0, score.unwrap_or(Value::Null)));
         })
         .map_err(error)?;
     Ok(())
 }
 
+/// The answer to the question that has this number; an answer to any other is dropped.
 #[tauri::command]
-fn answer(table: State<'_, Table>, picks: Vec<usize>) -> Result<(), String> {
-    send(&table, Reply::Pick(picks))
+fn answer(table: State<'_, Table>, q: u64, picks: Vec<usize>) -> Result<(), String> {
+    send(&table, q, Reply::Pick(picks))
 }
 
 /// Declares all blocks at once: pairs of a blocker and the attacker it blocks.
 #[tauri::command]
-fn block(table: State<'_, Table>, pairs: Vec<[u32; 2]>) -> Result<(), String> {
-    send(&table, Reply::Blocks(pairs.into_iter().map(|[b, a]| (b, a)).collect()))
+fn block(table: State<'_, Table>, q: u64, pairs: Vec<[u32; 2]>) -> Result<(), String> {
+    send(&table, q, Reply::Blocks(pairs.into_iter().map(|[b, a]| (b, a)).collect()))
 }
 
 /// Does what is being tried.
 #[tauri::command]
-fn confirm(table: State<'_, Table>) -> Result<(), String> {
-    send(&table, Reply::Confirm)
+fn confirm(table: State<'_, Table>, q: u64) -> Result<(), String> {
+    send(&table, q, Reply::Confirm)
 }
 
 /// Takes back what is being tried.
 #[tauri::command]
-fn cancel(table: State<'_, Table>) -> Result<(), String> {
-    send(&table, Reply::Cancel)
+fn cancel(table: State<'_, Table>, q: u64) -> Result<(), String> {
+    send(&table, q, Reply::Cancel)
 }
 
 /// Passes until the next turn, unless something is on the stack.
 #[tauri::command]
-fn pass_turn(table: State<'_, Table>) -> Result<(), String> {
-    send(&table, Reply::PassTurn)
+fn pass_turn(table: State<'_, Table>, q: u64) -> Result<(), String> {
+    send(&table, q, Reply::PassTurn)
 }
 
-fn send(table: &Table, reply: Reply) -> Result<(), String> {
+fn send(table: &Table, q: u64, reply: Reply) -> Result<(), String> {
+    if let Some(j) = table.joined.lock().map_err(error)?.as_ref() {
+        return if j.client.answer(q, reply) { Ok(()) } else { Err("The host can't be reached.".to_owned()) };
+    }
     let game = table.game.lock().map_err(error)?;
     let running = game.as_ref().ok_or("No game is being played.")?;
-    running.answers.send(reply).map_err(|_| "The game is over.".to_owned())
+    running.answers.send(Answer { q, reply }).map_err(|_| "The game is over.".to_owned())
 }
 
 /// Ends the game at once, whatever it is waiting for.
 #[tauri::command]
 fn leave(table: State<'_, Table>) {
+    if let Some(j) = table.joined.lock().ok().and_then(|mut j| j.take()) {
+        j.client.leave();
+    }
     if let Some(running) = table.game.lock().ok().and_then(|mut g| g.take()) {
         running.stop.store(true, Ordering::SeqCst);
         // dropping the sender wakes up the game if it waits for an answer
@@ -452,6 +465,121 @@ fn quit(app: AppHandle, table: State<'_, Table>) {
     }
     leave(table);
     app.exit(0);
+}
+
+// ---- rooms on the internet ------------------------------------------------------------------------------------
+
+/// What a room tells this window goes to the page as the same events as a game here: `ask`, `over`, and the new `watch`
+/// and `room`. The last question is kept for a page that is reloaded.
+fn page_gets(app: &AppHandle, asked: &Arc<Mutex<Option<Value>>>, ev: Event) {
+    let keep = |v: Value| {
+        if let Ok(mut a) = asked.lock() {
+            *a = Some(v);
+        }
+    };
+    match ev {
+        Event::Ask(a) => {
+            keep(a.clone());
+            let _ = app.emit("ask", a);
+        }
+        Event::Watch(w) => {
+            keep(json!({ "watch": w }));
+            let _ = app.emit("watch", w);
+        }
+        Event::Over(o) => {
+            keep(json!({ "over": o["text"], "won": o["won"], "board": o["view"], "match": o["match"] }));
+            let _ =
+                app.emit("over", json!({ "text": o["text"], "won": o["won"], "view": o["view"], "match": o["match"] }));
+        }
+        Event::Room(r) => {
+            let _ = app.emit("room", json!(r));
+        }
+        Event::Gone(why) | Event::Closed(why) => {
+            eprintln!("The room is closed to you: {why}");
+        }
+        Event::Welcome { .. } | Event::Verdict { .. } | Event::Away | Event::Back => {}
+    }
+}
+
+/// Until the screens for it exist, two environment variables start net play for trying: `RUSTYFORGE_HOST=1` opens a room
+/// with the deck and players of the last setup and prints its code; `RUSTYFORGE_JOIN=CODE` with `RUSTYFORGE_DECK=<deck
+/// id>` joins one.
+fn join_from_env(app: &AppHandle) {
+    let host = std::env::var_os("RUSTYFORGE_HOST").is_some();
+    let code = std::env::var("RUSTYFORGE_JOIN").ok();
+    if !host && code.is_none() {
+        return;
+    }
+    let app = app.clone();
+    let spawned = thread::Builder::new().name("room".into()).spawn(move || {
+        let table = app.state::<Table>();
+        let started = (|| -> Result<(), String> {
+            let world = loop {
+                match table.world.get() {
+                    Some(w) => break w.clone()?,
+                    None => thread::sleep(std::time::Duration::from_millis(100)),
+                }
+            };
+            let settings: Settings = setup::load(&setup::settings_file());
+            world.apply(&settings);
+            let setup: Setup = setup::load(&setup::setup_file());
+            let own_deck = |id: &str| -> Result<String, String> {
+                let seat = setup::Seat { deck: id.to_owned(), ..setup::Seat::default() };
+                Ok(world.deck(&setup, &seat, false, &JavaRandom::new(chance::seed()))?.text())
+            };
+            let name = if settings.name.trim().is_empty() { "Player".to_owned() } else { settings.name.clone() };
+            let asked = Arc::clone(&table.asked);
+            let pages = app.clone();
+            let sink = move |ev: Event, _| page_gets(&pages, &asked, ev);
+            if let Some(code) = code {
+                let id = std::env::var("RUSTYFORGE_DECK").map_err(|_| "RUSTYFORGE_DECK names the deck to play.")?;
+                let text = own_deck(&id)?;
+                note_deck(&table.pics, &text);
+                let link = client::dial(&code, &name)?;
+                let c = Client::start(link, sink).ok_or("No link.")?;
+                c.deck(&text);
+                c.ready(true);
+                *table.joined.lock().map_err(error)? = Some(Joined { client: c, server: None });
+                return Ok(());
+            }
+            let text = own_deck(&setup.you.deck)?;
+            note_deck(&table.pics, &text);
+            // the first seat across the table is for somebody who joins, the others are computers
+            let computers: Vec<String> = setup.opponents().iter().skip(1).map(|s| s.ai.clone()).collect();
+            let cfg = Config {
+                kind: setup.kind(),
+                format: setup.format.clone(),
+                games: u32::from(setup.games.clamp(1, 5)) | 1,
+                people: 2,
+                computers,
+                settings: settings.clone(),
+                spy: None,
+                key: None,
+            };
+            let others = 1;
+            let net = client::open_host(others, false)?;
+            let server = Server::start(world, Some(net), cfg, None)?;
+            server.lock().auto = true;
+            println!("code {}", server.code().unwrap_or_default());
+            let link = Arc::new(server.gateway.memory.join(&name));
+            let c = Client::start(link, sink).ok_or("No link.")?;
+            c.deck(&text);
+            c.ready(true);
+            *table.joined.lock().map_err(error)? = Some(Joined { client: c, server: Some(server) });
+            Ok(())
+        })();
+        if let Err(e) = started {
+            eprintln!("{e}");
+        }
+    });
+    if let Err(e) = spawned {
+        eprintln!("No thread for the room: {e}");
+    }
+}
+
+/// The printings of the person's own deck, for their pictures: nobody else's are known.
+fn note_deck(pics: &Pics, text: &str) {
+    pics.note_deck(text);
 }
 
 /// The question that waits for an answer, if any, and the match it is in.
@@ -493,9 +621,7 @@ fn hub(app: &AppHandle, table: &Table) -> Result<Arc<Hub>, String> {
 }
 
 fn fresh_seed() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(1, |d| i64::from(d.subsec_nanos()) + d.as_secs() as i64 % 1_000_000 * 1000)
+    chance::seed()
 }
 
 /// What can be opened, and the events that are not over.
@@ -915,7 +1041,9 @@ fn main() {
                 stops: Arc::default(),
                 live,
                 hub: OnceLock::new(),
+                joined: Arc::default(),
             });
+            join_from_env(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

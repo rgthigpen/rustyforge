@@ -660,7 +660,7 @@ window.Table = (() => {
   function turn(ctx, g, board) {
     const rot = (Math.atan(-g.slope) * 180) / Math.PI;
     const active = board.players[board.active];
-    const whose = active.id === board.me ? "Your turn" : `${active.name}'s turn`;
+    const whose = board.waiting ?? (active.id === board.me ? "Your turn" : `${active.name}'s turn`);
     const w = el("div", "whose", { left: "24px", top: px(g.crackY(24) - 68), fontSize: "30px", fontWeight: 700, transform: `rotate(${rot}deg)`, zIndex: 20 }, whose);
     ctx.layer.append(w);
     const set = ctx.stopsOf?.(active.id) ?? defaultStops(active.id === board.me);

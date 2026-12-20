@@ -46,7 +46,7 @@ struct Landing {
     noted_counters: bool,
     /// Whether the cards come from a zone that nobody can simply point at.
     hidden: bool,
-    /// What is found is shown to everyone.
+    /// What a search finds is shown to everyone.
     reveals: bool,
     attach_to: Option<Host>,
     /// The attacker they enter blocking.
@@ -298,7 +298,7 @@ impl Landing {
             },
             noted_counters: r.get("WithNotedCounters").is_some(),
             hidden: false,
-            reveals: r.peek("Reveal").is_some_and(|v| v.eq_ignore_ascii_case("True")),
+            reveals: false,
             attach_to: Host::lower(l, r)?,
             attacking: attacking(l, r)?,
             attach_after: r.get("AttachAfter").map(|f| l.filter(f)).transpose()?,
@@ -491,7 +491,15 @@ impl Landing {
                     (s.spell, s.lost_card) = (None, true);
                 }
             }
-            g.say(|g| format!("{} goes to {to:?}", g.name(*id)));
+            // a card that moves from one place nobody can see into to another, or turns face down on the way, is not named:
+            // the log is for everybody. One that was revealed is.
+            let from = g.card(*id).zone;
+            let unseen = matches!(from, Zone::Hand | Zone::Library)
+                && !g.player_ids().all(|p| g.knows_card(p, *id))
+                && (matches!(to, Zone::Hand | Zone::Library)
+                    || how.face.is_some_and(|f| f.is_down())
+                    || (self.hides.face_down && to == Zone::Exile));
+            g.say(|g| format!("{} goes to {to:?}", if unseen { "a card" } else { g.name(*id) }));
         }
         let (mut how, mut entering) = (Arrival { with_spell: self.ends_spell, ..how }, Vec::new());
         for id in ids {
@@ -841,7 +849,12 @@ fn search(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<Op> {
             different.push(what);
         }
     }
-    let landing = Landing { ends_spell: false, hidden: true, ..Landing::read(l, r)? };
+    let landing = Landing::read(l, r)?;
+    // a card that had to be of some kind is shown. Java: the end of `ChangeZoneEffect.changeHiddenOriginResolve`
+    let of_a_kind =
+        what.is_none() && landing.to != Zone::Battlefield && !matches!(r.get("ChangeType"), None | Some("" | "Card"));
+    let reveals = (of_a_kind || r.peek("Reveal").is_some()) && r.peek("NoReveal").is_none();
+    let landing = Landing { ends_spell: false, hidden: true, reveals, ..landing };
     let nowhere = r.get("Destination").is_none();
     if !landing.counters.is_empty() && !matches!(landing.to, Zone::Battlefield | Zone::Exile) {
         return Err("param ChangeZone WithCountersType".to_owned());
@@ -1226,11 +1239,7 @@ impl Search {
             self.choose(g, io, ctx, steps, (p, decider), open, n, mandatory)?
         };
         if looks && top.is_some() {
-            if self.landing.reveals {
-                g.reveal_cards(&ids);
-            } else {
-                g.look_at(decider, &ids);
-            }
+            g.look_at(decider, &ids);
         }
         let ids = if self.shuffled { g.in_random_order(io, decider, ids) } else { ids };
         let place = self.landing.place(g, io, ctx, steps, decider)?;
@@ -1245,6 +1254,10 @@ impl Search {
         let ids = if self.reorder && ids.len() > 1 { g.in_order_of(io, decider, ids, source)? } else { ids };
         if self.exactly && ids.len() < n {
             return Ok(None);
+        }
+        // everybody sees what was found, and keeps knowing it where it goes. After the shuffle, which hides a library
+        if self.landing.reveals {
+            g.reveal_cards(&ids);
         }
         let shuffle = search && place.0 != Zone::Library || self.shuffle == Some(true);
         Ok(Some(Found { whose: p, ids, place, shuffle, searched: looks && top.is_some() }))

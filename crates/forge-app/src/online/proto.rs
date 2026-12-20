@@ -1,0 +1,155 @@
+//! Every message between a host and the people who joined, one enum for each direction, as JSON.
+//!
+//! What a client may send is only this: its deck, whether it is ready, answers, its settings and stops, and that it
+//! concedes or leaves. Whatever else arrives, or whatever does not read, is ignored and counted; a client that sends
+//! too much of it is dropped (`MOST_BAD`). Raise `PROTOCOL` whenever a message changes: it goes into the version that
+//! `forge-net` compares when somebody joins, so that two different programs refuse each other.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::seat::Reply;
+use crate::setup::{Settings, StopSet};
+
+/// The version of these messages.
+pub const PROTOCOL: u32 = 1;
+
+/// A client may send this many messages that are not understood or not allowed; the next one drops it.
+pub const MOST_BAD: u32 = 36;
+/// The longest text of a deck, in bytes.
+pub const MOST_DECK: usize = 64 * 1024;
+/// Most cards in a deck, with its sideboard and commanders.
+pub const MOST_CARDS: usize = 500;
+/// The longest name of a person, in characters.
+pub const MOST_NAME: usize = 24;
+/// The longest message the host reads at all, in bytes; a deck is the biggest.
+pub const MOST_MESSAGE: usize = MOST_DECK + 1024;
+
+/// From a person to the host.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum ToHost {
+    /// The deck for the match, as the text of a `.dck` file. The host reads it, checks it against the game's kind and
+    /// format, and answers with `Verdict`. A new one replaces the old and makes the person not ready.
+    Deck { text: String },
+    /// Whether the person is ready to start. Only a person with a deck that is fine can be.
+    Ready { ready: bool },
+    /// Takes another seat, if it is open.
+    Sit { seat: usize },
+    /// The answer to a question, with the number of the question (`q` of `Ask`). An answer to any other is dropped.
+    Answer { q: u64, reply: Reply },
+    /// The person's own settings for the game: how often they are asked, whether an action is tried first.
+    Prefs(Prefs),
+    /// Turns one stop on or off, for the turns of the player in seat `whose`: the person's own, for them only.
+    Stop { whose: usize, step: usize, on: bool },
+    /// Gives up the game that is played. The person's seat is lost; the game goes on without them.
+    Concede,
+    /// Leaves the room for good.
+    Leave,
+}
+
+/// From the host to a person.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum ToClient {
+    /// The first message: the name the host gave the person (made unique, never "You"), and the version.
+    Welcome { name: String, protocol: u32 },
+    /// How the room is: sent to everybody whenever it changes. Never a deck's name or contents.
+    Room(RoomView),
+    /// A question, as the window shows it. Its number `q` goes back with the answer.
+    Ask { ask: Value },
+    /// How the table is while somebody else is asked: the person's own view of the board, who is waited for
+    /// (`waiting`), and who is away (`away`, seats). Nothing about the question.
+    Watch { watch: Value },
+    /// The game is over: `text`, `won`, the final board (`view`) and the score of the match (`match`).
+    Over { over: Value },
+    /// What the host found of the deck that was sent: fine, or why not, in a few words and then all of them.
+    Verdict { ok: bool, short: Option<String>, long: Option<String> },
+    /// The person is out of the room, and why.
+    Gone { why: String },
+}
+
+/// What a person sets for themselves; the rest of their settings stay on their own computer.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Prefs {
+    /// Stops for the person's own turns and for the others', at the start of each game.
+    pub stops_yours: StopSet,
+    pub stops_theirs: StopSet,
+    /// Priority is asked for even when the only thing to do is to tap lands for mana.
+    pub mana_stop: bool,
+    /// Passing with a spell that could still be cast asks first.
+    pub ask_pass: bool,
+    /// What is chosen is tried on a copy of the game, and shown before it is done.
+    pub try_first: bool,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self::of(&Settings::default())
+    }
+}
+
+impl Prefs {
+    pub fn of(s: &Settings) -> Self {
+        Self {
+            stops_yours: s.stops_yours,
+            stops_theirs: s.stops_theirs,
+            mana_stop: s.mana_stop,
+            ask_pass: s.ask_pass,
+            try_first: s.try_first,
+        }
+    }
+
+    /// The settings of a person at the table: theirs, with the pause before passing left out.
+    pub fn apply(&self, s: &mut Settings) {
+        s.stops_yours = self.stops_yours;
+        s.stops_theirs = self.stops_theirs;
+        s.mana_stop = self.mana_stop;
+        s.ask_pass = self.ask_pass;
+        s.try_first = self.try_first;
+        s.wait_ms = 0;
+    }
+}
+
+/// How the room is, for everybody in it.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RoomView {
+    /// `duel`, `commander`, ... (`formats::Kind::key`).
+    pub kind: String,
+    pub format: String,
+    /// Games in the match, and how many are played; wins by seat.
+    pub games: u32,
+    pub played: u32,
+    pub wins: Vec<u32>,
+    /// `lobby`, `playing`, `between` (after a game, before the next) or `over`.
+    pub phase: String,
+    pub seats: Vec<SeatView>,
+    /// The seat of the person this is sent to.
+    pub you: Option<usize>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SeatView {
+    pub name: String,
+    /// `person`, `computer` or `open`.
+    pub who: String,
+    pub ready: bool,
+    /// Whether the person's deck is fine; nothing of the deck itself.
+    pub deck_ok: bool,
+    pub away: bool,
+    /// The computer's AI (`Default`, `Simple`).
+    pub ai: Option<String>,
+}
+
+/// A message from a client that is read, or `None` if it is not one of ours.
+pub fn read(bytes: &[u8]) -> Option<ToHost> {
+    if bytes.len() > MOST_MESSAGE {
+        return None;
+    }
+    serde_json::from_slice(bytes).ok()
+}
+
+pub fn write<T: Serialize>(message: &T) -> Vec<u8> {
+    serde_json::to_vec(message).unwrap_or_default()
+}

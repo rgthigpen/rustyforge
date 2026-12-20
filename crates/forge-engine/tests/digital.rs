@@ -27,7 +27,7 @@ fn double_team_makes_another_one_without_it() {
     // it attacks again, and nothing happens
     p.moves(ME, &["attack Genasi Rabble-Rouser"]);
     p.run(2);
-    assert_eq!(p.log().matches("makes Genasi").count(), 1, "{}", p.log());
+    assert_eq!(p.log().matches("makes a card").count(), 1, "{}", p.log());
 }
 
 #[test]

@@ -2145,7 +2145,16 @@ impl Game {
         for mut t in mine {
             self.adjust_aura(&mut t);
             if let Some(steps) = self.choose_steps(io, p, &t.trigger.effect, &t.ctx)? {
-                self.say(|_| format!("{} triggers: {}", t.ctx.source.rules.name, t.trigger.text));
+                // a card that triggers from a hand or library (a miracle, say) is not named until it is shown
+                let unseen = matches!(t.ctx.source.zone, Zone::Hand | Zone::Library);
+                self.say(|_| {
+                    if unseen && !t.ctx.source.rules.name.is_empty() {
+                        // the text of such a trigger names the card, too
+                        let text = t.trigger.text.replace(t.ctx.source.rules.name.as_str(), "this card");
+                        return format!("A card triggers: {text}");
+                    }
+                    format!("{} triggers: {}", t.ctx.source.rules.name, t.trigger.text)
+                });
                 // Java: `Card.setSplitStateToPlayAbility`, which does nothing on the battlefield. Its AI does not
                 // get there: `ComputerUtil.playStack`
                 let card = self.card(t.ctx.source.obj.id);

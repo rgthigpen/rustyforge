@@ -11,9 +11,26 @@ default-run = "rustyforge"
 name = "forge_app"
 path = "src/lib.rs"
 
+[features]
+default = ["window"]
+# the app's window: Tauri, its plugins and the binary that needs them. Without it the library, its tests and the
+# host without a window build on a computer that has no web view.
+window = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-dialog", "dep:tauri-plugin-updater"]
+
 [[bin]]
 name = "rustyforge"
 path = "src/main.rs"
+required-features = ["window"]
+
+# a host without a window: opens a room, plays the match, prints who won
+[[bin]]
+name = "rustyforge-host"
+path = "src/bin/host.rs"
+
+# a player that joins a room and answers with random allowed answers, from the messages alone (dev/robot.rs)
+[[example]]
+name = "robot"
+path = "dev/robot.rs"
 
 # writes boards of automatic games, to look at the page without the app (dev/dev.html); an example, so that the
 # installers do not carry it
@@ -27,23 +44,26 @@ name = "limited"
 path = "dev/limited.rs"
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "2", features = [], optional = true }
 
 [dependencies]
 forge-ai = { path = "../forge-ai" }
 forge-cards = { path = "../forge-cards" }
 forge-engine = { path = "../forge-engine" }
+forge-net = { path = "../forge-net" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Scryfall's /regular expressions/ in card searches
 regex = "1"
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = [], optional = true }
 # the native windows that save and open deck files
-tauri-plugin-dialog = "2"
+tauri-plugin-dialog = { version = "2", optional = true }
 # looks for a newer version of the app, and installs it
-tauri-plugin-updater = "2"
+tauri-plugin-updater = { version = "2", optional = true }
 # card pictures from Scryfall, as Forge gets them; only the app needs it
 ureq = { version = "3", default-features = false, features = ["rustls"] }
+# the system's secure random numbers, for the chance of games over the internet
+getrandom = "0.4"
 # a deleted deck or cube goes to the system's Trash
 trash = "5"
 

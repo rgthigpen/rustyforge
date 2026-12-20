@@ -1,0 +1,233 @@
+//! What every person at the table is shown while somebody else decides, and how the cards are numbered for each of them.
+//!
+//! While one player is asked, the others get `watch`: their own view of the board and who is waited for, nothing about
+//! the question. It is sent only when it changed for that player, at most ten times a second for each, and the last
+//! state always arrives (the seat that waits looks again every tenth of a second). What the computers do shows the same
+//! way. In a game on this computer's window nobody watches: the window sees its own questions only.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use forge_engine::{Agent, Decision, Game, PlayerId};
+use serde_json::{Value, json};
+
+use crate::seat::{Ctl, Line};
+use crate::view::Viewer;
+
+/// Sees every message that goes to a person, with the game as it is at that moment. For tests, which check that nothing
+/// hidden is sent against what is true in the game.
+pub trait Spy: Send + Sync {
+    /// `kind` is `ask`, `watch` or `over`.
+    fn sent(&self, seat: usize, game: &Game, message: &Value, kind: &str);
+    /// The game as it is at a question of anybody: for a spy that keeps track of what was seen.
+    fn look(&self, _game: &Game) {}
+}
+
+/// The shortest time between two `watch` messages to one player.
+const EVERY: Duration = Duration::from_millis(100);
+
+/// The line and control of a person at a seat.
+pub type Seated = (Arc<dyn Line>, Arc<Ctl>);
+
+/// A person who watches, and the state of what they were sent.
+struct Watcher {
+    line: Arc<dyn Line>,
+    ctl: Arc<Ctl>,
+    sent: Mutex<Sent>,
+}
+
+#[derive(Default)]
+struct Sent {
+    last: Option<String>,
+    at: Option<Instant>,
+    /// Something was not sent because it was too soon.
+    waiting: bool,
+}
+
+pub struct Table {
+    names: Vec<String>,
+    views: Vec<Mutex<Viewer>>,
+    /// By seat: persons who are told how the table is, or nobody.
+    watchers: Vec<Option<Watcher>>,
+    /// Who the game waits for now.
+    asked: Mutex<Option<PlayerId>>,
+    /// Someone came or went: the watchers have news.
+    stale: AtomicBool,
+    spy: Option<Arc<dyn Spy>>,
+}
+
+impl Table {
+    /// A game on this computer's window: the engine's numbers, and nobody watches.
+    pub fn local(names: Vec<String>) -> Self {
+        let views = (0..names.len()).map(|i| Mutex::new(Viewer::local(PlayerId(i as u8)))).collect();
+        Self {
+            watchers: names.iter().map(|_| None).collect(),
+            names,
+            views,
+            asked: Mutex::new(None),
+            stale: AtomicBool::new(false),
+            spy: None,
+        }
+    }
+
+    /// A game over the internet: each person has their own numbers and watches. `persons` is the line and control of
+    /// the seats that people sit in.
+    pub fn online(
+        names: Vec<String>,
+        persons: Vec<Option<Seated>>,
+        printings: &[crate::view::Printings],
+        spy: Option<Arc<dyn Spy>>,
+    ) -> Self {
+        let views = (0..names.len())
+            .map(|i| {
+                let me = PlayerId(i as u8);
+                Mutex::new(if persons[i].is_some() {
+                    Viewer::online(me, printings.to_vec())
+                } else {
+                    Viewer::local(me)
+                })
+            })
+            .collect();
+        let watchers = persons
+            .into_iter()
+            .map(|p| p.map(|(line, ctl)| Watcher { line, ctl, sent: Mutex::new(Sent::default()) }))
+            .collect();
+        Self { names, views, watchers, asked: Mutex::new(None), stale: AtomicBool::new(false), spy }
+    }
+
+    /// A message to the person in this seat is about to go: a test looks at it.
+    pub fn spied(&self, seat: usize, game: &Game, message: &Value, kind: &str) {
+        if let Some(spy) = &self.spy {
+            spy.sent(seat, game, message, kind);
+        }
+    }
+
+    /// What this player is shown, and how their cards are numbered.
+    pub fn view(&self, p: PlayerId) -> MutexGuard<'_, Viewer> {
+        self.views[usize::from(p.0)].lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Looks at the game for everybody whose cards are numbered for them, so that no card keeps a number after it went
+    /// where they can't follow it.
+    pub fn observe(&self, game: &Game) {
+        if let Some(spy) = &self.spy {
+            spy.look(game);
+        }
+        for (v, w) in self.views.iter().zip(&self.watchers) {
+            if w.is_some() {
+                v.lock().unwrap_or_else(|e| e.into_inner()).observe(game);
+            }
+        }
+    }
+
+    /// Somebody's connection changed: the others are told at the next look.
+    pub fn changed(&self) {
+        self.stale.store(true, Ordering::SeqCst);
+    }
+
+    /// Tells every person but the one that is asked how the table is. `asked` is who the game waits for, if anyone.
+    pub fn watch(&self, game: &Game, asked: Option<PlayerId>) {
+        if self.watchers.iter().all(Option::is_none) {
+            return;
+        }
+        if let Ok(mut now) = self.asked.lock() {
+            *now = asked;
+        }
+        for (i, w) in self.watchers.iter().enumerate() {
+            let Some(w) = w else { continue };
+            if asked == Some(PlayerId(i as u8)) {
+                // they have the board with their question
+                if let Ok(mut sent) = w.sent.lock() {
+                    sent.last = None;
+                    sent.waiting = false;
+                }
+                continue;
+            }
+            self.tell(game, i, w, asked, false);
+        }
+    }
+
+    /// Sends what was held back, or what changed because somebody went away or came back.
+    pub fn flush(&self, game: &Game) {
+        if self.watchers.iter().all(Option::is_none) {
+            return;
+        }
+        let mut stale = self.stale.swap(false, Ordering::SeqCst);
+        for w in self.watchers.iter().flatten() {
+            stale |= w.ctl.news.swap(false, Ordering::SeqCst);
+        }
+        let asked = self.asked.lock().map_or(None, |a| *a);
+        for (i, w) in self.watchers.iter().enumerate() {
+            let Some(w) = w else { continue };
+            if asked == Some(PlayerId(i as u8)) {
+                continue;
+            }
+            let held = w.sent.lock().is_ok_and(|s| s.waiting);
+            if held || stale {
+                self.tell(game, i, w, asked, true);
+            }
+        }
+    }
+
+    fn tell(&self, game: &Game, i: usize, w: &Watcher, asked: Option<PlayerId>, held: bool) {
+        let Ok(mut sent) = w.sent.lock() else { return };
+        if sent.at.is_some_and(|t| t.elapsed() < EVERY) {
+            sent.waiting = true;
+            return;
+        }
+        let _ = held;
+        let away: Vec<usize> = self
+            .watchers
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| o.as_ref().is_some_and(|o| o.ctl.away.load(Ordering::SeqCst)))
+            .map(|(k, _)| k)
+            .collect();
+        let waiting = asked.map(|p| json!({ "id": p.0, "name": self.names[usize::from(p.0)] }));
+        let board = self.view(PlayerId(i as u8)).board(game, asked);
+        let message = json!({ "board": board, "waiting": waiting, "away": away });
+        let text = message.to_string();
+        sent.waiting = false;
+        if sent.last.as_deref() == Some(text.as_str()) {
+            return;
+        }
+        sent.last = Some(text);
+        sent.at = Some(Instant::now());
+        drop(sent);
+        self.spied(i, game, &message, "watch");
+        w.line.watch(message);
+    }
+}
+
+/// A computer player whose moves are shown to the people at the table.
+pub struct Watched {
+    pub inner: Box<dyn Agent>,
+    pub table: Arc<Table>,
+    pub me: PlayerId,
+}
+
+impl Agent for Watched {
+    fn decide(&mut self, game: &Game, d: &Decision) -> Vec<usize> {
+        self.table.observe(game);
+        self.table.watch(game, Some(self.me));
+        self.inner.decide(game, d)
+    }
+
+    fn concedes(&mut self, game: &Game, player: PlayerId) -> bool {
+        self.inner.concedes(game, player)
+    }
+
+    fn has_priority(&mut self, game: &Game, player: PlayerId, choices: &[forge_engine::Choice]) -> bool {
+        self.inner.has_priority(game, player, choices)
+    }
+
+    fn settled(&mut self, game: &Game, d: &Decision, answer: &[usize]) {
+        self.inner.settled(game, d, answer);
+    }
+}
+
+/// The value that `watch` sends for a board that is `Value::Null`-free, for the tests to build on.
+pub fn is_watch(v: &Value) -> bool {
+    v.get("board").is_some() && v.get("waiting").is_some()
+}

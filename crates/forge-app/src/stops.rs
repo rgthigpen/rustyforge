@@ -57,6 +57,11 @@ impl GameStops {
         Self { players: (0..n).map(|i| if i == 0 { settings.stops_yours } else { settings.stops_theirs }).collect() }
     }
 
+    /// The same for a person who sits in seat `me`.
+    pub fn start_as(n: usize, me: usize, settings: &Settings) -> Self {
+        Self { players: (0..n).map(|i| if i == me { settings.stops_yours } else { settings.stops_theirs }).collect() }
+    }
+
     /// Whether the player `whose` (the one whose turn it is) has a stop at this phase.
     pub fn stops_at(&self, whose: usize, phase: Phase) -> bool {
         let Some(set) = self.players.get(whose) else { return false };

@@ -5,21 +5,48 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
+use std::time::Duration;
 
 use forge_engine::decide::{Choice, Refusal, Then};
 use forge_engine::state::CardId;
 use forge_engine::{Agent, Decision, Game, PlayerId, Question};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tauri::{AppHandle, Emitter};
 
-use forge_app::setup::Settings;
-use forge_app::stops::{self, Facts, GameStops};
-use forge_app::{trial, view};
+use crate::online::chance;
+use crate::online::table::Table;
+use crate::setup::Settings;
+use crate::stops::{self, Facts, GameStops};
+use crate::trial;
 
-/// What the window sends back.
+/// Where a person's questions go, and the board while they wait: the window of the app, or a player on the internet.
+/// The seat does not know which.
+pub trait Line: Send + Sync {
+    /// A question, which waits for an answer that carries its number (`q`). Keep it for a window that comes back.
+    fn ask(&self, ask: Value);
+    /// What the table looks like while somebody else is asked or the computer plays: only the board.
+    fn watch(&self, watch: Value);
+    /// The game is over.
+    fn over(&self, over: Over);
+}
+
+/// How a game ended, for one player.
+#[derive(Clone, Debug)]
+pub struct Over {
+    pub text: String,
+    pub won: bool,
+    /// The board as they see it.
+    pub view: Value,
+    /// The score of the match, if there is one.
+    pub score: Value,
+}
+
+/// What a person's side sends back.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Reply {
     Pick(Vec<usize>),
-    /// All blocks at once: which creature blocks which attacker.
+    /// All blocks at once: which creature blocks which attacker, by the numbers the question gave them.
     Blocks(Vec<(u32, u32)>),
     PassTurn,
     /// Do what is being tried.
@@ -28,11 +55,43 @@ pub enum Reply {
     Cancel,
 }
 
+/// A reply and the number of the question it answers. An answer to any other question is dropped.
+#[derive(Clone, Debug)]
+pub struct Answer {
+    pub q: u64,
+    pub reply: Reply,
+}
+
+/// What can happen to a person while the game goes on, set from outside the game's thread.
+#[derive(Debug, Default)]
+pub struct Ctl {
+    /// The connection is cut: the game waits for them.
+    pub away: AtomicBool,
+    /// The computer plays for them, from their next question until they are back.
+    pub auto: AtomicBool,
+    /// They gave up this game.
+    pub conceded: AtomicBool,
+    /// Somebody's connection changed: the others are told how the table is at the next look.
+    pub news: AtomicBool,
+}
+
+/// How long the seat waits for an answer before it looks at what else there is to do.
+const TICK: Duration = Duration::from_millis(100);
+
 pub struct Seat {
-    app: AppHandle,
-    answers: mpsc::Receiver<Reply>,
+    line: Arc<dyn Line>,
+    answers: mpsc::Receiver<Answer>,
     stop: Arc<AtomicBool>,
-    asked: Arc<Mutex<Option<Value>>>,
+    /// Which player this seat plays, and what the game shows each player.
+    me: PlayerId,
+    table: Arc<Table>,
+    ctl: Arc<Ctl>,
+    /// The number of the question that is asked now; answers to others are dropped.
+    q: u64,
+    /// In a game over the internet nobody waits before priority is passed.
+    online: bool,
+    /// The computer that plays when the person is away and the host says so.
+    ai: Option<Box<dyn Agent>>,
     /// Why the last attack or blocks were not allowed, to show with the next question, and the creature it is about.
     refusal: Option<String>,
     refused: Option<CardId>,
@@ -58,6 +117,29 @@ pub struct Seat {
     settings: Arc<Mutex<Settings>>,
 }
 
+/// What a seat is made from.
+pub struct Wiring {
+    pub line: Arc<dyn Line>,
+    pub answers: mpsc::Receiver<Answer>,
+    pub stop: Arc<AtomicBool>,
+    pub me: PlayerId,
+    pub table: Arc<Table>,
+    pub ctl: Arc<Ctl>,
+    pub online: bool,
+    pub stops: Arc<Mutex<GameStops>>,
+    pub settings: Arc<Mutex<Settings>>,
+}
+
+/// What a seat does when it waits.
+enum Waited {
+    Reply(Reply),
+    /// The game is left.
+    Left,
+    Conceded,
+    /// The computer plays for them.
+    Auto,
+}
+
 /// An answer that is never allowed: the engine ends the game with it.
 fn give_up() -> Vec<usize> {
     vec![usize::MAX]
@@ -76,22 +158,18 @@ enum Tried {
 }
 
 impl Seat {
-    pub fn new(
-        app: AppHandle,
-        answers: mpsc::Receiver<Reply>,
-        stop: Arc<AtomicBool>,
-        asked: Arc<Mutex<Option<Value>>>,
-        stops: Arc<Mutex<GameStops>>,
-        settings: Arc<Mutex<Settings>>,
-    ) -> Self {
+    pub fn new(w: Wiring) -> Self {
         let dump = std::env::var_os("RUSTYFORGE_DUMP").map(|dir| (dir.into(), 0));
-        let tries =
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |t| t.as_nanos() as i64);
         Self {
-            app,
-            answers,
-            stop,
-            asked,
+            line: w.line,
+            answers: w.answers,
+            stop: w.stop,
+            me: w.me,
+            table: w.table,
+            ctl: w.ctl,
+            q: 0,
+            online: w.online,
+            ai: None,
             refusal: None,
             refused: None,
             attacked: Vec::new(),
@@ -100,9 +178,9 @@ impl Seat {
             pass_turn: None,
             dump,
             replay: VecDeque::new(),
-            tries,
-            stops,
-            settings,
+            tries: chance::seed(),
+            stops: w.stops,
+            settings: w.settings,
         }
     }
 
@@ -111,7 +189,7 @@ impl Seat {
     }
 
     /// Whether priority is passed without asking: Forge's rule, with the stops of the player whose turn it is
-    /// (`forge_app::stops`).
+    /// (`crate::stops`).
     fn quiet(&self, game: &Game, d: &Decision) -> bool {
         let facts = Facts {
             stack: !game.stack.is_empty(),
@@ -124,6 +202,9 @@ impl Seat {
 
     /// Waits before priority is passed without asking, so that the turn can be followed.
     fn wait(&self) {
+        if self.online {
+            return;
+        }
         let ms = u64::from(self.settings().wait_ms);
         let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
         while std::time::Instant::now() < end && !self.stop.load(Ordering::SeqCst) {
@@ -131,13 +212,12 @@ impl Seat {
         }
     }
 
-    /// Sends a question to the window, and keeps it for a window that is reloaded.
-    fn show(&mut self, mut ask: Value) {
+    /// Sends a question, numbered, to whoever is at the other end of the line.
+    fn show(&mut self, game: &Game, mut ask: Value) {
+        self.q += 1;
+        ask["q"] = json!(self.q);
         if let Ok(stops) = self.stops.lock() {
             ask["stops"] = json!(stops.players);
-        }
-        if let Ok(mut asked) = self.asked.lock() {
-            *asked = Some(ask.clone());
         }
         if let Some((dir, n)) = &mut self.dump {
             *n += 1;
@@ -147,7 +227,46 @@ impl Seat {
                 eprintln!("{}: {e}", dir.display());
             }
         }
-        let _ = self.app.emit("ask", ask);
+        self.table.spied(usize::from(self.me.0), game, &ask, "ask");
+        self.line.ask(ask);
+    }
+
+    /// Waits for the answer to the question that is asked: answers to others are dropped. Meanwhile the others are
+    /// told how the table is, and a concession or the computer taking over ends the wait.
+    fn waiting(&mut self, game: Option<&Game>) -> Waited {
+        loop {
+            if self.stop.load(Ordering::SeqCst) {
+                return Waited::Left;
+            }
+            if let Some(game) = game {
+                self.table.flush(game);
+            }
+            if self.ctl.conceded.load(Ordering::SeqCst) {
+                return Waited::Conceded;
+            }
+            if self.ctl.auto.load(Ordering::SeqCst) {
+                return Waited::Auto;
+            }
+            match self.answers.recv_timeout(TICK) {
+                Ok(a) if a.q == self.q => return Waited::Reply(a.reply),
+                Ok(_) | Err(mpsc::RecvTimeoutError::Timeout) => {}
+                // the window left the game
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Waited::Left,
+            }
+        }
+    }
+
+    /// An answer that is always allowed if there is one: the fewest, from the first. For a person who gave up.
+    fn plain(d: &Decision) -> Vec<usize> {
+        let answer: Vec<usize> = (0..d.min).collect();
+        if d.allows(&answer) { answer } else { give_up() }
+    }
+
+    /// What the computer answers for a person that is away.
+    fn computer(&mut self, game: &Game, d: &Decision) -> Vec<usize> {
+        let ai = self.ai.get_or_insert_with(|| Box::new(forge_ai::Ai::new(chance::seed())));
+        let answer = ai.decide(game, d);
+        if d.allows(&answer) { answer } else { Self::plain(d) }
     }
 
     /// The question as the window gets it, with what combat needs: where a refusal goes, the attack or blocks to start
@@ -156,13 +275,15 @@ impl Seat {
         let refused = self.refused.take();
         let refusal = self.refusal.take();
         let again = refusal.is_some();
+        let table = Arc::clone(&self.table);
+        let v = table.view(self.me);
         let mut ask = match refused {
             Some(card) => {
-                let mut ask = view::ask(game, d, None);
-                ask["refused"] = json!({ "card": card.0, "text": refusal });
+                let mut ask = v.ask(game, d, None);
+                ask["refused"] = json!({ "card": v.num(card), "text": refusal });
                 ask
             }
-            None => view::ask(game, d, refusal),
+            None => v.ask(game, d, refusal),
         };
         match d.question {
             Question::Attack if again => {
@@ -171,7 +292,7 @@ impl Seat {
                 ask["picked"] = json!(picked);
             }
             Question::Block(_) if again => {
-                ask["planned"] = json!(self.planned.iter().map(|(b, a)| [b.0, a.0]).collect::<Vec<_>>());
+                ask["planned"] = json!(self.planned.iter().map(|(b, a)| [v.num(*b), v.num(*a)]).collect::<Vec<_>>());
             }
             Question::Exert | Question::PayAttack(_) | Question::Enlist(_) | Question::Band(_)
                 if game.combat.is_none() =>
@@ -180,7 +301,7 @@ impl Seat {
                     .attacked
                     .iter()
                     .filter_map(|c| match c {
-                        Choice::Attack(id, t) => Some(json!({ "card": id.0, "at": view::target(game, d.player, *t) })),
+                        Choice::Attack(id, t) => Some(json!({ "card": v.num(*id), "at": v.target(game, *t) })),
                         _ => None,
                     })
                     .collect();
@@ -212,6 +333,12 @@ impl Seat {
         }
     }
 
+    /// The blocks a person declared, as cards; `None` if one of the numbers names no card they can name.
+    fn plan(&self, game: &Game, pairs: &[(u32, u32)]) -> Option<Vec<(CardId, CardId)>> {
+        let v = self.table.view(self.me);
+        pairs.iter().map(|(b, a)| Some((v.card(*b, game)?, v.card(*a, game)?))).collect()
+    }
+
     /// Tries choice `i` of the question about priority `d` on a copy of `game`, and shows what it does.
     fn try_choice(&mut self, game: &Game, d: &Decision, i: usize) -> Tried {
         let picked = d.choices[i].clone();
@@ -219,7 +346,7 @@ impl Seat {
         let mut record = Vec::new();
         let mut aims = Vec::new();
         let mut cancelled = false;
-        self.tries = self.tries.wrapping_add(1);
+        self.tries = chance::seed();
         let seed = self.tries;
         let tried = {
             let trying = Trying {
@@ -241,18 +368,20 @@ impl Seat {
             Ok((_, false)) => return Tried::Back(Some("That can't be done now.".to_owned())),
             Ok((copy, true)) => copy,
         };
-        let mut ask = view::ask(game, d, None);
-        ask["trying"] = json!({ "confirm": true, "choice": i, "preview": view::preview(game, &copy, me, &picked) });
-        self.show(ask);
+        let table = Arc::clone(&self.table);
+        let mut ask = table.view(me).ask(game, d, None);
+        ask["trying"] =
+            json!({ "confirm": true, "choice": i, "preview": table.view(me).preview(game, &copy, &picked) });
+        self.show(game, ask);
         loop {
-            match self.answers.recv() {
+            match self.waiting(Some(game)) {
                 // the card that is tried, clicked again, does it as well
-                Ok(Reply::Confirm) => break,
-                Ok(Reply::Pick(a)) if a == [i] => break,
-                Ok(Reply::Pick(a)) if a.len() == 1 && a[0] < d.choices.len() => return Tried::Other(a[0]),
-                Ok(Reply::Cancel) => return Tried::Back(None),
-                Ok(_) => {}
-                Err(_) => return Tried::Left,
+                Waited::Reply(Reply::Confirm) => break,
+                Waited::Reply(Reply::Pick(a)) if a == [i] => break,
+                Waited::Reply(Reply::Pick(a)) if a.len() == 1 && a[0] < d.choices.len() => return Tried::Other(a[0]),
+                Waited::Reply(Reply::Cancel) | Waited::Auto | Waited::Conceded => return Tried::Back(None),
+                Waited::Reply(_) => {}
+                Waited::Left => return Tried::Left,
             }
         }
         self.replay = record.into();
@@ -269,6 +398,11 @@ impl Agent for Seat {
         });
         // the blocks are declared again, from what they were
         self.blocks = None;
+        // nobody is there to think again, and the same answer would come for ever: the engine changes it
+        if self.ctl.conceded.load(Ordering::SeqCst) || self.ctl.auto.load(Ordering::SeqCst) {
+            (self.refusal, self.refused) = (None, None);
+            return Then::Change;
+        }
         Then::AskAgain
     }
 
@@ -277,10 +411,15 @@ impl Agent for Seat {
         true
     }
 
+    fn concedes(&mut self, _game: &Game, _p: PlayerId) -> bool {
+        self.ctl.conceded.load(Ordering::SeqCst)
+    }
+
     fn decide(&mut self, game: &Game, d: &Decision) -> Vec<usize> {
         if self.stop.load(Ordering::SeqCst) {
             return give_up();
         }
+        self.table.observe(game);
         if let Some(answer) = self.replayed(d) {
             return answer;
         }
@@ -291,19 +430,30 @@ impl Agent for Seat {
             _ => self.blocks = None,
         }
         if d.question == Question::Priority && self.quiet(game, d) {
+            self.table.watch(game, None);
             self.wait();
             return vec![0];
         }
+        if self.ctl.conceded.load(Ordering::SeqCst) {
+            return Self::plain(d);
+        }
+        if self.ctl.auto.load(Ordering::SeqCst) {
+            self.table.watch(game, Some(self.me));
+            return self.computer(game, d);
+        }
         let ask = self.question(game, d);
-        self.show(ask.clone());
+        self.show(game, ask.clone());
+        self.table.watch(game, Some(self.me));
         let mut next = None;
+        let mut refused_answers = 0;
         loop {
             let reply = match next.take() {
                 Some(i) => Reply::Pick(vec![i]),
-                None => match self.answers.recv() {
-                    Ok(reply) => reply,
-                    // the window left the game
-                    Err(_) => return give_up(),
+                None => match self.waiting(Some(game)) {
+                    Waited::Reply(reply) => reply,
+                    Waited::Left => return give_up(),
+                    Waited::Conceded => return Self::plain(d),
+                    Waited::Auto => return self.computer(game, d),
                 },
             };
             match reply {
@@ -319,7 +469,7 @@ impl Agent for Seat {
                         Tried::Back(why) => {
                             let mut again = ask.clone();
                             again["refusal"] = json!(why);
-                            self.show(again);
+                            self.show(game, again);
                         }
                         Tried::Left => return give_up(),
                     }
@@ -330,8 +480,16 @@ impl Agent for Seat {
                     }
                     return answer;
                 }
+                // an answer that is not allowed: said so, and asked again, a few times
+                Reply::Pick(_) if refused_answers < 20 => {
+                    refused_answers += 1;
+                    let mut again = ask.clone();
+                    again["refusal"] = json!("That isn't an answer.");
+                    self.show(game, again);
+                }
                 Reply::Blocks(pairs) if matches!(d.question, Question::Block(_)) => {
-                    let plan: Vec<(CardId, CardId)> = pairs.into_iter().map(|(b, a)| (CardId(b), CardId(a))).collect();
+                    // a number that names no card, or a card that is not theirs to name, is no answer
+                    let Some(plan) = self.plan(game, &pairs) else { continue };
                     let answer = Self::blocked(&plan, d);
                     self.planned.clone_from(&plan);
                     self.blocks = Some(plan);
@@ -343,6 +501,13 @@ impl Agent for Seat {
                 }
                 _ => {}
             }
+        }
+    }
+
+    fn settled(&mut self, game: &Game, d: &Decision, answer: &[usize]) {
+        self.table.observe(game);
+        if let Some(ai) = &mut self.ai {
+            ai.settled(game, d, answer);
         }
     }
 }
@@ -368,24 +533,26 @@ impl Agent for Trying<'_> {
         if self.seat.stop.load(Ordering::SeqCst) {
             return give_up();
         }
-        let mut ask = view::ask(game, d, self.seat.refusal.take());
-        ask["trying"] = view::trying(game, self.me, self.picked, self.aims);
-        self.seat.show(ask);
+        let table = Arc::clone(&self.seat.table);
+        let mut ask = table.view(self.me).ask(game, d, self.seat.refusal.take());
+        ask["trying"] = table.view(self.me).trying(game, self.picked, self.aims);
+        self.seat.show(game, ask);
         loop {
-            match self.seat.answers.recv() {
-                Ok(Reply::Pick(answer)) if d.allows(&answer) => {
+            // the others are not told how the table is on a copy of the game, where the action is done
+            match self.seat.waiting(None) {
+                Waited::Reply(Reply::Pick(answer)) if d.allows(&answer) => {
                     if matches!(d.question, Question::Target { .. }) {
                         self.aims.extend(answer.iter().map(|i| d.choices[*i].clone()));
                     }
                     self.record.push((d.clone(), answer.clone()));
                     return answer;
                 }
-                Ok(Reply::Cancel) => {
+                Waited::Reply(Reply::Cancel) | Waited::Auto | Waited::Conceded => {
                     *self.cancelled = true;
                     return give_up();
                 }
-                Ok(_) => {}
-                Err(_) => return give_up(),
+                Waited::Reply(_) => {}
+                Waited::Left => return give_up(),
             }
         }
     }

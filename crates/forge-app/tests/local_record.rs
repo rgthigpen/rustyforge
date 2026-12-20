@@ -1,0 +1,133 @@
+//! A game on this computer's window is as it was: the questions of a duel against the computer with a fixed seed, played
+//! through the shared runner and the seat, are those that the code before the online games recorded (`before` below is
+//! the hash of them, made with the base commit's `view::ask`; only the question number `q` is new, and left out).
+
+#[path = "support/mod.rs"]
+mod support;
+
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+
+use forge_app::formats::Kind;
+use forge_app::online::runner::{Entry, Person, Plan, Who, play};
+use forge_app::seat::{Answer, Ctl, Line, Over, Reply};
+use forge_app::setup::{self, Settings};
+use forge_app::stops::GameStops;
+use forge_engine::rng::JavaRandom;
+use serde_json::Value;
+
+fn policy(ask: &Value) -> Reply {
+    let cs = ask["choices"].as_array().cloned().unwrap_or_default();
+    let (min, max) = (ask["min"].as_u64().unwrap_or(0) as usize, ask["max"].as_u64().unwrap_or(0) as usize);
+    if ask["priority"] == true {
+        for k in ["play", "cast"] {
+            if let Some(i) = cs.iter().position(|c| c["kind"] == k) {
+                return Reply::Pick(vec![i]);
+            }
+        }
+        return Reply::Pick(vec![cs.iter().position(|c| c["kind"] == "pass").unwrap_or(0)]);
+    }
+    if ask["asks"] == "Attack" {
+        let mut seen = Vec::new();
+        let mut out = Vec::new();
+        for (i, c) in cs.iter().enumerate() {
+            if !seen.contains(&c["card"]) {
+                seen.push(c["card"].clone());
+                out.push(i);
+            }
+        }
+        return Reply::Pick(out);
+    }
+    if ask["asks"] == "Mulligan" {
+        return Reply::Pick(vec![cs.iter().position(|c| c["text"] == "No").unwrap_or(0)]);
+    }
+    if ask["asks"] == "Block" {
+        return Reply::Blocks(vec![]);
+    }
+    Reply::Pick((0..min.min(max).min(cs.len())).collect())
+}
+
+struct Recorder {
+    tx: Mutex<mpsc::Sender<Answer>>,
+    asks: Mutex<Vec<Value>>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Line for Recorder {
+    fn ask(&self, mut ask: Value) {
+        let q = ask["q"].as_u64().unwrap_or(0);
+        ask.as_object_mut().map(|m| m.remove("q"));
+        let mut asks = self.asks.lock().unwrap();
+        asks.push(ask.clone());
+        if asks.len() > 500 {
+            self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            return;
+        }
+        let _ = self.tx.lock().unwrap().send(Answer { q, reply: policy(&ask) });
+    }
+    fn watch(&self, _: Value) {
+        panic!("a game on the window is not watched");
+    }
+    fn over(&self, _: Over) {}
+}
+
+fn fnv(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+}
+
+#[test]
+fn a_local_game_asks_what_it_asked() {
+    let Some(world) = support::world() else { return eprintln!("no cards here") };
+    let seed: i64 = 4242;
+    let rng = JavaRandom::new(seed);
+    let setup = setup::Setup::default();
+    let seat = setup::Seat { deck: "random:colors".into(), ..setup::Seat::default() };
+    let d1 = world.deck(&setup, &seat, false, &rng).unwrap();
+    let d2 = world.deck(&setup, &seat, true, &rng).unwrap();
+    let settings = Settings { try_first: false, pace: "at once".into(), ..Settings::default() };
+    let (tx, rx) = mpsc::channel();
+    let stop = Arc::new(AtomicBool::new(false));
+    let rec = Arc::new(Recorder { tx: Mutex::new(tx), asks: Mutex::default(), stop: Arc::clone(&stop) });
+    let person = Person {
+        line: rec.clone(),
+        answers: rx,
+        stops: Arc::new(Mutex::new(GameStops::start(2, &settings))),
+        settings: Arc::new(Mutex::new(settings.clone())),
+        ctl: Arc::new(Ctl::default()),
+    };
+    let entries = vec![
+        Entry { name: "You".into(), deck: d1, who: Who::Person(person) },
+        Entry { name: "Ada".into(), deck: d2, who: Who::Computer("Simple".into()) },
+    ];
+    let plan = Plan {
+        kind: Kind::Duel,
+        entries,
+        seed,
+        online: false,
+        planning: false,
+        live: Arc::new(Mutex::new(settings)),
+        stop,
+        spy: None,
+        key: None,
+    };
+    let big = std::thread::Builder::new().stack_size(64 << 20).spawn(move || {
+        let _ = play(&world, plan);
+    });
+    big.unwrap().join().unwrap();
+    let asks = rec.asks.lock().unwrap();
+    let text: Vec<String> = asks.iter().map(Value::to_string).collect();
+    let joined = text.join("\n");
+    eprintln!("{} questions, hash {:016x}", asks.len(), fnv(&joined));
+    if let Ok(path) = std::env::var("RECORD_WRITE") {
+        std::fs::write(path, &joined).unwrap();
+    }
+    if let Ok(before) = std::env::var("RECORD_BEFORE") {
+        let want = std::fs::read_to_string(before).unwrap();
+        assert_eq!(joined, want);
+    }
+    assert_eq!((asks.len(), fnv(&joined)), BEFORE);
+}
+
+/// How many questions, and their hash, as the base commit recorded them.
+const BEFORE: (usize, u64) = (81, 0x384c_e9cb_6c38_51d1);

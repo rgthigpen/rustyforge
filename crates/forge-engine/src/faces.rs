@@ -234,7 +234,11 @@ impl Game {
     pub fn way_text(&self, id: CardId, way: Way) -> String {
         let rules = &self.as_face(id, way.face).rules;
         match (way.alt, &rules.mana_cost) {
-            (Some(i), _) => format!("{} with {:?}", rules.name, rules.ways[i].alt),
+            // a way that the face as it is now does not have (it was a way of another face): its name alone
+            (Some(i), _) => match rules.ways.get(i) {
+                Some(w) => format!("{} with {:?}", rules.name, w.alt),
+                None => rules.name.clone(),
+            },
             (None, Some(cost)) => format!("{} {cost}", rules.name),
             (None, None) => rules.name.clone(),
         }

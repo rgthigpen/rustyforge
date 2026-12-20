@@ -11,6 +11,9 @@ use forge_engine::state::{CardId, StackItem, Target};
 use forge_engine::{Decision, Game, PlayerId, Question};
 use serde_json::{Map, Value, json};
 
+mod numbers;
+pub use numbers::{Numbers, Viewer};
+
 /// How many lines of the game's log the window gets.
 const LOG_LINES: usize = 60;
 
@@ -27,15 +30,43 @@ struct Eyes<'a> {
     shown: Vec<CardId>,
     /// The same for every player, to tell what is shown to all from what only this player sees.
     shown_to_all: Vec<CardId>,
+    /// The numbers this player gets for cards, when they are not the engine's (games over the internet), and the
+    /// printings of the decks, by owner.
+    numbers: Option<&'a Numbers>,
+    printings: &'a [Printings],
 }
+
+/// The printing of each card of a deck, by lower-case name: its edition and art or collector number.
+pub type Printings = std::collections::HashMap<String, (String, String)>;
 
 impl<'a> Eyes<'a> {
     fn new(game: &'a Game, me: PlayerId) -> Self {
+        Self::with(game, me, None, &[])
+    }
+
+    fn with(game: &'a Game, me: PlayerId, numbers: Option<&'a Numbers>, printings: &'a [Printings]) -> Self {
         let shown = game.shown_to(me);
         let others: Vec<Vec<CardId>> = game.player_ids().filter(|p| *p != me).map(|p| game.shown_to(p)).collect();
         let shown_to_all =
             shown.iter().copied().filter(|id| others.iter().all(|o| o.binary_search(id).is_ok())).collect();
-        Self { game, me, shown, shown_to_all }
+        Self { game, me, shown, shown_to_all, numbers, printings }
+    }
+
+    /// The number that a card goes by in everything this player is sent: the engine's own, or (games over the internet)
+    /// one made for this player that means nothing, which changes when this player loses track of the card
+    /// (`Numbers`). Every number of a card or stack object in a message goes through here.
+    fn num(&self, id: CardId) -> u32 {
+        self.numbers.map_or(id.0, |n| n.of(id))
+    }
+
+    /// Whether this player may know that a card of this name is in the game: it is theirs, or they may see it. In a game
+    /// over the internet a question that asks to name a card lists only these (and "another card"): the engine's list
+    /// holds the names of the cards of all decks, which would give the other decks away.
+    fn name_known(&self, name: &str) -> bool {
+        self.game.cards.iter().enumerate().any(|(i, c)| {
+            (c.whole.name == name || c.printed.name == name || c.rules.name == name)
+                && (c.owner == self.me || c.token || self.knows(CardId(i as u32)))
+        })
     }
 
     fn shown(&self, id: CardId) -> bool {
@@ -78,7 +109,7 @@ impl<'a> Eyes<'a> {
     fn back(&self, id: CardId) -> Value {
         let c = self.game.card(id);
         let mut out = Map::new();
-        out.insert("id".into(), json!(id.0));
+        out.insert("id".into(), json!(self.num(id)));
         out.insert("hidden".into(), json!(true));
         // a face-down permanent is a 2/2 creature for everybody
         if matches!(c.zone, Zone::Battlefield | Zone::Stack) {
@@ -98,7 +129,7 @@ impl<'a> Eyes<'a> {
         // a face-down card that this player may look at shows what it really is
         let rules = if down { &c.whole } else { &c.rules };
         let mut out = Map::new();
-        out.insert("id".into(), json!(id.0));
+        out.insert("id".into(), json!(self.num(id)));
         out.insert("name".into(), json!(rules.name));
         if let Some(cost) = &rules.mana_cost {
             out.insert("cost".into(), json!(cost.to_string()));
@@ -114,7 +145,7 @@ impl<'a> Eyes<'a> {
         if down {
             out.insert("face_down".into(), json!(true));
         }
-        out.insert("img".into(), json!(image(c, down)));
+        out.insert("img".into(), json!(self.image(c, down)));
         Value::Object(out)
     }
 
@@ -146,7 +177,7 @@ impl<'a> Eyes<'a> {
             out.insert("damage".into(), json!(c.damage));
         }
         if let Some(to) = c.attached_to {
-            out.insert("attached_to".into(), json!(to.0));
+            out.insert("attached_to".into(), json!(self.num(to)));
         }
         let kws: Vec<&str> = c.now.kws.iter().map(|k| k.name()).collect();
         if !kws.is_empty() {
@@ -159,7 +190,7 @@ impl<'a> Eyes<'a> {
             if let Some(a) = combat.attacks.iter().find(|a| a.attacker.id == id) {
                 out.insert("attacking".into(), self.target(a.defender));
                 if !a.blockers.is_empty() {
-                    let by: Vec<u32> = a.blockers.iter().map(|b| b.id.0).collect();
+                    let by: Vec<u32> = a.blockers.iter().map(|b| self.num(b.id)).collect();
                     out.insert("blocked_by".into(), json!(by));
                 }
             }
@@ -167,7 +198,7 @@ impl<'a> Eyes<'a> {
                 .attacks
                 .iter()
                 .filter(|a| a.blockers.iter().any(|b| b.id == id))
-                .map(|a| a.attacker.id.0)
+                .map(|a| self.num(a.attacker.id))
                 .collect();
             if !blocked.is_empty() {
                 out.insert("blocking".into(), json!(blocked));
@@ -186,7 +217,7 @@ impl<'a> Eyes<'a> {
             Target::Player(p) => json!({ "player": p.0 }),
             Target::Card(o) => {
                 let name = self.card(o.id).and_then(|c| c.get("name").cloned());
-                json!({ "card": o.id.0, "name": name })
+                json!({ "card": self.num(o.id), "name": name })
             }
             Target::Ability(a) => {
                 let below = self.game.stack.iter().position(|s| s.ctx.item == a.item);
@@ -265,7 +296,7 @@ impl<'a> Eyes<'a> {
             .commander_damage
             .iter()
             .filter(|(_, n)| *n > 0)
-            .map(|(id, n)| json!({ "from": id.0, "name": game.card(*id).whole.name, "n": n }))
+            .map(|(id, n)| json!({ "from": self.num(*id), "name": game.card(*id).whole.name, "n": n }))
             .collect();
         json!({
             "id": p.0,
@@ -291,6 +322,20 @@ impl<'a> Eyes<'a> {
             "initiative": game.initiative == Some(p),
             "battlefield": battlefield,
         })
+    }
+
+    /// The picture of a card for the window to ask for: `c|name|face` for a card, `t|script|face` for a token. In a game
+    /// over the internet the printing comes with it, from the deck of the card's owner, as the window cannot know it.
+    fn image(&self, c: &forge_engine::state::Card, down: bool) -> String {
+        let key = image(c, down);
+        let printing = (!c.token)
+            .then(|| self.printings.get(usize::from(c.owner.0)))
+            .flatten()
+            .and_then(|p| p.get(&c.whole.name.to_lowercase()));
+        match printing {
+            Some((set, art)) => format!("{key}|{set}|{art}"),
+            None => key,
+        }
     }
 
     /// Spells and abilities on the stack, the oldest first, each as its card with what it targets.
@@ -449,7 +494,11 @@ fn counters(list: &[(CounterKind, i32)]) -> Vec<Value> {
 
 /// The board as `me` sees it. `priority` is whoever is asked to act now, if anybody.
 pub fn board(game: &Game, me: PlayerId, priority: Option<PlayerId>) -> Value {
-    let eyes = Eyes::new(game, me);
+    board_in(&Eyes::new(game, me), priority)
+}
+
+fn board_in(eyes: &Eyes, priority: Option<PlayerId>) -> Value {
+    let (game, me) = (eyes.game, eyes.me);
     let players: Vec<Value> = game.player_ids().map(|p| eyes.player(p)).collect();
     json!({
         "me": me.0,
@@ -561,14 +610,26 @@ fn words(name: &str) -> String {
 
 /// A question for `d.player`, with the board as that player sees it.
 pub fn ask(game: &Game, d: &Decision, refusal: Option<String>) -> Value {
-    let eyes = Eyes::new(game, d.player);
+    ask_in(&Eyes::new(game, d.player), d, refusal)
+}
+
+fn ask_in(eyes: &Eyes, d: &Decision, refusal: Option<String>) -> Value {
+    let game = eyes.game;
     let mut seen: Vec<String> = Vec::new();
+    let naming = d.question == Question::Choose(Wanted::Name) && eyes.numbers.is_some();
+    let listed = |c: &Choice| !naming || !matches!(c, Choice::Text(t) if t != "another card" && !eyes.name_known(t));
+    // if nothing that may be named is left, the first few stay, without their names, so that there is something to answer
+    let blank = naming && !d.choices.iter().any(listed);
     let mut choices: Vec<Value> = d
         .choices
         .iter()
         .enumerate()
+        .filter(|(i, c)| listed(c) || (blank && *i < d.min.max(1)))
         .map(|(i, c)| {
             let mut text = choice(game, c);
+            if blank {
+                text = "a card".to_owned();
+            }
             // with several to attack, say which
             if let Choice::Attack(_, t) = c {
                 text = format!("{text} at {}", game.target_name(*t));
@@ -583,7 +644,7 @@ pub fn ask(game: &Game, d: &Decision, refusal: Option<String>) -> Value {
                 }
             }
             if let Some((id, kind)) = about(c) {
-                out["card"] = json!(id.0);
+                out["card"] = json!(eyes.num(id));
                 out["kind"] = json!(kind);
             }
             if let Some(way) = way(game, c) {
@@ -607,7 +668,7 @@ pub fn ask(game: &Game, d: &Decision, refusal: Option<String>) -> Value {
                 // a triggered ability, a replacement effect or an ability on the stack: the card it comes from, as
                 // this player may see it, and what it does if they may know
                 Choice::Trigger { source, text, .. } | Choice::Replacement { source, text } => {
-                    out["card"] = json!(source.0);
+                    out["card"] = json!(eyes.num(*source));
                     out["kind"] = json!(if matches!(c, Choice::Trigger { .. }) { "trigger" } else { "card" });
                     out["face"] = eyes.any(*source);
                     out["what"] = json!(eyes.knows(*source).then(|| short(text, 90)));
@@ -662,26 +723,26 @@ pub fn ask(game: &Game, d: &Decision, refusal: Option<String>) -> Value {
             let blocks: Vec<Value> = options
                 .iter()
                 .map(|(b, attackers, most)| {
-                    json!({ "blocker": b.0, "attackers": attackers.iter().map(|a| a.0).collect::<Vec<_>>(), "most": most })
+                    json!({ "blocker": eyes.num(*b), "attackers": attackers.iter().map(|a| eyes.num(*a)).collect::<Vec<_>>(), "most": most })
                 })
                 .collect();
             extra.insert("blocks".into(), json!(blocks));
-            extra.insert("from".into(), json!(id.0));
+            extra.insert("from".into(), json!(eyes.num(id)));
         }
         Question::PayAttack(id) => {
             extra.insert("cost".into(), json!(combat_cost(game, id)));
         }
         // the attacker, and the creature it deals damage to
         Question::CombatDamage(from, to) => {
-            extra.insert("from".into(), json!(from.0));
-            extra.insert("to".into(), json!(to.0));
+            extra.insert("from".into(), json!(eyes.num(from)));
+            extra.insert("to".into(), json!(eyes.num(to)));
         }
         Question::Band(id) => {
-            extra.insert("from".into(), json!(id.0));
+            extra.insert("from".into(), json!(eyes.num(id)));
         }
         // triggers that are one and the same ability, however they are ordered, need no ordering by the player
         Question::OrderTriggers | Question::OrderCopies => {
-            extra.insert("same".into(), json!(interchangeable(&eyes, &d.choices)));
+            extra.insert("same".into(), json!(interchangeable(eyes, &d.choices)));
         }
         _ => {}
     }
@@ -695,7 +756,7 @@ pub fn ask(game: &Game, d: &Decision, refusal: Option<String>) -> Value {
         "refusal": refusal,
         // the card that asks, as this player sees it: what a target is chosen for, say
         "source": d.source.map(|id| eyes.any(id)),
-        "board": board(game, d.player, Some(d.player)),
+        "board": board_in(eyes, Some(d.player)),
     });
     // which event a replacement effect would change; the engine words it for this player, hidden cards unnamed
     if let (Question::Replacement, Some(about)) = (&d.question, &d.about) {
@@ -794,14 +855,18 @@ fn source_of(c: &Choice) -> Option<CardId> {
 /// What is being tried, for a question asked while it is (`src/trial.rs`): the card it comes from as `me` sees it,
 /// what it was picked as, and what was chosen to target so far.
 pub fn trying(game: &Game, me: PlayerId, picked: &Choice, aims: &[Choice]) -> Value {
-    let eyes = Eyes::new(game, me);
+    trying_in(&Eyes::new(game, me), picked, aims)
+}
+
+fn trying_in(eyes: &Eyes, picked: &Choice, aims: &[Choice]) -> Value {
+    let game = eyes.game;
     let card = source_of(picked).map(|id| eyes.any(id));
     let aims: Vec<Value> = aims
         .iter()
         .filter_map(|c| match c {
             Choice::Player(p) => Some(eyes.target(Target::Player(*p))),
             Choice::Card(id) => {
-                Some(json!({ "card": id.0, "name": eyes.card(*id).and_then(|c| c.get("name").cloned()) }))
+                Some(json!({ "card": eyes.num(*id), "name": eyes.card(*id).and_then(|c| c.get("name").cloned()) }))
             }
             _ => None,
         })
@@ -819,8 +884,11 @@ pub fn trying(game: &Game, me: PlayerId, picked: &Choice, aims: &[Choice]) -> Va
 /// it puts on the stack with its targets, and the permanents and cards whose abilities it triggers. Nothing that `me`
 /// may not see: a card is named only if `me` knows it now, or will once it is done.
 pub fn preview(game: &Game, copy: &Game, me: PlayerId, picked: &Choice) -> Value {
-    let now = Eyes::new(game, me);
-    let later = Eyes::new(copy, me);
+    preview_in(&Eyes::new(game, me), &Eyes::new(copy, me), picked)
+}
+
+fn preview_in(now: &Eyes, later: &Eyes, picked: &Choice) -> Value {
+    let (game, copy, me) = (now.game, later.game, now.me);
     let source = source_of(picked);
     let old = |id: &&CardId| (id.0 as usize) < game.cards.len();
     // permanents are there for all to see, if not what they are
@@ -828,7 +896,7 @@ pub fn preview(game: &Game, copy: &Game, me: PlayerId, picked: &Choice) -> Value
         .battlefield
         .iter()
         .filter(|id| !game.card(**id).tapped && copy.card(**id).tapped && copy.card(**id).zone == Zone::Battlefield)
-        .map(|id| id.0)
+        .map(|id| now.num(*id))
         .collect();
     let mut used: Vec<u32> = Vec::new();
     for p in game.player_ids() {
@@ -837,8 +905,8 @@ pub fn preview(game: &Game, copy: &Game, me: PlayerId, picked: &Choice) -> Value
         for id in places.into_iter().flatten().chain(game.battlefield.iter().filter(|id| game.card(**id).owner == p)) {
             let (was, is) = (game.card(*id).zone, copy.card(*id).zone);
             let public = was == Zone::Battlefield || now.knows(*id);
-            if Some(*id) != source && was != is && public && !used.contains(&id.0) {
-                used.push(id.0);
+            if Some(*id) != source && was != is && public && !used.contains(&now.num(*id)) {
+                used.push(now.num(*id));
             }
         }
     }
@@ -877,12 +945,12 @@ pub fn preview(game: &Game, copy: &Game, me: PlayerId, picked: &Choice) -> Value
         .into_iter()
         .map(|(id, you, texts)| {
             let face = if old(&&id) { now.card(id) } else { None }.or_else(|| later.card(id));
-            json!({ "card": id.0, "who": you.0, "n": texts.len(), "texts": texts, "face": face })
+            json!({ "card": later.num(id), "who": you.0, "n": texts.len(), "texts": texts, "face": face })
         })
         .collect();
     json!({
         "kind": about(picked).map(|(_, kind)| kind),
-        "card": source.map(|id| id.0),
+        "card": source.map(|id| now.num(id)),
         "text": source.is_none_or(|id| now.knows(id)).then(|| choice(game, picked)),
         "tapped": tapped,
         "used": used,

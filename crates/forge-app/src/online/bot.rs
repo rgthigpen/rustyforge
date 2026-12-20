@@ -1,0 +1,204 @@
+//! A person made of code, for tests and for trying: joins a room with a deck, says it is ready, and answers every
+//! question with the `Brain`'s random allowed answer. It can cut its connection now and then and give up a game.
+
+use std::sync::Arc;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use super::client::{Client, Event};
+use super::net::Link;
+use super::proto::{Prefs, RoomView};
+use super::robot::Brain;
+use crate::seat::Reply;
+
+/// What a bot hands every message to.
+pub type Log = Box<dyn FnMut(&str) + Send>;
+/// What a bot hands every event to, with its size in bytes.
+pub type Watch = Box<dyn FnMut(&Event, usize) + Send>;
+
+pub struct Options {
+    pub name: String,
+    /// The deck, as the text of a `.dck` file.
+    pub deck: String,
+    pub seed: u64,
+    /// Cuts the connection this often (`Link::cut`).
+    pub cut_every: Option<Duration>,
+    /// Concedes after answering this many questions.
+    pub concede_after: Option<u64>,
+    /// Gets every message as text, as it came.
+    pub log: Option<Log>,
+    pub prefs: Option<Prefs>,
+    /// Gets every message, with its size in bytes.
+    pub watch: Option<Watch>,
+    /// Gives up waiting after this long without any message.
+    pub patience: Duration,
+}
+
+impl Options {
+    pub fn new(name: &str, deck: &str, seed: u64) -> Self {
+        Self {
+            name: name.to_owned(),
+            deck: deck.to_owned(),
+            seed,
+            cut_every: None,
+            concede_after: None,
+            log: None,
+            prefs: None,
+            watch: None,
+            patience: Duration::from_secs(120),
+        }
+    }
+}
+
+/// What happened to a bot.
+#[derive(Debug, Default, Clone)]
+pub struct Report {
+    /// The name the host gave.
+    pub name: String,
+    pub questions: u64,
+    pub watches: u64,
+    pub messages: u64,
+    pub bytes: u64,
+    pub overs: Vec<Value>,
+    /// Why it stopped.
+    pub ended: String,
+    pub room: Option<RoomView>,
+    /// What the host said of the deck, if it was refused.
+    pub refused: Option<(String, String)>,
+    pub cuts: u32,
+    /// The last message that came, cut short: to see where a game stopped.
+    pub last: String,
+}
+
+/// Plays until the match is over, the bot is out of the room, or nothing comes for `patience`.
+pub fn run(link: Arc<dyn Link>, mut o: Options) -> Report {
+    let (tx, rx) = mpsc::channel::<(Event, usize)>();
+    let Some(client) = Client::start(Arc::clone(&link), move |ev, n| {
+        let _ = tx.send((ev, n));
+    }) else {
+        return Report { ended: "no link".into(), ..Report::default() };
+    };
+    let mut brain = Brain::new(o.seed);
+    let mut report = Report::default();
+    let mut last_q = 0u64;
+    let mut conceded = false;
+    let mut cut_at = o.cut_every.map(|d| Instant::now() + d);
+    loop {
+        if let (Some(t), Some(every)) = (cut_at, o.cut_every)
+            && Instant::now() >= t
+        {
+            link.cut();
+            report.cuts += 1;
+            cut_at = Some(Instant::now() + every);
+        }
+        let wait = match cut_at {
+            Some(t) => t.saturating_duration_since(Instant::now()).min(o.patience),
+            None => o.patience,
+        };
+        let (ev, size) = match rx.recv_timeout(wait) {
+            Ok(m) => m,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if cut_at.is_some_and(|t| Instant::now() >= t) {
+                    continue;
+                }
+                report.ended = format!("nothing came, after: {}", report.last);
+                break;
+            }
+            Err(_) => {
+                report.ended = "the link ended".into();
+                break;
+            }
+        };
+        report.messages += 1;
+        report.bytes += size as u64;
+        if let Some(w) = &mut o.watch {
+            w(&ev, size);
+        }
+        if let Some(log) = &mut o.log {
+            log(&describe(&ev));
+        }
+        report.last = match &ev {
+            Event::Ask(a) => format!("ask {} q {} {:?}", a["asks"], a["q"], a["question"]),
+            Event::Watch(w) => format!("watch waiting {} away {}", w["waiting"], w["away"]),
+            other => describe(other).chars().take(200).collect(),
+        };
+        match ev {
+            Event::Welcome { name } => {
+                report.name = name;
+                if let Some(p) = o.prefs.clone() {
+                    client.prefs(p);
+                }
+                client.deck(&o.deck);
+            }
+            Event::Verdict { ok, short, long } => {
+                if ok {
+                    client.ready(true);
+                } else {
+                    report.refused = Some((short.unwrap_or_default(), long.unwrap_or_default()));
+                    report.ended = "the deck was refused".into();
+                    break;
+                }
+            }
+            Event::Room(room) => {
+                let mine = room.you.and_then(|i| room.seats.get(i));
+                let ready_again =
+                    matches!(room.phase.as_str(), "between" | "lobby") && mine.is_some_and(|s| !s.ready && s.deck_ok);
+                let over = room.phase == "over";
+                report.room = Some(room);
+                if over {
+                    report.ended = "the match is over".into();
+                    break;
+                }
+                if ready_again {
+                    client.ready(true);
+                }
+            }
+            Event::Ask(ask) => {
+                report.questions += 1;
+                let q = ask["q"].as_u64().unwrap_or(0);
+                if q == last_q {
+                    continue;
+                }
+                last_q = q;
+                if !conceded && o.concede_after.is_some_and(|n| report.questions > n) {
+                    conceded = true;
+                    client.concede();
+                }
+                client.answer(q, brain.answer(&ask));
+            }
+            Event::Watch(_) => report.watches += 1,
+            Event::Over(v) => report.overs.push(v),
+            Event::Gone(why) => {
+                report.ended = format!("gone: {why}");
+                break;
+            }
+            Event::Closed(why) => {
+                report.ended = format!("closed: {why}");
+                break;
+            }
+            Event::Away | Event::Back => {}
+        }
+    }
+    let _ = Reply::Cancel;
+    client.leave();
+    report
+}
+
+fn describe(ev: &Event) -> String {
+    match ev {
+        Event::Welcome { name } => json!({ "welcome": name }).to_string(),
+        Event::Room(r) => json!({ "room": r }).to_string(),
+        Event::Ask(a) => json!({ "ask": a }).to_string(),
+        Event::Watch(w) => json!({ "watch": w }).to_string(),
+        Event::Over(o) => json!({ "over": o }).to_string(),
+        Event::Verdict { ok, short, long } => {
+            json!({ "verdict": { "ok": ok, "short": short, "long": long } }).to_string()
+        }
+        Event::Gone(w) => json!({ "gone": w }).to_string(),
+        Event::Away => json!({ "away": true }).to_string(),
+        Event::Back => json!({ "back": true }).to_string(),
+        Event::Closed(w) => json!({ "closed": w }).to_string(),
+    }
+}

@@ -1167,7 +1167,7 @@ fn cards_are_made_for_the_first_player_first() {
     p.run(2);
     let log = p.log();
     let first = |what: &str| log.find(what).unwrap_or_else(|| panic!("{what}: {log}"));
-    assert!(first("me makes Plains") < first("you makes Plains"), "{log}");
+    assert!(first("me makes a card") < first("you makes a card"), "{log}");
 }
 
 /// Turns a card face up with mana from this creature only.

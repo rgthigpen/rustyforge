@@ -65,3 +65,23 @@ fn shuffling_makes_the_library_unknown() {
         assert!(!p.game.knows_card(ME, id), "{}", p.log());
     }
 }
+
+#[test]
+fn what_is_fetched_is_shown_to_everybody_if_it_had_to_be_of_some_kind() {
+    let fetch = |spell: &str, lands: &[&str], wanted: &str| {
+        let mut p = Position::new();
+        p.field(ME, lands);
+        p.put(ME, Zone::Library, &["Grizzly Bears"]);
+        p.hand(ME, &[spell]);
+        p.moves(ME, &[&format!("cast {spell}"), wanted]);
+        p.run(1);
+        let found = p.game.player(ME).hand.iter().copied().find(|id| p.game.name(*id) == wanted);
+        (p.game.knows_card(YOU, found.unwrap_or_else(|| panic!("{}", p.log()))), p.log())
+    };
+    // "search for a land card, reveal it"
+    let (known, log) = fetch("Sylvan Scrying", &["Swamp", "Forest"], "Forest");
+    assert!(known && log.contains("Forest goes to Hand"), "{log}");
+    // nobody is shown what a tutor found, and the log does not tell
+    let (known, log) = fetch("Demonic Tutor", &["Swamp", "Swamp"], "Grizzly Bears");
+    assert!(!known && log.contains("a card goes to Hand") && !log.contains("Grizzly Bears"), "{log}");
+}

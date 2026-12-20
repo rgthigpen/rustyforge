@@ -149,7 +149,8 @@ impl Act for Draft {
             drafted.push(g.create(Arc::clone(rules), p, Zone::Nowhere, false));
         }
         for id in drafted {
-            g.say(|g| format!("{} drafts {}", g.player(p).name, g.name(id)));
+            // it goes to a hand: nobody else is told which
+            g.say(|g| format!("{} drafts a card", g.player(p).name));
             let made = g.move_cards(io, &[id], Zone::Hand)?;
             if self.remember {
                 g.remember(ctx, made.into_iter().map(Target::Card));

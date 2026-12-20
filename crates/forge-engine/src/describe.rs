@@ -54,7 +54,8 @@ pub fn choice(game: &Game, c: &Choice) -> String {
         Choice::CastAs(id, way) => format!("Cast {}", game.way_text(*id, *way)),
         Choice::Special(id, kind) => format!("{kind:?} {}", game.card(*id).whole.name),
         Choice::Activate(id, i) | Choice::MakeMana(id, i) => {
-            let text = &game.card(*id).rules.activated[*i].text;
+            // an ability that the card as it is now does not have (it was the ability of another face): just "activate"
+            let text = game.card(*id).rules.activated.get(*i).map_or("", |a| a.text.as_str());
             format!("{}: {}", game.name(*id), if text.is_empty() { "activate" } else { text })
         }
         Choice::Card(id) => match game.card(*id).zone {
@@ -78,7 +79,18 @@ pub fn question(game: &Game, d: &Decision) -> String {
     let from = d.source.map_or_else(String::new, |id| format!(" ({})", game.name(id)));
     let text = match &d.question {
         Question::Priority => match game.stack.last() {
-            Some(top) => format!("{:?}. On top of the stack: {}. Respond?", game.phase, top.text),
+            Some(top) => {
+                // a trigger of a card in a hand or library (a miracle) does not name it
+                let hidden = top.trigger.is_some()
+                    && !top.ctx.source.rules.name.is_empty()
+                    && matches!(top.ctx.source.zone, Zone::Hand | Zone::Library);
+                let text = if hidden {
+                    top.text.replace(top.ctx.source.rules.name.as_str(), "this card")
+                } else {
+                    top.text.clone()
+                };
+                format!("{:?}. On top of the stack: {text}. Respond?", game.phase)
+            }
             None => format!("{:?}. What do you do?", game.phase),
         },
         Question::Mulligan => "Take a mulligan?".to_owned(),

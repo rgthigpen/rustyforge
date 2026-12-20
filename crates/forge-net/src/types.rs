@@ -140,10 +140,18 @@ impl fmt::Display for Error {
             Error::OtherProtocol => {
                 f.write_str("The host uses a different way of talking. Both of you need the latest update.")
             }
-            Error::OtherVersion { host, you } => write!(
-                f,
-                "The host plays version {host} and you play version {you}. Both of you need the same version."
-            ),
+            Error::OtherVersion { host, you } => {
+                let (h, y) = (numbers(host), numbers(you));
+                let who = match h.cmp(&y) {
+                    std::cmp::Ordering::Less => " The host's is the older: the host needs to update.",
+                    std::cmp::Ordering::Greater => " Yours is the older: you need to update.",
+                    std::cmp::Ordering::Equal => "",
+                };
+                write!(
+                    f,
+                    "The host plays version {host} and you play version {you}. Both of you need the same version.{who}"
+                )
+            }
             Error::Full => f.write_str("The game is full."),
             Error::UnknownSession => f.write_str("The host does not know you any more. Join again with the code."),
             Error::Closed => f.write_str("The host has closed the game."),
@@ -155,6 +163,11 @@ impl fmt::Display for Error {
             Error::BadRelay => f.write_str("The relay address is not valid."),
         }
     }
+}
+
+/// The numbers of a version such as `0.1.0+3`, to tell which of two is older. Text that is no version has none.
+fn numbers(version: &str) -> Vec<u64> {
+    version.split(|c: char| !c.is_ascii_digit()).filter(|p| !p.is_empty()).filter_map(|p| p.parse().ok()).collect()
 }
 
 impl std::error::Error for Error {}
