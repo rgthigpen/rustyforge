@@ -1091,7 +1091,10 @@ impl Game {
             return Ok(None);
         }
         crate::seen::worked(&**r);
-        self.note(Kind::Other, |s| s.card(host.obj.id).verb("applies").ability(host.obj.id, &r.text));
+        // that a land enters tapped is there to see
+        if !r.text.contains("enters tapped") {
+            self.note(Kind::Other, |s| s.card(host.obj.id).verb("applies").ability(host.obj.id, &r.text));
+        }
         let Some(effect) = &r.effect else { return Ok(Some(r.outcome)) };
         let mut ctx = Ctx { before_event: true, ..ctx };
         if let Some(cost) = &r.cost {

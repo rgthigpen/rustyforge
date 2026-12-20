@@ -42,6 +42,17 @@
     status: "",
     // everyone's stops in this game, by seat, once the game has said them (src/stops.rs)
     stops: null,
+    // online: the connection is `away` while it is cut and being restored; `gone` is why the room is over for this
+    // person; the seats (of the game) whose people are away; a question over the table (`{ text, yes, no, go }`)
+    link: null,
+    gone: null,
+    away: [],
+    question: null,
+    // how long somebody has been away, as this window saw it
+    awayClock: window.Online.tracker(),
+    awayText: (pid) => ui.awayClock.text(pid, Date.now()),
+    // the host's window may take somebody who is away out of the game
+    onRemove: null,
     picture: (key) => convertFileSrc(key, "card"),
     // the stops of a player as the table draws them: this game's, else the settings'
     stopsOf: (pid) => ui.stops?.[pid] ?? (pid === ui.board?.me ? settings().stops_yours : settings().stops_theirs),
@@ -823,7 +834,12 @@
     panel.id = "ask";
     if (!a) {
       // the game is over: the next game of the match, or back to the menu
-      if (ui.over && ui.match && !ui.match.over) {
+      if (ui.over && window.Menus.room.in()) {
+        // the friends are still there: the next game, or another match
+        const go = (ready) => { clearTable(); window.Menus.room.show(ready); };
+        if (ui.match && !ui.match.over) panel.append(act("Next game", () => go(true)), second("Change deck", () => go(false)));
+        else panel.append(act("Play again", () => go(false)), second("Leave", () => { clearTable(); window.Menus.room.leave(); }));
+      } else if (ui.over && ui.match && !ui.match.over) {
         panel.append(act("Next game", nextGame), second("Menu", () => { openMenu(); }));
       } else if (ui.over && ui.match?.limited) {
         // the match of a draft or sealed event is over: back to its rounds
@@ -1147,7 +1163,7 @@
     b.append(head);
     if (node.below.length) {
       const under = el("div", "lg-below");
-      for (const l of node.below) under.append(row(l, l.e.p, null, where));
+      for (const l of node.below) { const m = window.Log.merged(l.e, l.n ?? 1); under.append(row(l, m.parts, m.count, where)); }
       b.append(under);
     }
     return b;
@@ -1157,7 +1173,7 @@
     const b = el("div", "lg-block");
     b.append(row(node.cast, node.cast.e.p, null, where));
     const under = el("div", "lg-below");
-    for (const l of node.below) under.append(row(l, l.e.p, null, where));
+    for (const l of node.below) { const m = window.Log.merged(l.e, l.n ?? 1); under.append(row(l, m.parts, m.count, where)); }
     b.append(under);
     return b;
   }
@@ -1235,7 +1251,7 @@
     for (const t of turns) {
       if (t.head) flat.push([t.head, null]);
       const take = (n) => {
-        if (n.type === "spell" || n.type === "later") { flat.push([n.cast, null]); n.below.forEach((l) => flat.push([l, null])); }
+        if (n.type === "spell" || n.type === "later") { flat.push([n.cast, null]); n.below.forEach((l) => flat.push([l, l.n > 1 ? l.n : null])); }
         else if (n.type === "combat") { n.attacks.forEach((a) => { flat.push([a.line, a.n > 1 ? a.n : null]); a.blocks.forEach((b) => flat.push([b, null])); }); n.nodes.forEach(take); }
         else flat.push([n.line, n.n > 1 ? n.n : null]);
       };
@@ -1286,8 +1302,14 @@
     },
   };
 
+  // nothing on the table, and nothing in the log
+  function clearTable() {
+    ui.board = null; ui.stopWin = null; ui.ask = null; ui.over = null; ui.status = ""; ui.logs = []; ui.logTotal = 0; ui.logSeen = 0; ui.logFollow = true;
+  }
+
   function nextGame() {
-    ui.board = null; ui.stopWin = null; ui.ask = null; ui.over = null; ui.status = "Shuffling…"; ui.logs = []; ui.logTotal = 0; ui.logSeen = 0; ui.logFollow = true;
+    clearTable();
+    ui.status = "Shuffling…";
     draw();
     invoke("next_game").then(() => { ui.status = ""; draw(); }).catch((e) => { ui.status = String(e); draw(); });
   }
@@ -1315,7 +1337,45 @@
     return { owner, yards, tokens, held };
   }
 
+  // who is away now: from what the room says (the host does not say for how long: this window counts)
+  function setAway(list) {
+    ui.away = list ?? [];
+    ui.awayClock.set(ui.away, Date.now());
+    ui.onRemove = window.Menus.room.host() ? (pid, name) => window.Menus.room.removeAsk(pid, name) : null;
+  }
+
+  // the veil over everything while this person's own connection is cut, or the room is over for them
+  function veil() {
+    const cold = ui.link === "away" || ui.gone;
+    stage.classList.toggle("cold", !!cold);
+    if (!cold) return null;
+    const v = el("div", "veil");
+    if (ui.gone) {
+      v.append(el("div", "cold-word words", null, window.Online.goneWords(ui.gone)));
+      const leave = el("button", "cold-leave underlined", null, "Leave");
+      leave.onclick = () => { ui.gone = null; ui.link = null; ui.away = []; ui.board = null; ui.over = null; ui.ask = null; window.Menus.room.over(); openMenu(); };
+      v.append(leave);
+    } else {
+      v.append(el("div", "cold-word", null, "Reconnecting"));
+      const leave = el("button", "cold-leave underlined", null, "Leave");
+      leave.onclick = () => { ui.link = null; window.Menus.room.leave(); };
+      v.append(leave);
+    }
+    return v;
+  }
+
   function draw() {
+    drawScreen();
+    // a question over the table or the menus, and the veil over all of it
+    if (ui.question) {
+      const q = ui.question;
+      stage.append(window.Menus.questionLayer(q, () => { ui.question = null; }));
+    }
+    const v = veil();
+    if (v) stage.append(v);
+  }
+
+  function drawScreen() {
     if (ui.screen) {
       before = null;
       ui.arrowsSeen = null;
@@ -1354,6 +1414,7 @@
     const who = w.waiting?.name;
     const away = who != null && (w.away ?? []).includes(w.waiting.id);
     wantLog(w.board);
+    setAway(w.away);
     ui.board = { ...w.board, waiting: who == null ? null : away ? `${who} is away` : `Waiting for ${who}` };
     ui.status = "";
     draw();
@@ -1361,6 +1422,7 @@
 
   // a new question: what combat starts from
   function asked(a) {
+    setAway(a.away);
     ui.ask = a;
     ui.board = a.board;
     wantLog(a.board);
@@ -1386,16 +1448,32 @@
   }
 
   listen("ask", (e) => {
+    if (window.Menus.room.playing() && window.Menus.state.screen === "setup") ui.screen = null;
     asked(e.payload);
     ui.status = "";
     draw();
   });
   // while somebody else is asked: the board as it is, and who is waited for where whose turn it is is said
-  listen("watch", (e) => watching(e.payload));
+  listen("watch", (e) => {
+    if (window.Menus.room.playing() && window.Menus.state.screen === "setup") ui.screen = null;
+    watching(e.payload);
+  });
   // entries of the log that a room's host sent
   listen("log", (e) => gotLog(e.payload));
-  // who sits where in a room: nothing is drawn of it until its screens exist
-  listen("room", (e) => { ui.room = e.payload; });
+  // the room: who sits where (menus.js draws the table before a game and between games)
+  listen("room", (e) => window.Menus.room.room(e.payload));
+  listen("welcome", (e) => window.Menus.room.welcome(e.payload));
+  listen("verdict", (e) => window.Menus.room.verdict(e.payload));
+  // who is away, said to somebody who is asked
+  listen("away", (e) => { setAway(e.payload); draw(); });
+  // this person's own connection: cut and restored, or the room is over for good
+  listen("link", (e) => { ui.link = e.payload === "away" ? "away" : null; draw(); });
+  listen("gone", (e) => {
+    ui.link = null;
+    if (window.Menus.room.refused(window.Online.goneWords(e.payload))) return;
+    ui.gone = e.payload;
+    draw();
+  });
   // a deck file dropped on the window goes to the deck builder's import
   listen("tauri://drag-drop", (e) => {
     if (ui.screen && window.Menus.state.screen === "decks") window.Decks.dropped(e.payload?.paths);
@@ -1504,6 +1582,7 @@
       e.preventDefault();
       if (ui.over) return;
       // in a draft or sealed event the game is lost and the match goes on; anything else is left
+      if (window.Menus.room.in()) { invoke("concede").catch(() => {}); return; }
       invoke("limited_concede").catch(() => null).then((mt) => {
         ui.ask = null; ui.stops = null; ui.stopWin = null;
         if (mt) { ui.over = "You conceded."; ui.won = false; ui.match = mt; draw(); return; }
@@ -1513,6 +1592,14 @@
       });
     }
   });
+
+  // the time somebody is away runs on, without the table being drawn again
+  setInterval(() => {
+    for (const e of stage.querySelectorAll("[data-away]")) {
+      const t = ui.awayClock.text(Number(e.dataset.away), Date.now());
+      if (t && e.textContent !== t) e.textContent = t;
+    }
+  }, 1000);
 
   let resized = 0;
   window.addEventListener("resize", () => {

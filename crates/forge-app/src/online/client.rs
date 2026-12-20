@@ -18,10 +18,16 @@ use crate::seat::Reply;
 pub enum Event {
     Welcome {
         name: String,
+        /// Secret: brings the person back to their seat. Never shown or logged.
+        token: String,
+        /// The name of the host's own player.
+        table: String,
     },
     Room(RoomView),
     Ask(Value),
     Watch(Value),
+    /// Who is away now (seats of the game), while this person is asked.
+    Absent(Vec<usize>),
     Over(Value),
     /// Entries of the game's log: `from`, `total` and `entries`.
     Log(Value),
@@ -53,8 +59,21 @@ pub fn version() -> String {
 impl Client {
     /// Starts reading the link; `sink` is called for everything that comes, in order, from a thread of its own, with
     /// how many bytes the message had.
-    pub fn start(link: Arc<dyn Link>, mut sink: impl FnMut(Event, usize) + Send + 'static) -> Option<Self> {
+    pub fn start(link: Arc<dyn Link>, sink: impl FnMut(Event, usize) + Send + 'static) -> Option<Self> {
+        Self::start_as(link, None, sink)
+    }
+
+    /// As `start`, for somebody who was here before and has the token from then.
+    pub fn start_as(
+        link: Arc<dyn Link>,
+        token: Option<String>,
+        mut sink: impl FnMut(Event, usize) + Send + 'static,
+    ) -> Option<Self> {
         let events = link.events()?;
+        // the host seats nobody before they say who they are
+        if !link.send(&proto::write(&ToHost::Hello { token })) {
+            return None;
+        }
         let stopped = Arc::new(AtomicBool::new(false));
         let stop = Arc::clone(&stopped);
         std::thread::Builder::new().name("client".into()).spawn(move || read(&events, &stop, &mut sink)).ok()?;
@@ -126,10 +145,11 @@ fn read(events: &Receiver<ClientEvent>, stop: &AtomicBool, sink: &mut dyn FnMut(
             ClientEvent::Message(bytes) => {
                 size = bytes.len();
                 match serde_json::from_slice::<ToClient>(&bytes) {
-                    Ok(ToClient::Welcome { name, .. }) => Event::Welcome { name },
+                    Ok(ToClient::Welcome { name, token, table, .. }) => Event::Welcome { name, token, table },
                     Ok(ToClient::Room(r)) => Event::Room(r),
                     Ok(ToClient::Ask { ask }) => Event::Ask(ask),
                     Ok(ToClient::Watch { watch }) => Event::Watch(watch),
+                    Ok(ToClient::Absent { away }) => Event::Absent(away),
                     Ok(ToClient::Over { over }) => Event::Over(over),
                     Ok(ToClient::Log { log }) => Event::Log(log),
                     Ok(ToClient::Verdict { ok, short, long }) => Event::Verdict { ok, short, long },
@@ -142,20 +162,52 @@ fn read(events: &Receiver<ClientEvent>, stop: &AtomicBool, sink: &mut dyn FnMut(
     }
 }
 
-/// Joins a room on the internet by its code, as `name`.
+/// Why a join failed, in the few words that the screen shows. The code and the version numbers are not in them.
+pub fn join_words(e: &forge_net::Error) -> String {
+    use forge_net::Error;
+    match e {
+        Error::BadCode(_) | Error::NobodyHosting => "No table has that code",
+        Error::Full => "The table is full",
+        Error::OtherProtocol => "You play a newer version",
+        Error::OtherVersion { host, you } => {
+            let n = |v: &str| -> Vec<u64> {
+                v.split(|c: char| !c.is_ascii_digit()).filter_map(|p| p.parse().ok()).collect()
+            };
+            match n(host).cmp(&n(you)) {
+                std::cmp::Ordering::Greater => "The host plays a newer version",
+                std::cmp::Ordering::Less => "You play a newer version",
+                std::cmp::Ordering::Equal => "The versions differ",
+            }
+        }
+        Error::UnknownSession | Error::Closed | Error::Ended => "That table is gone",
+        _ => "No connection",
+    }
+    .to_owned()
+}
+
+/// Joins a room on the internet by its code, as `name`. Blocks while it connects: not for a window's own thread.
 pub fn dial(code: &str, name: &str) -> Result<Arc<dyn Link>, String> {
-    let code = code.parse::<forge_net::Code>().map_err(|e| e.to_string())?;
-    let opts = forge_net::Options { version: version(), name: name.to_owned(), ..forge_net::Options::default() };
-    let client = forge_net::Client::join(&code, opts).map_err(|e| e.to_string())?;
+    let code = code.parse::<forge_net::Code>().map_err(|e| join_words(&forge_net::Error::BadCode(e)))?;
+    let opts = forge_net::Options {
+        version: version(),
+        name: name.to_owned(),
+        connect_timeout: Duration::from_secs(12),
+        ..forge_net::Options::default()
+    };
+    let client = forge_net::Client::join(&code, opts).map_err(|e| join_words(&e))?;
     Ok(Arc::new(std::sync::Mutex::new(Some(client))))
 }
+
+/// How many more connections than seats the net layer takes: somebody who comes back while their old connection still
+/// counts, and somebody who is turned away by the room itself (which says why).
+pub const SLACK: usize = 4;
 
 /// Opens a room on the internet for this many people besides the host's own player.
 pub fn open_host(others: usize, relay_only: bool) -> Result<forge_net::Host, String> {
     let opts = forge_net::Options {
         version: version(),
         name: "Host".into(),
-        players: others.max(1),
+        players: others.max(1) + SLACK,
         relay: if relay_only { forge_net::RelayMode::Only } else { forge_net::RelayMode::Default },
         ..forge_net::Options::default()
     };

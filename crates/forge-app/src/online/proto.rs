@@ -12,7 +12,7 @@ use crate::seat::Reply;
 use crate::setup::{Settings, StopSet};
 
 /// The version of these messages.
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 
 /// A client may send this many messages that are not understood or not allowed; the next one drops it.
 pub const MOST_BAD: u32 = 36;
@@ -29,13 +29,14 @@ pub const MOST_MESSAGE: usize = MOST_DECK + 1024;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum ToHost {
+    /// The first message of everybody: who they are, if they were here before. With the token that the host gave them
+    /// (`Welcome`) they get their seat back on the new connection; any other token is a new arrival.
+    Hello { token: Option<String> },
     /// The deck for the match, as the text of a `.dck` file. The host reads it, checks it against the game's kind and
     /// format, and answers with `Verdict`. A new one replaces the old and makes the person not ready.
     Deck { text: String },
     /// Whether the person is ready to start. Only a person with a deck that is fine can be.
     Ready { ready: bool },
-    /// Takes another seat, if it is open.
-    Sit { seat: usize },
     /// The answer to a question, with the number of the question (`q` of `Ask`). An answer to any other is dropped.
     Answer { q: u64, reply: Reply },
     /// The person's own settings for the game: how often they are asked, whether an action is tried first.
@@ -55,8 +56,10 @@ pub enum ToHost {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum ToClient {
-    /// The first message: the name the host gave the person (made unique, never "You"), and the version.
-    Welcome { name: String, protocol: u32 },
+    /// The first message: the name the host gave the person (made unique, never "You"), the version, the token that
+    /// brings them back to their seat (secret between the two), and the name of the host's own player, for the table's
+    /// name.
+    Welcome { name: String, protocol: u32, token: String, table: String },
     /// How the room is: sent to everybody whenever it changes. Never a deck's name or contents.
     Room(RoomView),
     /// A question, as the window shows it. Its number `q` goes back with the answer.
@@ -66,12 +69,30 @@ pub enum ToClient {
     Watch { watch: Value },
     /// Entries of the game's log, as the person reads them: `from`, `total` and `entries`.
     Log { log: Value },
+    /// Who is away now, by seat in the game, for somebody who is asked and so is not sent a `Watch`.
+    Absent { away: Vec<usize> },
     /// The game is over: `text`, `won`, the final board (`view`) and the score of the match (`match`).
     Over { over: Value },
     /// What the host found of the deck that was sent: fine, or why not, in a few words and then all of them.
     Verdict { ok: bool, short: Option<String>, long: Option<String> },
-    /// The person is out of the room, and why.
+    /// The person is out of the room, and why: one of the `why` words below, or a sentence.
     Gone { why: String },
+}
+
+/// The words of `Gone`.
+pub mod why {
+    /// The host closed the table.
+    pub const CLOSED: &str = "closed";
+    /// The host removed the person from the game.
+    pub const REMOVED: &str = "removed";
+    /// The person left.
+    pub const LEFT: &str = "left";
+    /// There is no seat.
+    pub const FULL: &str = "full";
+    /// The game has begun.
+    pub const BEGUN: &str = "begun";
+    /// The same person came from another place.
+    pub const ELSEWHERE: &str = "elsewhere";
 }
 
 /// What a person sets for themselves; the rest of their settings stay on their own computer.
@@ -137,7 +158,7 @@ pub struct RoomView {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SeatView {
     pub name: String,
-    /// `person`, `computer` or `open`.
+    /// `person`, `computer`, `open` (waits for somebody) or `nobody` (stays empty).
     pub who: String,
     pub ready: bool,
     /// Whether the person's deck is fine; nothing of the deck itself.

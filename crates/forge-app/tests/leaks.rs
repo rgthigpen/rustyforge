@@ -44,6 +44,8 @@ pub fn run(games: usize, threads: usize, offset: usize) -> Found {
                     &names,
                     seed,
                     move |i, o| {
+                        // a game can end up with thousands of tokens, and is slow then
+                        o.patience = std::time::Duration::from_secs(300);
                         if kind == Kind::Duel {
                             let themed = themed_deck(&w2, (seed as u64) * 4 + i as u64);
                             // one that the room would refuse is played as the usual random deck instead

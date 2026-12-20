@@ -17,7 +17,9 @@ fn two_bots_play_a_duel() {
 }
 
 use forge_app::online::client::Event;
+use forge_app::online::net::Link;
 use forge_app::online::proto::ToHost;
+use forge_app::online::room::{Server, same_token};
 use forge_app::seat::Reply;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -195,48 +197,326 @@ fn giving_up_ends_the_game_for_that_person_only() {
     assert!(!won[0] && !won[2], "{won:?}");
 }
 
+/// A room in memory with these people, and a count of the questions that each is asked.
+fn counted(
+    rig: &Rig,
+    seed: i64,
+    cut: &[usize],
+) -> (Vec<std::thread::JoinHandle<forge_app::online::bot::Report>>, Vec<Arc<std::sync::atomic::AtomicU32>>) {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    let counts: Vec<Arc<AtomicU32>> = rig.links.iter().map(|_| Arc::new(AtomicU32::new(0))).collect();
+    let _ = cut;
+    let handles = rig.bots(seed, |i, o| {
+        let c = Arc::clone(&counts[i]);
+        o.watch = Some(Box::new(move |ev, _| {
+            if matches!(ev, Event::Ask(_)) {
+                c.fetch_add(1, Ordering::SeqCst);
+            }
+        }));
+    });
+    (handles, counts)
+}
+
+fn count(c: &Arc<std::sync::atomic::AtomicU32>) -> u32 {
+    c.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+fn wait_for(secs: u64, ok: impl Fn() -> bool) -> bool {
+    let end = std::time::Instant::now() + Duration::from_secs(secs);
+    while std::time::Instant::now() < end {
+        if ok() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    false
+}
+
 #[test]
-fn the_computer_plays_on_for_somebody_who_is_away_and_they_come_back() {
+fn somebody_who_is_away_keeps_the_game_waiting_and_plays_on_when_back() {
     let Some(world) = world() else { return eprintln!("no cards here") };
     let rig = Rig::new(&world, config(Kind::Duel, 2, &[], 1, None), &["Ann", "Bo"]);
-    let seen = shared((0u32, 0u32, 0u32));
-    let counts = Arc::clone(&seen);
-    let handles = rig.bots(31, move |i, o| {
-        if i == 1 {
-            let counts = Arc::clone(&counts);
-            o.watch = Some(Box::new(move |ev, _| {
-                let mut c = counts.lock().unwrap();
-                match ev {
-                    Event::Ask(_) => c.0 += 1,
-                    Event::Watch(w) if w["away"].as_array().is_some_and(|a| !a.is_empty()) => c.1 += 1,
-                    Event::Watch(_) => c.2 += 1,
-                    _ => {}
+    let seen = shared(0u32);
+    let away_seen = Arc::clone(&seen);
+    let (handles, counts) = {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let counts: Vec<Arc<AtomicU32>> = rig.links.iter().map(|_| Arc::new(AtomicU32::new(0))).collect();
+        let handles = rig.bots(31, |i, o| {
+            let c = Arc::clone(&counts[i]);
+            let away = Arc::clone(&away_seen);
+            o.watch = Some(Box::new(move |ev, _| match ev {
+                Event::Ask(_) => {
+                    c.fetch_add(1, Ordering::SeqCst);
                 }
+                Event::Watch(w) if i == 1 && w["away"].as_array().is_some_and(|a| !a.is_empty()) => {
+                    *away.lock().unwrap() += 1;
+                }
+                _ => {}
             }));
-        }
-    });
-    // let them play a while, then cut Ann for good measure and have the computer play for her
-    while seen.lock().unwrap().0 < 12 {
-        std::thread::sleep(Duration::from_millis(50));
-    }
+        });
+        (handles, counts)
+    };
+    assert!(wait_for(60, || count(&counts[1]) >= 12));
     rig.links[0].cut_now();
-    assert!(rig.server.lock().computer_plays_for("Ann", true));
-    let before = seen.lock().unwrap().0;
-    let end = std::time::Instant::now() + Duration::from_secs(40);
-    while {
-        let c = *seen.lock().unwrap();
-        (c.0 < before + 8 || c.1 == 0) && std::time::Instant::now() < end
-    } {
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    let (asks, away, _) = *seen.lock().unwrap();
-    assert!(asks >= before + 8, "the game went on without her: {before} -> {asks}");
-    assert!(away > 0, "Bo was told that Ann is away: asks {asks}, away {away}, others {}", seen.lock().unwrap().2);
+    // the game needs her answer and nobody gives it: the other is not asked again and again
+    std::thread::sleep(Duration::from_millis(600));
+    let (a, ann) = (count(&counts[1]), count(&counts[0]));
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(count(&counts[1]) <= a + 2, "the game went on without her: {a} -> {}", count(&counts[1]));
+    assert_eq!(count(&counts[0]), ann);
+    assert!(*seen.lock().unwrap() > 0, "Bo was told that Ann is away");
     rig.links[0].restore();
     let reports = finish(handles);
     all_finished(&reports);
-    // she is back, and plays for herself from the next question
-    assert!(reports[0].questions > 12);
+    assert!(reports[0].questions as u32 > ann, "she played on after she was back");
+}
+
+#[test]
+fn a_seat_can_stay_empty_and_the_rest_play() {
+    let Some(world) = world() else { return eprintln!("no cards here") };
+    let rig = Rig::new(&world, config(Kind::Commander, 4, &[], 1, None), &["Ann", "Bo"]);
+    {
+        let mut room = rig.server.lock();
+        room.seat_nobody(2).unwrap();
+        room.seat_nobody(3).unwrap();
+        assert_eq!(room.view_of(0).seats[3].who, "nobody");
+    }
+    let reports = finish(rig.bots(51, |_, _| {}));
+    all_finished(&reports);
+    for r in &reports {
+        assert_eq!(r.overs.last().unwrap()["match"]["names"].as_array().unwrap().len(), 2);
+    }
+    let won = reports.iter().filter(|r| r.overs.last().unwrap()["won"] == json!(true)).count();
+    assert_eq!(won, 1);
+}
+
+#[test]
+fn kind_and_format_change_with_people_in_the_room_and_they_are_judged_again() {
+    let Some(world) = world() else { return eprintln!("no cards here") };
+    let server =
+        Server::start(Arc::clone(&world), None, config(Kind::Commander, 4, &[], 1, None), None).expect("a room");
+    let people: Vec<Raw> = ["Ann", "Bo", "Cy"].iter().map(|n| raw(&server, n)).collect();
+    for (i, r) in people.iter().enumerate() {
+        r.wait(|ev| matches!(ev, Event::Welcome { .. }).then_some(())).expect("welcome");
+        r.client.deck(&deck_text(&world, Kind::Commander, 400 + i as i64));
+        assert_eq!(r.wait(|ev| if let Event::Verdict { ok, .. } = ev { Some(*ok) } else { None }), Some(true));
+        r.client.ready(true);
+    }
+    assert!(wait_for(5, || server.lock().view_of(0).seats.iter().filter(|s| s.ready).count() == 3));
+    // three people do not fit in a duel
+    assert!(server.lock().set_kind(Kind::Duel).is_err());
+    assert_eq!(server.lock().view_of(0).kind, "commander");
+    server.lock().remove_person(2).unwrap();
+    assert!(people[2].wait(|ev| matches!(ev, Event::Gone(w) if w == "removed").then_some(())).is_some());
+    // now it does: the decks are judged again, nobody is ready, and the seats are two
+    server.lock().set_kind(Kind::Duel).unwrap();
+    let view = server.lock().view_of(0);
+    assert_eq!((view.kind.as_str(), view.seats.len()), ("duel", 2));
+    for r in &people[..2] {
+        // each is told what the room found of the deck now, whatever it is
+        assert!(r.wait(|ev| matches!(ev, Event::Verdict { .. }).then_some(())).is_some());
+    }
+    assert!(view.seats.iter().all(|s| !s.ready), "{view:?}");
+    // and back: the people keep their seats, the table grows
+    server.lock().set_kind(Kind::Commander).unwrap();
+    let view = server.lock().view_of(0);
+    assert_eq!(view.seats.len(), 4);
+    assert_eq!((view.seats[0].name.as_str(), view.seats[1].name.as_str()), ("Ann", "Bo"));
+    assert!(server.lock().set_format("Nowhere").is_err());
+    // a format that the decks may not fit: told again, and not ready
+    server.lock().set_format("Pauper").unwrap();
+    for r in &people[..2] {
+        assert!(r.wait(|ev| matches!(ev, Event::Verdict { .. }).then_some(())).is_some());
+    }
+    assert_eq!(server.lock().view_of(0).format, "Pauper");
+    assert!(server.lock().set_games(2).is_err());
+    server.lock().set_games(3).unwrap();
+    assert_eq!(server.lock().view_of(0).games, 3);
+}
+
+#[test]
+fn a_computer_gets_another_name_when_somebody_with_its_name_comes() {
+    let Some(world) = world() else { return eprintln!("no cards here") };
+    let server = Server::start(world, None, config(Kind::Duel, 1, &["Default"], 1, None), None).expect("a room");
+    assert_eq!(server.lock().view_of(0).seats[1].name, "Ada");
+    let r = raw(&server, "ada");
+    let name = r.wait(|ev| if let Event::Welcome { name, .. } = ev { Some(name.clone()) } else { None }).unwrap();
+    assert_eq!(name, "ada");
+    let view = server.lock().view_of(0);
+    assert_eq!(view.seats[0].name, "ada");
+    assert!(view.seats[1].who == "computer" && !view.seats[1].name.is_empty());
+    assert!(!view.seats[1].name.eq_ignore_ascii_case("ada"), "{view:?}");
+}
+
+#[test]
+fn a_person_is_removed_before_a_game_and_the_seat_opens() {
+    let Some(world) = world() else { return eprintln!("no cards here") };
+    let server = Server::start(world, None, config(Kind::Duel, 2, &[], 1, None), None).expect("a room");
+    let (ann, bo) = (raw(&server, "Ann"), raw(&server, "Bo"));
+    bo.wait(|ev| matches!(ev, Event::Welcome { .. }).then_some(())).unwrap();
+    ann.wait(|ev| matches!(ev, Event::Welcome { .. }).then_some(())).unwrap();
+    assert!(server.lock().remove_person(5).is_err());
+    server.lock().remove_person(1).unwrap();
+    assert!(bo.wait(|ev| matches!(ev, Event::Gone(w) if w == "removed").then_some(())).is_some());
+    assert_eq!(server.lock().view_of(0).seats[1].who, "open");
+    // the next who comes sits there
+    let cy = raw(&server, "Cy");
+    cy.wait(|ev| matches!(ev, Event::Welcome { .. }).then_some(())).unwrap();
+    assert_eq!(server.lock().view_of(0).seats[1].name, "Cy");
+}
+
+#[test]
+fn a_person_removed_during_a_game_loses_it_and_the_others_go_on() {
+    let Some(world) = world() else { return eprintln!("no cards here") };
+    // a duel: the other one wins
+    let rig = Rig::new(&world, config(Kind::Duel, 2, &[], 1, None), &["Ann", "Bo"]);
+    let (handles, counts) = counted(&rig, 61, &[]);
+    assert!(wait_for(60, || count(&counts[0]) >= 10 && count(&counts[1]) >= 10));
+    rig.server.lock().remove_person(1).unwrap();
+    let reports = finish(handles);
+    assert!(reports[1].ended.contains("removed"), "{:?}", reports[1].ended);
+    assert_eq!(reports[0].ended, "the match is over");
+    assert_eq!(reports[0].overs.last().unwrap()["won"], json!(true));
+    // four: one is removed, the rest play to a winner
+    let rig = Rig::new(&world, config(Kind::Commander, 4, &[], 1, None), &["Ann", "Bo", "Cy", "Di"]);
+    let (handles, counts) = counted(&rig, 62, &[]);
+    assert!(wait_for(60, || counts.iter().all(|c| count(c) >= 8)));
+    rig.server.lock().remove_person(3).unwrap();
+    let reports = finish(handles);
+    assert!(reports[3].ended.contains("removed"), "{:?}", reports[3].ended);
+    let won: Vec<bool> = reports[..3].iter().map(|r| r.overs.last().unwrap()["won"] == json!(true)).collect();
+    assert_eq!(won.iter().filter(|w| **w).count(), 1, "{won:?}");
+    for r in &reports[..3] {
+        assert_eq!(r.ended, "the match is over");
+    }
+    assert_eq!(rig.server.lock().view_of(0).seats[3].who, "nobody");
+}
+
+#[test]
+fn coming_back_with_the_token_in_the_middle_of_a_game() {
+    let Some(world) = world() else { return eprintln!("no cards here") };
+    let server = Server::start(Arc::clone(&world), None, config(Kind::Duel, 2, &[], 1, None), None).expect("a room");
+    server.lock().auto = true;
+    let (a, b) = (raw(&server, "Ann"), raw(&server, "Bo"));
+    let (sa, ha) = drive(a, deck_text(&world, Kind::Duel, 71), 1, |_| {});
+    let (sb, hb) = drive(b, deck_text(&world, Kind::Duel, 72), 2, |_| {});
+    assert!(until(&sa, 60, |s| s.asks >= 10 && s.token.is_some()));
+    let token = sa.lock().unwrap().token.clone().unwrap();
+    // a wrong token is a new arrival, and the game has begun
+    let eve = raw_as(&server, "Eve", Some("00".repeat(16)));
+    assert!(eve.wait(|ev| matches!(ev, Event::Gone(w) if w == "begun").then_some(())).is_some());
+    // the same connection to somebody else's token: nothing happens to the owner
+    // (Bo would have to say hello again, which a seated person may not)
+    // Ann comes back from somewhere else
+    let a2 = raw_as(&server, "Anything", Some(token.clone()));
+    let (sa2, ha2) = drive(a2, String::new(), 3, |_| {});
+    let old = ha.join().unwrap();
+    assert!(sa.lock().unwrap().ended.contains("elsewhere"), "{}", sa.lock().unwrap().ended);
+    drop(old);
+    assert!(until(&sa2, 90, |s| s.ended == "the match is over"), "{}", sa2.lock().unwrap().ended);
+    assert!(until(&sb, 90, |s| s.ended == "the match is over"));
+    // she is the same person: her name, and the same token
+    let (s2, sb) = (sa2.lock().unwrap(), sb.lock().unwrap());
+    assert!(s2.asks > 0 && s2.token.as_deref() == Some(token.as_str()));
+    let won = |s: &Seen| s.overs.last().map(|o| o["won"] == json!(true));
+    assert_ne!(won(&s2), won(&sb));
+    drop((s2, sb));
+    let _ = (ha2.join(), hb.join());
+}
+
+#[test]
+fn a_seated_person_cannot_take_another_seat_with_its_token() {
+    let Some(world) = world() else { return eprintln!("no cards here") };
+    let server = Server::start(Arc::clone(&world), None, config(Kind::Duel, 2, &[], 1, None), None).expect("a room");
+    let (ann, bo) = (raw(&server, "Ann"), raw(&server, "Bo"));
+    let token =
+        |r: &Raw| r.wait(|ev| if let Event::Welcome { token, .. } = ev { Some(token.clone()) } else { None }).unwrap();
+    let (ta, tb) = (token(&ann), token(&bo));
+    assert_ne!(ta, tb);
+    assert_eq!(ta.len(), 32);
+    for _ in 0..3 {
+        bo.client.send(&ToHost::Hello { token: Some(ta.clone()) });
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    // Ann was not touched
+    assert!(ann.events.try_recv().iter().all(|ev| !matches!(ev, Event::Gone(_) | Event::Closed(_))));
+    let view = server.lock().view_of(0);
+    assert_eq!((view.seats[0].name.as_str(), view.seats[1].name.as_str()), ("Ann", "Bo"));
+    // the table is full for a third, and a wrong token makes no difference
+    let cy = raw_as(&server, "Cy", Some(tb));
+    // (that is Bo's token: whoever has it is Bo, and Bo's old connection ends)
+    assert!(bo.wait(|ev| matches!(ev, Event::Gone(w) if w == "elsewhere").then_some(())).is_some());
+    let dee = raw_as(&server, "Dee", None);
+    assert!(dee.wait(|ev| matches!(ev, Event::Gone(w) if w == "full").then_some(())).is_some());
+    assert!(cy.wait(|ev| matches!(ev, Event::Welcome { name, .. } if name == "Bo").then_some(())).is_some());
+    assert!(same_token(b"abcd", b"abcd") && !same_token(b"abcd", b"abce") && !same_token(b"abcd", b"abc"));
+}
+
+#[test]
+fn what_only_the_host_may_do_cannot_be_asked_for_in_a_message() {
+    let Some(world) = world() else { return eprintln!("no cards here") };
+    let server =
+        Server::start(Arc::clone(&world), None, config(Kind::Commander, 4, &[], 1, None), None).expect("a room");
+    let (ann, bo) = (raw(&server, "Ann"), raw(&server, "Bo"));
+    ann.wait(|ev| matches!(ev, Event::Welcome { .. }).then_some(())).unwrap();
+    bo.wait(|ev| matches!(ev, Event::Welcome { .. }).then_some(())).unwrap();
+    for text in [
+        r#"{"t":"start"}"#,
+        r#"{"t":"set_kind","kind":"duel"}"#,
+        r#"{"t":"set_format","format":"Modern"}"#,
+        r#"{"t":"set_games","games":5}"#,
+        r#"{"t":"seat_nobody","seat":2}"#,
+        r#"{"t":"seat_computer","seat":3,"ai":"Default"}"#,
+        r#"{"t":"open_seat","seat":1}"#,
+        r#"{"t":"remove","seat":0}"#,
+        r#"{"t":"remove_person","seat":0}"#,
+        r#"{"t":"sit","seat":3}"#,
+        r#"{"t":"close"}"#,
+    ] {
+        bo.link.send(text.as_bytes());
+    }
+    std::thread::sleep(Duration::from_millis(400));
+    let room = server.lock().phase();
+    let view = server.lock().view_of(0);
+    assert_eq!(room, forge_app::online::room::Phase::Lobby);
+    assert_eq!((view.kind.as_str(), view.format.as_str(), view.games, view.seats.len()), ("commander", "Any", 1, 4));
+    assert_eq!(view.seats.iter().map(|s| s.who.as_str()).collect::<Vec<_>>(), ["person", "person", "open", "open"]);
+    assert_eq!((view.seats[0].name.as_str(), view.seats[1].name.as_str()), ("Ann", "Bo"));
+}
+
+#[test]
+fn the_host_does_not_say_it_is_ready_and_starting_is_it() {
+    let Some(world) = world() else { return eprintln!("no cards here") };
+    let server = Server::start(Arc::clone(&world), None, config(Kind::Duel, 2, &[], 1, None), None).expect("a room");
+    let link = server.join_host("Mara");
+    let (tx, events) = std::sync::mpsc::channel();
+    let client = forge_app::online::client::Client::start(
+        link.clone() as Arc<dyn forge_app::online::net::Link>,
+        move |ev, _| {
+            let _ = tx.send(ev);
+        },
+    )
+    .unwrap();
+    let host = Raw { client, events, link };
+    host.wait(|ev| matches!(ev, Event::Welcome { .. }).then_some(())).unwrap();
+    // no deck yet: no start
+    assert!(server.lock().start().is_err());
+    host.client.deck(&deck_text(&world, Kind::Duel, 81));
+    assert_eq!(host.wait(|ev| if let Event::Verdict { ok, .. } = ev { Some(*ok) } else { None }), Some(true));
+    let ann = raw(&server, "Ann");
+    let welcome = ann.wait(|ev| if let Event::Welcome { table, .. } = ev { Some(table.clone()) } else { None });
+    assert_eq!(welcome.as_deref(), Some("Mara"), "the table is named for the host's player");
+    // a friend who is not ready: waiting
+    assert!(server.lock().start().is_err());
+    ann.client.deck(&deck_text(&world, Kind::Duel, 82));
+    ann.wait(|ev| matches!(ev, Event::Verdict { ok: true, .. }).then_some(())).unwrap();
+    ann.client.ready(true);
+    assert!(wait_for(5, || server.lock().view_of(0).seats[1].ready));
+    // the host's seat shows as ready by itself, and the host never said so
+    assert!(server.lock().view_of(0).seats[0].ready);
+    server.lock().start().unwrap();
+    assert_eq!(server.lock().phase(), forge_app::online::room::Phase::Playing);
+    server.lock().stop();
 }
 
 #[test]
@@ -265,7 +545,7 @@ fn names_are_fit_for_the_table() {
         .map(|n| {
             let r = raw(&rig.server, n);
             r.wait(|ev| match ev {
-                Event::Welcome { name } => Some(name.clone()),
+                Event::Welcome { name, .. } => Some(name.clone()),
                 Event::Gone(_) => Some(String::new()),
                 _ => None,
             })
@@ -285,7 +565,7 @@ fn a_long_name_is_cut() {
     let rig = Rig::new(&world, config(Kind::Duel, 2, &[], 1, None), &[]);
     let long = "x".repeat(10_000);
     let r = raw(&rig.server, &long);
-    let name = r.wait(|ev| if let Event::Welcome { name } = ev { Some(name.clone()) } else { None }).unwrap();
+    let name = r.wait(|ev| if let Event::Welcome { name, .. } = ev { Some(name.clone()) } else { None }).unwrap();
     assert_eq!(name.chars().count(), 24);
 }
 
@@ -421,4 +701,63 @@ fn write_decks() {
         std::fs::write(format!("{dir}/duel{i}.dck"), deck_text(&world, Kind::Duel, 200 + i)).unwrap();
         std::fs::write(format!("{dir}/commander{i}.dck"), deck_text(&world, Kind::Commander, 300 + i)).unwrap();
     }
+}
+
+#[test]
+fn after_a_match_the_friends_are_still_at_the_table() {
+    let Some(world) = world() else { return eprintln!("no cards here") };
+    let Rig { server, .. } = Rig::new(&world, config(Kind::FreeForAll, 4, &[], 1, None), &[]);
+    {
+        let mut room = server.lock();
+        (room.auto, room.auto_next) = (false, true);
+    }
+    let people = [raw(&server, "Ann"), raw(&server, "Bo"), raw(&server, "Cy")];
+    for (i, r) in people.iter().enumerate() {
+        assert!(r.wait(|ev| matches!(ev, Event::Welcome { .. }).then_some(())).is_some());
+        r.client.deck(&deck_text(&world, Kind::FreeForAll, 70 + i as i64));
+        assert!(r.wait(|ev| matches!(ev, Event::Verdict { ok: true, .. }).then_some(())).is_some());
+        r.client.ready(true);
+    }
+    assert!(people[0].wait(|ev| matches!(ev, Event::Room(r) if r.seats[2].ready).then_some(())).is_some());
+    server.lock().seat_nobody(3).unwrap();
+    server.lock().start().unwrap();
+    // one leaves for good, another gives up: the third has won
+    people[2].client.leave();
+    people[1].client.concede();
+    let won = people[0].wait(|ev| if let Event::Over(o) = ev { Some(o["won"] == json!(true)) } else { None });
+    assert_eq!(won, Some(true));
+    let room = people[0].wait(|ev| match ev {
+        Event::Room(r) if r.phase == "lobby" => Some(r.clone()),
+        _ => None,
+    });
+    let room = room.expect("the room as before the match");
+    let who: Vec<&str> = room.seats.iter().map(|s| s.who.as_str()).collect();
+    // the seat of the one who left waits for somebody, the one that the host left empty stays empty
+    assert_eq!(who, ["person", "person", "open", "nobody"]);
+    assert!(room.seats.iter().all(|s| !s.ready), "{room:?}");
+}
+
+#[test]
+fn who_never_gives_an_answer_does_not_hold_up_the_others() {
+    let Some(world) = world() else { return eprintln!("no cards here") };
+    let rig = Rig::new(&world, config(Kind::Duel, 2, &[], 1, None), &["Ann"]);
+    let handles = rig.bots(6, |_, _| {});
+    let stubborn = raw(&rig.server, "Bo");
+    stubborn.client.deck(&deck_text(&world, Kind::Duel, 78));
+    stubborn.client.ready(true);
+    // the wrong sort of answer to every question, again and again: each is asked anew, and then answered for them
+    let mut questions = 0;
+    while let Ok(ev) = stubborn.events.recv_timeout(Duration::from_secs(20)) {
+        match ev {
+            Event::Ask(ask) => {
+                questions += 1;
+                stubborn.client.answer(ask["q"].as_u64().unwrap(), Reply::Blocks(vec![(1, 2)]));
+            }
+            Event::Over(_) | Event::Gone(_) => break,
+            _ => {}
+        }
+    }
+    let reports = finish(handles);
+    assert!(questions > 21, "{questions}");
+    assert_eq!(reports[0].ended, "the match is over", "{:?}", reports[0]);
 }

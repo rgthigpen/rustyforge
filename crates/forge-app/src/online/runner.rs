@@ -77,8 +77,9 @@ impl Finished {
         let mut view = self.table.view(me);
         let new = view.observe(&self.game);
         self.table.told(seat, &self.game, &new);
-        let over =
-            Over { text: self.text.clone(), won: self.winner == Some(seat), view: view.board(&self.game, None), score };
+        let won = self.winner == Some(seat);
+        let text = if won { format!("You won on turn {}.", self.game.turn) } else { self.text.clone() };
+        let over = Over { text, won, view: view.board(&self.game, None), score };
         let shown = serde_json::json!({ "text": over.text, "won": over.won, "view": over.view, "match": over.score });
         self.table.spied(seat, &self.game, &shown, "over");
         over

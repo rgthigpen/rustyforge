@@ -434,6 +434,16 @@ window.Table = (() => {
     return x + shown * spread;
   }
 
+  // next to a player whose connection is cut: how long, and for the host the way to remove them from the game
+  function awayMark(ctx, p, x, y, right) {
+    const text = ctx.awayText?.(p.id);
+    if (!text) return;
+    const a = word(ctx, text, x, y, { size: 24, weight: 700, fg: "var(--ember)", cls: "away-text" });
+    a.dataset.away = p.id;
+    const r = ctx.onRemove ? word(ctx, "Remove from game", x, y + 32, { button: true, size: 21, weight: 600, cls: "away-remove", label: `Remove ${p.name} from the game`, onclick: () => ctx.onRemove(p.id, p.name) }) : null;
+    if (right) for (const e of [a, r]) if (e) Object.assign(e.style, { width: "190px", textAlign: "right", left: px(x) });
+  }
+
   function opponent(ctx, g, p, k) {
     const x0 = g.bounds[k], x1 = g.bounds[k + 1];
     const open = () => ctx.openZone(p.id);
@@ -452,6 +462,7 @@ window.Table = (() => {
       ctx.lives.set(p.id, [1080, 80]);
       word(ctx, p.name, 936, 148, { size: 25, weight: 600, fg }).style.width = "190px";
       ctx.layer.lastChild.style.textAlign = "right";
+      awayMark(ctx, p, 936, 178, true);
       playerCounters(ctx, p, 1140, 40, 26);
       stopLine(ctx, p, 796, 190, 330);
       const left = p.command.length ? 330 + p.command.length * 72 : 300;
@@ -477,6 +488,7 @@ window.Table = (() => {
     who.setAttribute("aria-label", `${p.name}, ${p.life} life`);
     ctx.layer.append(lifeTotal(ctx, who, p.id));
     ctx.lives.set(p.id, [x0 + 62, ny + 56]);
+    awayMark(ctx, p, x0 + 120, ny + 2);
     playerCounters(ctx, p, x0 + 118, ny + 34, 22);
     stopLine(ctx, p, x0 + 26, ny + 112, 114, { size: 14, align: "left", lines: 3 });
     if (p.monarch) word(ctx, "Monarch", x0 + 26, ny - 20, { size: 17, fg: "var(--gold)" });
@@ -856,7 +868,7 @@ window.Table = (() => {
       layer, at: new Map(), boxes: new Map(), lives: new Map(), stackAt: [], arrows: [], laid: 0, ask: ui.ask, picture: ui.picture, openZone: ui.openZone,
       lit: play.lit ?? lights(ui.ask), marks: play.marks, litPlayers: play.litPlayers, onCard: play.onCard, onPlayer: play.onPlayer, ghost: play.ghost, tips: play.tips,
       extraArrows: play.arrows, arrowsSeen: ui.arrowsSeen, byId: cardsOf(board), onItem: play.onItem, litItems: play.litItems,
-      me: board?.me, stopsOf: ui.stopsOf, onStop: ui.onStop, onStopWindow: ui.openStops, scale: ui.scale ?? 1,
+      me: board?.me, awayText: ui.awayText, onRemove: ui.onRemove, stopsOf: ui.stopsOf, onStop: ui.onStop, onStopWindow: ui.openStops, scale: ui.scale ?? 1,
     };
     if (board) {
       g.foes.forEach((p, k) => opponent(ctx, g, p, k));

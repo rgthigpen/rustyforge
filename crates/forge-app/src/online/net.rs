@@ -294,7 +294,7 @@ impl Link for MemLink {
 /// A person at a seat, from the host's side: what the seat says goes to them as messages. While they are away nothing
 /// is sent (the connection would only keep it, and a watcher says a lot); the last thing is sent when they are back.
 pub struct Remote {
-    key: Key,
+    key: AtomicU64,
     net: Arc<dyn Net>,
     ctl: Arc<Ctl>,
     last: Mutex<Option<Vec<u8>>>,
@@ -302,19 +302,28 @@ pub struct Remote {
 
 impl Remote {
     pub fn new(key: Key, net: Arc<dyn Net>, ctl: Arc<Ctl>) -> Self {
-        Self { key, net, ctl, last: Mutex::new(None) }
+        Self { key: AtomicU64::new(key), net, ctl, last: Mutex::new(None) }
+    }
+
+    /// The person comes back on another connection: what is sent from now on goes there.
+    pub fn rebind(&self, key: Key) {
+        self.key.store(key, Ordering::SeqCst);
+    }
+
+    fn key(&self) -> Key {
+        self.key.load(Ordering::SeqCst)
     }
 
     /// A message that is not about the game: sent now, not kept.
     pub fn tell(&self, message: &ToClient) {
-        self.net.send(self.key, &proto::write(message));
+        self.net.send(self.key(), &proto::write(message));
     }
 
     /// What the table asked or showed last, again, for somebody who is back.
     pub fn again(&self) {
         let last = self.last.lock().ok().and_then(|l| l.clone());
         if let Some(bytes) = last {
-            self.net.send(self.key, &bytes);
+            self.net.send(self.key(), &bytes);
         }
     }
 
@@ -331,7 +340,7 @@ impl Remote {
             *l = Some(bytes.clone());
         }
         if !self.ctl.away.load(Ordering::SeqCst) {
-            self.net.send(self.key, &bytes);
+            self.net.send(self.key(), &bytes);
         }
     }
 }
@@ -343,6 +352,10 @@ impl Line for Remote {
 
     fn watch(&self, watch: Value) {
         self.keep(&ToClient::Watch { watch });
+    }
+
+    fn away(&self, away: Vec<usize>) {
+        self.tell(&ToClient::Absent { away });
     }
 
     fn over(&self, over: Over) {

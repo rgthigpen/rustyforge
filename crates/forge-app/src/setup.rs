@@ -222,6 +222,11 @@ pub fn settings_file() -> PathBuf {
     crate::decks::app_dir().join("settings.json")
 }
 
+/// The table that was joined and can be gone back to, while its game lasts (`online::rejoin`).
+pub fn online_file() -> PathBuf {
+    crate::decks::app_dir().join("online.json")
+}
+
 pub fn setup_file() -> PathBuf {
     crate::decks::app_dir().join("last-setup.json")
 }

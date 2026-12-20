@@ -32,7 +32,7 @@
 .formats { display: flex; align-items: baseline; gap: 16px; height: 44px; transform: rotate(-4deg); transform-origin: left center; white-space: nowrap; }
 .format { height: 44px; padding: 0 4px !important; font-size: 23px; line-height: 44px; white-space: nowrap; }
 .more-list { display: flex; flex-direction: column; gap: 2px; padding: 8px 14px; z-index: 10; }
-.seat-name { font-size: 64px; line-height: 1; letter-spacing: -1px; }
+.seat-name { font-size: 64px; line-height: 1; letter-spacing: -0.016em; }
 .seat-name.one { font-size: 104px; }
 .you-name { font-size: 200px; line-height: 1; letter-spacing: -1px; }
 .ai { display: flex; align-items: center; gap: 4px; font-size: 23px; white-space: nowrap; }
@@ -127,3 +127,25 @@ button.sheading { height: 52px; display: flex; align-items: center; gap: 10px; t
 .spane { position: absolute; overflow-y: auto; overflow-x: hidden; }
 .spane::-webkit-scrollbar { width: 10px; }
 .spane::-webkit-scrollbar-thumb { background: #3a3e43; border-radius: 5px; }
+
+/* online with friends: the code, the name, the seats of a room */
+.code-slot { box-sizing: border-box; top: 196px; width: 88px; height: 116px; border-radius: 5px; font-size: 78px; line-height: 114px; font-weight: 700; text-align: center; pointer-events: none; }
+.code-input { box-sizing: border-box; border: 0; padding: 0; font-size: 60px; outline: none; }
+.dash { font-size: 64px; line-height: 1; pointer-events: none; }
+.online-title { font-size: 54px; line-height: 1; }
+.online-name { box-sizing: border-box; border: 0; padding: 0 4px; font-size: 76px; line-height: 1; outline: none; }
+.name-line { pointer-events: none; }
+.wrong-line { font-size: 28px; }
+.busy { font-size: 54px; line-height: 1; white-space: nowrap; }
+.goback-title { font-size: 34px; line-height: 1; white-space: nowrap; }
+.item-link { height: 60px; padding: 0 8px !important; font-size: 54px; line-height: 60px; }
+.edge { border-radius: 6px; pointer-events: none; }
+.hollow.still { pointer-events: none; }
+.status { font-size: 27px; line-height: 1.1; white-space: nowrap; }
+.wins { border-radius: 50%; }
+.room-code { font-size: 66px; line-height: 1; white-space: nowrap; }
+.waiting { font-size: 34px; line-height: 1; white-space: nowrap; }
+.match-word { font-size: 27px; }
+.underlined.slim { font-size: 23px; height: 46px; }
+.underlined.on { text-decoration-color: #ffb12b; text-decoration-thickness: 3px; }
+.kind:disabled, .format:disabled { cursor: default; }

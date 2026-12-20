@@ -160,7 +160,7 @@ pub fn run(link: Arc<dyn Link>, mut o: Options) -> Report {
                     more_log(&client, have, &mut asked_at);
                 }
             }
-            Event::Welcome { name } => {
+            Event::Welcome { name, .. } => {
                 report.name = name;
                 if let Some(p) = o.prefs.clone() {
                     client.prefs(p);
@@ -204,6 +204,7 @@ pub fn run(link: Arc<dyn Link>, mut o: Options) -> Report {
                 client.answer(q, brain.answer(&ask));
             }
             Event::Watch(_) => report.watches += 1,
+            Event::Absent(_) => {}
             Event::Over(v) => report.overs.push(v),
             Event::Gone(why) => {
                 report.ended = format!("gone: {why}");
@@ -224,10 +225,11 @@ pub fn run(link: Arc<dyn Link>, mut o: Options) -> Report {
 
 fn describe(ev: &Event) -> String {
     match ev {
-        Event::Welcome { name } => json!({ "welcome": name }).to_string(),
+        Event::Welcome { name, .. } => json!({ "welcome": name }).to_string(),
         Event::Room(r) => json!({ "room": r }).to_string(),
         Event::Ask(a) => json!({ "ask": a }).to_string(),
         Event::Watch(w) => json!({ "watch": w }).to_string(),
+        Event::Absent(a) => json!({ "absent": a }).to_string(),
         Event::Over(o) => json!({ "over": o }).to_string(),
         Event::Log(l) => json!({ "log": l }).to_string(),
         Event::Verdict { ok, short, long } => {

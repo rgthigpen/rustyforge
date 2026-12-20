@@ -106,6 +106,8 @@
     for (const t of turns) {
       t.nodes = squash(t.nodes);
       for (const n of t.nodes) if (n.type === "combat") compact(n);
+      const all = t.nodes.flatMap((n) => (n.type === "combat" ? n.nodes : [n]));
+      for (const n of all) if (n.below) n.below = alike(n.below);
     }
     return turns;
   }
@@ -123,6 +125,11 @@
       out.push(n);
     }
     return out;
+  }
+
+  // the same for what a spell did: each line says how often it was said (`n`)
+  function alike(lines) {
+    return squash(lines.map((line) => ({ type: "line", line, n: 1 }))).map((x) => ({ ...x.line, n: x.n }));
   }
 
   // in a combat: attackers that look alike and fared alike are one, and the rest of it is put together as well

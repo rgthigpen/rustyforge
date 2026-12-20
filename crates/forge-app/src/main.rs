@@ -20,6 +20,7 @@ use forge_app::limited::events;
 use forge_app::limited::hub::Hub;
 use forge_app::online::chance;
 use forge_app::online::client::{self, Client, Event};
+use forge_app::online::rejoin;
 use forge_app::online::room::{Config, Server};
 use forge_app::online::runner::{self, Entry, Person, Plan, Who};
 use forge_app::pics::{self, Pics, Want};
@@ -53,6 +54,9 @@ struct Table {
     hub: OnceLock<Arc<Hub>>,
     /// The room this window plays in, if it is not a game on this computer.
     joined: Arc<Mutex<Option<Joined>>>,
+    /// The last state of the room, and what is kept for going back to it.
+    room: Arc<Mutex<Option<Value>>>,
+    saved: Arc<Mutex<Option<rejoin::Saved>>>,
     /// What the player at this window was told of the log of the game here, which stays until the next game begins.
     book: Arc<Mutex<Arc<Book>>>,
 }
@@ -101,7 +105,6 @@ struct Running {
 /// is a client of it like any other).
 struct Joined {
     client: Client,
-    #[allow(dead_code)]
     server: Option<Server>,
 }
 
@@ -450,6 +453,11 @@ fn send(table: &Table, q: u64, reply: Reply) -> Result<(), String> {
 #[tauri::command]
 fn leave(table: State<'_, Table>) {
     if let Some(j) = table.joined.lock().ok().and_then(|mut j| j.take()) {
+        // whoever leaves, or is removed, does not come back to this table
+        rejoin::forget(&setup::online_file());
+        if let Ok(mut s) = table.saved.lock() {
+            *s = None;
+        }
         j.client.leave();
     }
     if let Some(running) = table.game.lock().ok().and_then(|mut g| g.take()) {
@@ -459,6 +467,11 @@ fn leave(table: State<'_, Table>) {
     if let Ok(mut asked) = table.asked.lock() {
         *asked = None;
     }
+}
+
+/// Lets go of a room without saying goodbye, and without forgetting the table (a window that goes back to it).
+fn leave_quietly(table: &Table) {
+    drop(table.joined.lock().ok().and_then(|mut j| j.take()));
 }
 
 /// The number of the newer version that was downloaded and waits for a restart, if there is one.
@@ -486,9 +499,10 @@ fn quit(app: AppHandle, table: State<'_, Table>) {
 
 // ---- rooms on the internet ------------------------------------------------------------------------------------
 
-/// What a room tells this window goes to the page as the same events as a game here: `ask`, `over`, and the new `watch`
-/// and `room`. The last question is kept for a page that is reloaded.
-fn page_gets(app: &AppHandle, asked: &Arc<Mutex<Option<Value>>>, ev: Event) {
+/// What a room tells this window goes to the page as events: `ask`, `watch`, `over` and `log` as in a game here, and
+/// `room`, `welcome`, `verdict`, `link` (the connection is `away` or `up`) and `gone` (out of the room for good, and
+/// why). The last question is kept for a page that is reloaded.
+fn page_gets(app: &AppHandle, asked: &Arc<Mutex<Option<Value>>>, ctx: &Ctx, ev: Event) {
     let keep = |v: Value| {
         if let Ok(mut a) = asked.lock() {
             *a = Some(v);
@@ -496,10 +510,12 @@ fn page_gets(app: &AppHandle, asked: &Arc<Mutex<Option<Value>>>, ev: Event) {
     };
     match ev {
         Event::Ask(a) => {
+            remember(app, ctx, |s| s.turn = turn_of(&a["board"]).unwrap_or(s.turn));
             keep(a.clone());
             let _ = app.emit("ask", a);
         }
         Event::Watch(w) => {
+            remember(app, ctx, |s| s.turn = turn_of(&w["board"]).unwrap_or(s.turn));
             keep(json!({ "watch": w }));
             let _ = app.emit("watch", w);
         }
@@ -511,90 +527,313 @@ fn page_gets(app: &AppHandle, asked: &Arc<Mutex<Option<Value>>>, ev: Event) {
         Event::Log(l) => {
             let _ = app.emit("log", l);
         }
+        Event::Absent(away) => {
+            let _ = app.emit("away", away);
+        }
         Event::Room(r) => {
-            let _ = app.emit("room", json!(r));
+            remember(app, ctx, |s| s.kind = r.kind.clone());
+            let v = json!(r);
+            if let Ok(mut room) = app.state::<Table>().room.lock() {
+                *room = Some(v.clone());
+            }
+            let _ = app.emit("room", v);
+        }
+        Event::Welcome { name, token, table } => {
+            let saved =
+                rejoin::Saved { code: ctx.code.clone(), token, table: table.clone(), ..rejoin::Saved::default() };
+            if let Ok(mut s) = app.state::<Table>().saved.lock() {
+                *s = Some(saved.clone());
+            }
+            // the host's room dies with the host's program: only a guest can go back
+            if !ctx.host {
+                let _ = rejoin::save(&setup::online_file(), &saved);
+            }
+            let _ = app.emit("welcome", json!({ "name": name, "table": table }));
+        }
+        Event::Verdict { ok, short, long } => {
+            let _ = app.emit("verdict", json!({ "ok": ok, "short": short, "long": long }));
+        }
+        Event::Away => {
+            let _ = app.emit("link", "away");
+        }
+        Event::Back => {
+            let _ = app.emit("link", "up");
         }
         Event::Gone(why) | Event::Closed(why) => {
-            eprintln!("The room is closed to you: {why}");
+            let table = app.state::<Table>();
+            let name = table.saved.lock().ok().and_then(|s| s.as_ref().map(|s| s.table.clone())).unwrap_or_default();
+            forget_table(app);
+            let _ = app.emit("gone", json!({ "why": why, "table": name }));
+            // the room is over for this window: let go of it, from another thread (a room's thread is joined)
+            let app = app.clone();
+            thread::spawn(move || {
+                let table = app.state::<Table>();
+                let gone = table.joined.lock().ok().and_then(|mut j| j.take());
+                drop(gone);
+            });
         }
-        Event::Welcome { .. } | Event::Verdict { .. } | Event::Away | Event::Back => {}
     }
 }
 
-/// Until the screens for it exist, two environment variables start net play for trying: `RUSTYFORGE_HOST=1` opens a room
-/// with the deck and players of the last setup and prints its code; `RUSTYFORGE_JOIN=CODE` with `RUSTYFORGE_DECK=<deck
-/// id>` joins one.
-fn join_from_env(app: &AppHandle) {
-    let host = std::env::var_os("RUSTYFORGE_HOST").is_some();
-    let code = std::env::var("RUSTYFORGE_JOIN").ok();
-    if !host && code.is_none() {
-        return;
+/// What a client of a room knows of itself.
+#[derive(Clone)]
+struct Ctx {
+    host: bool,
+    code: String,
+}
+
+fn turn_of(board: &Value) -> Option<u32> {
+    board["turn"].as_u64().and_then(|t| u32::try_from(t).ok())
+}
+
+/// Updates what is kept for going back, and writes it if it changed.
+fn remember(app: &AppHandle, ctx: &Ctx, f: impl FnOnce(&mut rejoin::Saved)) {
+    let table = app.state::<Table>();
+    let Ok(mut saved) = table.saved.lock() else { return };
+    let Some(s) = saved.as_mut() else { return };
+    let before = s.clone();
+    f(s);
+    if *s != before && !ctx.host {
+        let _ = rejoin::save(&setup::online_file(), s);
     }
-    let app = app.clone();
-    let spawned = thread::Builder::new().name("room".into()).spawn(move || {
-        let table = app.state::<Table>();
-        let started = (|| -> Result<(), String> {
-            let world = loop {
-                match table.world.get() {
-                    Some(w) => break w.clone()?,
-                    None => thread::sleep(std::time::Duration::from_millis(100)),
-                }
-            };
-            let settings: Settings = setup::load(&setup::settings_file());
-            world.apply(&settings);
-            let setup: Setup = setup::load(&setup::setup_file());
-            let own_deck = |id: &str| -> Result<String, String> {
-                let seat = setup::Seat { deck: id.to_owned(), ..setup::Seat::default() };
-                Ok(world.deck(&setup, &seat, false, &JavaRandom::new(chance::seed()))?.text())
-            };
-            let name = if settings.name.trim().is_empty() { "Player".to_owned() } else { settings.name.clone() };
-            let asked = Arc::clone(&table.asked);
-            let pages = app.clone();
-            let sink = move |ev: Event, _| page_gets(&pages, &asked, ev);
-            if let Some(code) = code {
-                let id = std::env::var("RUSTYFORGE_DECK").map_err(|_| "RUSTYFORGE_DECK names the deck to play.")?;
-                let text = own_deck(&id)?;
-                note_deck(&table.pics, &text);
-                let link = client::dial(&code, &name)?;
-                let c = Client::start(link, sink).ok_or("No link.")?;
-                c.deck(&text);
-                c.ready(true);
-                *table.joined.lock().map_err(error)? = Some(Joined { client: c, server: None });
-                return Ok(());
+}
+
+/// The person left, was removed, or the match is over: nothing to go back to.
+fn forget_table(app: &AppHandle) {
+    if let Ok(mut s) = app.state::<Table>().saved.lock() {
+        *s = None;
+    }
+    rejoin::forget(&setup::online_file());
+}
+
+fn name_of(settings: &Settings) -> String {
+    if settings.name.trim().is_empty() { "Player".to_owned() } else { settings.name.clone() }
+}
+
+/// The text of a deck of the page's setup (a deck of the catalog, or one made at random now).
+fn text_of(world: &World, kind: &str, format: &str, id: &str) -> Result<String, String> {
+    let setup = Setup { kind: kind.to_owned(), format: format.to_owned(), ..Setup::default() };
+    let seat = setup::Seat { deck: id.to_owned(), ..setup::Seat::default() };
+    Ok(world.deck(&setup, &seat, false, &JavaRandom::new(chance::seed()))?.text())
+}
+
+/// Starts reading a room's messages for the page, as the client of a link.
+fn client_of(
+    app: &AppHandle,
+    table: &Table,
+    link: Arc<dyn forge_app::online::net::Link>,
+    token: Option<String>,
+    ctx: Ctx,
+) -> Result<Client, String> {
+    if let Ok(mut s) = table.saved.lock() {
+        *s = None;
+    }
+    if let Ok(mut r) = table.room.lock() {
+        *r = None;
+    }
+    let (pages, asked) = (app.clone(), Arc::clone(&table.asked));
+    Client::start_as(link, token, move |ev, _| page_gets(&pages, &asked, &ctx, ev))
+        .ok_or_else(|| "No connection".to_owned())
+}
+
+/// Joins a room by its code. The connection takes a moment: not on the window's thread.
+#[tauri::command(async)]
+fn online_join(app: AppHandle, table: State<'_, Table>, code: String) -> Result<(), String> {
+    leave(table.clone());
+    let settings: Settings = setup::load(&setup::settings_file());
+    let parsed = code.parse::<forge_net::Code>().map_err(|_| "No table has that code".to_owned())?;
+    let link = client::dial(&code, &name_of(&settings))?;
+    let ctx = Ctx { host: false, code: parsed.to_string() };
+    let c = client_of(&app, &table, link, None, ctx.clone())?;
+    *table.joined.lock().map_err(error)? = Some(Joined { client: c, server: None });
+    Ok(())
+}
+
+/// The code of the table to the clipboard.
+#[tauri::command]
+fn copy_code(text: String) -> Result<(), String> {
+    arboard::Clipboard::new().and_then(|mut c| c.set_text(text)).map_err(error)
+}
+
+/// The code of a table from the clipboard, when the player asks for it. Anything longer than a short message is none.
+#[tauri::command]
+fn paste_code() -> Option<String> {
+    let text = arboard::Clipboard::new().and_then(|mut c| c.get_text()).ok()?;
+    (text.len() <= 500).then_some(text)
+}
+
+/// What was kept of a table that can be gone back to: its name, the kind of game and the turn.
+#[tauri::command]
+fn online_saved() -> Option<Value> {
+    rejoin::load(&setup::online_file()).map(|s| s.shown())
+}
+
+/// Goes back to the table that was kept: joins by its code and says the token first.
+#[tauri::command(async)]
+fn online_rejoin(app: AppHandle, table: State<'_, Table>) -> Result<(), String> {
+    leave_quietly(&table);
+    let saved = rejoin::load(&setup::online_file()).ok_or("That table is gone")?;
+    let settings: Settings = setup::load(&setup::settings_file());
+    let link = match client::dial(&saved.code, &name_of(&settings)) {
+        Ok(l) => l,
+        Err(e) => {
+            // a table that does not answer to its own code is gone; no connection is not the same
+            if e == "No table has that code" || e == "That table is gone" {
+                rejoin::forget(&setup::online_file());
+                return Err("That table is gone".into());
             }
-            let text = own_deck(&setup.you.deck)?;
-            note_deck(&table.pics, &text);
-            // the first seat across the table is for somebody who joins, the others are computers
-            let computers: Vec<String> = setup.opponents().iter().skip(1).map(|s| s.ai.clone()).collect();
-            let cfg = Config {
-                kind: setup.kind(),
-                format: setup.format.clone(),
-                games: u32::from(setup.games.clamp(1, 5)) | 1,
-                people: 2,
-                computers,
-                settings: settings.clone(),
-                spy: None,
-                key: None,
-            };
-            let others = 1;
-            let net = client::open_host(others, false)?;
-            let server = Server::start(world, Some(net), cfg, None)?;
-            server.lock().auto = true;
-            println!("code {}", server.code().unwrap_or_default());
-            let link = Arc::new(server.gateway.memory.join(&name));
-            let c = Client::start(link, sink).ok_or("No link.")?;
-            c.deck(&text);
-            c.ready(true);
-            *table.joined.lock().map_err(error)? = Some(Joined { client: c, server: Some(server) });
-            Ok(())
-        })();
-        if let Err(e) = started {
-            eprintln!("{e}");
+            return Err(e);
         }
-    });
-    if let Err(e) = spawned {
-        eprintln!("No thread for the room: {e}");
+    };
+    let ctx = Ctx { host: false, code: saved.code.clone() };
+    let c = client_of(&app, &table, link, Some(saved.token.clone()), ctx)?;
+    if let Ok(mut s) = table.saved.lock() {
+        *s = Some(saved);
     }
+    *table.joined.lock().map_err(error)? = Some(Joined { client: c, server: None });
+    Ok(())
+}
+
+/// Opens a room for a game of this kind and format with all the seats open, and sits down in it. The code comes with
+/// it. Opening it takes a moment (the code's key, the network): not on the window's thread.
+#[tauri::command(async)]
+fn online_host(
+    app: AppHandle,
+    table: State<'_, Table>,
+    kind: String,
+    format: String,
+    games: u32,
+) -> Result<String, String> {
+    leave(table.clone());
+    let world = world(&table)?;
+    let settings: Settings = setup::load(&setup::settings_file());
+    world.apply(&settings);
+    let kind = Kind::from_key(&kind).ok_or("No such game")?;
+    let seats = kind.opponents().1 + 1;
+    let cfg = Config {
+        kind,
+        format,
+        games: games.clamp(1, 5) | 1,
+        people: seats,
+        computers: Vec::new(),
+        settings: settings.clone(),
+        spy: None,
+        key: None,
+    };
+    let net = client::open_host(seats - 1, false)?;
+    let server = Server::start(world, Some(net), cfg, None)?;
+    server.lock().auto_next = true;
+    let code = server.code().unwrap_or_default();
+    let link = server.join_host(&name_of(&settings));
+    let ctx = Ctx { host: true, code: code.clone() };
+    let c = client_of(&app, &table, link, None, ctx)?;
+    *table.joined.lock().map_err(error)? = Some(Joined { client: c, server: Some(server) });
+    Ok(code)
+}
+
+/// The deck of this window's player for the room, from the page's setup: the room judges it and says so (`verdict`).
+#[tauri::command(async)]
+fn online_deck(table: State<'_, Table>, kind: String, format: String, deck: String) -> Result<(), String> {
+    let world = world(&table)?;
+    let settings: Settings = setup::load(&setup::settings_file());
+    world.apply(&settings);
+    let text = text_of(&world, &kind, &format, &deck)?;
+    note_deck(&table.pics, &text);
+    let joined = table.joined.lock().map_err(error)?;
+    let j = joined.as_ref().ok_or("You are not in a room.")?;
+    if j.client.deck(&text) { Ok(()) } else { Err("The host can't be reached.".to_owned()) }
+}
+
+#[tauri::command]
+fn online_ready(table: State<'_, Table>, ready: bool) -> Result<(), String> {
+    let joined = table.joined.lock().map_err(error)?;
+    let j = joined.as_ref().ok_or("You are not in a room.")?;
+    if j.client.ready(ready) { Ok(()) } else { Err("The host can't be reached.".to_owned()) }
+}
+
+/// The room's last state, for a page that was reloaded.
+#[tauri::command]
+fn room_state(table: State<'_, Table>) -> Option<Value> {
+    table.room.lock().ok()?.clone()
+}
+
+/// Runs what the host's window may do to its room. A guest's window has no room of its own, so it can do none of it.
+fn hosting<T>(
+    table: &Table,
+    f: impl FnOnce(&mut forge_app::online::room::Room) -> Result<T, String>,
+) -> Result<T, String> {
+    let joined = table.joined.lock().map_err(error)?;
+    let server = joined.as_ref().and_then(|j| j.server.as_ref()).ok_or("You are not the host.")?;
+    let mut room = server.lock();
+    f(&mut room)
+}
+
+#[tauri::command]
+fn room_kind(table: State<'_, Table>, kind: String) -> Result<(), String> {
+    let kind = Kind::from_key(&kind).ok_or("No such game")?;
+    hosting(&table, |r| r.set_kind(kind))
+}
+
+#[tauri::command]
+fn room_format(table: State<'_, Table>, format: String) -> Result<(), String> {
+    hosting(&table, |r| r.set_format(&format))
+}
+
+#[tauri::command]
+fn room_games(table: State<'_, Table>, games: u32) -> Result<(), String> {
+    hosting(&table, |r| r.set_games(games))
+}
+
+/// What a seat is: `open`, `nobody`, or `computer` with its AI and a deck (an id of the catalog; none for one made when
+/// the game begins).
+#[tauri::command(async)]
+fn room_seat(
+    table: State<'_, Table>,
+    seat: usize,
+    what: String,
+    ai: Option<String>,
+    deck: Option<String>,
+    kind: String,
+    format: String,
+) -> Result<(), String> {
+    let text = match deck.as_deref() {
+        Some(id) if !id.starts_with("random:") => Some(text_of(&*world(&table)?, &kind, &format, id)?),
+        _ => None,
+    };
+    hosting(&table, |r| match what.as_str() {
+        "open" => r.open_seat(seat),
+        "nobody" => r.seat_nobody(seat),
+        "computer" => r.seat_computer(seat, &ai.unwrap_or_else(|| "Default".into()), text.as_deref()),
+        _ => Err("No such thing for a seat.".into()),
+    })
+}
+
+/// Takes the person in this seat out of the game (a seat of the room).
+#[tauri::command]
+fn room_remove(table: State<'_, Table>, seat: usize) -> Result<(), String> {
+    hosting(&table, |r| r.remove_person(seat))
+}
+
+/// Takes the player with this number in the game that is played out of it: they lose, and the others go on.
+#[tauri::command]
+fn room_remove_player(table: State<'_, Table>, player: usize) -> Result<(), String> {
+    hosting(&table, |r| {
+        let seat = r.playing_seat(player).ok_or("No such player.")?;
+        r.remove_person(seat)
+    })
+}
+
+/// Starts the match.
+#[tauri::command]
+fn room_start(table: State<'_, Table>) -> Result<(), String> {
+    hosting(&table, |r| r.start())
+}
+
+/// Gives up the game that is played in a room; the person stays and watches. False if this is not a room.
+#[tauri::command]
+fn concede(table: State<'_, Table>) -> Result<bool, String> {
+    let joined = table.joined.lock().map_err(error)?;
+    Ok(joined.as_ref().is_some_and(|j| j.client.concede()))
 }
 
 /// The printings of the person's own deck, for their pictures: nobody else's are known.
@@ -1062,9 +1301,10 @@ fn main() {
                 live,
                 hub: OnceLock::new(),
                 joined: Arc::default(),
+                room: Arc::default(),
+                saved: Arc::default(),
                 book: Arc::default(),
             });
-            join_from_env(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1089,6 +1329,23 @@ fn main() {
             update_ready,
             update_restart,
             quit,
+            copy_code,
+            paste_code,
+            online_join,
+            online_saved,
+            online_rejoin,
+            online_host,
+            online_deck,
+            online_ready,
+            room_state,
+            room_kind,
+            room_format,
+            room_games,
+            room_seat,
+            room_remove,
+            room_remove_player,
+            room_start,
+            concede,
             current,
             search_cards,
             builder_lists,

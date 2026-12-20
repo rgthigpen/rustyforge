@@ -42,6 +42,8 @@ struct Watcher {
 #[derive(Default)]
 struct Sent {
     last: Option<String>,
+    /// Who was said to be away to somebody who is asked.
+    away: Vec<usize>,
     at: Option<Instant>,
     /// Something was not sent because it was too soon.
     waiting: bool,
@@ -186,6 +188,14 @@ impl Table {
         for (i, w) in self.watchers.iter().enumerate() {
             let Some(w) = w else { continue };
             if asked == Some(PlayerId(i as u8)) {
+                // the question stays; only who is away is said again
+                if stale {
+                    let list = self.away_list();
+                    let changed = w.sent.lock().is_ok_and(|mut s| std::mem::replace(&mut s.away, list.clone()) != list);
+                    if changed {
+                        w.line.away(list);
+                    }
+                }
                 continue;
             }
             let held = w.sent.lock().is_ok_and(|s| s.waiting);
@@ -195,6 +205,25 @@ impl Table {
         }
     }
 
+    /// Whether everybody but this player is out of the game: they have lost it (`out`, by seat) or given it up. Then
+    /// there is nothing left to decide, and the game ends as soon as the engine looks.
+    pub fn alone(&self, me: PlayerId, out: &[bool]) -> bool {
+        let gave_up = |o: &Watcher| o.ctl.conceded.load(Ordering::SeqCst);
+        self.watchers.iter().enumerate().all(|(i, w)| {
+            i == usize::from(me.0) || out.get(i).copied().unwrap_or(false) || w.as_ref().is_some_and(gave_up)
+        })
+    }
+
+    /// The seats whose people are away now.
+    pub fn away_list(&self) -> Vec<usize> {
+        self.watchers
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| o.as_ref().is_some_and(|o| o.ctl.away.load(Ordering::SeqCst)))
+            .map(|(k, _)| k)
+            .collect()
+    }
+
     fn tell(&self, game: &Game, i: usize, w: &Watcher, asked: Option<PlayerId>, held: bool) {
         let Ok(mut sent) = w.sent.lock() else { return };
         if sent.at.is_some_and(|t| t.elapsed() < EVERY) {
@@ -202,13 +231,7 @@ impl Table {
             return;
         }
         let _ = held;
-        let away: Vec<usize> = self
-            .watchers
-            .iter()
-            .enumerate()
-            .filter(|(_, o)| o.as_ref().is_some_and(|o| o.ctl.away.load(Ordering::SeqCst)))
-            .map(|(k, _)| k)
-            .collect();
+        let away = self.away_list();
         let waiting = asked.map(|p| json!({ "id": p.0, "name": self.names[usize::from(p.0)] }));
         let board = self.view(PlayerId(i as u8)).board(game, asked);
         let message = json!({ "board": board, "waiting": waiting, "away": away });

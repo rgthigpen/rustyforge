@@ -15,7 +15,7 @@ path = "src/lib.rs"
 default = ["window"]
 # the app's window: Tauri, its plugins and the binary that needs them. Without it the library, its tests and the
 # host without a window build on a computer that has no web view.
-window = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-dialog", "dep:tauri-plugin-updater"]
+window = ["dep:arboard", "dep:tauri", "dep:tauri-build", "dep:tauri-plugin-dialog", "dep:tauri-plugin-updater"]
 
 [[bin]]
 name = "rustyforge"
@@ -60,6 +60,8 @@ tauri = { version = "2", features = [], optional = true }
 tauri-plugin-dialog = { version = "2", optional = true }
 # looks for a newer version of the app, and installs it
 tauri-plugin-updater = { version = "2", optional = true }
+# the code of a table to and from the clipboard, which the web view only allows with a question of its own
+arboard = { version = "3", default-features = false, optional = true }
 # card pictures from Scryfall, as Forge gets them; only the app needs it
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 # the system's secure random numbers, for the chance of games over the internet

@@ -14,7 +14,9 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::net::{Gateway, Key, Net, NetEvent, Remote};
-use super::proto::{self, MOST_BAD, MOST_CARDS, MOST_DECK, MOST_NAME, Prefs, RoomView, SeatView, ToClient, ToHost};
+use super::proto::{
+    self, MOST_BAD, MOST_CARDS, MOST_DECK, MOST_NAME, Prefs, RoomView, SeatView, ToClient, ToHost, why,
+};
 use super::runner::{self, Entry, Finished, Person as Seated, Plan, Who};
 use crate::decks::Deck;
 use crate::formats::Kind;
@@ -49,8 +51,14 @@ pub struct Config {
 /// What a seat holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Slot {
+    /// Waits for somebody to come.
     Open,
-    Computer { ai: String, name: String },
+    /// Stays empty: the game is played by those who are there.
+    Nobody,
+    Computer {
+        ai: String,
+        name: String,
+    },
     Person(Key),
 }
 
@@ -96,6 +104,9 @@ impl Phase {
 /// A person in the room.
 struct Person {
     name: String,
+    /// Secret between the host and this person: it brings them back to their seat. Never sent to anybody else, never
+    /// shown or logged.
+    token: [u8; 16],
     seat: Option<usize>,
     ready: bool,
     deck: Option<Deck>,
@@ -136,6 +147,15 @@ pub struct Room {
     played: u32,
     wins: Vec<u32>,
     computer_decks: Vec<Option<Deck>>,
+    /// The room's seats that played the last game, in the game's order, and their names then.
+    playing: Vec<usize>,
+    game_names: Vec<String>,
+    /// Seats that somebody left during the match: they are empty until it is over, and open after it.
+    vacated: Vec<usize>,
+    /// The host's own player: the only one that the host's window speaks for.
+    host: Option<Key>,
+    /// Connections that have not said who they are yet, and since when.
+    pending: HashMap<Key, (String, Instant)>,
     live: Arc<Mutex<Settings>>,
     stop: Arc<AtomicBool>,
     /// What the game thread leaves when it is done.
@@ -143,6 +163,27 @@ pub struct Room {
     notes: Option<Sender<Note>>,
     /// Starts the games by itself when everybody is ready.
     pub auto: bool,
+    /// For a room with a window: the first game waits for the host, the next ones of a match start when everybody said
+    /// they are ready, and after a match the room is as before it.
+    pub auto_next: bool,
+}
+
+/// Somebody who does not say who they are within this time is dropped.
+const GREET_WITHIN: Duration = Duration::from_secs(10);
+/// Most connections that wait to say who they are.
+const MOST_PENDING: usize = 8;
+
+/// The two tokens are the same, whatever the time says about where they differ.
+pub fn same_token(a: &[u8], b: &[u8]) -> bool {
+    let mut diff = a.len() ^ b.len();
+    for i in 0..a.len().max(b.len()) {
+        diff |= usize::from(a.get(i).copied().unwrap_or(0) ^ b.get(i).copied().unwrap_or(1));
+    }
+    diff == 0
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// A name that is fit for the table: no control characters, one space between words, at most `MOST_NAME` characters,
@@ -202,11 +243,17 @@ impl Room {
             played: 0,
             wins: vec![0; n],
             computer_decks: vec![None; n],
+            playing: Vec::new(),
+            game_names: Vec::new(),
+            vacated: Vec::new(),
+            host: None,
+            pending: HashMap::new(),
             live: Arc::new(Mutex::new(cfg.settings.clone())),
             stop: Arc::new(AtomicBool::new(false)),
             done: Arc::default(),
             notes,
             auto: false,
+            auto_next: false,
             cfg,
         })
     }
@@ -227,35 +274,56 @@ impl Room {
 
     fn name_of(&self, s: &Slot) -> String {
         match s {
-            Slot::Open => String::new(),
+            Slot::Open | Slot::Nobody => String::new(),
             Slot::Computer { name, .. } => name.clone(),
             Slot::Person(k) => self.people.get(k).map(|p| p.name.clone()).unwrap_or_default(),
         }
     }
 
-    fn taken_names(&self) -> Vec<String> {
-        let mut out: Vec<String> = self.people.values().map(|p| p.name.clone()).collect();
-        out.extend(self.seats.iter().filter_map(|s| match s {
-            Slot::Computer { name, .. } => Some(name.clone()),
-            _ => None,
-        }));
-        out
+    fn person_names(&self) -> Vec<String> {
+        self.people.values().map(|p| p.name.clone()).collect()
+    }
+
+    fn computer_names(&self) -> Vec<String> {
+        self.seats
+            .iter()
+            .filter_map(|s| match s {
+                Slot::Computer { name, .. } => Some(name.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A name for a computer that nobody at the table has.
+    fn fresh_name(&self, avoid: &str) -> String {
+        let mut taken = self.person_names();
+        taken.extend(self.computer_names());
+        taken.push(avoid.to_owned());
+        let free = setup::NAMES.iter().find(|n| !taken.iter().any(|t| t.eq_ignore_ascii_case(n)));
+        free.map_or_else(|| unique(setup::NAMES[0], &taken), |n| (*n).to_owned())
+    }
+
+    /// The seats that a game is played on: those with a person or a computer.
+    fn sitting(&self) -> Vec<usize> {
+        (0..self.seats.len()).filter(|i| matches!(self.seats[*i], Slot::Person(_) | Slot::Computer { .. })).collect()
     }
 
     /// The state of the room, as one of its people may see it.
     fn view(&self, you: Option<usize>) -> RoomView {
+        let blank = |who: &str| SeatView {
+            name: String::new(),
+            who: who.into(),
+            ready: false,
+            deck_ok: false,
+            away: false,
+            ai: None,
+        };
         let seats = self
             .seats
             .iter()
             .map(|s| match s {
-                Slot::Open => SeatView {
-                    name: String::new(),
-                    who: "open".into(),
-                    ready: false,
-                    deck_ok: false,
-                    away: false,
-                    ai: None,
-                },
+                Slot::Open => blank("open"),
+                Slot::Nobody => blank("nobody"),
                 Slot::Computer { ai, name } => SeatView {
                     name: name.clone(),
                     who: "computer".into(),
@@ -266,11 +334,18 @@ impl Room {
                 },
                 Slot::Person(k) => {
                     let p = self.people.get(k);
+                    let deck_ok = p.is_some_and(|p| p.deck.is_some());
+                    // the host does not say "ready": starting is it
+                    let ready = if self.host == Some(*k) && self.phase == Phase::Lobby {
+                        deck_ok
+                    } else {
+                        p.is_some_and(|p| p.ready)
+                    };
                     SeatView {
                         name: p.map(|p| p.name.clone()).unwrap_or_default(),
                         who: "person".into(),
-                        ready: p.is_some_and(|p| p.ready),
-                        deck_ok: p.is_some_and(|p| p.deck.is_some()),
+                        ready,
+                        deck_ok,
                         away: p.is_some_and(|p| p.away),
                         ai: None,
                     }
@@ -299,8 +374,9 @@ impl Room {
     // ---- what comes in --------------------------------------------------------------------------------------------
 
     pub fn event(&mut self, ev: NetEvent) {
+        self.expire();
         match ev {
-            NetEvent::Joined(key, name) => self.joined(key, &name),
+            NetEvent::Joined(key, name) => self.arrived(key, name),
             NetEvent::Message(key, bytes) => self.message(key, &bytes),
             NetEvent::Away(key) => self.away(key, true),
             NetEvent::Back(key) => self.away(key, false),
@@ -312,23 +388,120 @@ impl Room {
         self.advance();
     }
 
+    /// Connections that did not say who they are in time are dropped.
+    fn expire(&mut self) {
+        let late: Vec<Key> =
+            self.pending.iter().filter(|(_, (_, at))| at.elapsed() > GREET_WITHIN).map(|(k, _)| *k).collect();
+        for k in late {
+            self.pending.remove(&k);
+            self.net.drop_player(k, "Too slow.");
+        }
+    }
+
+    /// Sends a refusal to a connection that has no seat, and drops it.
+    fn turn_away(&self, key: Key, word: &str) {
+        let line = Remote::new(key, Arc::clone(&self.net), Arc::default());
+        line.tell(&ToClient::Gone { why: word.to_owned() });
+        self.net.drop_player(key, word);
+    }
+
+    /// A connection came in. Nobody is seated before they say who they are (`Hello`).
+    fn arrived(&mut self, key: Key, name: String) {
+        if self.people.contains_key(&key) || self.pending.len() >= MOST_PENDING {
+            return self.turn_away(key, why::FULL);
+        }
+        self.pending.insert(key, (name, Instant::now()));
+    }
+
+    fn hello(&mut self, key: Key, token: Option<String>) {
+        let Some((raw, _)) = self.pending.remove(&key) else { return };
+        let back = token.and_then(|t| {
+            let t = t.as_bytes();
+            // look at everybody, so that the time says nothing about who matched
+            let mut found = None;
+            for (k, p) in &self.people {
+                if same_token(hex(&p.token).as_bytes(), t) && !p.leaving {
+                    found = Some(*k);
+                }
+            }
+            found
+        });
+        match back {
+            Some(old) => self.take_over(old, key),
+            None => self.joined(key, &raw),
+        }
+    }
+
+    /// The person with the connection `old` comes back on `new`: they keep their seat, and the old connection ends.
+    fn take_over(&mut self, old: Key, new: Key) {
+        let Some(mut p) = self.people.remove(&old) else { return };
+        // the old connection hears why, though it may only look alive
+        Remote::new(old, Arc::clone(&self.net), Arc::default()).tell(&ToClient::Gone { why: why::ELSEWHERE.into() });
+        self.net.drop_player(old, why::ELSEWHERE);
+        p.line.rebind(new);
+        p.away = false;
+        p.ctl.away.store(false, Ordering::SeqCst);
+        for o in self.people.values() {
+            o.ctl.news.store(true, Ordering::SeqCst);
+        }
+        p.ctl.news.store(true, Ordering::SeqCst);
+        for s in &mut self.seats {
+            if *s == Slot::Person(old) {
+                *s = Slot::Person(new);
+            }
+        }
+        if self.host == Some(old) {
+            self.host = Some(new);
+        }
+        let (name, line, book) = (p.name.clone(), Arc::clone(&p.line), Arc::clone(&p.book));
+        let seat = p.seat;
+        let token = hex(&p.token);
+        self.people.insert(new, p);
+        line.tell(&ToClient::Welcome {
+            name: name.clone(),
+            protocol: proto::PROTOCOL,
+            token,
+            table: self.table_name(),
+        });
+        line.tell(&ToClient::Room(self.view(seat)));
+        // the last question, and how long the log is: the window reads what it lacks
+        line.again();
+        line.tell(&ToClient::Log { log: book.chunk(usize::MAX) });
+        self.note(Note::Back(name));
+        self.broadcast();
+    }
+
+    /// The name of the table: the host's own player's.
+    fn table_name(&self) -> String {
+        self.host.and_then(|k| self.people.get(&k)).map(|p| p.name.clone()).unwrap_or_default()
+    }
+
     fn joined(&mut self, key: Key, raw: &str) {
-        let seat = (self.phase == Phase::Lobby || self.phase == Phase::Between || self.phase == Phase::Over)
-            .then(|| self.seats.iter().position(|s| *s == Slot::Open))
-            .flatten();
+        let seat = (self.phase == Phase::Lobby).then(|| self.seats.iter().position(|s| *s == Slot::Open)).flatten();
         let Some(seat) = seat else {
-            let line = Remote::new(key, Arc::clone(&self.net), Arc::default());
-            line.tell(&ToClient::Gone { why: "The room is full.".into() });
-            self.net.drop_player(key, "The room is full.");
-            return;
+            let word = if self.phase == Phase::Lobby { why::FULL } else { why::BEGUN };
+            return self.turn_away(key, word);
         };
-        let name = unique(&clean_name(raw), &self.taken_names());
+        let name = unique(&clean_name(raw), &self.person_names());
+        // a computer with the name of somebody who arrives gets another
+        for i in 0..self.seats.len() {
+            let same = matches!(&self.seats[i], Slot::Computer { name: n, .. } if n.eq_ignore_ascii_case(&name));
+            if same {
+                let fresh = self.fresh_name(&name);
+                if let Slot::Computer { name: n, .. } = &mut self.seats[i] {
+                    *n = fresh;
+                }
+            }
+        }
         let ctl = Arc::new(Ctl::default());
         let line = Arc::new(Remote::new(key, Arc::clone(&self.net), Arc::clone(&ctl)));
         let mut settings = Settings::default();
         Prefs::default().apply(&mut settings);
+        let mut token = [0u8; 16];
+        super::chance::fill(&mut token);
         let person = Person {
             name: name.clone(),
+            token,
             seat: Some(seat),
             ready: false,
             deck: None,
@@ -347,7 +520,13 @@ impl Room {
         };
         self.seats[seat] = Slot::Person(key);
         self.people.insert(key, person);
-        line.tell(&ToClient::Welcome { name: name.clone(), protocol: proto::PROTOCOL });
+        let table = self.table_name();
+        line.tell(&ToClient::Welcome {
+            name: name.clone(),
+            protocol: proto::PROTOCOL,
+            token: hex(&token),
+            table: if table.is_empty() { name.clone() } else { table },
+        });
         self.note(Note::Joined(name));
         self.broadcast();
     }
@@ -361,36 +540,37 @@ impl Room {
     }
 
     fn message(&mut self, key: Key, bytes: &[u8]) {
+        if self.pending.contains_key(&key) {
+            // the first thing that is said is who they are; anything else and they are not wanted
+            match proto::read(bytes) {
+                Some(ToHost::Hello { token }) => self.hello(key, token),
+                _ => {
+                    self.pending.remove(&key);
+                    self.net.drop_player(key, "Say who you are first.");
+                }
+            }
+            return;
+        }
         if !self.people.contains_key(&key) {
             return;
         }
         let Some(m) = proto::read(bytes) else { return self.strike(key) };
         match m {
+            // already seated: a second hello is a way to try tokens
+            ToHost::Hello { .. } => self.strike(key),
             ToHost::Deck { text } => self.deck(key, &text),
             ToHost::Ready { ready } => {
                 let Some(p) = self.people.get_mut(&key) else { return };
                 if ready && p.deck.is_none() {
                     return self.strike(key);
                 }
-                if matches!(self.phase, Phase::Playing) {
+                if matches!(self.phase, Phase::Playing | Phase::Over) {
                     return;
                 }
                 p.ready = ready;
                 let name = p.name.clone();
                 if ready {
                     self.note(Note::Ready(name));
-                }
-                self.broadcast();
-            }
-            ToHost::Sit { seat } => {
-                if self.phase == Phase::Playing || self.seats.get(seat) != Some(&Slot::Open) {
-                    return self.strike(key);
-                }
-                let Some(old) = self.people.get(&key).and_then(|p| p.seat) else { return };
-                self.seats[old] = Slot::Open;
-                self.seats[seat] = Slot::Person(key);
-                if let Some(p) = self.people.get_mut(&key) {
-                    p.seat = Some(seat);
                 }
                 self.broadcast();
             }
@@ -446,13 +626,13 @@ impl Room {
                     p.ctl.conceded.store(true, Ordering::SeqCst);
                 }
             }
-            ToHost::Leave => self.drop_person(key, "You left."),
+            ToHost::Leave => self.drop_person(key, why::LEFT),
         }
     }
 
     /// Reads, checks and keeps a person's deck, and tells them what it found.
     fn deck(&mut self, key: Key, text: &str) {
-        if self.phase == Phase::Playing {
+        if matches!(self.phase, Phase::Playing | Phase::Over) {
             return;
         }
         let too_soon = self.people.get(&key).is_some_and(|p| p.last_deck.is_some_and(|t| t.elapsed() < DECK_EVERY));
@@ -493,26 +673,31 @@ impl Room {
         if cards > MOST_CARDS {
             return Err(("Too many cards".into(), format!("A deck has at most {MOST_CARDS} cards here.")));
         }
+        self.judge(&deck).map(|()| deck)
+    }
+
+    /// What the room's kind and format say about a deck.
+    fn judge(&self, deck: &Deck) -> Result<(), (String, String)> {
         let format = self.world.format(&self.cfg.format);
-        match self.world.problem(self.cfg.kind, format, &deck) {
+        match self.world.problem(self.cfg.kind, format, deck) {
             Some(problem) => Err(problem),
-            None => Ok(deck),
+            None => Ok(()),
         }
     }
 
     fn away(&mut self, key: Key, away: bool) {
-        let Some(p) = self.people.get_mut(&key) else { return };
+        let Some(p) = self.people.get_mut(&key) else {
+            // a connection that has not said who it is has nothing to lose
+            return;
+        };
+        if p.leaving {
+            return;
+        }
         p.away = away;
         p.ctl.away.store(away, Ordering::SeqCst);
         p.ctl.news.store(true, Ordering::SeqCst);
         let name = p.name.clone();
-        if away {
-            self.note(Note::Away(name));
-        } else {
-            // the computer that played for them stops: they play on from the next question
-            p.ctl.auto.store(false, Ordering::SeqCst);
-            self.note(Note::Back(name));
-        }
+        self.note(if away { Note::Away(name) } else { Note::Back(name) });
         // the others hear of it at once
         for o in self.people.values() {
             o.ctl.news.store(true, Ordering::SeqCst);
@@ -524,20 +709,23 @@ impl Room {
     }
 
     fn left(&mut self, key: Key) {
-        self.remove(key, false);
+        if self.pending.remove(&key).is_some() {
+            return;
+        }
+        self.remove(key);
     }
 
     /// Says why and removes them.
-    fn drop_person(&mut self, key: Key, why: &str) {
+    fn drop_person(&mut self, key: Key, word: &str) {
         if let Some(p) = self.people.get(&key) {
-            p.line.tell(&ToClient::Gone { why: why.to_owned() });
+            p.line.tell(&ToClient::Gone { why: word.to_owned() });
         }
-        self.net.drop_player(key, why);
-        self.remove(key, true);
+        self.net.drop_player(key, word);
+        self.remove(key);
     }
 
-    /// A person goes. During a game their seat is given up first, and they go when it is over.
-    fn remove(&mut self, key: Key, _dropped: bool) {
+    /// A person goes. During a game their seat is given up first (they lose), and the seat is cleared when it is over.
+    fn remove(&mut self, key: Key) {
         let playing = self.phase == Phase::Playing;
         let Some(p) = self.people.get_mut(&key) else { return };
         if playing && p.seat.is_some() {
@@ -545,36 +733,220 @@ impl Room {
             p.ctl.conceded.store(true, Ordering::SeqCst);
             // nobody is left to answer them
             p.ctl.away.store(false, Ordering::SeqCst);
+            p.ctl.news.store(true, Ordering::SeqCst);
             let nobody = !self.people.values().any(|o| !o.leaving);
             if nobody {
                 self.stop.store(true, Ordering::SeqCst);
             }
+            for o in self.people.values() {
+                o.ctl.news.store(true, Ordering::SeqCst);
+            }
+            self.broadcast();
             return;
         }
         let name = p.name.clone();
         if let Some(seat) = p.seat {
-            self.seats[seat] = Slot::Open;
+            self.vacate(seat);
+        }
+        if self.host == Some(key) {
+            self.host = None;
         }
         self.people.remove(&key);
         self.note(Note::Left(name));
-        if self.phase == Phase::Between || self.phase == Phase::Over {
-            self.phase = if self.phase == Phase::Over { Phase::Over } else { Phase::Between };
+        self.survivors();
+        self.broadcast();
+    }
+
+    /// Between games, a match with fewer than two left is over: the one who stayed has won it.
+    fn survivors(&mut self) {
+        if !matches!(self.phase, Phase::Between) {
+            return;
+        }
+        let alive: Vec<usize> = self.playing.iter().copied().filter(|i| self.seats[*i] != Slot::Nobody).collect();
+        if alive.len() < 2 {
+            if let [i] = alive[..] {
+                let need = self.cfg.games / 2 + 1;
+                self.wins[i] = self.wins[i].max(need);
+            }
+            self.phase = Phase::Over;
+        }
+    }
+
+    // ---- what the host's window does ------------------------------------------------------------------------------
+    // These are called by the app that opened the room, never from a message of a person: nothing a client sends can
+    // reach them. Each checks again what it is asked.
+
+    /// The host's own player is this one: the room does not wait for it to say it is ready, and it names the table.
+    pub fn set_host(&mut self, key: Key) {
+        self.host = Some(key);
+    }
+
+    fn in_lobby(&self) -> Result<(), String> {
+        if self.phase == Phase::Lobby { Ok(()) } else { Err("The game has begun.".into()) }
+    }
+
+    fn persons(&self) -> usize {
+        self.seats.iter().filter(|s| matches!(s, Slot::Person(_))).count()
+    }
+
+    /// Everybody is told that their deck was judged again, and nobody is ready any more.
+    fn judged_again(&mut self) {
+        let keys: Vec<Key> = self.people.keys().copied().collect();
+        for k in keys {
+            let verdict = self.people.get(&k).and_then(|p| p.deck.as_ref().map(|d| self.judge(d)));
+            let Some(p) = self.people.get_mut(&k) else { continue };
+            p.ready = false;
+            match verdict {
+                Some(Ok(())) => p.line.tell(&ToClient::Verdict { ok: true, short: None, long: None }),
+                Some(Err((short, long))) => {
+                    p.deck = None;
+                    p.line.tell(&ToClient::Verdict { ok: false, short: Some(short), long: Some(long) });
+                }
+                None => {}
+            }
+        }
+        for i in 0..self.computer_decks.len() {
+            if self.computer_decks[i].as_ref().is_some_and(|d| self.judge(d).is_err()) {
+                self.computer_decks[i] = None;
+            }
         }
         self.broadcast();
     }
 
-    // ---- what the host does ---------------------------------------------------------------------------------------
-
-    /// The computer plays for a person who is away (or stops doing so, though they are back as soon as the
-    /// connection is).
-    pub fn computer_plays_for(&mut self, name: &str, on: bool) -> bool {
-        match self.people.values().find(|p| p.name == name) {
-            Some(p) => {
-                p.ctl.auto.store(on, Ordering::SeqCst);
-                true
-            }
-            None => false,
+    /// Chooses the kind of game. A kind with fewer seats than there are people cannot be chosen.
+    pub fn set_kind(&mut self, kind: Kind) -> Result<(), String> {
+        self.in_lobby()?;
+        let (_, high) = kind.opponents();
+        let seats = high + 1;
+        if self.persons() > seats {
+            return Err(format!("{} has room for {seats}.", kind.name()));
         }
+        // people who sit beyond the new end move to seats that nobody holds
+        let mut now: Vec<Slot> = self.seats.clone();
+        let mut moved: Vec<(usize, Slot)> = Vec::new();
+        while now.len() > seats {
+            let last = now.len() - 1;
+            let gone = now.pop().unwrap_or(Slot::Open);
+            if matches!(gone, Slot::Person(_)) {
+                moved.push((last, gone));
+            }
+        }
+        for (_, slot) in moved {
+            let free = now.iter().position(|s| matches!(s, Slot::Open | Slot::Nobody | Slot::Computer { .. }));
+            let free = free.ok_or("No seat for everybody.")?;
+            now[free] = slot;
+        }
+        while now.len() < seats {
+            now.push(Slot::Open);
+        }
+        // the people's own places in the table, as they will be told
+        for (i, s) in now.iter().enumerate() {
+            if let Slot::Person(k) = s
+                && let Some(p) = self.people.get_mut(k)
+            {
+                p.seat = Some(i);
+            }
+        }
+        // computers that moved keep their decks with them
+        let mut decks: Vec<Option<Deck>> = vec![None; seats];
+        for (i, s) in self.seats.iter().enumerate() {
+            if let Slot::Computer { name, .. } = s
+                && let Some(j) = now.iter().position(|n| matches!(n, Slot::Computer { name: m, .. } if m == name))
+            {
+                decks[j] = self.computer_decks.get(i).cloned().flatten();
+            }
+        }
+        self.seats = now;
+        self.computer_decks = decks;
+        self.wins = vec![0; seats];
+        self.cfg.kind = kind;
+        self.judged_again();
+        Ok(())
+    }
+
+    /// Chooses the format: `Any` or one of Forge's.
+    pub fn set_format(&mut self, format: &str) -> Result<(), String> {
+        self.in_lobby()?;
+        if format != "Any" && self.world.format(format).is_none() {
+            return Err("No such format.".into());
+        }
+        if self.cfg.format != format {
+            self.cfg.format = format.to_owned();
+            self.judged_again();
+        }
+        Ok(())
+    }
+
+    /// One, three or five games.
+    pub fn set_games(&mut self, games: u32) -> Result<(), String> {
+        self.in_lobby()?;
+        if !matches!(games, 1 | 3 | 5) {
+            return Err("A match is one, three or five games.".into());
+        }
+        self.cfg.games = games;
+        self.broadcast();
+        Ok(())
+    }
+
+    fn seat_free(&self, seat: usize) -> Result<(), String> {
+        self.in_lobby()?;
+        match self.seats.get(seat) {
+            None => Err("No such seat.".into()),
+            Some(Slot::Person(_)) => Err("Somebody sits there.".into()),
+            Some(_) => Ok(()),
+        }
+    }
+
+    /// The seat waits for somebody to come.
+    pub fn open_seat(&mut self, seat: usize) -> Result<(), String> {
+        self.seat_free(seat)?;
+        self.seats[seat] = Slot::Open;
+        self.computer_decks[seat] = None;
+        self.broadcast();
+        Ok(())
+    }
+
+    /// The seat stays empty.
+    pub fn seat_nobody(&mut self, seat: usize) -> Result<(), String> {
+        self.seat_free(seat)?;
+        self.seats[seat] = Slot::Nobody;
+        self.computer_decks[seat] = None;
+        self.broadcast();
+        Ok(())
+    }
+
+    /// A computer sits in the seat, with this AI and this deck (the text of a `.dck` file) or one made when the game
+    /// begins.
+    pub fn seat_computer(&mut self, seat: usize, ai: &str, deck: Option<&str>) -> Result<(), String> {
+        self.seat_free(seat)?;
+        let deck = match deck {
+            Some(text) => Some(self.check_deck(text).map_err(|(short, long)| format!("{short}: {long}"))?),
+            None => None,
+        };
+        let name = match &self.seats[seat] {
+            Slot::Computer { name, .. } => name.clone(),
+            _ => self.fresh_name(""),
+        };
+        self.seats[seat] = Slot::Computer { ai: ai.to_owned(), name };
+        self.computer_decks[seat] = deck;
+        self.broadcast();
+        Ok(())
+    }
+
+    /// Takes a person out of the game, in the lobby or during a match. During a game they lose it and the others go on.
+    pub fn remove_person(&mut self, seat: usize) -> Result<(), String> {
+        let Some(Slot::Person(k)) = self.seats.get(seat).cloned() else { return Err("Nobody sits there.".into()) };
+        if self.host == Some(k) {
+            return Err("That is you.".into());
+        }
+        self.drop_person(k, why::REMOVED);
+        self.advance();
+        Ok(())
+    }
+
+    /// The room's seat of the player who has this number in the game that is played.
+    pub fn playing_seat(&self, game_seat: usize) -> Option<usize> {
+        self.playing.get(game_seat).copied()
     }
 
     /// Who is away, by name.
@@ -583,13 +955,25 @@ impl Room {
     }
 
     fn all_ready(&self) -> bool {
-        !self.seats.contains(&Slot::Open) && self.people.values().all(|p| p.ready && p.deck.is_some() && !p.leaving)
+        let host_waits = self.phase == Phase::Lobby;
+        self.sitting().len() >= 2
+            && !self.seats.contains(&Slot::Open)
+            && self
+                .people
+                .iter()
+                .all(|(k, p)| !p.leaving && p.deck.is_some() && (p.ready || (host_waits && self.host == Some(*k))))
     }
 
     /// Begins the match: the computers get their decks, and the first game is played.
     pub fn start(&mut self) -> Result<(), String> {
         if self.phase != Phase::Lobby {
             return Err("The match has begun.".into());
+        }
+        if self.seats.contains(&Slot::Open) {
+            return Err("A seat is open.".into());
+        }
+        if self.sitting().len() < 2 {
+            return Err("Two have to play.".into());
         }
         if !self.all_ready() {
             return Err("Not everybody is ready.".into());
@@ -606,7 +990,9 @@ impl Room {
             ..setup::Setup::default()
         };
         for (i, slot) in self.seats.clone().iter().enumerate() {
-            if let Slot::Computer { .. } = slot {
+            if let Slot::Computer { .. } = slot
+                && self.computer_decks[i].is_none()
+            {
                 let seat = setup::Seat { deck: "random:colors".into(), ..setup::Seat::default() };
                 let seat = if self.cfg.kind.commander() {
                     setup::Seat { deck: "random:commander".into(), ..seat }
@@ -644,17 +1030,22 @@ impl Room {
         for p in self.people.values_mut() {
             p.ready = false;
         }
+        for i in std::mem::take(&mut self.vacated) {
+            if self.seats.get(i) == Some(&Slot::Nobody) {
+                self.seats[i] = Slot::Open;
+            }
+        }
         self.broadcast();
         Ok(())
     }
 
     fn play_next(&mut self) -> Result<(), String> {
-        let n = self.seats.len();
+        let order = self.sitting();
+        let n = order.len();
         let names = self.names();
         let mut entries = Vec::new();
-        for (i, slot) in self.seats.iter().enumerate() {
-            let entry = match slot {
-                Slot::Open => return Err("A seat is open.".into()),
+        for (game_seat, &i) in order.iter().enumerate() {
+            let entry = match &self.seats[i] {
                 Slot::Computer { ai, .. } => Entry {
                     name: names[i].clone(),
                     deck: self.computer_decks[i].clone().ok_or("The computer has no deck.")?,
@@ -666,12 +1057,11 @@ impl Room {
                     p.answers = Some(tx);
                     p.book = Arc::default();
                     p.ctl.conceded.store(false, Ordering::SeqCst);
-                    p.ctl.auto.store(false, Ordering::SeqCst);
                     p.line.forget();
                     if let Ok(settings) = p.settings.lock()
                         && let Ok(mut stops) = p.stops.lock()
                     {
-                        *stops = GameStops::start_as(n, i, &settings);
+                        *stops = GameStops::start_as(n, game_seat, &settings);
                     }
                     Entry {
                         name: names[i].clone(),
@@ -686,9 +1076,12 @@ impl Room {
                         }),
                     }
                 }
+                _ => return Err("A seat is open.".into()),
             };
             entries.push(entry);
         }
+        self.game_names = order.iter().map(|i| names[*i].clone()).collect();
+        self.playing = order;
         for p in self.people.values_mut() {
             p.ready = false;
         }
@@ -727,22 +1120,35 @@ impl Room {
     fn finish(&mut self) {
         let Some(result) = self.done.lock().ok().and_then(|mut d| d.take()) else { return };
         self.phase = Phase::Between;
+        // those who gave up the seat for good go now, and their seats stay empty
+        let gone: Vec<Key> = self.people.iter().filter(|(_, p)| p.leaving).map(|(k, _)| *k).collect();
         match result {
             Ok(Some(f)) => {
                 self.played += 1;
-                if let Some(w) = f.winner.and_then(|i| self.wins.get_mut(i)) {
+                if let Some(w) = f.winner.and_then(|g| self.playing.get(g).copied()).and_then(|i| self.wins.get_mut(i))
+                {
                     *w += 1;
                 }
-                let over = self.over();
+                // the seats of those who left are empty now; with fewer than two left the match is over
+                for k in &gone {
+                    if let Some(p) = self.people.remove(k) {
+                        if let Some(seat) = p.seat {
+                            self.vacate(seat);
+                        }
+                        self.note(Note::Left(p.name));
+                    }
+                }
+                self.survivors();
+                let over = self.over() || self.phase == Phase::Over;
                 if over {
                     self.phase = Phase::Over;
                 }
                 let score = self.score();
-                for (seat, slot) in self.seats.iter().enumerate() {
-                    if let Slot::Person(k) = slot
+                for (game_seat, &seat) in self.playing.iter().enumerate() {
+                    if let Slot::Person(k) = &self.seats[seat]
                         && let Some(p) = self.people.get(k)
                     {
-                        let o: Over = f.over(seat, score.clone());
+                        let o: Over = f.over(game_seat, score.clone());
                         crate::seat::Line::over(&*p.line, o);
                     }
                 }
@@ -755,19 +1161,13 @@ impl Room {
             }
             Ok(None) => {
                 self.phase = Phase::Lobby;
+                self.clear_gone(&gone);
             }
             Err(e) => {
                 self.note(Note::Trouble(e));
                 self.phase = Phase::Over;
+                self.clear_gone(&gone);
             }
-        }
-        // those who gave up the seat for good go now
-        let gone: Vec<Key> = self.people.iter().filter(|(_, p)| p.leaving).map(|(k, _)| *k).collect();
-        for k in gone {
-            if let Some(p) = self.people.get(&k) {
-                p.line.tell(&ToClient::Gone { why: "You left.".into() });
-            }
-            self.remove(k, false);
         }
         for p in self.people.values_mut() {
             p.answers = None;
@@ -776,35 +1176,60 @@ impl Room {
         self.broadcast();
     }
 
+    fn clear_gone(&mut self, gone: &[Key]) {
+        for k in gone {
+            if let Some(p) = self.people.remove(k)
+                && let Some(seat) = p.seat
+            {
+                self.vacate(seat);
+            }
+        }
+    }
+
+    /// Somebody has left this seat. In a match it stays empty: nobody comes in once it has begun.
+    fn vacate(&mut self, seat: usize) {
+        if self.phase == Phase::Lobby {
+            self.seats[seat] = Slot::Open;
+        } else {
+            self.seats[seat] = Slot::Nobody;
+            self.vacated.push(seat);
+        }
+    }
+
     /// Over once somebody has won more than half of the games, or all were played.
     fn over(&self) -> bool {
         self.wins.iter().any(|w| *w * 2 > self.cfg.games) || self.played >= self.cfg.games
     }
 
+    /// The score as the page shows it: the seats that play, in the game's order.
     fn score(&self) -> Value {
+        let wins: Vec<u32> = self.playing.iter().map(|i| self.wins.get(*i).copied().unwrap_or(0)).collect();
         json!({
-            "games": self.cfg.games, "played": self.played, "wins": self.wins, "names": self.names(),
-            "over": self.over(), "limited": Value::Null,
+            "games": self.cfg.games, "played": self.played, "wins": wins, "names": self.game_names,
+            "over": self.over() || self.phase == Phase::Over, "limited": Value::Null,
         })
     }
 
     /// Does what the room does by itself: finishes a game that is done, and with `auto` starts the next.
     pub fn advance(&mut self) {
         self.finish();
-        if self.auto {
-            match self.phase {
-                Phase::Lobby if self.all_ready() => {
-                    if let Err(e) = self.start() {
-                        self.note(Note::Trouble(e));
-                    }
+        let next = self.auto || self.auto_next;
+        match self.phase {
+            Phase::Lobby if self.auto && self.all_ready() => {
+                if let Err(e) = self.start() {
+                    self.note(Note::Trouble(e));
                 }
-                Phase::Between if self.all_ready() => {
-                    if let Err(e) = self.next_game() {
-                        self.note(Note::Trouble(e));
-                    }
-                }
-                _ => {}
             }
+            // the friends stay at the table, and may play another match
+            Phase::Over if self.auto_next => {
+                let _ = self.rematch();
+            }
+            Phase::Between if next && self.all_ready() => {
+                if let Err(e) = self.next_game() {
+                    self.note(Note::Trouble(e));
+                }
+            }
+            _ => {}
         }
     }
 
@@ -812,8 +1237,11 @@ impl Room {
     fn close(&mut self) {
         self.stop();
         for (key, p) in self.people.drain() {
-            p.line.tell(&ToClient::Gone { why: "The host closed the room.".into() });
-            self.net.drop_player(key, "The host closed the room.");
+            p.line.tell(&ToClient::Gone { why: why::CLOSED.into() });
+            self.net.drop_player(key, why::CLOSED);
+        }
+        for (key, _) in self.pending.drain() {
+            self.net.drop_player(key, why::CLOSED);
         }
     }
 
@@ -829,6 +1257,11 @@ impl Room {
 
     pub fn score_now(&self) -> Value {
         self.score()
+    }
+
+    /// For tests: the state as the person in this seat is told it.
+    pub fn view_of(&self, seat: usize) -> RoomView {
+        self.view(Some(seat))
     }
 }
 
@@ -856,7 +1289,13 @@ impl Server {
         let thread = std::thread::Builder::new()
             .name("room".into())
             .spawn(move || {
-                while let Ok(ev) = rx.recv() {
+                loop {
+                    // a second without news: the room looks at connections that said nothing
+                    let ev = match rx.recv_timeout(Duration::from_secs(1)) {
+                        Ok(ev) => ev,
+                        Err(mpsc::RecvTimeoutError::Timeout) => NetEvent::Wake,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    };
                     let closed = ev == NetEvent::Close;
                     if let Ok(mut room) = pumped.lock() {
                         room.event(ev);
@@ -874,6 +1313,13 @@ impl Server {
         self.room.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// The host's own player joins, and the room knows it as the one that the host's window speaks for.
+    pub fn join_host(&self, name: &str) -> Arc<super::net::MemLink> {
+        let link = Arc::new(self.gateway.memory.join(name));
+        self.lock().set_host(link.key);
+        link
+    }
+
     /// The code to give to the others, if the room is on the internet.
     pub fn code(&self) -> Option<String> {
         self.gateway.code()
@@ -883,9 +1329,9 @@ impl Server {
 impl Drop for Server {
     /// Closes the room. Its thread goes, and with it the last hold on the connection, which ends the code.
     fn drop(&mut self) {
-        self.lock().stop();
+        // the room's thread ends the game; whoever panics while they hold the room must not wait for it
         let _ = self.tx.send(NetEvent::Close);
-        if let Some(t) = self.thread.take() {
+        if let Some(t) = self.thread.take().filter(|_| !std::thread::panicking()) {
             let _ = t.join();
         }
     }

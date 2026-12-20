@@ -220,13 +220,120 @@ pub struct Raw {
 }
 
 pub fn raw(server: &Server, name: &str) -> Raw {
+    raw_as(server, name, None)
+}
+
+/// A person who says it was here before, with the token it had then.
+pub fn raw_as(server: &Server, name: &str, token: Option<String>) -> Raw {
     let link = Arc::new(server.gateway.memory.join(name));
     let (tx, events) = std::sync::mpsc::channel();
-    let client = forge_app::online::client::Client::start(link.clone() as Arc<dyn Link>, move |ev, _| {
+    let client = forge_app::online::client::Client::start_as(link.clone() as Arc<dyn Link>, token, move |ev, _| {
         let _ = tx.send(ev);
     })
     .expect("a client");
     Raw { client, events, link }
+}
+
+/// What a driven person saw.
+#[derive(Default)]
+pub struct Seen {
+    pub asks: u32,
+    pub away_watches: u32,
+    pub token: Option<String>,
+    pub overs: Vec<serde_json::Value>,
+    pub ended: String,
+    pub room: Option<forge_app::online::proto::RoomView>,
+}
+
+/// A person played by a brain: sends its deck, says it is ready, answers every question. Ends when the match is over or
+/// it is out of the room. `with` sees every event first.
+pub fn drive(
+    raw: Raw,
+    deck: String,
+    seed: u64,
+    with: impl Fn(&forge_app::online::client::Event) + Send + 'static,
+) -> (Arc<Mutex<Seen>>, std::thread::JoinHandle<Raw>) {
+    use forge_app::online::client::Event;
+    let seen = shared(Seen::default());
+    let mine = Arc::clone(&seen);
+    let handle = std::thread::spawn(move || {
+        let mut brain = forge_app::online::robot::Brain::new(seed);
+        let mut last_q = 0;
+        loop {
+            let Ok(ev) = raw.events.recv_timeout(Duration::from_secs(60)) else {
+                mine.lock().unwrap().ended = "nothing came".into();
+                break;
+            };
+            with(&ev);
+            let mut s = mine.lock().unwrap();
+            match ev {
+                Event::Welcome { token, .. } => {
+                    s.token = Some(token);
+                    drop(s);
+                    raw.client.deck(&deck);
+                }
+                Event::Verdict { ok, .. } => {
+                    drop(s);
+                    if ok {
+                        raw.client.ready(true);
+                    }
+                }
+                Event::Room(r) => {
+                    let mine_seat = r.you.and_then(|i| r.seats.get(i));
+                    let again = matches!(r.phase.as_str(), "between" | "lobby")
+                        && mine_seat.is_some_and(|x| !x.ready && x.deck_ok);
+                    let over = r.phase == "over";
+                    s.room = Some(r);
+                    if over {
+                        s.ended = "the match is over".into();
+                        break;
+                    }
+                    drop(s);
+                    if again {
+                        raw.client.ready(true);
+                    }
+                }
+                Event::Ask(ask) => {
+                    let q = ask["q"].as_u64().unwrap_or(0);
+                    if q != last_q {
+                        last_q = q;
+                        s.asks += 1;
+                        drop(s);
+                        raw.client.answer(q, brain.answer(&ask));
+                    }
+                }
+                Event::Watch(w) => {
+                    if w["away"].as_array().is_some_and(|a| !a.is_empty()) {
+                        s.away_watches += 1;
+                    }
+                }
+                Event::Over(o) => s.overs.push(o),
+                Event::Gone(why) => {
+                    s.ended = format!("gone: {why}");
+                    break;
+                }
+                Event::Closed(why) => {
+                    s.ended = format!("closed: {why}");
+                    break;
+                }
+                _ => {}
+            }
+        }
+        raw
+    });
+    (seen, handle)
+}
+
+/// Waits until `ok` holds of what was seen, or `secs` pass.
+pub fn until(seen: &Arc<Mutex<Seen>>, secs: u64, ok: impl Fn(&Seen) -> bool) -> bool {
+    let end = std::time::Instant::now() + Duration::from_secs(secs);
+    while std::time::Instant::now() < end {
+        if ok(&seen.lock().unwrap()) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    false
 }
 
 impl Raw {

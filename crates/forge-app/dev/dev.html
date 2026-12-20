@@ -63,6 +63,11 @@ window.__TAURI__ = {
         const answered = await window.__limited(cmd, args);
         if (answered !== undefined) return answered;
       }
+      // online play, from dev/online-mock.js
+      if (/^(online_|room_)/.test(cmd) || ["leave", "save_settings", "concede"].includes(cmd)) {
+        const answered = await window.__online?.(cmd, args);
+        if (answered !== undefined) return answered;
+      }
       if (cmd === "start") throw "The page without the app starts no games.";
       // the deck builder, from dev/decks: a few searches, a burn deck and a Commander deck as the app checked them
       const fx = (n) => fetch(`decks/${n}.json`).then((r) => r.json());
@@ -115,6 +120,7 @@ window.__TAURI__ = {
 <script src="../ui/table.js"></script>
 <script src="../ui/settings.js"></script>
 <script src="../ui/update.js"></script>
+<script src="../ui/online.js"></script>
 <script src="../ui/menus.js"></script>
 <script src="../ui/query.js"></script>
 <script src="../ui/stats.js"></script>
@@ -123,6 +129,7 @@ window.__TAURI__ = {
 <script src="../ui/decks.js"></script>
 <script src="../ui/limited.js"></script>
 <script src="limited-mock.js"></script>
+<script src="online-mock.js"></script>
 <script src="../ui/log.js"></script>
 <script src="../ui/order.js"></script>
 <script src="../ui/app.js"></script>

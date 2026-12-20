@@ -21,6 +21,14 @@ assert.strictEqual(spell.type, "spell");
 assert.deepStrictEqual(spell.outcome.parts, ["resolved"]);
 assert.strictEqual(spell.below.length, 2);
 
+// the same thing said again and again under a spell is one line
+turns = L.group([
+  e("cast", [who("Bo"), " casts ", card("Goblin Lore")], { i: 1 }),
+  e("resolve", [card("Goblin Lore"), " resolves"], { i: 1 }),
+  ...Array.from({ length: 4 }, () => e("draw", [who("Bo"), " draws a card"], { u: 1 })),
+]);
+assert.deepStrictEqual(turns[0].nodes[0].below.map((l) => l.n), [4]);
+
 // something in between: the cast says how it ended, and what it did is a block of its own further down
 turns = L.group([
   e("cast", [who("Ann"), " casts ", card("Giant Growth")], { i: 1 }),

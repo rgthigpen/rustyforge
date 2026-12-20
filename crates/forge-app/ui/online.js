@@ -1,0 +1,126 @@
+// Playing online with friends, as the window reads it: the code that is typed, what a room asks of its people, who is
+// waited for, who is away and for how long, and the words for a table that is over. Nothing here draws or talks to the
+// app: these are the functions that decide (and `ui/online.test.js` tests them).
+"use strict";
+
+(() => {
+  const LEN = 10;
+  const SLOT = /([0-9A-Z]{5})[-\s]?([0-9A-Z]{5})/;
+
+  // what is typed or pasted becomes the letters of a code: the letters O, I and L, which a code never has, are read as
+  // 0, 1 and 1
+  function normalize(text) {
+    return String(text ?? "").toUpperCase().replace(/[^0-9A-Z]/g, "").replace(/O/g, "0").replace(/[IL]/g, "1").slice(0, LEN);
+  }
+
+  // a code in what was pasted, with the dash or without it, even among other words
+  function pasted(text) {
+    const up = String(text ?? "").toUpperCase().replace(/O/g, "0").replace(/[IL]/g, "1");
+    const found = SLOT.exec(up);
+    return found ? found[1] + found[2] : normalize(text);
+  }
+
+  // the code as it is written for others: two groups of five
+  const written = (text) => {
+    const code = normalize(text);
+    return code.length > 5 ? `${code.slice(0, 5)}-${code.slice(5)}` : code;
+  };
+
+  // how far the crack burns: a whole code is as far as it goes
+  const heat = (code) => Math.min(code.length, LEN) / LEN;
+  const whole = (code) => code.length === LEN;
+
+  // "0:42", "12:05"
+  function clock(ms) {
+    const s = Math.max(0, Math.floor(ms / 1000));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  }
+
+  // how long each seat has been away, as this window saw it: the host does not say, and nothing is kept of the time
+  // once somebody is back
+  function tracker() {
+    const since = new Map();
+    return {
+      // the seats that are away now
+      set(ids, now) {
+        const away = new Set(ids);
+        for (const id of [...since.keys()]) if (!away.has(id)) since.delete(id);
+        for (const id of away) if (!since.has(id)) since.set(id, now);
+      },
+      text(id, now) { return since.has(id) ? `away ${clock(now - since.get(id))}` : null; },
+      any() { return since.size > 0; },
+      clear() { since.clear(); },
+    };
+  }
+
+  // the kinds of game that have room for the people who sit now (the others are dim and cannot be chosen)
+  const fits = (kind, persons) => persons <= (kind.opponents ?? 1) + 1;
+
+  // the people at the table: every seat that holds somebody
+  const persons = (view) => (view?.seats ?? []).filter((s) => s.who === "person").length;
+  const sitting = (view) => (view?.seats ?? []).filter((s) => s.who === "person" || s.who === "computer").length;
+
+  // what the host waits for before the match can begin: the name of the friend, "a friend" for a seat that is open or
+  // for too few players, or nothing: the game can start. `deckOk` is whether the host's own deck fits.
+  function waitingFor(view, deckOk) {
+    if (!view) return { start: false, text: "" };
+    if (!deckOk) return { start: false, text: "" };
+    const seats = view.seats;
+    const late = seats.find((s, i) => s.who === "person" && i !== view.you && !s.ready);
+    if (late) return { start: false, text: `waiting for ${late.name}` };
+    if (seats.some((s) => s.who === "open") || sitting(view) < 2) return { start: false, text: "waiting for a friend" };
+    return { start: true, text: "" };
+  }
+
+  // after a game: everybody says "Next"; those who have not are waited for
+  function nextWaiting(view) {
+    const late = view.seats.find((s, i) => s.who === "person" && i !== view.you && !s.ready);
+    return late ? `waiting for ${late.name}` : "";
+  }
+
+  // what a seat of the room looks like to the person at this window
+  function seatKind(seat, isHost) {
+    if (seat.who === "open") return isHost ? "open-host" : "open";
+    if (seat.who === "nobody") return isHost ? "nobody-host" : "nobody";
+    if (seat.who === "computer") return isHost ? "computer-host" : "computer";
+    if (seat.away) return "away";
+    return seat.ready ? "ready" : "choosing";
+  }
+
+  // the table that can be gone back to: "Mara's table", "Commander, turn 9"
+  function goBack(saved, kinds) {
+    if (!saved) return null;
+    const kind = (kinds ?? []).find((k) => k.key === saved.kind)?.name ?? "";
+    const turn = saved.turn > 0 ? `turn ${saved.turn}` : "";
+    return { title: saved.table ? `${saved.table}'s table` : "Your last table", line: [kind, turn].filter(Boolean).join(", ") };
+  }
+
+  // why a room is over for this person, in a few words
+  function goneWords(gone) {
+    const table = gone?.table || "The host";
+    switch (gone?.why) {
+      case "closed": return `${table} closed the table`;
+      case "removed": return "You were removed from the game";
+      case "left": return "You left";
+      case "elsewhere": return "You came back from another place";
+      case "full": return "The table is full";
+      case "begun": return "That game has already begun";
+      default:
+        // the host answers, and the seat is not there any more
+        if (/does not know you/.test(gone?.why ?? "")) return "You are no longer at the table";
+        return gone?.why ? String(gone.why).replace(/\.$/, "") : "The table is closed";
+    }
+  }
+
+  // the question before a running online game is left
+  function leaveText(isHost) {
+    return isHost ? "Close the table? The game ends for everybody." : "Leave the game? You lose it.";
+  }
+
+  // the words of a join that failed (the app says them already); anything else is no connection
+  const refusal = (e) => (typeof e === "string" && e.length < 60 ? e : "No connection");
+
+  const api = { LEN, normalize, pasted, written, heat, whole, clock, tracker, fits, persons, sitting, waitingFor, nextWaiting, seatKind, goBack, goneWords, leaveText, refusal };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else window.Online = api;
+})();
