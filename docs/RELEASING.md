@@ -5,6 +5,12 @@ hand. It makes a draft release; you test it and publish it. Apps that are instal
 `https://github.com/rgthigpen/rustyforge/releases/latest/download/latest.json` when they start, so publishing is what
 sends an update to everybody.
 
+## Before the key: a trial of every platform
+
+`gh workflow run release.yml -f trial=true` (or Actions, Release, Run workflow, with "trial" ticked) checks and
+tests everything and builds the installers for every platform, without the updater and its key, and makes no release:
+the installers are only kept with the run, for a day. It shows that each platform builds before anything is signed.
+
 ## Once: the key for updates
 
 An update is installed only if it is signed with your key. Make it, with no password if you like:
@@ -33,10 +39,11 @@ cargo tauri signer generate -w ~/rustyforge-updater.key
    run `forge playable` here to see what the engine plays now (and `cargo test` with `FORGE_RES` pointing to it), and
    commit. The workflow takes the cards from that commit.
 3. Push, then run the workflow: `gh workflow run release.yml` (or Actions, Release, Run workflow). It checks the
-   code and tests, packs the cards, builds the installers on macOS (Apple silicon and Intel), Windows and Linux, and
+   code and tests (the engine, the app and online play), packs the cards, builds the installers on macOS (Apple silicon and Intel), Windows and Linux, and
    makes the draft release `vX.Y.Z` with the installers and `latest.json`.
 4. Download the installers from the draft and try them on a computer you have. Check that the main menu shows the
-   version, that cards load, and that a game starts. To test an update, install the previous release first, then
+   version, that cards load, that a game starts, and that two computers can play online (one opens a table, the
+   other joins with the code; on two different networks if you can, such as one on a phone's hotspot). To test an update, install the previous release first, then
    publish the new one and start the old app: after a few seconds a line "Version X.Y.Z is ready" and "Restart" show
    in the main menu.
 5. Publish the draft. Nobody gets the update before that.
@@ -55,5 +62,8 @@ thing), so the systems warn the first time.
   needed once; updates that the app installs for itself do not ask again.
 - **Windows**: SmartScreen says "Windows protected your PC". Choose "More info", then "Run anyway". The installer is
   for the current user only and needs no administrator rights.
+- **Playing online**: the first time somebody opens or joins a table, Windows may ask whether RustyForge may use the
+  network ("Windows Defender Firewall has blocked some features"). Allow it on private networks; without it a direct
+  connection cannot be made, and the game goes through a relay, which is slower.
 - **Linux**: make the AppImage executable (`chmod +x RustyForge_*.AppImage`) and run it. There is no `.deb`: the updater
   would hand it the AppImage.

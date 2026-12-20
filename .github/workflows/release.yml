@@ -1,8 +1,15 @@
 # Builds the installers and makes a DRAFT release; the owner publishes it by hand (docs/RELEASING.md).
-# Started by hand only.
+# Started by hand only. With `trial` it only builds the installers, without the updater and its key, and makes no
+# release: to see that every platform builds before the key exists.
 name: Release
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      trial:
+        description: Only build the installers (no updater, no key, no release)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -56,6 +63,15 @@ jobs:
         env:
           FORGE_RES: ${{ github.workspace }}/forge/forge-gui/res
 
+      # the app and online play, which the default members leave out: without the window, which needs a web view
+      - name: Clippy of the app
+        run: cargo clippy -p forge-app -p forge-net --no-default-features --all-targets -- -D warnings
+
+      - name: Tests of the app
+        run: cargo test -p forge-app -p forge-net --no-default-features
+        env:
+          FORGE_RES: ${{ github.workspace }}/forge/forge-gui/res
+
       - name: Pack the cards
         run: tools/ship.sh pack
         env:
@@ -99,6 +115,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: The updater's public key is in place
+        if: ${{ !inputs.trial }}
         shell: bash
         run: |
           if grep -q 'REPLACE-WITH-PUBLIC-KEY' crates/forge-app/tauri.ship.json; then
@@ -132,8 +149,15 @@ jobs:
       - name: Build
         shell: bash
         working-directory: crates/forge-app
-        run: cargo tauri build --config tauri.ship.json --target "$TARGET" -- --profile ship
+        run: |
+          # a trial leaves the updater out (a merge patch: null takes it out), as `tools/ship.sh --local-trial` does
+          extra=()
+          if [ "$TRIAL" = true ]; then
+            extra=(--config '{"bundle":{"createUpdaterArtifacts":false},"plugins":{"updater":null}}')
+          fi
+          cargo tauri build --config tauri.ship.json "${extra[@]}" --target "$TARGET" -- --profile ship
         env:
+          TRIAL: ${{ inputs.trial }}
           TARGET: ${{ matrix.target }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -155,6 +179,7 @@ jobs:
 
   release:
     needs: [cards, installers]
+    if: ${{ !inputs.trial }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
