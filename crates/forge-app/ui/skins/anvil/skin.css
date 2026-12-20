@@ -522,7 +522,6 @@ h2.lm-start { color: #c4bfb7; }
 /* the cube editor */
 .cu-small { color: #b9b4ac; font-weight: 600; text-shadow: 0 2px 3px #000; }
 .cu-big, .cu-num { color: #f4efe6; font-family: var(--gothic); font-weight: 700; text-shadow: 0 2px 3px #000; }
-.cu-few { color: #ffa65a; font-weight: 600; text-shadow: var(--shadow); }
 .cu-step { color: #efe9df; font-family: var(--gothic); font-weight: 700; text-shadow: 0 2px 3px #000; }
 .cu-step:hover:not([disabled]) { color: var(--gold); }
 .cu-pip { box-shadow: 0 0 0 2px #0b0c0e; }

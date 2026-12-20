@@ -170,12 +170,12 @@ window.Cube = (() => {
   }
 
   // the cube of a draft that was just opened: nothing is scrolled, and nothing is drawn yet
-  function opened(api, saved) {
+  function opened(api) {
     state.scroll = 0;
     state.rev += 1;
     state.memo = null;
     state.cols = null;
-    return { api, by: "color", busy: false, saved };
+    return { api, by: "color", busy: false };
   }
 
   // ---- the words and numbers at the right ----------------------------------------------------------------------------
@@ -206,7 +206,7 @@ window.Cube = (() => {
         stud.setAttribute("aria-hidden", "true");
         L.append(stud);
       });
-      if (n != null) L.append(word(n ? String(n) : "too few cards", n ? 1288 : 1274, y - 6, n ? "cu-num" : "cu-few"));
+      if (n != null) L.append(word(String(n), 1288, y - 6, "cu-num"));
     }
   }
 

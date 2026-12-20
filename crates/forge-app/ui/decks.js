@@ -1253,7 +1253,9 @@ window.Decks = (() => {
 
   function leave() {
     if (s.lim) { leaveLimited(); return; }
-    if (s.draft && dirty() && (s.draft.main.length || s.draft.commander.length)) {
+    // a cube that was only looked at, a copy too, has nothing to lose
+    const lose = cubing() ? strip(s.draft) !== s.cube.first : s.draft && (s.draft.main.length || s.draft.commander.length);
+    if (lose && dirty()) {
       s.ask = { text: "Leave without saving?", yes: "Leave", no: "Stay", go: cubing() ? window.Cube.leave : really };
       paintAsk();
       return;
@@ -1958,7 +1960,7 @@ window.Decks = (() => {
     s.draft.limited = true;
     // a cube that was not saved yet has something to save
     s.saved = draft.id ? strip(draft) : "";
-    s.cube = window.Cube.opened(api);
+    s.cube = { ...window.Cube.opened(api), first: strip(draft) };
     s.browse = false;
     host.draw();
     check();

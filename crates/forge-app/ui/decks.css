@@ -173,8 +173,7 @@
 .cu-small { font-size: 22px; line-height: 1; }
 .cu-big { font-size: 38px; line-height: 1; }
 .cu-num { font-size: 30px; line-height: 1; }
-.cu-few { font-size: 20px; line-height: 1.5; }
-.dk-part > .cu-small, .dk-part > .cu-big, .dk-part > .cu-num, .dk-part > .cu-few, .dk-part > .lm-stud { pointer-events: none; }
+.dk-part > .cu-small, .dk-part > .cu-big, .dk-part > .cu-num, .dk-part > .lm-stud { pointer-events: none; }
 .cu-step { width: 34px; height: 40px; padding: 0 !important; font-size: 40px; line-height: 40px; text-align: center !important; }
 .cu-step[disabled] { opacity: .3; }
 .cu-pip { flex: none; }
