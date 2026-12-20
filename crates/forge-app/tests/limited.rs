@@ -28,7 +28,10 @@ fn limited() -> Option<&'static Limited> {
             return None;
         }
         let world = Arc::new(World::load(&res).expect("Forge's cards"));
-        Some(Limited::load(world, &res))
+        let l = Limited::load(world, &res);
+        // the person's own cubes are not read here, whatever is in the home folder
+        l.set_cubes_dir(std::env::temp_dir().join("rustyforge-limited-tests-no-cubes"));
+        Some(l)
     })
     .as_ref()
 }
@@ -113,7 +116,7 @@ fn no_cube_deals_more_copies_than_it_has() {
     for p in l.products().into_iter().filter(|p| p.id.starts_with("cube:")) {
         let cube = l.cube(p.id.trim_start_matches("cube:")).expect("the cube");
         let mut has: HashMap<(String, String, String), usize> = HashMap::new();
-        for (c, n) in l.cube_cards(cube) {
+        for (c, n) in l.cube_cards(&cube) {
             *has.entry((c.name, c.set, c.number)).or_default() += n;
         }
         for (draft, pod) in [(true, p.max_pod), (false, p.max_sealed)] {

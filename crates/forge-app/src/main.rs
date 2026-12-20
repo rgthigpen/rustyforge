@@ -625,6 +625,34 @@ fn limited_keep(app: AppHandle, table: State<'_, Table>, id: String) -> Result<S
     hub(&app, &table)?.keep(&id)
 }
 
+// ---- the cube editor ----------------------------------------------------------------------------------------
+
+/// A cube to edit: a new one (no id), or one by its product id. One of Forge's is opened as a copy, with no id.
+#[tauri::command(async)]
+fn cube_open(app: AppHandle, table: State<'_, Table>, id: Option<String>, copy: bool) -> Result<Draft, String> {
+    hub(&app, &table)?.limited.cube_draft(id.as_deref(), copy)
+}
+
+/// Saves the cube into RustyForge's folder of cubes. Its product id.
+#[tauri::command(async)]
+fn cube_save(app: AppHandle, table: State<'_, Table>, draft: Draft) -> Result<Value, String> {
+    Ok(json!({ "id": hub(&app, &table)?.limited.save_cube(&draft)? }))
+}
+
+/// What the editor shows of the cube as it is: how many cards, how many can draft it and play sealed, the cards that
+/// are not known; with `cards`, also its cards as the deck builder shows a deck's.
+#[tauri::command(async)]
+fn cube_check(app: AppHandle, table: State<'_, Table>, draft: Draft, cards: bool) -> Result<Value, String> {
+    let limited = Arc::clone(&hub(&app, &table)?.limited);
+    let checked = limited.check_cube(&draft);
+    let mut v = if cards { builder::check(&limited.world, limited.world.index(), &draft) } else { json!({}) };
+    v["count"] = json!(checked.count);
+    v["draft"] = json!(checked.draft);
+    v["sealed"] = json!(checked.sealed);
+    v["unknown"] = json!(checked.unknown);
+    Ok(v)
+}
+
 // ---- the deck builder ---------------------------------------------------------------------------------------
 
 /// A page of the cards a query in Scryfall's syntax finds, one per name, and the words it could not read.
@@ -693,9 +721,13 @@ fn deck_save(table: State<'_, Table>, draft: Draft) -> Result<Value, String> {
 
 /// Reads a pasted list or a file, finding which program wrote it.
 #[tauri::command(async)]
-fn deck_import(table: State<'_, Table>, text: String, commander: bool) -> Result<Value, String> {
+fn deck_import(table: State<'_, Table>, text: String, commander: bool, cube: Option<bool>) -> Result<Value, String> {
     let world = world(&table)?;
-    let read = deckio::import(&text, world.index(), commander);
+    let read = if cube == Some(true) {
+        deckio::import_cube(&text, world.index())
+    } else {
+        deckio::import(&text, world.index(), commander)
+    };
     let lines: Vec<Value> =
         read.lines.iter().map(|l| json!({ "text": l.text, "what": l.what, "card": l.card, "fix": l.fix })).collect();
     let d = &read.deck;
@@ -908,6 +940,9 @@ fn main() {
             deck_save_as,
             deck_open_file,
             read_deck_file,
+            cube_open,
+            cube_save,
+            cube_check,
             limited_home,
             limited_start,
             limited_open,

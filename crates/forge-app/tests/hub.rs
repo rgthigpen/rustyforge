@@ -27,7 +27,10 @@ fn limited() -> Option<Arc<Limited>> {
             return None;
         }
         let world = Arc::new(World::load(&res).expect("Forge's cards"));
-        Some(Arc::new(Limited::load(world, &res)))
+        let l = Limited::load(world, &res);
+        // the person's own cubes are not read here, whatever is in the home folder
+        l.set_cubes_dir(std::env::temp_dir().join("rustyforge-hub-tests-no-cubes"));
+        Some(Arc::new(l))
     })
     .clone()
 }

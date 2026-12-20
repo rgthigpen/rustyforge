@@ -19,6 +19,8 @@ pub enum Style {
     MtgoText,
     MtgoDek,
     ForgeDck,
+    /// A list with a header line and a row for each card: CubeCobra's export.
+    Csv,
 }
 
 impl Style {
@@ -29,6 +31,7 @@ impl Style {
             Self::MtgoText => "MTGO list",
             Self::MtgoDek => "MTGO .dek file",
             Self::ForgeDck => "Forge .dck file",
+            Self::Csv => "CSV list",
         }
     }
 
@@ -39,11 +42,12 @@ impl Style {
             Self::MtgoText => "mtgo",
             Self::MtgoDek => "dek",
             Self::ForgeDck => "dck",
+            Self::Csv => "csv",
         }
     }
 
     pub fn from_key(key: &str) -> Option<Self> {
-        [Self::Arena, Self::Moxfield, Self::MtgoText, Self::MtgoDek, Self::ForgeDck]
+        [Self::Arena, Self::Moxfield, Self::MtgoText, Self::MtgoDek, Self::ForgeDck, Self::Csv]
             .into_iter()
             .find(|s| s.key() == key)
     }
@@ -80,6 +84,9 @@ pub fn detect(text: &str) -> Style {
         return Style::MtgoDek;
     }
     let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    if lines.iter().find(|l| !l.is_empty()).is_some_and(|l| csv_columns(l).is_some()) {
+        return Style::Csv;
+    }
     let forge = |l: &&str| {
         let l = l.to_ascii_lowercase();
         ["[metadata]", "[main]", "[sideboard]", "[commander]"].contains(&l.as_str())
@@ -106,6 +113,82 @@ pub fn detect(text: &str) -> Style {
         return Style::Arena;
     }
     Style::MtgoText
+}
+
+/// The cells of a line of a CSV file: commas split them unless they are in quotes, where `""` is a quote.
+fn csv_cells(line: &str) -> Vec<String> {
+    let (mut cells, mut cell, mut quoted) = (Vec::new(), String::new(), false);
+    let mut chars = line.trim_end_matches(['\r', '\n']).chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' if quoted && chars.peek() == Some(&'"') => {
+                cell.push('"');
+                chars.next();
+            }
+            '"' => quoted = !quoted,
+            ',' if !quoted => cells.push(std::mem::take(&mut cell)),
+            _ => cell.push(c),
+        }
+    }
+    cells.push(cell);
+    cells
+}
+
+/// Where a CSV file keeps what a cube wants of a card, if its first line is a header that names the cards:
+/// the name, the edition, the collector number and the maybeboard mark.
+fn csv_columns(header: &str) -> Option<[Option<usize>; 4]> {
+    let cells: Vec<String> =
+        csv_cells(header.trim_start_matches('\u{feff}')).iter().map(|c| c.trim().to_lowercase()).collect();
+    let at = |names: &[&str]| cells.iter().position(|c| names.contains(&c.as_str()));
+    let name = at(&["name", "card name", "card"])?;
+    let others = cells.len() > 1
+        && cells.iter().any(|c| ["set", "cmc", "type", "color", "collector number", "rarity"].contains(&c.as_str()));
+    others.then(|| [Some(name), at(&["set", "edition"]), at(&["collector number", "number"]), at(&["maybeboard"])])
+}
+
+/// Reads CubeCobra's CSV: a card for each row. Cards of the maybeboard are left out.
+fn read_csv(text: &str) -> Vec<(String, What)> {
+    let mut out = Vec::new();
+    let mut columns = None;
+    for raw in text.lines() {
+        if raw.trim().is_empty() {
+            out.push((raw.to_owned(), What::Blank));
+            continue;
+        }
+        let Some(cols) = columns else {
+            columns = csv_columns(raw);
+            out.push((raw.to_owned(), if columns.is_some() { What::Header(Section::Skip) } else { What::Unknown }));
+            continue;
+        };
+        let cells = csv_cells(raw);
+        let cell = |i: Option<usize>| i.and_then(|i| cells.get(i)).map(|c| c.trim()).filter(|c| !c.is_empty());
+        let Some(name) = cell(cols[0]) else {
+            out.push((raw.to_owned(), What::Unknown));
+            continue;
+        };
+        let maybe = cell(cols[3]).is_some_and(|m| m.eq_ignore_ascii_case("true"));
+        out.push((
+            raw.to_owned(),
+            What::Card {
+                count: 1,
+                name: one_slash(name),
+                set: cell(cols[1]).map(str::to_uppercase),
+                number: cell(cols[2]).map(str::to_owned),
+                section: if maybe { Section::Skip } else { Section::Main },
+            },
+        ));
+    }
+    out
+}
+
+/// Some sites write a split card with one slash.
+fn one_slash(name: &str) -> String {
+    let name = name.trim().trim_end_matches('+').to_owned();
+    if name.contains('/') && !name.contains("//") && !name.contains("Summon:") {
+        name.splitn(2, '/').map(str::trim).collect::<Vec<_>>().join(" // ")
+    } else {
+        name
+    }
 }
 
 /// The section a heading names, if the line is one: `Sideboard`, `// Sideboard`, `SIDEBOARD:`, `Sideboard (15)`,
@@ -226,20 +309,20 @@ fn card_line(line: &str) -> Option<CardLine> {
     } else {
         (rest.to_owned(), None, None)
     };
-    // some sites write a split card with one slash
-    let name = name.trim().trim_end_matches('+').to_owned();
-    let name = if name.contains('/') && !name.contains("//") && !name.contains("Summon:") {
-        name.splitn(2, '/').map(str::trim).collect::<Vec<_>>().join(" // ")
-    } else {
-        name
-    };
-    Some((count, name, set, number, section))
+    Some((count, one_slash(&name), set, number, section))
 }
 
 /// Reads the lines of a text in a style; the card names are not checked yet.
 pub fn read(text: &str, style: Style) -> Vec<(String, What)> {
-    if style == Style::MtgoDek {
-        return read_dek(text);
+    read_in(text, style, false)
+}
+
+/// The same; for a cube, a blank line does not start a sideboard (a list of names has them between its groups).
+pub fn read_in(text: &str, style: Style, cube: bool) -> Vec<(String, What)> {
+    match style {
+        Style::MtgoDek => return read_dek(text),
+        Style::Csv => return read_csv(text),
+        _ => {}
     }
     let all: Vec<&str> = text.lines().collect();
     // a list without headings has its sideboard after a blank line (MTGO, MTGGoldfish, an Arena list without them)
@@ -251,7 +334,7 @@ pub fn read(text: &str, style: Style) -> Vec<(String, What)> {
     for raw in all {
         let line = raw.trim();
         if line.is_empty() {
-            if !headed && cards_seen && style != Style::ForgeDck {
+            if !headed && cards_seen && style != Style::ForgeDck && !cube {
                 section = Section::Side;
             }
             about = false;
@@ -366,8 +449,17 @@ pub struct Imported {
 /// Reads a text into a deck, against the cards there are. Set codes and collector numbers become the printing
 /// where Forge knows the card in that edition; otherwise the line names no printing, and gets the default.
 pub fn import(text: &str, ix: &Index, commander_game: bool) -> Imported {
+    import_in(text, ix, commander_game, false)
+}
+
+/// A cube's list: every card goes in the one list, except those of a sideboard or maybeboard, which are left out.
+pub fn import_cube(text: &str, ix: &Index) -> Imported {
+    import_in(text, ix, false, true)
+}
+
+fn import_in(text: &str, ix: &Index, commander_game: bool, cube: bool) -> Imported {
     let style = detect(text);
-    let read = read(text, style);
+    let read = read_in(text, style, cube);
     let mut deck = Deck::default();
     let mut name = None;
     let mut lines = Vec::new();
@@ -409,6 +501,8 @@ pub fn import(text: &str, ix: &Index, commander_game: bool) -> Imported {
                         }
                         match section {
                             Section::Main => add(&mut deck.main, line),
+                            Section::Commander if cube => add(&mut deck.main, line),
+                            Section::Side | Section::Skip if cube => shown.what = "skipped",
                             Section::Side => add(&mut deck.sideboard, line),
                             Section::Commander => add(&mut deck.commander, line),
                             Section::Skip => shown.what = "skipped",
@@ -486,7 +580,7 @@ pub fn export(deck: &Deck, style: Style, ix: &Index) -> String {
             }
             return d.text();
         }
-        Style::MtgoText | Style::MtgoDek => {
+        Style::MtgoText | Style::MtgoDek | Style::Csv => {
             parts.push(list(&deck.main, &short));
             let side: Vec<Line> = deck.sideboard.iter().chain(&deck.commander).cloned().collect();
             if !side.is_empty() {

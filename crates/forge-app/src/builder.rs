@@ -43,6 +43,10 @@ pub struct Draft {
     /// cards are enough.
     #[serde(default)]
     pub limited: bool,
+    /// A cube being edited: its cards are in `main`, what it is dealt as (`Packs`, `Cards`, ...) in `meta`; it has no
+    /// game and no format.
+    #[serde(default)]
+    pub cube: bool,
 }
 
 impl Draft {
@@ -103,6 +107,7 @@ impl Draft {
             meta,
             extra: deck.extra,
             limited: false,
+            cube: false,
         }
     }
 
@@ -117,6 +122,9 @@ impl Draft {
             extra: self.extra.clone(),
             meta: self.meta.clone(),
         };
+        if self.cube {
+            return deck;
+        }
         let forge_type = match kind {
             Kind::Duel | Kind::FreeForAll => "Constructed",
             Kind::Brawl => "Brawl",
@@ -424,6 +432,13 @@ pub fn save(world: &World, d: &Draft) -> Result<String, String> {
     Ok(id)
 }
 
+/// Writes a file the safe way: a part file first, then the rename, so that a file is never half written.
+pub fn write_safely(file: &Path, text: &str) -> Result<(), String> {
+    let part = file.with_extension("part");
+    std::fs::write(&part, text).map_err(|e| format!("{}: {e}", part.display()))?;
+    std::fs::rename(&part, file).map_err(|e| format!("{}: {e}", file.display()))
+}
+
 /// Saves a deck into a folder, as `save` does: in the subfolder of its format (`Modern/Burn.dck`). A deck of
 /// RustyForge's that changed format moves to the new subfolder; a subfolder the player made stays where it is.
 pub fn save_in(dir: &Path, d: &Draft) -> Result<String, String> {
@@ -452,9 +467,7 @@ pub fn save_in(dir: &Path, d: &Draft) -> Result<String, String> {
     if let Some(parent) = file.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
-    let part = file.with_extension("part");
-    std::fs::write(&part, d.deck().text()).map_err(|e| format!("{}: {e}", part.display()))?;
-    std::fs::rename(&part, &file).map_err(|e| format!("{}: {e}", file.display()))?;
+    write_safely(&file, &d.deck().text())?;
     if let Some(old) = own
         && old != path
     {

@@ -12,6 +12,7 @@ pub mod draft;
 pub mod events;
 pub mod hub;
 pub mod java;
+pub mod own;
 pub mod packs;
 pub mod products;
 pub mod rank;
@@ -45,7 +46,9 @@ pub struct Limited {
     res: PathBuf,
     /// `res/draft/rankings`, read when first asked.
     rankings: OnceLock<Rankings>,
-    cubes: OnceLock<Vec<products::Cube>>,
+    /// The cubes of `res/draft`: read once. The person's own are in `own`, which changes.
+    cubes: OnceLock<Vec<Arc<products::Cube>>>,
+    own: Mutex<own::Own>,
     custom: Mutex<HashMap<String, Arc<Rankings>>>,
 }
 
@@ -81,6 +84,7 @@ impl Limited {
             res: res.to_owned(),
             rankings: OnceLock::new(),
             cubes: OnceLock::new(),
+            own: Mutex::new(own::Own::new(crate::decks::app_dir().join("cubes"))),
             custom: Mutex::new(HashMap::new()),
         }
     }

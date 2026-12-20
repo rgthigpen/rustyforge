@@ -12,6 +12,7 @@ pub fn extension(style: Style) -> &'static str {
         Style::ForgeDck => "dck",
         Style::MtgoDek => "dek",
         Style::Arena | Style::Moxfield | Style::MtgoText => "txt",
+        Style::Csv => "csv",
     }
 }
 

@@ -40,7 +40,9 @@ pub struct Hub {
     stop: AtomicBool,
     running: AtomicBool,
     notify: Box<dyn Fn() + Send + Sync>,
-    products: OnceLock<Vec<Product>>,
+    /// The products that do not change: the sets and blocks, the built-in cubes, and the rest. The person's own cubes
+    /// are read again, as they change when one is saved.
+    products: OnceLock<[Vec<Product>; 3]>,
 }
 
 /// A match between computers to be played: the event, the round and the match in it, the names, decks and seed.
@@ -131,8 +133,16 @@ impl Hub {
         &self.limited.world
     }
 
-    fn products(&self) -> &[Product] {
-        self.products.get_or_init(|| self.limited.products())
+    fn products(&self) -> Vec<Product> {
+        let [head, built_in, tail] = self.products.get_or_init(|| {
+            let (head, built_in, tail) = self.limited.product_parts();
+            [head, built_in, tail]
+        });
+        let mut all = head.clone();
+        all.extend(self.limited.own_products());
+        all.extend(built_in.iter().cloned());
+        all.extend(tail.iter().cloned());
+        all
     }
 
     // ---- what to open --------------------------------------------------------------------------------------------
@@ -141,6 +151,8 @@ impl Hub {
         let art = match p.kind {
             Kind::Set => p.code.as_deref().and_then(|c| self.limited.pack_art(c)),
             Kind::Block => p.sets.first().and_then(|c| self.limited.pack_art(c)),
+            // a fitting card of the cube
+            Kind::Cube => self.limited.cube(p.id.trim_start_matches("cube:")).and_then(|c| self.limited.cube_art(&c)),
             _ => None,
         };
         json!({
@@ -148,6 +160,7 @@ impl Hub {
             "draft": p.draft_packs > 0, "sealed": p.sealed_packs > 0,
             "draftPacks": p.draft_packs, "sealedPacks": p.sealed_packs,
             "pod": p.recommended_pod.clamp(2, 8), "maxPod": p.max_pod.clamp(2, 8), "maxSealed": p.max_sealed.clamp(2, 8), "art": art,
+            "own": p.id.starts_with(&format!("cube:{}", super::own::PREFIX)),
         })
     }
 
@@ -156,7 +169,10 @@ impl Hub {
         let products: Vec<Value> = self
             .products()
             .iter()
-            .filter(|p| p.draft_packs > 0 || p.sealed_packs > 0)
+            // a cube of the person's own with too few cards is listed: it can still be edited
+            .filter(|p| {
+                p.draft_packs > 0 || p.sealed_packs > 0 || p.id.starts_with(&format!("cube:{}", super::own::PREFIX))
+            })
             // the sets that only Arena has are left out, as its cards are in the search
             .filter(|p| p.kind != Kind::Set || !p.name.starts_with("Alchemy:"))
             .map(|p| self.product_json(p))

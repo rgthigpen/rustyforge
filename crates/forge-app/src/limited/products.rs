@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use forge_engine::rng::JavaRandom;
 use serde::{Deserialize, Serialize};
@@ -247,13 +247,48 @@ pub struct Cube {
     /// The file of rankings that goes with it.
     pub rankings: String,
     /// The lines of the deck of its cards, and of its conspiracy section.
-    main: Vec<String>,
+    pub(super) main: Vec<String>,
     conspiracies: Vec<String>,
     /// How many of its cards are known, counted when first asked for.
     count: OnceLock<usize>,
+    /// The card that its pack shows, found when first asked for.
+    pub(super) art: OnceLock<Option<String>>,
 }
 
 impl Cube {
+    /// A cube of the person's own (`own.rs`): `id` is `own/` and the file's name.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn own(
+        id: String,
+        name: String,
+        template: Template,
+        packs: usize,
+        land_set: Option<String>,
+        rankings: Option<String>,
+        main: Vec<String>,
+    ) -> Self {
+        Self {
+            id,
+            name,
+            singleton: false,
+            template,
+            packs,
+            players: 8,
+            land_set,
+            rankings: rankings.unwrap_or_else(|| "rankings_cubecobra.txt".to_owned()),
+            main,
+            conspiracies: Vec::new(),
+            count: OnceLock::new(),
+            art: OnceLock::new(),
+        }
+    }
+
+    /// Whether it is one of the person's own cubes, which the built-in ones cannot be mistaken for: their ids have a
+    /// `/` that a file's name has not.
+    pub fn is_own(&self) -> bool {
+        self.id.starts_with(super::own::PREFIX)
+    }
+
     /// How many cards a pack has when `packs` are opened in all (0: not known): all that its template says, or less if
     /// the cube has too few `cards`.
     fn pack_size(&self, packs: usize, cards: usize) -> usize {
@@ -342,8 +377,52 @@ impl Bag {
 
 impl Limited {
     /// Everything that can be drafted or played as sealed: the sets with boosters, newest first, then the blocks of
-    /// several sets, the cubes by name, every card, and chaos.
+    /// several sets, the cubes (the person's own first, then the others by name), every card, and chaos.
     pub fn products(&self) -> Vec<Product> {
+        let (head, built_in, tail) = self.product_parts();
+        let mut out = head;
+        out.extend(self.own_products());
+        out.extend(built_in);
+        out.extend(tail);
+        out
+    }
+
+    /// What does not change while the app runs, in three parts: the sets and blocks, the built-in cubes, and the rest.
+    /// The person's own cubes go between the first two (`own_products`).
+    pub fn product_parts(&self) -> (Vec<Product>, Vec<Product>, Vec<Product>) {
+        (self.set_products(), self.cubes_of(self.built_in_cubes()), self.last_products())
+    }
+
+    /// The person's own cubes as products, the one saved last first; read again when they have changed.
+    pub fn own_products(&self) -> Vec<Product> {
+        self.cubes_of(&self.own_cubes())
+    }
+
+    fn cubes_of(&self, cubes: &[Arc<Cube>]) -> Vec<Product> {
+        cubes
+            .iter()
+            .map(|c| {
+                let (draft, sealed) = (self.cube_players(c, c.packs), self.cube_players(c, 6));
+                Product {
+                    id: format!("cube:{}", c.id),
+                    kind: Kind::Cube,
+                    name: c.name.clone(),
+                    code: None,
+                    date: None,
+                    sets: Vec::new(),
+                    draft_packs: if draft >= 2 { c.packs } else { 0 },
+                    sealed_packs: if sealed >= 2 { 6 } else { 0 },
+                    land_set: c.land_set.clone(),
+                    recommended_pod: c.players.min(draft.max(2)),
+                    max_pod: c.players.min(draft.max(2)),
+                    max_sealed: sealed.max(2),
+                    double_pick: DoublePick::Never,
+                }
+            })
+            .collect()
+    }
+
+    fn set_products(&self) -> Vec<Product> {
         let blocks = self.blocks();
         let mut out: Vec<Product> = Vec::new();
         for e in self.data.editions.iter().filter(|e| e.has_booster()) {
@@ -380,24 +459,11 @@ impl Limited {
             });
         }
         out.extend(blocks.into_iter().filter(|b| b.sets.len() > 1));
-        for c in self.cubes() {
-            let (draft, sealed) = (self.cube_players(c, c.packs), self.cube_players(c, 6));
-            out.push(Product {
-                id: format!("cube:{}", c.id),
-                kind: Kind::Cube,
-                name: c.name.clone(),
-                code: None,
-                date: None,
-                sets: Vec::new(),
-                draft_packs: if draft >= 2 { c.packs } else { 0 },
-                sealed_packs: if sealed >= 2 { 6 } else { 0 },
-                land_set: c.land_set.clone(),
-                recommended_pod: c.players.min(draft.max(2)),
-                max_pod: c.players.min(draft.max(2)),
-                max_sealed: sealed.max(2),
-                double_pick: DoublePick::Never,
-            });
-        }
+        out
+    }
+
+    fn last_products(&self) -> Vec<Product> {
+        let mut out: Vec<Product> = Vec::new();
         for (id, name) in [("full", "Every card"), ("chaos", "Chaos")] {
             out.push(Product {
                 id: id.to_owned(),
@@ -522,13 +588,23 @@ impl Limited {
         out
     }
 
-    /// The cubes of `res/draft`, by name.
-    pub fn cubes(&self) -> &[Cube] {
-        self.cubes.get_or_init(|| read_cubes(&self.res)).as_slice()
+    /// The cubes of `res/draft`, by name: read once.
+    pub fn built_in_cubes(&self) -> &[Arc<Cube>] {
+        self.cubes.get_or_init(|| read_cubes(&self.res).into_iter().map(Arc::new).collect()).as_slice()
     }
 
-    pub fn cube(&self, id: &str) -> Option<&Cube> {
-        self.cubes().iter().find(|c| c.id == id)
+    /// Every cube there is: the person's own first, then those of `res/draft`.
+    pub fn cubes(&self) -> Vec<Arc<Cube>> {
+        let mut all = self.own_cubes();
+        all.extend(self.built_in_cubes().iter().cloned());
+        all
+    }
+
+    pub fn cube(&self, id: &str) -> Option<Arc<Cube>> {
+        if id.starts_with(super::own::PREFIX) {
+            return self.own_cubes().into_iter().find(|c| c.id == id);
+        }
+        self.built_in_cubes().iter().find(|c| c.id == id).cloned()
     }
 
     /// Opens one pack. `supply` is what the packs of this draft or pool share.
@@ -554,11 +630,11 @@ impl Limited {
             PackSource::Cube(id) => {
                 let cube = self.cube(id).ok_or_else(|| format!("no cube {id}"))?;
                 if !supply.cubes.contains_key(id) {
-                    let sheets = self.cube_sheets(cube)?;
+                    let sheets = self.cube_sheets(&cube)?;
                     supply.cubes.insert(id.clone(), sheets);
                 }
                 let sheets = supply.cubes.get_mut(id).ok_or("no cube sheets")?;
-                let pack = deal(sheets, cube.pack_size(supply.cube_packs, self.cube_count(cube)), rng);
+                let pack = deal(sheets, cube.pack_size(supply.cube_packs, self.cube_count(&cube)), rng);
                 if pack.is_empty() {
                     return Err("The cardpool has been depleted".to_owned());
                 }
@@ -591,7 +667,7 @@ impl Limited {
     }
 
     /// How many cards a cube can deal: those that are known and that a slot of its packs takes.
-    fn cube_count(&self, cube: &Cube) -> usize {
+    pub fn cube_count(&self, cube: &Cube) -> usize {
         *cube.count.get_or_init(|| {
             let mut all: HashMap<Pc, usize> = HashMap::new();
             for (_, _, sheet) in self.cube_sheets(cube).unwrap_or_default() {
@@ -611,7 +687,7 @@ impl Limited {
 
     /// The most players that a cube has cards for when each opens `packs` packs: a pack may be one card short, no
     /// more. 0 if there are not enough for two.
-    fn cube_players(&self, cube: &Cube, packs: usize) -> usize {
+    pub fn cube_players(&self, cube: &Cube, packs: usize) -> usize {
         let (cards, size) = (self.cube_count(cube), cube.template.cards() as usize);
         (2..=8).rev().find(|n| packs > 0 && cards / (n * packs) + 1 >= size).unwrap_or(0)
     }
@@ -690,6 +766,7 @@ fn read_cubes(res: &Path) -> Vec<Cube> {
             main,
             conspiracies: consp,
             count: OnceLock::new(),
+            art: OnceLock::new(),
         });
     }
     out
