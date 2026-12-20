@@ -20,6 +20,10 @@ struct Watched {
 }
 
 impl Agent for Watched {
+    fn concedes(&mut self, g: &Game, p: forge_engine::PlayerId) -> bool {
+        self.ai.concedes(g, p)
+    }
+
     fn has_priority(&mut self, g: &Game, p: forge_engine::PlayerId, c: &[Choice]) -> bool {
         self.ai.has_priority(g, p, c)
     }

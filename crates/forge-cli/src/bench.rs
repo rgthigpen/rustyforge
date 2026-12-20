@@ -134,6 +134,10 @@ impl Agent for Timer {
         answer
     }
 
+    fn concedes(&mut self, g: &Game, p: PlayerId) -> bool {
+        self.inner.concedes(g, p)
+    }
+
     fn has_priority(&mut self, g: &Game, p: PlayerId, choices: &[Choice]) -> bool {
         self.look_at_the_clock();
         self.inner.has_priority(g, p, choices)

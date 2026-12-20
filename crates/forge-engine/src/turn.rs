@@ -966,6 +966,14 @@ impl Game {
     /// Who loses now. Java: `GameAction.checkGameOverCondition`.
     fn check_losers(&mut self, io: Io<'_, '_>) -> Result<bool, Stop> {
         let mut changed = false;
+        // all who give up now do so together, so that nobody's concession depends on the order of seats
+        let quitters: Vec<_> = self
+            .player_ids()
+            .filter(|p| !self.player(*p).lost && io.get_mut(usize::from(p.0)).is_some_and(|a| a.concedes(self, *p)))
+            .collect();
+        for p in quitters {
+            changed |= self.lose_game(io, p, Loss::Conceded)?;
+        }
         for p in self.alive() {
             let decked = std::mem::take(&mut self.player_mut(p).drew_from_empty);
             let poisoned = self.count_on(Target::Player(p), &poison()) >= DEADLY;
@@ -1174,12 +1182,16 @@ impl Game {
         Ok(spare)
     }
 
-    /// Java: `Player.loseConditionMet`. False if the player can't lose now.
+    /// Java: `Player.loseConditionMet`. False if the player can't lose now. Java: `Player.concede` sets the outcome
+    /// with no check of that, and `GameAction.checkGameOverCondition` then goes on as for any loss.
     pub(crate) fn lose_game(&mut self, io: Io<'_, '_>, p: PlayerId, why: Loss) -> Result<bool, Stop> {
-        if self.player(p).lost || self.replace(io, &mut Attempt::about_player(p, What::LoseGame(why)))?.is_some() {
+        let conceded = why == Loss::Conceded;
+        if self.player(p).lost
+            || !conceded && self.replace(io, &mut Attempt::about_player(p, What::LoseGame(why)))?.is_some()
+        {
             return Ok(false);
         }
-        self.say(|g| format!("{} loses the game", g.player(p).name));
+        self.say(|g| format!("{} {}", g.player(p).name, if conceded { "concedes" } else { "loses the game" }));
         self.player_mut(p).lost = true;
         // what was there is known to what triggers, although the cards of that player leave at once
         let field: Vec<_> = self.battlefield.iter().map(|id| Thing::Card(self.snap(*id))).collect();

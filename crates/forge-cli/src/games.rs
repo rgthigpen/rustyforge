@@ -307,6 +307,10 @@ impl Agent for Timed {
         self.0.decide(game, decision)
     }
 
+    fn concedes(&mut self, game: &Game, player: PlayerId) -> bool {
+        self.0.concedes(game, player)
+    }
+
     fn has_priority(&mut self, game: &Game, player: PlayerId, choices: &[Choice]) -> bool {
         self.look_at_the_clock();
         self.0.has_priority(game, player, choices)

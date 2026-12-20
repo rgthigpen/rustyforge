@@ -50,6 +50,10 @@ impl<A: Agent> Agent for Watched<A> {
         answer
     }
 
+    fn concedes(&mut self, g: &Game, p: forge_engine::PlayerId) -> bool {
+        self.ai.concedes(g, p)
+    }
+
     fn has_priority(&mut self, g: &Game, p: forge_engine::PlayerId, c: &[Choice]) -> bool {
         self.ai.has_priority(g, p, c)
     }

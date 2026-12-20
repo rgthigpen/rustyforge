@@ -155,7 +155,10 @@ pub fn rules(name: &str) -> Arc<CardRules> {
 /// Everything that each player could do at some time.
 pub type Offered = Rc<RefCell<BTreeSet<(PlayerId, String)>>>;
 
-struct Scripted(PlayerId, Rc<RefCell<VecDeque<String>>>, Option<Told>, Rc<RefCell<Vec<String>>>, Offered);
+/// When a player gives up, as a look at the game.
+pub type When = Rc<RefCell<Option<Box<dyn Fn(&Game) -> bool>>>>;
+
+struct Scripted(PlayerId, Rc<RefCell<VecDeque<String>>>, Option<Told>, Rc<RefCell<Vec<String>>>, Offered, When);
 
 /// Who was told what about an attack or blocks that are not allowed.
 pub type Told = Rc<RefCell<Vec<(PlayerId, String)>>>;
@@ -205,6 +208,12 @@ fn describe(g: &Game, c: &Choice) -> String {
 }
 
 impl Agent for Scripted {
+    /// Only ever asked about the seat's own player, whoever decides for them.
+    fn concedes(&mut self, g: &Game, p: PlayerId) -> bool {
+        assert_eq!(p, self.0, "the agent of another seat was asked");
+        self.5.borrow().as_ref().is_some_and(|when| when(g))
+    }
+
     /// Also there if passing is all that can be done, when nobody asks for a decision.
     fn has_priority(&mut self, g: &Game, p: PlayerId, choices: &[Choice]) -> bool {
         self.4.borrow_mut().extend(choices.iter().map(|c| (p, describe(g, c))));
@@ -297,6 +306,7 @@ pub struct Position {
     /// Who was fighting each time that changed and somebody had priority.
     pub fights: Rc<RefCell<Vec<String>>>,
     pub offered: Offered,
+    gives_up: Vec<When>,
     /// Play from the very beginning, with what is done before the first turn.
     pub from_start: bool,
 }
@@ -316,6 +326,7 @@ impl Position {
             moves: (0..n).map(|_| Rc::default()).collect(),
             fights: Rc::default(),
             offered: Rc::default(),
+            gives_up: (0..n).map(|_| Rc::default()).collect(),
             from_start: false,
         }
     }
@@ -336,6 +347,12 @@ impl Position {
         self.moves[usize::from(p.0)].borrow_mut().extend(moves.iter().map(|m| (*m).to_owned()));
     }
 
+    /// From now on `p` concedes as soon as `when` is true of the game.
+    #[allow(dead_code)]
+    pub fn concedes_when(&mut self, p: PlayerId, when: impl Fn(&Game) -> bool + 'static) {
+        *self.gives_up[usize::from(p.0)].borrow_mut() = Some(Box::new(when));
+    }
+
     /// Plays this many more turns. Every move must have been used by then.
     pub fn run(&mut self, turns: u32) -> Outcome {
         let mut agents: Vec<Box<dyn Agent>> = self
@@ -349,6 +366,7 @@ impl Position {
                     self.told.clone(),
                     Rc::clone(&self.fights),
                     Rc::clone(&self.offered),
+                    Rc::clone(&self.gives_up[usize::from(p)]),
                 )) as Box<dyn Agent>
             })
             .collect();

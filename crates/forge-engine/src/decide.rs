@@ -335,6 +335,13 @@ pub trait Agent {
         false
     }
 
+    /// Whether the person who plays `player` gives up (rules 104.3a, 800.4a), which they can at any time. It is asked
+    /// of the agent in their own seat, also while somebody else decides for them (Mindslaver and the like), and
+    /// whenever state-based actions are checked, so it takes effect before anybody gets priority again.
+    fn concedes(&mut self, _game: &Game, _player: PlayerId) -> bool {
+        false
+    }
+
     /// The rules do not allow the attack or the blocks that were just declared.
     fn refused(&mut self, _game: &Game, _why: &Refusal) -> Then {
         Then::Change

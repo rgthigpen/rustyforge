@@ -340,6 +340,8 @@ pub enum Loss {
     Poison,
     Commander,
     Effect,
+    /// Gave up. Nothing can replace or prevent it.
+    Conceded,
 }
 
 /// Dice that are about to be rolled.

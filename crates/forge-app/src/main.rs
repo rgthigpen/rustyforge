@@ -74,6 +74,10 @@ impl Agent for Paced {
         answer
     }
 
+    fn concedes(&mut self, game: &Game, player: PlayerId) -> bool {
+        self.inner.concedes(game, player)
+    }
+
     fn has_priority(&mut self, game: &Game, player: PlayerId, choices: &[forge_engine::Choice]) -> bool {
         self.inner.has_priority(game, player, choices)
     }

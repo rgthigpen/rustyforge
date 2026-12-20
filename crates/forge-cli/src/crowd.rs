@@ -101,6 +101,10 @@ impl Agent for Borrowed<'_> {
         self.0.decide(g, d)
     }
 
+    fn concedes(&mut self, g: &Game, p: PlayerId) -> bool {
+        self.0.concedes(g, p)
+    }
+
     fn has_priority(&mut self, g: &Game, p: PlayerId, choices: &[Choice]) -> bool {
         self.0.has_priority(g, p, choices)
     }

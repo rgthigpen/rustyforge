@@ -47,6 +47,10 @@ impl Agent for Timed {
         answer
     }
 
+    fn concedes(&mut self, g: &Game, p: forge_engine::PlayerId) -> bool {
+        self.inner.concedes(g, p)
+    }
+
     fn has_priority(&mut self, g: &Game, p: forge_engine::PlayerId, c: &[forge_engine::decide::Choice]) -> bool {
         self.inner.has_priority(g, p, c)
     }
