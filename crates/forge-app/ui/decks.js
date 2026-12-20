@@ -658,7 +658,7 @@ window.Decks = (() => {
 
   function buildHead(layer) {
     const name = el("input", "dk-name");
-    name.setAttribute("aria-label", "Deck name");
+    name.setAttribute("aria-label", cubing() ? "Cube name" : "Deck name");
     name.value = s.draft.name;
     name.oninput = () => { s.draft.name = name.value; paintDeck(); if (building()) persist(); };
     layer.append(name);
@@ -670,7 +670,7 @@ window.Decks = (() => {
   function headAt() {
     const cmd = commanderKind();
     nodes.name.className = "dk-name" + (cubing() ? "" : s.browse ? " strip" : cmd ? " small" : "");
-    Object.assign(nodes.name.style, cubing() ? { left: "376px", top: "208px", width: "420px", height: "50px" } : s.browse ? { left: "376px", top: "822px", width: "300px" } : cmd ? { left: "1196px", top: "200px", width: "240px" } : { left: "376px", top: "414px", width: building() ? px(nameWidth()) : "300px" });
+    Object.assign(nodes.name.style, cubing() ? { left: "376px", top: "208px", width: "512px", height: "50px" } : s.browse ? { left: "376px", top: "822px", width: "300px" } : cmd ? { left: "1196px", top: "200px", width: "240px" } : { left: "376px", top: "414px", width: building() ? px(nameWidth()) : "300px" });
   }
 
   // the handle on the crack: the only way to pull the results down over the deck and back
@@ -1635,9 +1635,9 @@ window.Decks = (() => {
       if (r) layer.append(button("Paste again", 380, 74, "underlined dk-open", () => { imp.read = null; imp.text = ""; host.draw(); }));
       if (!r) {
         const t = el("textarea", "dk-paste", { left: "40px", top: "128px", width: "620px", height: "660px" });
-        t.placeholder = "Paste a deck list here, or drop a file on the window.\n\nArena, Moxfield, MTGO (a list or a .dek file) and Forge's .dck are found by themselves.";
+        t.placeholder = `Paste a ${cubing() ? "cube" : "deck"} list here, or drop a file on the window.\n\n${cubing() ? "CubeCobra, " : ""}Arena, Moxfield, MTGO (a list or a .dek file) and Forge's .dck are found by themselves.`;
         t.spellcheck = false;
-        t.setAttribute("aria-label", "A deck list");
+        t.setAttribute("aria-label", cubing() ? "A cube list" : "A deck list");
         t.value = imp.text;
         t.oninput = () => { clearTimeout(typing); typing = setTimeout(() => { if (t.value.trim()) readText(t.value, "pasted"); }, 500); };
         layer.append(t);
@@ -1660,7 +1660,7 @@ window.Decks = (() => {
               readText(lines.join("\n"), imp.source);
             };
             row.append(fix);
-          } else if (l.what === "unknown" && /^\s*\d/.test(l.text)) row.append(el("span", "dk-line-note", null, "no such card"));
+          } else if (l.what === "unknown" && (cubing() || /^\s*\d/.test(l.text))) row.append(el("span", "dk-line-note", null, "no such card"));
           if (c) {
             const bad = (s.importMarks ?? {})[c.name];
             if (bad) { row.classList.add("l-banned"); row.append(el("span", "dk-line-note", null, bad)); }
@@ -1695,7 +1695,7 @@ window.Decks = (() => {
     if (deck) importDeck(nodes.deck, deck, paste);
     if (paste) {
       if (imp.read) {
-        layer.append(billet("Make deck", 1168, 706, 268, 50, () => {
+        layer.append(billet(cubing() ? "Make cube" : "Make deck", 1168, 706, 268, 50, () => {
           const d = importedDraft();
           s.draft = d;
           if (!cubing()) s.saved = "";
