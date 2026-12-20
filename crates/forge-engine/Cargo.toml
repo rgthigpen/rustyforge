@@ -8,6 +8,9 @@ publish.workspace = true
 
 [dependencies]
 forge-cards = { path = "../forge-cards" }
+# secure random numbers for games over the internet
+chacha20 = { version = "0.10", default-features = false, features = ["rng"] }
+rand_core = "0.10"
 
 [lints]
 workspace = true

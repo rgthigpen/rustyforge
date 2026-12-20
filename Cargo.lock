@@ -1304,7 +1304,9 @@ dependencies = [
 name = "forge-engine"
 version = "0.1.0"
 dependencies = [
+ "chacha20",
  "forge-cards",
+ "rand_core 0.10.1",
 ]
 
 [[package]]
