@@ -28,9 +28,8 @@
     flash: 0,
     // the card whose ways to be played are shown next to it
     ways: null,
-    // the card looked at closely: { id, c } (its face as it was clicked)
+    // the card looked at closely, after a right click: { id, c } (its face as it was clicked)
     close: null,
-    onLook: (c) => lookAt(c),
     play: null,
     // the menu screen in front of the table (menus.js), or null for the table
     screen: "main",
@@ -218,10 +217,13 @@
       out.onCard = (id) => {
         const list = byCard.get(id);
         if (!list) return null;
-        return (_, __, c) => {
+        return () => {
           // the card that is tried, clicked again, is done
           if (t?.confirm && t.preview.card === id) return confirm();
-          lookAt(c ?? faceOf({ card: id }) ?? { id });
+          if (list.length === 1) return reply([list[0].i]);
+          ui.ways = ui.ways === id ? null : id;
+          ui.zone = null;
+          draw();
         };
       };
       if (t?.confirm) {
@@ -1061,9 +1063,6 @@
 
   // ---- a card looked at closely ---------------------------------------------------------------------------------
 
-  const DOUBLE = 350, SLOWEST = 900;
-  let firstLook = null;
-
   // what the question lets be done with a card right now: its choices, mana last
   function actionsOf(id) {
     const a = ui.ask;
@@ -1074,34 +1073,79 @@
 
   function lookAt(c) {
     ui.close = { id: c.id, c: { ...c, tapped: false } };
-    firstLook = { id: c.id, at: performance.now() };
     draw();
   }
 
-  // a second click right after the first, which landed on the close-up: do the card's first action, or leave it
-  function doubled() {
-    const id = ui.close.id;
-    const list = actionsOf(id);
-    const inHand = (ui.board?.players ?? []).some((p) => p.me && (p.hand_cards ?? []).some((x) => x.id === id));
-    const one = inHand ? list[0] : list.length === 1 ? list[0] : null;
-    firstLook = null;
-    if (one) return reply([one.i]);
-    if (!list.length) { ui.close = null; draw(); }
-  }
+  // a right click on any card whose face can be seen, wherever it is drawn, looks at it closely
+  stage.addEventListener("contextmenu", (e) => {
+    if (ui.screen) return;
+    e.preventDefault();
+    const c = e.target.closest?.(".card")?.card;
+    if (c?.name && !(c.hidden && !c.name)) lookAt(c);
+  });
+
+  // ---- dragging a card to the battlefield plays it, as a click on it does ------------------------------------------
+
+  // where the hand begins, from the top of the table
+  const HAND_LINE = 640;
+  let drag = null, swallow = false;
+  // the card that was dropped, until what it does is confirmed for it
+  let dropped = null;
+
+  stage.addEventListener("pointerdown", (e) => {
+    if (ui.screen || e.button !== 0) return;
+    const el = e.target.closest?.(".card");
+    const c = el?.card;
+    if (c?.id == null || el.closest(".closeup")) return;
+    const first = actionsOf(c.id).find((x) => x.kind !== "mana");
+    if (first) drag = { el, choice: first, x: e.clientX, y: e.clientY, ghost: null, from: el.closest("[data-win], .overlay") };
+  });
+
+  window.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    if (!drag.ghost) {
+      // a click moves a little at most
+      if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 8) return;
+      const r = drag.el.getBoundingClientRect();
+      drag.ghost = drag.el.cloneNode(true);
+      drag.ghost.classList.add("dragged");
+      Object.assign(drag.ghost.style, { width: r.width + "px", height: r.height + "px", transform: "none", left: "0", top: "0" });
+      document.body.append(drag.ghost);
+      drag.el.style.opacity = "0.35";
+    }
+    const g = drag.ghost;
+    g.style.left = e.clientX - g.offsetWidth / 2 + "px";
+    g.style.top = e.clientY - g.offsetHeight / 2 + "px";
+  });
+
+  window.addEventListener("pointerup", (e) => {
+    const d = drag;
+    drag = null;
+    if (!d?.ghost) return;
+    d.ghost.remove();
+    d.el.style.opacity = "";
+    // the click that ends a drag is not one
+    swallow = true;
+    setTimeout(() => { swallow = false; }, 0);
+    const s = stage.getBoundingClientRect();
+    const y = ((e.clientY - s.top) / s.height) * 900;
+    const r = d.from?.getBoundingClientRect();
+    const outside = !r || e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    if (y < HAND_LINE && outside) {
+      dropped = d.choice.card;
+      reply([d.choice.i]);
+    }
+  });
 
   window.addEventListener("click", (e) => {
-    if (!firstLook || !ui.close || !e.target.closest?.(".closeup") || e.target.closest(".closeup button")) return;
-    const gap = performance.now() - firstLook.at;
-    if (!(gap < DOUBLE || (e.detail === 2 && gap < SLOWEST))) { firstLook = null; return; }
-    e.stopPropagation();
-    doubled();
+    if (swallow) { e.stopPropagation(); e.preventDefault(); }
   }, true);
 
   // the card big in the middle, over the table, with what can be done with it
   function closeUp() {
     if (!ui.close) return [];
-    const shut = () => { ui.close = null; firstLook = null; draw(); };
-    const box = el("div", "closeup", { zIndex: 1800 });
+    const shut = () => { ui.close = null; draw(); };
+    const box = el("div", "closeup", { zIndex: 6000 });
     box.onclick = shut;
     const size = 400;
     const ctx = { layer: box, at: new Map(), lit: new Map(), marks: new Map(), tips: new Map(), picture: ui.picture, onCard: null };
@@ -1555,6 +1599,14 @@
 
   listen("ask", (e) => {
     if (window.Menus.room.playing() && window.Menus.state.screen === "setup") ui.screen = null;
+    // a card dropped on the battlefield is done once what it needs is chosen: no "Play" or "Cast" to click
+    const a = e.payload;
+    if (dropped != null && a?.trying?.confirm && a.trying.preview?.card === dropped) {
+      dropped = null;
+      invoke("confirm", { q: a.q }).catch(() => {});
+      return;
+    }
+    if (a?.priority && !a.trying) dropped = null;
     asked(e.payload);
     ui.status = "";
     draw();

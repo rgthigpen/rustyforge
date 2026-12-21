@@ -45,6 +45,28 @@ fn a_vehicle_crewed_by_two_notices() {
     assert_eq!((p.life(YOU), p.game.player(ME).drawn), (14, 2), "{}", p.log());
 }
 
+/// Crewed in the turn of the one who attacks, a Vehicle is a creature until the turn ends, and blocks.
+#[test]
+fn a_vehicle_crewed_in_their_turn_blocks() {
+    let mut p = Position::new();
+    p.run(1);
+    p.field(ME, &["Mighty Servant of Leuk-o", "Grizzly Bears", "Gearshift Ace"]);
+    p.field(YOU, &["Grizzly Bears"]);
+    p.moves(YOU, &["attack Grizzly Bears"]);
+    p.moves(
+        ME,
+        &[
+            "use Mighty Servant of Leuk-o",
+            "Grizzly Bears",
+            "Gearshift Ace",
+            "Mighty Servant of Leuk-o blocks Grizzly Bears",
+        ],
+    );
+    p.run(1);
+    assert_eq!(p.life(ME), 20, "{}", p.log());
+    assert!(p.log().contains("blocks"), "{}", p.log());
+}
+
 #[test]
 fn a_station_becomes_a_creature_at_its_level() {
     let mut p = Position::new();

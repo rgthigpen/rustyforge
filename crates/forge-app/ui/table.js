@@ -164,6 +164,8 @@ window.Table = (() => {
     const e = el("div", "card", { left: px(o.x), top: px(o.y), width: px(size), height: px(h), zIndex: o.z ?? "" });
     e.style.transform = `rotate(${(c.tapped && !o.upright ? 90 : 0) + (o.turn ?? 0)}deg)`;
     if (c.id != null) e.dataset.id = c.id;
+    // what it is, for a right click that looks at it closely, and for dragging it (app.js)
+    e.card = c;
     // a face-down card that this player may look at is drawn dark, with the eye on it
     const look = o.look ?? ctx.lit.get(c.id) ?? (c.attacking ? "attack" : c.blocking ? "block" : c.face_down && c.seen ? "dim" : undefined);
     if (look) e.classList.add("look-" + look);
@@ -182,11 +184,6 @@ window.Table = (() => {
       e.classList.add("can");
       e.onclick = (ev) => { ev.stopPropagation(); act(c.id, ev, c); };
     } else if (o.onclick) e.onclick = o.onclick;
-    // a click that means nothing else looks at the card closely (app.js)
-    else if (ctx.onLook && !o.still && !o.bare && c.name && !c.hidden) {
-      e.classList.add("lookable");
-      e.onclick = (ev) => { ev.stopPropagation(); ctx.onLook(c, ev); };
-    }
     ctx.layer.append(e);
     if (c.id != null && !ctx.at.has(c.id)) ctx.at.set(c.id, [o.x + size / 2, o.y + h / 2]);
     return e;
@@ -871,7 +868,7 @@ window.Table = (() => {
     const play = ui.play ?? {};
     const ctx = {
       layer, at: new Map(), boxes: new Map(), lives: new Map(), stackAt: [], arrows: [], laid: 0, ask: ui.ask, picture: ui.picture, openZone: ui.openZone,
-      lit: play.lit ?? lights(ui.ask), marks: play.marks, litPlayers: play.litPlayers, onCard: play.onCard, onLook: ui.onLook, onPlayer: play.onPlayer, ghost: play.ghost, tips: play.tips,
+      lit: play.lit ?? lights(ui.ask), marks: play.marks, litPlayers: play.litPlayers, onCard: play.onCard, onPlayer: play.onPlayer, ghost: play.ghost, tips: play.tips,
       extraArrows: play.arrows, arrowsSeen: ui.arrowsSeen, byId: cardsOf(board), onItem: play.onItem, litItems: play.litItems,
       me: board?.me, awayText: ui.awayText, onRemove: ui.onRemove, stopsOf: ui.stopsOf, onStop: ui.onStop, onStopWindow: ui.openStops, scale: ui.scale ?? 1,
     };

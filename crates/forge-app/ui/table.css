@@ -139,4 +139,5 @@ body { --tt: 100ms; }
 .closeup-acts { position: absolute; left: 960px; top: 450px; width: 300px; transform: translateY(-50%); display: flex; flex-direction: column; align-items: center; gap: 14px; }
 .closeup-acts .act, .closeup-acts .second { position: relative; right: auto; bottom: auto; }
 .closeup-acts .second { height: auto; min-height: 36px; line-height: 1.2; }
-.card.lookable { cursor: pointer; }
+/* a card that is dragged to the battlefield to play it */
+.card.dragged { position: fixed; pointer-events: none; z-index: 3000; opacity: .9; transition: none; }

@@ -4,8 +4,8 @@
 "use strict";
 
 window.Raise = (() => {
-  // how much it grows, and by how many pixels at least (small cards) and at most (big ones)
-  const GROW = 0.15, LEAST = 14, MOST = 30;
+  // it grows to twice its size, but no wider than this, and by this many pixels at least (big cards)
+  const WIDEST = 360, LEAST = 14;
   const W = 1440, H = 900;
   const stage = document.getElementById("stage");
   const top = document.createElement("div");
@@ -20,7 +20,7 @@ window.Raise = (() => {
   // how a card of this size at this place (its middle, in the stage) is shown: how many times as big, and its middle,
   // moved so that all of it is in the window; `tapped` ones lie on their side. Only arithmetic (ui/raise.test.js)
   function place(x, y, w, h, tapped, edge = 8) {
-    const scale = (w + Math.min(MOST, Math.max(LEAST, w * GROW))) / w;
+    const scale = Math.max(w + LEAST, Math.min(2 * w, WIDEST)) / w;
     const [bw, bh] = tapped ? [h * scale, w * scale] : [w * scale, h * scale];
     const keep = (at, size, all) => (size + 2 * edge > all ? all / 2 : Math.min(all - edge - size / 2, Math.max(edge + size / 2, at)));
     return { scale, x: keep(x, bw, W), y: keep(y, bh, H) };
