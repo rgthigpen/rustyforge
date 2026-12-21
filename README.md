@@ -31,9 +31,9 @@ has to do what the Java code does, and `tools/lockstep.sh` checks that it does.
 
 ## Install
 
-The first release is not out yet. When it is, it will be on the
-[releases page](https://github.com/rgthigpen/rustyforge/releases): a `.dmg` for macOS, a setup
-program for Windows and an AppImage for Linux. The app brings its cards, and looks for a
+Download the newest version from the
+[latest release](https://github.com/rgthigpen/rustyforge/releases/latest): a `.dmg` for macOS
+(`aarch64` for Apple silicon, `x64` for Intel), a setup program for Windows and an AppImage for Linux. The app brings its cards, and looks for a
 newer version when it starts (it can be turned off in Settings). The installers are not signed with
 a paid certificate, so macOS and Windows ask you to confirm the first time: see
 [docs/RELEASING.md](docs/RELEASING.md).
