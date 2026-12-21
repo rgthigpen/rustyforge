@@ -19,7 +19,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "REPLACE-WITH-PUBLIC-KEY: see docs/RELEASING.md",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDMyNUFEMzJFRjRCM0FFOEYKUldTUHJyUDBMdE5hTWlYZ2ovR2NyalI4b2l4RGRHYlVDYXo2ZTZwcG00OWIrUUVIdllmT0NOVzMK",
       "endpoints": ["https://github.com/rgthigpen/rustyforge/releases/latest/download/latest.json"]
     }
   }
