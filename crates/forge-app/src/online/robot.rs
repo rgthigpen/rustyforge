@@ -15,6 +15,8 @@ pub struct Brain {
     again: (String, u32),
     /// Every question it was asked.
     pub asked: u64,
+    /// Takes back what it tries now and then ("Not yet"), and gives up paying by hand. Off, it never does.
+    pub cancels: bool,
 }
 
 /// Most actions at priority in one turn.
@@ -27,6 +29,7 @@ impl Brain {
             acted: HashMap::new(),
             again: (String::new(), 0),
             asked: 0,
+            cancels: false,
         }
     }
 
@@ -83,13 +86,24 @@ impl Brain {
         let (min, max) = (ask["min"].as_u64().unwrap_or(0) as usize, ask["max"].as_u64().unwrap_or(0) as usize);
         let turn = ask["board"]["turn"].as_u64().unwrap_or(0);
         if ask["trying"]["confirm"].as_bool() == Some(true) {
-            return if self.chance(8) { Reply::Cancel } else { Reply::Confirm };
+            return if self.cancels && self.chance(8) { Reply::Cancel } else { Reply::Confirm };
         }
         let refused = !ask["refusal"].is_null() || !ask["refused"].is_null();
         let tries = if refused && self.again.0 == kind { self.again.1 + 1 } else { 0 };
         self.again = (kind.to_owned(), tries);
         if ask["priority"].as_bool() == Some(true) {
             return self.priority(&choices, turn);
+        }
+        // paying by hand: a source of mana most of the time, Auto now and then, and rarely giving up
+        if kind == "PayMana" {
+            let at = |t: &str| choices.iter().position(|c| c["text"] == t);
+            let sources: Vec<usize> = (0..choices.len()).filter(|i| choices[*i]["kind"] == "mana").collect();
+            return Reply::Pick(vec![match (at("Auto"), at("Cancel")) {
+                (_, Some(cancel)) if self.cancels && self.chance(3) => cancel,
+                (Some(auto), _) if sources.is_empty() || self.chance(30) => auto,
+                _ if !sources.is_empty() => sources[self.below(sources.len())],
+                _ => 0,
+            }]);
         }
         match kind {
             "Attack" => return self.attack(&choices, tries),

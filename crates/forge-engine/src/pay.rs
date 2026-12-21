@@ -622,7 +622,18 @@ impl Game {
             return Ok(true);
         }
         let Some(helped) = self.assist(io, bill, &mut owed)? else { return Ok(false) };
-        let (spend, life) = if let Some(mut given) = io[self.who_decides(p)].payment(self, p, bill.source()) {
+        let by_hand = if io[self.who_decides(p)].pays_by_hand(self, p) {
+            match self.pay_by_hand(io, bill, &owed)? {
+                ByHand::Paid(spend, life) => Some((Some(spend), life)),
+                ByHand::Auto => None,
+                ByHand::Cancel => return Ok(false),
+            }
+        } else {
+            None
+        };
+        let (spend, life) = if let Some(paid) = by_hand {
+            paid
+        } else if let Some(mut given) = io[self.who_decides(p)].payment(self, p, bill.source()) {
             self.help(io, bill.source(), &given.helpers, &mut owed)?;
             if let (None, Some(left)) = (&given.spent, given.left) {
                 self.settle_uses(&mut given.uses, &owed, left, bill);
@@ -668,6 +679,35 @@ impl Game {
             self.lose_life(io, p, 2)?;
         }
         Ok(true)
+    }
+
+    /// Asks a person who pays by hand which mana ability to use next, until the mana they made pays what is owed: then
+    /// it is spent. "Auto" leaves the rest to the engine, "Cancel" gives up the spell or ability. Java: `InputPayMana`.
+    fn pay_by_hand(&mut self, io: Io<'_, '_>, bill: &Bill<'_>, owed: &Owed) -> Result<ByHand, Stop> {
+        let p = bill.payer;
+        let source = bill.source();
+        loop {
+            if let Some((spend, life)) = self.spend_from_pool(owed, bill, self.player(p).life) {
+                return Ok(ByHand::Paid(spend, life));
+            }
+            let mut choices: Vec<Choice> = self
+                .actions(p, true)
+                .into_iter()
+                .filter(|c| matches!(c, Choice::MakeMana(id, _) if *id != source))
+                .collect();
+            choices.push(Choice::Text(AUTO.to_owned()));
+            choices.push(Choice::Text(CANCEL.to_owned()));
+            let cost = owed_text(owed);
+            let picked =
+                self.ask_about(io, p, Question::PayMana(source), Some(source), choices.clone(), 1, 1, Some(cost))?;
+            match picked.first().and_then(|i| choices.get(*i)) {
+                Some(Choice::MakeMana(id, i)) => {
+                    self.make_mana(io, p, *id, *i)?;
+                }
+                Some(Choice::Text(t)) if t == AUTO => return Ok(ByHand::Auto),
+                _ => return Ok(ByHand::Cancel),
+            }
+        }
     }
 
     /// Taps or exiles what helps to pay: for a symbol, or for generic mana.
@@ -1563,4 +1603,23 @@ fn distinct(wanted: &[(Vec<CardId>, usize)], used: &mut Vec<CardId>) -> bool {
         used.pop();
         fits
     })
+}
+
+/// How paying by hand ended.
+enum ByHand {
+    /// The mana that was made pays it, spent like this, with this much life for black mana.
+    Paid(Spend, i32),
+    Auto,
+    Cancel,
+}
+
+use crate::decide::{PAY_AUTO as AUTO, PAY_CANCEL as CANCEL};
+
+/// What is owed, in mana symbols, as the question says it.
+fn owed_text(owed: &Owed) -> String {
+    let mut out: String = owed.symbols.iter().map(ToString::to_string).collect();
+    if owed.generic > 0 || out.is_empty() {
+        out.insert_str(0, &format!("{{{}}}", owed.generic));
+    }
+    out
 }

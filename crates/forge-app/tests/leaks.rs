@@ -14,13 +14,37 @@ use support::*;
 /// The problems, what came up, messages by kind (how many, how many bytes), and all the bytes.
 type Found = (Vec<String>, BTreeMap<&'static str, u64>, BTreeMap<String, (u64, u64)>, u64);
 
-pub fn run(games: usize, threads: usize, offset: usize) -> Found {
+/// `careful`: the people take answers back, give up what they try, pay by hand and are stopped for what is cast, which
+/// makes many more questions; otherwise they do none of it, and the games go quickly.
+pub fn run(games: usize, threads: usize, offset: usize, careful: bool) -> Found {
     let world = world().expect("cards");
     let next = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let found = shared((Vec::new(), BTreeMap::new(), BTreeMap::<String, (u64, u64)>::new(), 0u64));
+    // the games that are being played, and since when: every minute, those that take long are named (--nocapture)
+    let running = shared(BTreeMap::<i64, (std::time::Instant, Kind)>::new());
+    let over = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let watcher = {
+        let (running, over) = (Arc::clone(&running), Arc::clone(&over));
+        std::thread::spawn(move || {
+            let mut since = std::time::Instant::now();
+            while !over.load(std::sync::atomic::Ordering::SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                if since.elapsed() < std::time::Duration::from_secs(60) {
+                    continue;
+                }
+                since = std::time::Instant::now();
+                for (seed, (began, kind)) in running.lock().unwrap().iter() {
+                    if began.elapsed() > std::time::Duration::from_secs(120) {
+                        eprintln!("still playing game {seed} {kind:?} after {:.0?}", began.elapsed());
+                    }
+                }
+            }
+        })
+    };
     let mut hs = Vec::new();
     for _ in 0..threads {
         let (world, next, found) = (Arc::clone(&world), Arc::clone(&next), Arc::clone(&found));
+        let running = Arc::clone(&running);
         hs.push(std::thread::spawn(move || {
             loop {
                 let g = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -28,6 +52,12 @@ pub fn run(games: usize, threads: usize, offset: usize) -> Found {
                     break;
                 }
                 let seed = (offset + g) as i64 + 1;
+                // one game alone, to look at it: `LEAK_ONLY=seed`
+                if std::env::var("LEAK_ONLY").ok().and_then(|v| v.parse::<i64>().ok()).is_some_and(|only| only != seed)
+                {
+                    continue;
+                }
+                let began = std::time::Instant::now();
                 // most are duels; every fourth is Commander with four people
                 let four = g % 4 == 3;
                 let (kind, names): (Kind, Vec<&str>) = if four {
@@ -35,6 +65,8 @@ pub fn run(games: usize, threads: usize, offset: usize) -> Found {
                 } else {
                     (Kind::Duel, vec!["Ann", "Bo"])
                 };
+                eprintln!("start game {seed} {kind:?}");
+                running.lock().unwrap().insert(seed, (began, kind));
                 let dog = Arc::new(Watchdog::new(&world, vec![true; names.len()]));
                 let cfg = config(kind, names.len(), &[], 1, Some(dog.clone()));
                 let w2 = Arc::clone(&world);
@@ -46,10 +78,13 @@ pub fn run(games: usize, threads: usize, offset: usize) -> Found {
                     move |i, o| {
                         // a game can end up with thousands of tokens, and is slow then
                         o.patience = std::time::Duration::from_secs(300);
-                        // the first person takes answers back now and then, which plays the game again: nothing more may be
-                        // sent then either
-                        if i == 0 {
-                            o.undo_every = Some(7);
+                        if careful {
+                            // the first person takes answers back now and then, which plays the game again: nothing more
+                            // may be sent then either
+                            if i == 0 {
+                                o.undo_every = Some(7);
+                            }
+                            (o.pays_by_hand, o.stops_for_stack, o.cancels) = (true, true, true);
                         }
                         if kind == Kind::Duel {
                             let themed = themed_deck(&w2, (seed as u64) * 4 + i as u64);
@@ -62,6 +97,10 @@ pub fn run(games: usize, threads: usize, offset: usize) -> Found {
                     },
                     |_, _| {},
                 );
+                // with --nocapture: which games took long
+                running.lock().unwrap().remove(&seed);
+                let questions: u64 = reports.iter().map(|r| r.questions).sum();
+                eprintln!("game {seed} {kind:?} {:.0?} {questions} questions", began.elapsed());
                 let mut f = found.lock().unwrap();
                 for r in &reports {
                     if r.overs.is_empty() {
@@ -96,6 +135,8 @@ pub fn run(games: usize, threads: usize, offset: usize) -> Found {
     for h in hs {
         h.join().expect("a game thread");
     }
+    over.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _ = watcher.join();
     let f = Arc::try_unwrap(found).unwrap_or_else(|_| panic!("a thread is still at it")).into_inner().unwrap();
     (f.0, f.1, f.2, f.3)
 }
@@ -129,7 +170,7 @@ fn nothing_hidden_is_sent() {
     let n = games();
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
     let offset: usize = std::env::var("LEAK_OFFSET").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
-    let (bad, counts, messages, bytes) = run(n, threads, offset);
+    let (bad, counts, messages, bytes) = run(n, threads, offset, false);
     eprintln!("{n} games, {bytes} bytes to people");
     for (k, v) in &counts {
         eprintln!("  {v:>8}  {k}");
@@ -147,4 +188,20 @@ fn nothing_hidden_is_sent() {
             assert!(counts.get(m).is_some_and(|c| *c > 0), "never came up: {m}");
         }
     }
+}
+
+/// The same with people who take answers back, give up what they try, pay mana by hand and are stopped for what the
+/// others cast: what those questions send is checked too. `LEAK_CAREFUL` games, 8 by default.
+#[test]
+fn nothing_hidden_is_sent_while_taking_back_and_paying_by_hand() {
+    if world().is_none() {
+        return eprintln!("no cards here");
+    }
+    let n = std::env::var("LEAK_CAREFUL").ok().and_then(|v| v.parse().ok()).unwrap_or(8);
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
+    let offset: usize = std::env::var("LEAK_OFFSET").ok().and_then(|v| v.parse().ok()).unwrap_or(0) + 50_000;
+    let (bad, _, _, bytes) = run(n, threads, offset, true);
+    eprintln!("{n} careful games, {bytes} bytes to people");
+    let shown: Vec<_> = bad.iter().take(25).collect();
+    assert!(bad.is_empty(), "{} problems, such as {shown:#?}", bad.len());
 }

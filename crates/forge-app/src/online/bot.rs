@@ -41,6 +41,12 @@ pub struct Options {
     pub undo_every: Option<u64>,
     /// What it says when somebody else asks to take an answer back.
     pub allows_undo: bool,
+    /// Without `prefs`: pays mana by hand, and is stopped for what an opponent puts on the stack. Both make many
+    /// more questions, so a test asks for them only where they are what it is about.
+    pub pays_by_hand: bool,
+    pub stops_for_stack: bool,
+    /// Takes back what it tries now and then, and gives up paying (`Brain::cancels`).
+    pub cancels: bool,
 }
 
 impl Options {
@@ -58,6 +64,9 @@ impl Options {
             reads_log: false,
             undo_every: None,
             allows_undo: true,
+            pays_by_hand: false,
+            stops_for_stack: false,
+            cancels: false,
         }
     }
 }
@@ -105,6 +114,7 @@ pub fn run(link: Arc<dyn Link>, mut o: Options) -> Report {
         return Report { ended: "no link".into(), ..Report::default() };
     };
     let mut brain = Brain::new(o.seed);
+    brain.cancels = o.cancels;
     let mut report = Report::default();
     let mut last_q = 0u64;
     let mut conceded = false;
@@ -174,9 +184,8 @@ pub fn run(link: Arc<dyn Link>, mut o: Options) -> Report {
             }
             Event::Welcome { name, .. } => {
                 report.name = name;
-                if let Some(p) = o.prefs.clone() {
-                    client.prefs(p);
-                }
+                let quick = Prefs { pay_by_hand: o.pays_by_hand, stack_stop: o.stops_for_stack, ..Prefs::default() };
+                client.prefs(o.prefs.clone().unwrap_or(quick));
                 client.deck(&o.deck);
             }
             Event::Verdict { ok, short, long } => {

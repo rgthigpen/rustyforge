@@ -661,6 +661,10 @@ fn ask_in(eyes: &Eyes, d: &Decision, refusal: Option<String>) -> Value {
         Question::PayAttack(id) => {
             extra.insert("cost".into(), json!(combat_cost(game, id)));
         }
+        // what is still owed, in mana symbols
+        Question::PayMana(_) => {
+            extra.insert("cost".into(), json!(d.about));
+        }
         // the attacker, and the creature it deals damage to
         Question::CombatDamage(from, to) => {
             extra.insert("from".into(), json!(eyes.num(from)));

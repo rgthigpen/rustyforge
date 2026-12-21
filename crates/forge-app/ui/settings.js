@@ -303,6 +303,11 @@ window.Settings = (() => {
     row(layer, "only mana abilities", x, y, lw, [["pass", !s.mana_stop, () => change({ mana_stop: false })], ["stop", s.mana_stop, () => change({ mana_stop: true })]]);
     row(layer, "wait before passing", x, y + 46, lw, [[0, "no"], [500, "½ s"], [1000, "1 s"], [2000, "2 s"]].map(([ms, text]) => [text, s.wait_ms === ms, () => change({ wait_ms: ms })]));
     row(layer, "passing a spell", x2, y2, lw2, [["ask first", s.ask_pass, () => change({ ask_pass: true })], ["just pass", !s.ask_pass, () => change({ ask_pass: false })]]);
+    // only on the Playing page, where there is room beside the first column
+    const stackStop = s.stack_stop !== false;
+    if (full) row(layer, "their spells", x + 380, y, 140, [["stop", stackStop, () => change({ stack_stop: true })], ["pass", !stackStop, () => change({ stack_stop: false })]]);
+    const byHand = s.pay_by_hand !== false;
+    if (full) row(layer, "paying mana", x + 380, y + 46, 140, [["tap", byHand, () => change({ pay_by_hand: true })], ["auto", !byHand, () => change({ pay_by_hand: false })]]);
     row(layer, "try first", x2, y2 + 46, lw2, [["yes", s.try_first, () => change({ try_first: true })], ["no", !s.try_first, () => change({ try_first: false })]]);
     const others = full ? ["Vancouver", "Paris", "Original", "Houston"].map((m) => [m, false, null, true]) : [];
     row(layer, "mulligan", x2, y2 + 92, lw2, [["London", true, () => change({ mulligan: "london" })], ...others], small(full ? "later" : "others later"));

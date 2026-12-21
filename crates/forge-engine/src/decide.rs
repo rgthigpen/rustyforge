@@ -9,10 +9,17 @@ use crate::mana::ManaUse;
 use crate::rules::{Extra, Special, Way, Zone};
 use crate::state::{CardId, Game, PlayerId, Target};
 
+/// The words of the choices of [`Question::PayMana`] that are not mana abilities.
+pub const PAY_AUTO: &str = "Auto";
+pub const PAY_CANCEL: &str = "Cancel";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Question {
     /// What to do with priority.
     Priority,
+    /// Which mana ability to use next to pay for this card or its ability, or to pay the rest by itself ("Auto"), or
+    /// to give up paying ("Cancel"). For a player who pays by hand ([`Agent::pays_by_hand`]). Java: `InputPayMana`.
+    PayMana(CardId),
     Mulligan,
     /// Cards to put on the bottom after a mulligan.
     Bottom,
@@ -414,6 +421,12 @@ pub trait Agent {
     /// allows; it is there to follow a game in which Forge's AI did that.
     fn stacked(&mut self, _game: &Game, _player: PlayerId) -> Option<i32> {
         None
+    }
+
+    /// Whether this player pays mana by hand: asked [`Question::PayMana`] until what they made pays the cost, as Java
+    /// asks a person (`InputPayMana`). Otherwise the engine works out what to tap.
+    fn pays_by_hand(&mut self, _game: &Game, _player: PlayerId) -> bool {
+        false
     }
 
     /// How this player pays the mana for a card or one of its abilities, or `None` to leave it to the

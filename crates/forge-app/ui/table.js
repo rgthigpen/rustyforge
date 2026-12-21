@@ -180,8 +180,13 @@ window.Table = (() => {
     const act = c.id != null && !o.still ? ctx.onCard?.(c.id) : null;
     if (act) {
       e.classList.add("can");
-      e.onclick = (ev) => { ev.stopPropagation(); act(c.id, ev); };
+      e.onclick = (ev) => { ev.stopPropagation(); act(c.id, ev, c); };
     } else if (o.onclick) e.onclick = o.onclick;
+    // a click that means nothing else looks at the card closely (app.js)
+    else if (ctx.onLook && !o.still && !o.bare && c.name && !c.hidden) {
+      e.classList.add("lookable");
+      e.onclick = (ev) => { ev.stopPropagation(); ctx.onLook(c, ev); };
+    }
     ctx.layer.append(e);
     if (c.id != null && !ctx.at.has(c.id)) ctx.at.set(c.id, [o.x + size / 2, o.y + h / 2]);
     return e;
@@ -866,7 +871,7 @@ window.Table = (() => {
     const play = ui.play ?? {};
     const ctx = {
       layer, at: new Map(), boxes: new Map(), lives: new Map(), stackAt: [], arrows: [], laid: 0, ask: ui.ask, picture: ui.picture, openZone: ui.openZone,
-      lit: play.lit ?? lights(ui.ask), marks: play.marks, litPlayers: play.litPlayers, onCard: play.onCard, onPlayer: play.onPlayer, ghost: play.ghost, tips: play.tips,
+      lit: play.lit ?? lights(ui.ask), marks: play.marks, litPlayers: play.litPlayers, onCard: play.onCard, onLook: ui.onLook, onPlayer: play.onPlayer, ghost: play.ghost, tips: play.tips,
       extraArrows: play.arrows, arrowsSeen: ui.arrowsSeen, byId: cardsOf(board), onItem: play.onItem, litItems: play.litItems,
       me: board?.me, awayText: ui.awayText, onRemove: ui.onRemove, stopsOf: ui.stopsOf, onStop: ui.onStop, onStopWindow: ui.openStops, scale: ui.scale ?? 1,
     };

@@ -1285,7 +1285,7 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
 name = "forge-ai"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "forge-ai-base",
  "forge-cards",
@@ -1294,7 +1294,7 @@ dependencies = [
 
 [[package]]
 name = "forge-ai-base"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "forge-cards",
  "forge-engine",
@@ -1302,7 +1302,7 @@ dependencies = [
 
 [[package]]
 name = "forge-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "arboard",
  "forge-ai",
@@ -1323,11 +1323,11 @@ dependencies = [
 
 [[package]]
 name = "forge-cards"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "forge-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "forge-ai",
  "forge-ai-base",
@@ -1337,7 +1337,7 @@ dependencies = [
 
 [[package]]
 name = "forge-engine"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chacha20",
  "forge-cards",
@@ -1346,7 +1346,7 @@ dependencies = [
 
 [[package]]
 name = "forge-net"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "argon2",
  "getrandom 0.4.4",

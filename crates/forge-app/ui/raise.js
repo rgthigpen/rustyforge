@@ -64,7 +64,7 @@ window.Raise = (() => {
   // the card under the mouse, if there is one and nothing is being dragged
   function look(again) {
     const hit = mouse && !mouse.down ? document.elementFromPoint(mouse.x, mouse.y)?.closest(".card") : null;
-    if (!hit || !stage.contains(hit)) { if (on) lower(true); return; }
+    if (!hit || !stage.contains(hit) || hit.closest(".closeup")) { if (on) lower(true); return; }
     if (hit !== on || again) raise(hit);
   }
 

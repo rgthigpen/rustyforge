@@ -132,3 +132,11 @@ body[data-sick=marked] .card .sickmark { display: block; }
 /* how long what the mouse points at takes to react: motion.js (the setting "moves"); none for reduced motion */
 body { --tt: 100ms; }
 @media (prefers-reduced-motion: reduce) { body { --tt: 0s !important; } }
+
+/* a card looked at closely: big in the middle over the table, its actions beside it */
+.closeup { position: absolute; inset: 0; background: rgba(6, 7, 8, .62); }
+.closeup .card.big { box-shadow: 0 0 0 3px #0b0c0e, 0 18px 60px rgba(0, 0, 0, .8); }
+.closeup-acts { position: absolute; left: 960px; top: 450px; width: 300px; transform: translateY(-50%); display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.closeup-acts .act, .closeup-acts .second { position: relative; right: auto; bottom: auto; }
+.closeup-acts .second { height: auto; min-height: 36px; line-height: 1.2; }
+.card.lookable { cursor: pointer; }

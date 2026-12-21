@@ -134,6 +134,9 @@ pub struct Seat {
     /// looked, to forget what it kept of the game before.
     undo: Arc<Undo>,
     generation: u32,
+    /// The last thing of an opponent on the stack that this person was stopped for (`Settings::stack_stop`): how
+    /// deep the stack was and what it came from.
+    shown_top: Option<(usize, forge_engine::state::Obj)>,
 }
 
 /// What a seat is made from.
@@ -201,6 +204,7 @@ impl Seat {
             settings: w.settings,
             undo: w.undo,
             generation: 0,
+            shown_top: None,
         }
     }
 
@@ -218,6 +222,18 @@ impl Seat {
             stop: self.stops.lock().is_ok_and(|s| s.stops_at(usize::from(game.active.0), game.phase)),
         };
         stops::quiet(&facts, &self.settings())
+    }
+
+    /// Whether this person is to be stopped for what is on top of the stack: an opponent's spell or ability that they
+    /// were not stopped for yet (`Settings::stack_stop`). Each is stopped for once.
+    fn stops_for_stack(&mut self, game: &Game) -> bool {
+        let Some(top) = game.stack.last() else { return false };
+        let here = (game.stack.len(), top.ctx.source.obj);
+        if top.ctx.you == self.me || self.shown_top == Some(here) || !self.settings().stack_stop {
+            return false;
+        }
+        self.shown_top = Some(here);
+        true
     }
 
     /// Waits before priority is passed without asking, so that the turn can be followed.
@@ -493,6 +509,10 @@ impl Agent for Seat {
         true
     }
 
+    fn pays_by_hand(&mut self, _game: &Game, _p: PlayerId) -> bool {
+        !self.done() && self.settings().pay_by_hand
+    }
+
     fn concedes(&mut self, _game: &Game, _p: PlayerId) -> bool {
         self.ctl.conceded.load(Ordering::SeqCst)
     }
@@ -520,7 +540,7 @@ impl Agent for Seat {
             (Question::Block(_), None) => {}
             _ => self.blocks = None,
         }
-        if d.question == Question::Priority && self.quiet(game, d) {
+        if d.question == Question::Priority && self.quiet(game, d) && !self.stops_for_stack(game) {
             self.table.watch(game, None);
             self.wait();
             return vec![0];
@@ -602,6 +622,30 @@ impl Agent for Seat {
     fn settled(&mut self, game: &Game, _d: &Decision, _answer: &[usize]) {
         self.table.observe(game);
     }
+
+    /// With nothing to do but pass, the engine passes without asking: what an opponent put on the stack is shown
+    /// until it is clicked away all the same (`Settings::stack_stop`).
+    fn has_priority(&mut self, game: &Game, player: PlayerId, choices: &[Choice]) -> bool {
+        if player == self.me && choices.len() == 1 && !self.done() && self.stops_for_stack(game) {
+            self.table.observe(game);
+            let d = Decision {
+                player,
+                question: Question::Priority,
+                source: None,
+                choices: choices.to_vec(),
+                min: 1,
+                max: 1,
+                about: None,
+            };
+            let mut ask = self.question(game, &d);
+            // only shown: there is no answer to take back
+            ask.as_object_mut().map(|a| a.remove("undo"));
+            self.show(game, ask);
+            self.table.watch(game, Some(self.me));
+            let _ = self.waiting(Some(game));
+        }
+        false
+    }
 }
 
 /// The player at the window while an action is tried: the questions go to the window as usual, with what is being
@@ -621,6 +665,10 @@ impl Agent for Trying<'_> {
         self.seat.refused(game, why)
     }
 
+    fn pays_by_hand(&mut self, game: &Game, p: PlayerId) -> bool {
+        self.seat.pays_by_hand(game, p)
+    }
+
     fn decide(&mut self, game: &Game, d: &Decision) -> Vec<usize> {
         if self.seat.stop.load(Ordering::SeqCst) {
             return give_up();
@@ -633,6 +681,16 @@ impl Agent for Trying<'_> {
         loop {
             // the others are not told how the table is on a copy of the game, where the action is done
             match self.seat.waiting(None) {
+                // giving up paying takes the action back, as "Not yet" does
+                Waited::Reply(Reply::Pick(answer))
+                    if matches!(d.question, Question::PayMana(_))
+                        && answer.len() == 1
+                        && d.choices.get(answer[0])
+                            == Some(&Choice::Text(forge_engine::decide::PAY_CANCEL.to_owned())) =>
+                {
+                    *self.cancelled = true;
+                    return give_up();
+                }
                 Waited::Reply(Reply::Pick(answer)) if d.allows(&answer) => {
                     if matches!(d.question, Question::Target { .. }) {
                         self.aims.extend(answer.iter().map(|i| d.choices[*i].clone()));

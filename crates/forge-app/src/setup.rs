@@ -132,6 +132,10 @@ pub struct Settings {
     pub wait_ms: u32,
     /// Passing with a spell that could still be cast asks first.
     pub ask_pass: bool,
+    /// What an opponent puts on the stack is shown, and waits for a click, even when nothing can be done about it.
+    pub stack_stop: bool,
+    /// Mana is paid by tapping what to pay with, one after the other, or `Auto`; otherwise always as the engine finds.
+    pub pay_by_hand: bool,
     /// What is chosen is tried on a copy of the game, and shown before it is done.
     pub try_first: bool,
     pub mulligan: String,
@@ -173,6 +177,8 @@ impl Default for Settings {
             mana_stop: true,
             wait_ms: 0,
             ask_pass: true,
+            stack_stop: true,
+            pay_by_hand: true,
             try_first: true,
             mulligan: text("london"),
             keys: BTreeMap::new(),

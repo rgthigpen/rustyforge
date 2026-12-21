@@ -30,6 +30,7 @@ enum Step {
     Priority(bool),
     Concedes(bool),
     Refused(Then),
+    ByHand(bool),
 }
 
 /// Where a person was asked something by hand, and what they knew then.
@@ -123,16 +124,26 @@ impl Undo {
         }
     }
 
-    /// Whether an answer is to be taken back: then everything after it is forgotten, and the game is to be played
-    /// again up to it.
-    pub fn rewind(&self) -> bool {
+    /// The step at which an answer is to be taken back, if one is: then everything after it is forgotten, and the
+    /// game is to be played again up to it, from the beginning unless [`Undo::from_step`] says otherwise.
+    pub fn rewind(&self) -> Option<usize> {
         let mut j = self.journal();
-        let Some(cut) = j.wanted.take() else { return false };
+        let cut = j.wanted.take()?;
         j.steps.truncate(cut);
         j.points.retain(|p| p.at < cut);
         (j.next, j.until, j.open) = (0, cut, None);
         j.generation += 1;
-        true
+        Some(cut)
+    }
+
+    /// The game is played again from a copy that was made after this many steps, not from the beginning.
+    pub fn from_step(&self, step: usize) {
+        self.journal().next = step;
+    }
+
+    /// How many steps were written down.
+    pub fn steps(&self) -> usize {
+        self.journal().steps.len()
     }
 
     /// The next step while the game is played again. `None` once it is live: the first time, what was told of the log
@@ -231,6 +242,17 @@ impl Agent for Kept {
 
     fn offer_mana(&self) -> bool {
         self.inner.offer_mana()
+    }
+
+    fn pays_by_hand(&mut self, game: &Game, player: PlayerId) -> bool {
+        match self.undo.replayed(game, &self.table) {
+            Some(Step::ByHand(b)) => return b,
+            Some(_) => self.undo.astray(),
+            None => {}
+        }
+        let b = self.inner.pays_by_hand(game, player);
+        self.undo.record(Step::ByHand(b));
+        b
     }
 
     fn settled(&mut self, game: &Game, d: &Decision, answer: &[usize]) {

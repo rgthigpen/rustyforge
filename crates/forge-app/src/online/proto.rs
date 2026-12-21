@@ -12,7 +12,7 @@ use crate::seat::Reply;
 use crate::setup::{Settings, StopSet};
 
 /// The version of these messages.
-pub const PROTOCOL: u32 = 4;
+pub const PROTOCOL: u32 = 5;
 
 /// A client may send this many messages that are not understood or not allowed; the next one drops it.
 pub const MOST_BAD: u32 = 36;
@@ -110,6 +110,10 @@ pub struct Prefs {
     pub mana_stop: bool,
     /// Passing with a spell that could still be cast asks first.
     pub ask_pass: bool,
+    /// What an opponent puts on the stack is shown, even when nothing can be done about it.
+    pub stack_stop: bool,
+    /// Mana is paid by tapping what to pay with, or found by the engine.
+    pub pay_by_hand: bool,
     /// What is chosen is tried on a copy of the game, and shown before it is done.
     pub try_first: bool,
 }
@@ -127,6 +131,8 @@ impl Prefs {
             stops_theirs: s.stops_theirs,
             mana_stop: s.mana_stop,
             ask_pass: s.ask_pass,
+            stack_stop: s.stack_stop,
+            pay_by_hand: s.pay_by_hand,
             try_first: s.try_first,
         }
     }
@@ -137,6 +143,8 @@ impl Prefs {
         s.stops_theirs = self.stops_theirs;
         s.mana_stop = self.mana_stop;
         s.ask_pass = self.ask_pass;
+        s.stack_stop = self.stack_stop;
+        s.pay_by_hand = self.pay_by_hand;
         s.try_first = self.try_first;
         s.wait_ms = 0;
     }

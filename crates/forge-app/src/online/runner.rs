@@ -1,7 +1,7 @@
 //! Plays one game of a match, for any mix of people on the window or on the internet and computers. The caller gives it
 //! its own thread (the engine wants a big stack) and does what comes after: counting the game, telling everybody.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
@@ -131,6 +131,9 @@ impl Agent for Paced {
     }
 }
 
+/// How many copies of the game are kept, one as each of the last turns began, to take answers back from.
+const COPIES: usize = 4;
+
 /// The printing of each card of the decks, by seat.
 fn printings(entries: &[Entry]) -> Vec<Printings> {
     entries
@@ -203,12 +206,43 @@ pub fn play(world: &World, plan: Plan) -> Result<Option<Finished>, String> {
             Box::new(kept) as Box<dyn Agent>
         })
         .collect();
-    let mut result = game.play(&mut agents, u32::MAX);
-    // an answer was taken back: the game is begun anew and played up to it
-    while !stop.load(Ordering::SeqCst) && undo.rewind() {
-        game = begin()?;
-        result = game.play(&mut agents, u32::MAX);
-    }
+    // one turn after the other, with a copy of the game as each of the last turns began: an answer that is taken back
+    // is played again up to from the copy before it, not from the beginning (`crate::undo`)
+    let mut copies: VecDeque<(Game, usize)> = VecDeque::new();
+    let mut fresh = true;
+    let result = loop {
+        let result = if fresh { game.play(&mut agents, 1) } else { game.resume(&mut agents, game.turn + 1) };
+        if stop.load(Ordering::SeqCst) {
+            break result;
+        }
+        if let Some(cut) = undo.rewind() {
+            while copies.back().is_some_and(|(_, step)| *step > cut) {
+                copies.pop_back();
+            }
+            match copies.back() {
+                Some((copy, step)) => {
+                    game = copy.clone();
+                    undo.from_step(*step);
+                    fresh = false;
+                }
+                None => {
+                    game = begin()?;
+                    fresh = true;
+                }
+            }
+            continue;
+        }
+        match result {
+            Ok(Outcome::TurnLimit) => {
+                copies.push_back((game.clone(), undo.steps()));
+                if copies.len() > COPIES {
+                    copies.pop_front();
+                }
+                fresh = false;
+            }
+            other => break other,
+        }
+    };
     if stop.load(Ordering::SeqCst) {
         return Ok(None);
     }

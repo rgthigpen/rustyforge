@@ -28,6 +28,9 @@
     flash: 0,
     // the card whose ways to be played are shown next to it
     ways: null,
+    // the card looked at closely: { id, c } (its face as it was clicked)
+    close: null,
+    onLook: (c) => lookAt(c),
     play: null,
     // the menu screen in front of the table (menus.js), or null for the table
     screen: "main",
@@ -97,6 +100,7 @@
     ui.plan = [];
     ui.many = null;
     ui.ways = null;
+    ui.close = null;
     ui.zone = null;
     ui.peek = false;
     draw();
@@ -152,6 +156,7 @@
   function shape(a) {
     if (!a) return null;
     if (a.priority) return "priority";
+    if (a.asks === "PayMana") return "pay";
     if (a.asks === "Attack") return "attack";
     if (a.asks === "Block" && a.blocks) return "block";
     const cs = a.choices, n = cs.length;
@@ -213,13 +218,10 @@
       out.onCard = (id) => {
         const list = byCard.get(id);
         if (!list) return null;
-        return () => {
+        return (_, __, c) => {
           // the card that is tried, clicked again, is done
           if (t?.confirm && t.preview.card === id) return confirm();
-          if (list.length === 1) return reply([list[0].i]);
-          ui.ways = ui.ways === id ? null : id;
-          ui.zone = null;
-          draw();
+          lookAt(c ?? faceOf({ card: id }) ?? { id });
         };
       };
       if (t?.confirm) {
@@ -238,6 +240,15 @@
         if (pv.item) out.ghost = { card: pv.item.card, targets: pv.item.targets };
         for (const aim of pv.item?.targets ?? []) if (aim.player != null) out.litPlayers.set(aim.player, "target");
       }
+      return out;
+    }
+    // paying by hand: what makes mana is lit, and a click taps it
+    if (a.asks === "PayMana") {
+      const byCard = new Map();
+      for (const c of a.choices) if (c.card != null && c.kind === "mana" && !byCard.has(c.card)) byCard.set(c.card, c);
+      for (const id of byCard.keys()) out.lit.set(id, "usable");
+      if (a.source?.id != null) out.lit.set(a.source.id, "target");
+      out.onCard = (id) => (byCard.has(id) ? () => reply([byCard.get(id).i]) : null);
       return out;
     }
     // a spell that an effect casts chooses its targets too, with no way back
@@ -872,6 +883,15 @@
       case "block":
         panel.append(act("Block", () => ui.plan.length && sent("block", { pairs: ui.plan.slice() }), ui.plan.length > 0), second("No blocks", () => sent("block", { pairs: [] })));
         return panel;
+      case "pay": {
+        // what is still owed; the rest is clicked on the table, or left to Auto
+        const owed = el("div", "question");
+        owed.append(rich(a.cost ?? "", 26));
+        words.append(owed);
+        const auto = cs.find((c) => c.text === "Auto"), cancel = cs.find((c) => c.text === "Cancel");
+        panel.append(act("Auto", () => reply([auto.i])), second("Cancel", () => reply([cancel.i])));
+        return done();
+      }
       case "mulligan":
         // Yes is to take a mulligan
         panel.append(act("Keep", () => reply([1])), second("Mulligan", () => reply([0])));
@@ -1038,6 +1058,76 @@
     panel.append(act(LABEL[a.asks] ?? String(n), () => reply([a.choices.find((c) => c.n === ui.n).i])));
   }
 
+
+  // ---- a card looked at closely ---------------------------------------------------------------------------------
+
+  const DOUBLE = 350, SLOWEST = 900;
+  let firstLook = null;
+
+  // what the question lets be done with a card right now: its choices, mana last
+  function actionsOf(id) {
+    const a = ui.ask;
+    if (!a?.priority || a.trying) return [];
+    return a.choices.filter((c) => c.card === id && ["play", "cast", "activate", "special", "mana"].includes(c.kind))
+      .sort((x, y) => (x.kind === "mana") - (y.kind === "mana"));
+  }
+
+  function lookAt(c) {
+    ui.close = { id: c.id, c: { ...c, tapped: false } };
+    firstLook = { id: c.id, at: performance.now() };
+    draw();
+  }
+
+  // a second click right after the first, which landed on the close-up: do the card's first action, or leave it
+  function doubled() {
+    const id = ui.close.id;
+    const list = actionsOf(id);
+    const inHand = (ui.board?.players ?? []).some((p) => p.me && (p.hand_cards ?? []).some((x) => x.id === id));
+    const one = inHand ? list[0] : list.length === 1 ? list[0] : null;
+    firstLook = null;
+    if (one) return reply([one.i]);
+    if (!list.length) { ui.close = null; draw(); }
+  }
+
+  window.addEventListener("click", (e) => {
+    if (!firstLook || !ui.close || !e.target.closest?.(".closeup") || e.target.closest(".closeup button")) return;
+    const gap = performance.now() - firstLook.at;
+    if (!(gap < DOUBLE || (e.detail === 2 && gap < SLOWEST))) { firstLook = null; return; }
+    e.stopPropagation();
+    doubled();
+  }, true);
+
+  // the card big in the middle, over the table, with what can be done with it
+  function closeUp() {
+    if (!ui.close) return [];
+    const shut = () => { ui.close = null; firstLook = null; draw(); };
+    const box = el("div", "closeup", { zIndex: 1800 });
+    box.onclick = shut;
+    const size = 400;
+    const ctx = { layer: box, at: new Map(), lit: new Map(), marks: new Map(), tips: new Map(), picture: ui.picture, onCard: null };
+    const c = faceOf({ card: ui.close.id }) ?? ui.close.c;
+    const e = window.Table.card({ ...c, tapped: false, sick: false }, size, { x: 720 - size / 2, y: 450 - size * 0.7, upright: true, still: true }, ctx);
+    delete e.dataset.id;
+    e.removeAttribute("title");
+    e.classList.add("big");
+    e.onclick = (ev) => ev.stopPropagation();
+    const list = actionsOf(ui.close.id);
+    if (list.length) {
+      const acts = el("div", "closeup-acts");
+      // the molten button says what it does in one word; the others are their own text, with the mana symbols drawn
+      const VERB = { play: "Play", cast: "Cast", activate: "Use", special: "Use", mana: "Tap" };
+      const said = (x) => { const w = String(x.way ?? x.text); return w.length > 40 ? w.slice(0, 39).trimEnd() + "…" : w; };
+      const underlined = (x) => { const b = el("button", "second"); b.append(rich(said(x), 20)); return b; };
+      list.forEach((x, k) => {
+        const b = k === 0 ? act(VERB[x.kind] ?? "Use", () => reply([x.i])) : underlined(x);
+        b.title = x.text;
+        b.onclick = (ev) => { ev.stopPropagation(); reply([x.i]); };
+        acts.append(b);
+      });
+      box.append(acts);
+    }
+    return [box];
+  }
 
   // the ways a card can be played or used, next to it
   function waysOf(ctx) {
@@ -1392,6 +1482,7 @@
 
   function drawScreen() {
     if (ui.screen) {
+      ui.close = null;
       before = null;
       ui.arrowsSeen = null;
       window.Menus.draw(stage, host);
@@ -1403,7 +1494,7 @@
     drawn = window.Table.draw(stage, ui);
     aim.replaceChildren();
     const spread = spreadView();
-    stage.append(aim, ...(spread ? [spread] : []), askPanel(), ...waysOf(drawn), ...corner());
+    stage.append(aim, ...(spread ? [spread] : []), askPanel(), ...waysOf(drawn), ...corner(), ...closeUp());
     if (ui.over) {
       // who won, struck across the table
       stage.append(el("div", "banner whose" + (ui.won ? " won" : ""), { zIndex: 1700 }, ui.over.replace(/\.$/, "")));
@@ -1580,10 +1671,11 @@
     }
     if (does("molten") && ui.log) return;
     if (does("molten")) {
-      const button = stage.querySelector("#ask .act:not([disabled])");
+      const button = stage.querySelector((ui.close ? ".closeup" : "#ask") + " .act:not([disabled])");
       if (button) { e.preventDefault(); button.click(); }
     } else if (does("back")) {
-      if (ui.many) { ui.many = null; draw(); }
+      if (ui.close) { ui.close = null; draw(); }
+      else if (ui.many) { ui.many = null; draw(); }
       else if (ui.peek) { ui.peek = false; draw(); }
       else if (ui.ways != null) { ui.ways = null; draw(); }
       else if (ui.stopWin != null) ui.closeStops();

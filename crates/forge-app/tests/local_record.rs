@@ -85,7 +85,14 @@ fn a_local_game_asks_what_it_asked() {
     let seat = setup::Seat { deck: "random:colors".into(), ..setup::Seat::default() };
     let d1 = world.deck(&setup, &seat, false, &rng).unwrap();
     let d2 = world.deck(&setup, &seat, true, &rng).unwrap();
-    let settings = Settings { try_first: false, pace: "at once".into(), ..Settings::default() };
+    // only what was asked before: not the stops for what an opponent casts, nor paying by hand, which came later
+    let settings = Settings {
+        try_first: false,
+        stack_stop: false,
+        pay_by_hand: false,
+        pace: "at once".into(),
+        ..Settings::default()
+    };
     let (tx, rx) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
     let rec = Arc::new(Recorder { tx: Mutex::new(tx), asks: Mutex::default(), stop: Arc::clone(&stop) });

@@ -1415,6 +1415,12 @@ impl Follower {
         let number = |n: i32| d.choices.iter().position(|c| *c == Choice::Number(n)).map(|i| vec![i]);
         match &d.question {
             Question::Priority => self.act(g, d),
+            // Forge's AI never pays by hand: the payment comes from the recording
+            Question::PayMana(_) => d
+                .choices
+                .iter()
+                .position(|c| *c == Choice::Text(forge_engine::decide::PAY_AUTO.into()))
+                .map(|i| vec![i]),
             // `PlayerControllerAi.chooseTarget` takes the first
             Question::OldTarget => Some(vec![0]),
             // Forge's AI leaves every target as it is: `PlayerControllerAi.chooseNewTargetsFor`
