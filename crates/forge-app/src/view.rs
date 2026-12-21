@@ -184,6 +184,11 @@ impl<'a> Eyes<'a> {
         if let Some(to) = c.attached_to {
             out.insert("attached_to".into(), json!(self.num(to)));
         }
+        // the other cards of a mutated or melded permanent, to draw under it
+        let under: Vec<Value> = c.merged.iter().filter(|m| **m != id).map(|m| self.any(*m)).collect();
+        if !under.is_empty() {
+            out.insert("merged".into(), json!(under));
+        }
         let kws: Vec<&str> = c.now.kws.iter().map(|k| k.name()).collect();
         if !kws.is_empty() {
             out.insert("kws".into(), json!(kws));

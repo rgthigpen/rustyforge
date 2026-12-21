@@ -124,7 +124,7 @@ window.Table = (() => {
   const SHORT = { P1P1: null, M1M1: null, LOYALTY: null, DEFENSE: null };
 
   // what is notable about a permanent, on the card itself
-  function marks(e, c, size) {
+  function marks(e, c, size, o = {}) {
     const now = c.now ?? c.pt;
     const loyalty = (c.counters ?? []).find((k) => k.kind === "LOYALTY")?.n;
     const defense = (c.counters ?? []).find((k) => k.kind === "DEFENSE")?.n;
@@ -139,7 +139,8 @@ window.Table = (() => {
       e.append(pt);
     }
     const chips = (c.counters ?? []).filter((k) => !(k.kind in SHORT) || k.kind === "P1P1" || k.kind === "M1M1");
-    if (chips.length) {
+    // `apart`: the counters are listed beside the card instead, where they hide none of its text (app.js)
+    if (chips.length && !o.apart) {
       const list = el("div", "counters", { fontSize: px(Math.max(10, size * 0.12)) });
       for (const k of chips) {
         const text = k.kind === "P1P1" ? `+${k.n}` : k.kind === "M1M1" ? `−${k.n}` : `${k.kind.slice(0, 1)}${k.kind.slice(1, 4).toLowerCase()} ${k.n}`;
@@ -171,7 +172,7 @@ window.Table = (() => {
     if (look) e.classList.add("look-" + look);
     if (c.sick) e.classList.add("sick");
     e.append(face(c, size, ctx.picture));
-    if (!o.bare) marks(e, c, size);
+    if (!o.bare) marks(e, c, size, o);
     if (o.eye || c.seen) e.insertAdjacentHTML("beforeend", window.Skin.eye);
     // what is about to be done to it, such as tapping it to pay
     const mark = c.id != null && !o.bare && !o.still ? ctx.marks?.get(c.id) : null;
@@ -253,18 +254,43 @@ window.Table = (() => {
     return JSON.stringify([baseKey(c), kinds(c.blocking), kinds(c.blocked_by)]);
   }
 
+  // what lies under each permanent, wherever on the table either is and whoever controls them: the Auras, Equipment
+  // and Fortifications attached to it, and the other cards of a mutated or melded permanent; and which permanents are
+  // drawn under another rather than in a row of their own
+  function underneath(board) {
+    const all = (board?.players ?? []).flatMap((p) => p.battlefield ?? []);
+    const there = new Set(all.map((c) => c.id));
+    const on = new Map(), hosted = new Set();
+    const put = (host, c) => { if (!on.has(host)) on.set(host, []); on.get(host).push(c); };
+    for (const c of all) {
+      for (const m of c.merged ?? []) put(c.id, { ...m, tapped: false });
+      if (c.attached_to != null && there.has(c.attached_to) && c.attached_to !== c.id) {
+        put(c.attached_to, c);
+        hosted.add(c.id);
+      }
+    }
+    // something attached to what is itself attached lies under the same permanent
+    const top = (id, seen = new Set()) => {
+      const c = all.find((x) => x.id === id);
+      return c && hosted.has(id) && !seen.has(id) ? top(c.attached_to, seen.add(id)) : id;
+    };
+    for (const id of hosted) {
+      const host = all.find((x) => x.id === id).attached_to;
+      const root = top(host);
+      if (root !== host && on.has(host)) {
+        for (const c of on.get(host)) put(root, c);
+        on.delete(host);
+      }
+    }
+    return { on, hosted };
+  }
+
   // identical permanents are one pile, split only by what they are doing
   function piles(list, ctx) {
-    const attached = new Map();
-    for (const c of list) if (c.attached_to != null) {
-      if (!attached.has(c.attached_to)) attached.set(c.attached_to, []);
-      attached.get(c.attached_to).push(c);
-    }
-    const hosts = new Set(list.map((c) => c.id));
     const out = [], byKey = new Map();
     for (const c of list) {
-      if (c.attached_to != null && hosts.has(c.attached_to)) continue;
-      const on = attached.get(c.id) ?? [];
+      if (ctx.hosted?.has(c.id)) continue;
+      const on = ctx.under?.get(c.id) ?? [];
       const key = on.length ? "#" + c.id : JSON.stringify([pileKey(c, ctx.byId), ctx.lit.get(c.id)]);
       if (byKey.has(key)) byKey.get(key).cards.push(c);
       else { const p = { cards: [c], on }; byKey.set(key, p); out.push(p); }
@@ -873,6 +899,7 @@ window.Table = (() => {
       me: board?.me, awayText: ui.awayText, onRemove: ui.onRemove, stopsOf: ui.stopsOf, onStop: ui.onStop, onStopWindow: ui.openStops, scale: ui.scale ?? 1,
     };
     if (board) {
+      ({ on: ctx.under, hosted: ctx.hosted } = underneath(board));
       g.foes.forEach((p, k) => opponent(ctx, g, p, k));
       mine(ctx, g, g.me, board);
       turn(ctx, g, board);

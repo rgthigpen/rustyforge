@@ -87,6 +87,9 @@ pub struct Ctl {
 const MOST_REFUSED: u32 = 20;
 const NO_ANSWER: &str = "That isn't an answer.";
 
+/// What a person is told when a search found nothing.
+pub const NOTHING_FOUND: &str = "Nothing found";
+
 /// How long the others have to answer whether somebody may take an answer back.
 const UNDO_PATIENCE: Duration = Duration::from_secs(60);
 
@@ -619,8 +622,22 @@ impl Agent for Seat {
         }
     }
 
-    fn settled(&mut self, game: &Game, _d: &Decision, _answer: &[usize]) {
+    fn settled(&mut self, game: &Game, d: &Decision, _answer: &[usize]) {
         self.table.observe(game);
+        // a search that found nothing asks nothing: the person is told, and clicks it away
+        if matches!(d.question, Question::Find(_)) && d.choices.is_empty() && d.player == self.me && !self.done() {
+            let mut ask = self.question(game, d);
+            if let Some(a) = ask.as_object_mut() {
+                a.remove("undo");
+                a.insert("notice".into(), json!(NOTHING_FOUND));
+                a.insert("choices".into(), json!([{ "i": 0, "text": "OK" }]));
+                a.insert("min".into(), json!(1));
+                a.insert("max".into(), json!(1));
+            }
+            self.show(game, ask);
+            self.table.watch(game, Some(self.me));
+            let _ = self.waiting(Some(game));
+        }
     }
 
     /// With nothing to do but pass, the engine passes without asking: what an opponent put on the stack is shown

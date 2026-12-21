@@ -68,7 +68,12 @@ pub fn run(games: usize, threads: usize, offset: usize, careful: bool) -> Found 
                 eprintln!("start game {seed} {kind:?}");
                 running.lock().unwrap().insert(seed, (began, kind));
                 let dog = Arc::new(Watchdog::new(&world, vec![true; names.len()]));
-                let cfg = config(kind, names.len(), &[], 1, Some(dog.clone()));
+                let mut cfg = config(kind, names.len(), &[], 1, Some(dog.clone()));
+                // the chance of the game comes from its seed, so that a game that went wrong can be played again alone
+                // (`LEAK_ONLY`)
+                let mut key = [7u8; 32];
+                key[..8].copy_from_slice(&seed.to_le_bytes());
+                cfg.key = Some(key);
                 let w2 = Arc::clone(&world);
                 let (reports, _server) = play(
                     &world,
@@ -183,7 +188,8 @@ fn nothing_hidden_is_sent() {
     }
     let shown: Vec<_> = bad.iter().take(25).collect();
     assert!(bad.is_empty(), "{} problems, such as {shown:#?}", bad.len());
-    if n >= 320 {
+    // only over many games: not for one played alone
+    if n >= 320 && std::env::var_os("LEAK_ONLY").is_none() {
         for m in MUST {
             assert!(counts.get(m).is_some_and(|c| *c > 0), "never came up: {m}");
         }

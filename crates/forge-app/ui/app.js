@@ -130,7 +130,7 @@
   // what picking cards does, for the molten button; and doing none of it, for the underlined one
   const VERB = { Discard: "Discard", Sacrifice: "Sacrifice", Reveal: "Reveal", Bottom: "Bottom", Splice: "Splice", Find: "Take",
     KeepLegend: "Keep", UntapSome: "Untap", OpeningHand: "Use", Draft: "Draft", CardName: "Make", Target: "Target", AttachTo: "Attach" };
-  const NONE = { Gift: "No gift", Assist: "No help", Splice: "No splice", OpeningHand: "None", Find: "None", UntapSome: "None", PlayAs: "Leave it" };
+  const NONE = { Gift: "No gift", Assist: "No help", Splice: "No splice", OpeningHand: "None", Find: "Find nothing", UntapSome: "None", PlayAs: "Leave it" };
   // the kinds of mana and the colours as the engine names them
   const COLOR = { white: "W", blue: "U", black: "B", red: "R", green: "G", colorless: "C" };
   // questions about the order of all their choices; those about the stack are asked first to last on it, and are shown
@@ -154,6 +154,7 @@
   // what kind of answer a question wants, which says how it is answered on the table
   function shape(a) {
     if (!a) return null;
+    if (a.notice) return "notice";
     if (a.priority) return "priority";
     if (a.asks === "PayMana") return "pay";
     if (a.asks === "Attack") return "attack";
@@ -885,6 +886,11 @@
       case "block":
         panel.append(act("Block", () => ui.plan.length && sent("block", { pairs: ui.plan.slice() }), ui.plan.length > 0), second("No blocks", () => sent("block", { pairs: [] })));
         return panel;
+      // something to know before the game goes on, such as a search that found nothing
+      case "notice":
+        words.append(questionLine(a.notice));
+        panel.append(act("OK", () => reply([0])));
+        return done();
       case "pay": {
         // what is still owed; the rest is clicked on the table, or left to Auto
         const owed = el("div", "question");
@@ -1150,7 +1156,15 @@
     const size = 400;
     const ctx = { layer: box, at: new Map(), lit: new Map(), marks: new Map(), tips: new Map(), picture: ui.picture, onCard: null };
     const c = faceOf({ card: ui.close.id }) ?? ui.close.c;
-    const e = window.Table.card({ ...c, tapped: false, sick: false }, size, { x: 720 - size / 2, y: 450 - size * 0.7, upright: true, still: true }, ctx);
+    const e = window.Table.card({ ...c, tapped: false, sick: false }, size, { x: 720 - size / 2, y: 450 - size * 0.7, upright: true, still: true, apart: true }, ctx);
+    // its counters, beside it, where they hide none of its text
+    const line = (k) => (k.kind === "P1P1" ? `+1/+1 ×${k.n}` : k.kind === "M1M1" ? `−1/−1 ×${k.n}` : `${k.kind.slice(0, 1)}${k.kind.slice(1).toLowerCase().replace(/_/g, " ")} ${k.n}`);
+    const kept = (c.counters ?? []).filter((k) => k.n);
+    if (kept.length) {
+      const side = el("div", "closeup-counters");
+      for (const k of kept) side.append(el("div", "counter-line", null, line(k)));
+      box.append(side);
+    }
     delete e.dataset.id;
     e.removeAttribute("title");
     e.classList.add("big");

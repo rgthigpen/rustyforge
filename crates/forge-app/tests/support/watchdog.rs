@@ -412,6 +412,9 @@ impl Spy for Watchdog {
                 .filter(|m| m.as_str().contains(' ') || !st.halves.contains(m.as_str()))
                 // an ability word that is also a card's name ("Disappear — At the beginning of...")
                 .filter(|m| !text[m.end()..].starts_with(" — "))
+                // what a player chose in the open, such as a basic land type ("Cy chooses Island", "You choose Forest"); secret choices are
+                // logged as "chooses in secret" for the others
+                .filter(|m| !text[..m.start()].ends_with(" chooses ") && !text[..m.start()].ends_with(" choose "))
                 .map(|m| m.as_str().to_owned())
                 .collect()
         };

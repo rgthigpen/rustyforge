@@ -132,7 +132,8 @@ fn a_local_game_asks_what_it_asked() {
         ask.as_object_mut().map(|a| a.remove("undo"));
         ask.to_string()
     };
-    let text: Vec<String> = asks.iter().map(bare).collect();
+    // nor what a person is only told, such as a search that found nothing
+    let text: Vec<String> = asks.iter().filter(|a| a.get("notice").is_none()).map(bare).collect();
     let joined = text.join("\n");
     eprintln!("{} questions, hash {:016x}", asks.len(), fnv(&joined));
     if let Ok(path) = std::env::var("RECORD_WRITE") {

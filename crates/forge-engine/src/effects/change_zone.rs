@@ -1135,7 +1135,10 @@ impl Search {
         if !self.from_instead.is_empty() {
             let there: Vec<_> = self.from_instead.iter().flat_map(|z| g.cards_of_player(p, *z)).collect();
             let there = self.fitting(g, ctx, &there);
-            if !g.ask_yes(io, decider, Question::May("search the library".to_owned()), source)? {
+            // how many of what is searched for are in the other zones, as Java says (`lblCardMatchSearchingTypeInAlternateZones`)
+            let zones: Vec<String> = self.from_instead.iter().map(|z| format!("{z:?}").to_lowercase()).collect();
+            let text = format!("search the library ({} found in the {})", there.len(), zones.join(" and the "));
+            if !g.ask_yes(io, decider, Question::May(text), source)? {
                 from.clear();
             }
             let mut left = self.from_instead.clone();
