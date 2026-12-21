@@ -14,7 +14,9 @@ case "${1:-}" in
     bundle="$2" out="$3" version="$4" arch="$5"
     mkdir -p "$out"
     shopt -s nullglob
+    # only a Mac build with the updater makes these
     for f in "$bundle"/macos/RustyForge.app.tar.gz "$bundle"/macos/RustyForge.app.tar.gz.sig; do
+      [ -e "$f" ] || continue
       cp "$f" "$out/RustyForge_${version}_${arch}.app.tar.gz${f##*.tar.gz}"
     done
     for f in "$bundle"/dmg/*.dmg "$bundle"/nsis/*-setup.exe* "$bundle"/appimage/*.AppImage*; do
