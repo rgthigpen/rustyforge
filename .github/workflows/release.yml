@@ -94,22 +94,20 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: macos-arm
+          # both Macs are built on one Apple-chip machine, one after the other: a second Mac job waited for a machine
+          # that never came (0.1.3). `builds` is target/arch pairs, `target` the targets for the toolchain.
+          - name: macos
             os: macos-latest
-            target: aarch64-apple-darwin
-            arch: aarch64
-          - name: macos-intel
-            os: macos-latest
-            target: x86_64-apple-darwin
-            arch: x64
+            target: aarch64-apple-darwin,x86_64-apple-darwin
+            builds: aarch64-apple-darwin/aarch64 x86_64-apple-darwin/x64
           - name: windows
             os: windows-latest
             target: x86_64-pc-windows-msvc
-            arch: x64
+            builds: x86_64-pc-windows-msvc/x64
           - name: linux
             os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
-            arch: x64
+            builds: x86_64-unknown-linux-gnu/x64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -155,20 +153,24 @@ jobs:
           if [ "$TRIAL" = true ]; then
             extra=(--config '{"bundle":{"createUpdaterArtifacts":false},"plugins":{"updater":null}}')
           fi
-          cargo tauri build --config tauri.ship.json "${extra[@]}" --target "$TARGET" -- --profile ship
+          for build in $BUILDS; do
+            cargo tauri build --config tauri.ship.json "${extra[@]}" --target "${build%/*}" -- --profile ship
+          done
         env:
           TRIAL: ${{ inputs.trial }}
-          TARGET: ${{ matrix.target }}
+          BUILDS: ${{ matrix.builds }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
       - name: Collect the installers
         shell: bash
-        run: tools/release.sh collect "target/$TARGET/ship/bundle" dist "$VERSION" "$ARCH"
+        run: |
+          for build in $BUILDS; do
+            tools/release.sh collect "target/${build%/*}/ship/bundle" dist "$VERSION" "${build#*/}"
+          done
         env:
-          TARGET: ${{ matrix.target }}
+          BUILDS: ${{ matrix.builds }}
           VERSION: ${{ needs.cards.outputs.version }}
-          ARCH: ${{ matrix.arch }}
 
       - uses: actions/upload-artifact@v4
         with:
