@@ -1095,7 +1095,8 @@
     if (ui.screen) return;
     e.preventDefault();
     const c = e.target.closest?.(".card")?.card;
-    if (c?.name && !(c.hidden && !c.name)) lookAt(c);
+    // a face-down permanent too: its back, with what everybody knows of it
+    if (c?.name || (c?.hidden && c.face_down)) lookAt(c);
   });
 
   // ---- dragging a card to the battlefield plays it, as a click on it does ------------------------------------------
@@ -1169,6 +1170,13 @@
     const line = (k) => (k.kind === "P1P1" ? `+1/+1 ×${k.n}` : k.kind === "M1M1" ? `−1/−1 ×${k.n}` : `${k.kind.slice(0, 1)}${k.kind.slice(1).toLowerCase().replace(/_/g, " ")} ${k.n}`);
     const kept = (c.counters ?? []).filter((k) => k.n && k.kind !== "LOYALTY" && k.kind !== "DEFENSE");
     const side = el("div", "closeup-counters");
+    // face down: that it is, and what everybody may know of it (a 2/2 creature, its ward). Its face is on show only
+    // where the view sent it, to a player who may look at it
+    if (c.face_down) {
+      const what = [c.types, (c.now ?? c.pt)?.join("/")].filter(Boolean).join(" ");
+      side.append(el("div", "counter-line", null, c.hidden ? `Face down${what ? `: ${what}` : ""}` : "Face down (you may look at it)"));
+      if (c.hidden && (c.kws ?? []).length) side.append(el("div", "counter-line", null, c.kws.join(", ")));
+    }
     // what the badges would say: power/toughness when it is not the printed one, loyalty, defense, damage
     const now = c.now ?? c.pt;
     const base = c.base ?? c.pt;

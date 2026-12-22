@@ -526,10 +526,19 @@ impl Pics {
             let name = format!("{}{art}{back}.{ending}", file_name(&want.name));
             (self.dir.join(folder).join(file_name(&edition.code)).join(name), prints)
         };
-        let urls = prints
+        let mut urls: Vec<String> = prints
             .iter()
             .map(|p| address(&index.editions[p.edition], &p.number, want.token, &want.face, want.art))
             .collect();
+        // the requested print again without a language, in whatever language Scryfall has it (a print that exists
+        // only in another one, such as the Japanese collector cards of SOA, answers 404 to `/en`). Java: the
+        // `getScryfallDownloadUrl` with an empty language, after the first address
+        if let (Some(first), Some(p)) = (urls.first(), prints.first()) {
+            let any = first.replacen(&format!("/{}?", index.editions[p.edition].lang), "?", 1);
+            if any != *first {
+                urls.insert(1, any);
+            }
+        }
         Some((file, urls))
     }
 
@@ -750,5 +759,31 @@ mod tests {
         assert!(root.join("remote/pc").exists());
         assert!(base.join("other.txt").exists());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Asks Scryfall: `FORGE_RES=... cargo test -p forge-app --lib pics::tests::real_ -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "asks Scryfall"]
+    fn real_addresses_answer() {
+        let res = PathBuf::from(std::env::var("FORGE_RES").expect("FORGE_RES"));
+        let dir = std::env::temp_dir().join(format!("rustyforge-real-{}", std::process::id()));
+        let pics = Pics::new(res, dir.clone());
+        for key in [
+            "c|Smallpox|",
+            "c|Smallpox||SOA|2",
+            "c|Smallpox||SOA|[98]",
+            "c|Smallpox||SOA|3",
+            "c|Thoughtseize|",
+            "c|Lightning Bolt|",
+        ] {
+            let want = Want::parse(key).expect("key");
+            let (file, urls) = pics.plan(&want).expect("plan");
+            eprintln!("{key} -> {}", file.display());
+            for u in &urls {
+                eprintln!("   {u}: {}", pics.agent.get(u).call().map_or(0, |r| r.status().as_u16()));
+            }
+            eprintln!("   get: {}", pics.get(&want).map_or(0, |b| b.len()));
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

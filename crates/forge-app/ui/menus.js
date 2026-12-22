@@ -954,7 +954,7 @@ window.Menus = (() => {
     if (m.pick.tab !== "random") {
       const have = [...new Set(pickerDecks().map((d) => d.format).filter(Boolean))].sort((a, b) => filedAt(a) - filedAt(b));
       if ((m.pick.fmt ?? "All") !== "All" && !have.includes(m.pick.fmt)) m.pick.fmt = "All";
-      const row = el("div", "pick-formats", { left: "400px", top: "100px" });
+      const row = el("div", "pick-formats", { left: "40px", top: "148px" });
       row.setAttribute("role", "radiogroup");
       row.setAttribute("aria-label", "Format");
       for (const f of ["All", ...have]) {
@@ -986,7 +986,7 @@ window.Menus = (() => {
     }
     const list = pickerList();
     // only the rows in sight are laid out: Forge has more than a thousand decks
-    const box = el("div", "pick-box", { left: "0px", top: "150px", width: px(W), height: "740px" });
+    const box = el("div", "pick-box", { left: "0px", top: "192px", width: px(W), height: "698px" });
     const inner = el("div", "pick-inner", { height: px(Math.ceil(list.length / 5) * ROW + 40) });
     box.append(inner);
     const lay = () => {

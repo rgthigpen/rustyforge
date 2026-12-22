@@ -71,7 +71,9 @@ window.Table = (() => {
 
   // ---- cards ------------------------------------------------------------------------------------------------
 
-  const failed = new Set();
+  // pictures that did not come, and when: asked for again after a while (Scryfall may only have been busy)
+  const failed = new Map();
+  const RETRY = 30000;
 
   function frameColor(c) {
     const colors = c.colors || "";
@@ -109,11 +111,11 @@ window.Table = (() => {
     // the frame is drawn under the picture, so it shows while the picture comes and if it never does
     box.append(frame(c, size));
     const url = c.img && picture ? picture(c.img) : null;
-    if (url && !failed.has(url)) {
+    if (url && !(failed.has(url) && Date.now() - failed.get(url) < RETRY)) {
       const img = el("img", "picture");
       img.alt = c.name ?? "";
       img.draggable = false;
-      img.onerror = () => { failed.add(url); img.remove(); };
+      img.onerror = () => { failed.set(url, Date.now()); img.remove(); };
       img.src = url;
       box.append(img);
     }
@@ -346,15 +348,42 @@ window.Table = (() => {
     });
   }
 
+  // how wide a row of these permanents is when nothing overlaps
+  function need(list, size, ctx) {
+    if (!list.length) return 0;
+    size = Math.round(size * (ctx.scale ?? 1));
+    const h = size * 1.4;
+    const ps = piles(list, ctx);
+    const deepOf = (n) => Math.min(n, 2 + Math.floor(Math.log2(n)));
+    return ps.reduce((a, p) => a + (p.cards[0].tapped ? h : size) + (deepOf(p.cards.length) - 1) * 4 + p.on.length * 12, 0) + 14 * (ps.length - 1);
+  }
+
+  // two groups side by side in one band: the lands from the left, the others to the right end. If both do not fit
+  // each gets the room in proportion to what it needs (and a third of the band at least)
+  function band(lands, rest, x0, x1, top, size, ctx) {
+    const gap = 36;
+    const nl = need(lands, size, ctx), nr = need(rest, size, ctx);
+    if (!lands.length || !rest.length || nl + nr + gap <= x1 - x0) {
+      row(lands, x0, x1, top, size, ctx);
+      row(rest, rest.length && lands.length ? x1 - nr : x0, x1, top, size, ctx);
+      return;
+    }
+    const room = x1 - x0 - gap;
+    const wl = Math.round(Math.min(room * 0.67, Math.max(room * 0.33, (room * nl) / (nl + nr))));
+    row(lands, x0, x0 + wl, top, size, ctx);
+    row(rest, x0 + wl + gap, x1, top, size, ctx);
+  }
+
   // nobody lays cards down perfectly straight
   const LEAN = [-1.4, 0.8, 1.9, -0.6, 1.2, -2, 0.4];
   const lean = (ctx) => LEAN[ctx.laid++ % LEAN.length];
 
   function sortField(list) {
     const lands = list.filter(isLand).sort((a, b) => (a.name ?? "").localeCompare(b.name ?? "") || (a.tapped - b.tapped));
-    const front = list.filter(isFront);
-    const rest = list.filter((c) => !isLand(c) && !isFront(c));
-    return { lands, front, rest };
+    // creatures in one group; artifacts, enchantments, planeswalkers and battles in the other
+    const creatures = list.filter(isCreature);
+    const rest = list.filter((c) => !isLand(c) && !isCreature(c));
+    return { lands, creatures, rest };
   }
 
   // ---- players ----------------------------------------------------------------------------------------------
@@ -421,12 +450,24 @@ window.Table = (() => {
   }
 
   // a pile in a zone: its top card, if any, and how many there are
-  function zonePile(ctx, cards, x, y, size, label, open, pid) {
+  function zonePile(ctx, cards, x, y, size, label, open, pid, small) {
     // what may be cast from there lies on top, else the newest
     const last = cards.find((c) => ctx.lit.get(c.id) === "usable") ?? cards[cards.length - 1];
     if (last) {
       const e = card(last, size, { x, y, turn: (cards.length * 7) % 9 - 4, z: 55, onclick: open }, ctx);
       e.classList.add("zone-top");
+    }
+    if (small) {
+      // small: the name under the pile and the count on its corner
+      const w = word(ctx, label, x - 12, y + size * 1.4 + 3, { size: 13, button: true, onclick: open, label: `${label}, ${cards.length}` });
+      Object.assign(w.style, { width: px(size + 24), textAlign: "center" });
+      if (pid != null && label === "Graveyard") w.dataset.yard = pid;
+      if (cards.length) {
+        const d = 22;
+        const n = el("div", "pip cold", { left: px(x + size - d / 2 - 2), top: px(y - d / 2 + 2), width: px(d), height: px(d), background: "var(--pip-C)", zIndex: 80, fontWeight: 700, fontFamily: "var(--face)", fontSize: px(d * 0.62) }, String(cards.length));
+        ctx.layer.append(n);
+      }
+      return;
     }
     if (cards.length || label.startsWith("Graveyard")) {
       const w = word(ctx, `${label} ${cards.length}`, x - 14, y + size * 1.4 + 8, { size: 19, button: true, onclick: open, label: label });
@@ -434,8 +475,12 @@ window.Table = (() => {
     }
   }
 
-  function commandZone(ctx, p, x, y, size) {
+  function commandZone(ctx, p, x, y, size, o = {}) {
     let at = x;
+    if (o.label && p.command.length) {
+      const w = word(ctx, "Command", x - 12, y + size * 1.4 + 3, { size: 13 });
+      Object.assign(w.style, { width: px(size + 24), textAlign: "center" });
+    }
     // commanders first; what else lies there overlaps
     const list = [...p.command].sort((a, b) => !!b.commander - !!a.commander);
     const step = list.length > 1 ? Math.min(size * 0.5, 72 / (list.length - 1)) : 0;
@@ -480,11 +525,12 @@ window.Table = (() => {
     const field = sortField(p.battlefield);
     const fg = p.lost ? "var(--lost)" : p.active ? "var(--gold)" : "var(--ink-other)";
     if (!g.multi) {
-      library(ctx, p, 34, 30, 78, 2);
-      top(ctx, p, 34, 30, 78);
-      zonePile(ctx, p.graveyard, 150, 52, 72, "Graveyard", open, p.id);
-      if (p.exile.length) zonePile(ctx, p.exile, 150, 236, 60, "Exile", open);
-      commandZone(ctx, p, 250, 30, 60);
+      // the piles are small, in a row at the top left beside their hand
+      library(ctx, p, 24, 22, 46, 2);
+      top(ctx, p, 24, 22, 46);
+      zonePile(ctx, p.graveyard, 100, 22, 46, "Graveyard", open, p.id, true);
+      if (p.exile.length) zonePile(ctx, p.exile, 176, 22, 46, "Exile", open, null, true);
+      commandZone(ctx, p, 252, 22, 46, { label: true });
       const after = backs(ctx, p.hand - (p.seen?.length ?? 0), 560, -52, 62, 34, 7, p.id);
       [...(p.seen ?? []), ...p.shown].forEach((c, i) => card(c, 72, { x: after + 10 + i * 64, y: -20, turn: -3 + i * 2.5, z: 48, eye: true }, ctx));
       const life = el("div", "life", { left: px(936), top: px(-14), width: px(190), textAlign: "right", fontSize: "150px", fontWeight: 700, color: p.lost ? "var(--lost)" : "var(--ink-dim)", zIndex: 30 }, String(p.life));
@@ -496,10 +542,11 @@ window.Table = (() => {
       playerCounters(ctx, p, 1140, 40, 26);
       // under a stack its words reach in from the right, so the stops stop short of them
       stopLine(ctx, p, 796, 190, ctx.stacked ? 234 : 330);
-      const left = p.command.length ? 330 + p.command.length * 72 : 300;
-      row([...field.lands, ...field.rest], Math.max(left, 290), 900, () => 36, 72, ctx);
-      // as far as the life and the stops, which stand at the right
-      row(field.front, 300, 780, (x) => g.crackY(x + 48) - 160, 92, ctx);
+      // the lands from the left and the other permanents to the right, in the band under the hand
+      band(field.lands, field.rest, p.command.length ? 330 + (p.command.length > 1 ? 36 : 0) : 270, 925, () => 36, 72, ctx);
+      // the creatures, as far as the life and the stops, which stand at the right
+      // from x 200 on: the words "Your turn" stand under its left end
+      row(field.creatures, 200, 780, (x) => g.crackY(x + 48) - 160, 92, ctx);
       return;
     }
     // a plate of its own: the library and who it is on the left, their cards to the right
@@ -511,7 +558,8 @@ window.Table = (() => {
     [...(p.seen ?? []), ...p.shown].forEach((c, i) => card(c, 58, { x: after + 8 + i * 52, y: -10, turn: -3 + i * 2.5, z: 48, eye: true }, ctx));
     // the name and life stand as high as the library and graveyard allow, to leave room under them for the stops
     const ny0 = g.crackY(x0 + 30) - 196;
-    const ny = ny0 - Math.max(0, Math.min(48, ny0 - 172));
+    // and not over the words "Exile" under the graveyard
+    const ny = Math.max(ny0 - Math.max(0, Math.min(48, ny0 - 172)), p.exile.length ? 162 : 0);
     // a button only while this player can be chosen
     const who = el(ctx.onPlayer?.(p.id) ? "button" : "div", null, { position: "absolute", left: px(x0 + 26), top: px(ny), color: fg, zIndex: 300 });
     who.append(el("span", "word", { position: "static", display: "block", font: "600 25px/1 var(--face)" }, p.name));
@@ -523,11 +571,11 @@ window.Table = (() => {
     playerCounters(ctx, p, x0 + 118, ny + 34, 22);
     stopLine(ctx, p, x0 + 26, ny + 112, 114, { size: 14, align: "left", lines: 3 });
     if (p.monarch) word(ctx, "Monarch", x0 + 26, ny - 20, { size: 17, fg: "var(--gold)" });
-    commandZone(ctx, p, x1 - 74, 130, 50);
-    const right = x1 - (p.command.length ? 90 : 16);
-    row(field.lands, x0 + 160, right, () => 40, 52, ctx);
-    row(field.rest, x0 + 160, right, () => 124, 48, ctx);
-    row(field.front, x0 + 160, x1 - 16, (x) => g.crackY(x + 40) - 130, 72, ctx);
+    commandZone(ctx, p, x0 + 92, 30, 40);
+    const left = x0 + (p.command.length > 1 ? 190 : 160);
+    row(field.lands, left, x1 - 16, () => 40, 52, ctx);
+    row(field.rest, left, x1 - 16, () => 124, 48, ctx);
+    row(field.creatures, x0 + 160, x1 - 16, (x) => g.crackY(x + 40) - 130, 72, ctx);
   }
 
   function mine(ctx, g, p, board) {
@@ -553,20 +601,15 @@ window.Table = (() => {
     const a = ctx.ask;
     const wordless = !a || a.priority || a.asks === "Attack" || (a.asks === "Block" && a.blocks);
     const wide = wordless ? 1210 : 870;
-    const clear = p.command.length ? 856 : 950;
-    row([...field.front, ...field.rest], 300, wide, (x) => g.crackY(x + 48) + 68, 96, ctx);
-    row(field.lands, 270, clear, () => 604, 70, ctx);
-    commandZone(ctx, p, 866, 596, 72);
-    if (p.command.some((c) => c.commander)) {
-      // how often it was cast from the command zone
-      const casts = p.command.filter((c) => c.commander).map((c) => c.casts ?? 0).join(" ");
-      glyph(ctx, "CMD", 868, 700, 24, "var(--ink)");
-      word(ctx, casts + "×", 898, 696, { size: 26, weight: 600, big: true });
-    }
-    zonePile(ctx, p.graveyard, 976, 580, 72, "Graveyard", open, p.id);
-    library(ctx, p, 1078, 590, 72, -2);
-    top(ctx, p, 1078, 590, 72);
-    if (p.exile.length) zonePile(ctx, p.exile, 1176, 592, 72, "Exile", open);
+    // the creatures under the steps, then the band of the lands and the other permanents, then the hand
+    row(field.creatures, 300, wide, (x) => g.crackY(x + 48) + 68, 96, ctx);
+    band(field.lands, field.rest, 270, 1236, () => 604, 70, ctx);
+    // the piles are small, in a row at the bottom left beside the hand
+    library(ctx, p, 24, 756, 46, -2);
+    top(ctx, p, 24, 756, 46);
+    zonePile(ctx, p.graveyard, 100, 756, 46, "Graveyard", open, p.id, true);
+    if (p.exile.length) zonePile(ctx, p.exile, 176, 756, 46, "Exile", open, null, true);
+    commandZone(ctx, p, 252, 756, 46, { label: true });
     hand(ctx, p, board);
   }
 
