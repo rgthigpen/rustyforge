@@ -139,5 +139,32 @@ window.Skin = (() => {
   // the handle on the crack of the deck builder: a steel grip with an arrow, down to pull the results over the deck and up to push them back
   const handle = (pulled) => `<svg width="84" height="44" viewBox="0 0 84 44" class="handle" aria-hidden="true"><path class="grip" d="M6 12L16 5 68 4 79 13 76 33 66 40 17 40 5 31Z" stroke-width="4" stroke-linejoin="round"></path><path class="rim" d="M9 13L17 8 67 7 76 14" stroke-width="1.6"></path><path class="arrow" d="${pulled ? "M28 28L42 16 56 28" : "M28 16L42 28 56 16"}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"></path></svg>`;
 
-  return { name: "anvil", table, slab, arrow, billet, fit, eye, handle };
+  // the hourglass on a card that is not yet ready, in the box of the card's mark
+  const hourglass = `<svg viewBox="0 0 30 30" width="100%" height="100%" aria-hidden="true"><path d="M10 8h10M10 22h10M11 8c0 5 8 5 8 7s-8 2-8 7M19 8c0 5-8 5-8 7s8 2 8 7" fill="none" stroke="#d9d2c6" stroke-width="2" stroke-linecap="round"></path></svg>`;
+
+  // the magnifying glass of a search field, `size` square; `cls` and `style` are for the layout
+  const glass = (size, cls = "", style = "") => `<svg${cls ? ` class="${cls}"` : ""} width="${size}" height="${size}" viewBox="0 0 34 34" aria-hidden="true"${style ? ` style="${style}"` : ""}><circle cx="14" cy="14" r="10" fill="none" stroke-width="3.5"></circle><path d="M22 22l9 9" stroke-width="4.5" stroke-linecap="round"></path></svg>`;
+
+  // the ember that runs along the crack where the deck builder is lit; `style` is where it lies and how big it is
+  const ember = (style) => `<svg class="dk-ember" viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true" style="${style}"><path d="M-3 31L12 24 20 29 36 13 45 19 58 7 69 15 84 4 103 10" fill="none" stroke="#ffc06a" stroke-width="2.4" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path><path d="M36 13l-3 14 5 13M69 15l4 12-6 13" fill="none" stroke="#ff7d1c" stroke-width="1.8" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path></svg>`;
+
+  // the arrow that goes on in the deck builder and the draft; `style` is where it lies and which way it points
+  const next = (style) => `<svg class="lm-arrow" width="44" height="28" viewBox="0 0 44 28" aria-hidden="true" style="${style}"><path d="M5 14H37M26 4L38 14 26 24" fill="none" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"></path></svg>`;
+
+  // the table in the settings, as a small picture: the crack with its heat
+  const shape = () => `<svg width="100%" height="102" viewBox="0 0 100 102" preserveAspectRatio="none" aria-hidden="true" style="display:block"><path d="M0 58L18 54 34 57 52 50 70 52 86 46 100 45" fill="none" stroke="#040405" stroke-width="4" vector-effect="non-scaling-stroke"></path><path d="M0 58L18 54 34 57" fill="none" stroke="#ff7d1c" stroke-width="3" vector-effect="non-scaling-stroke"></path></svg>`;
+
+  // the foil of a booster, by the code of its set (a grey one for none)
+  function foil(code) {
+    if (code == null) return "#3a3f45";
+    let h = 7;
+    for (const ch of code) h = (h * 31 + ch.charCodeAt(0)) % 360;
+    return `hsl(${h} 30% 29%)`;
+  }
+
+  // a booster: crimped at both ends, in `foil`; its set's art is laid over its front by limited.js
+  const PACK = "M4 0l6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 4 5V227l-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-4-5Z";
+  const pack = (color) => `<svg width="100%" height="100%" viewBox="-5 0 150 232" preserveAspectRatio="none" aria-hidden="true"><path d="${PACK}" fill="${color}" stroke="#0b0c0e" stroke-width="3"></path><path d="M3 18H139M1 214H138" stroke="#000" stroke-opacity=".35" stroke-width="2"></path><path d="M14 0L44 0 18 232H4Z" fill="#fff" opacity=".16"></path><path d="M120 0H132L112 232H98Z" fill="#fff" opacity=".1"></path></svg>`;
+
+  return { name: "anvil", table, slab, arrow, billet, fit, eye, handle, hourglass, glass, ember, next, shape, foil, pack };
 })();

@@ -120,7 +120,6 @@ window.Table = (() => {
     return box;
   }
 
-  const HOURGLASS = `<svg viewBox="0 0 30 30" width="100%" height="100%" aria-hidden="true"><path d="M10 8h10M10 22h10M11 8c0 5 8 5 8 7s-8 2-8 7M19 8c0 5-8 5-8 7s8 2 8 7" fill="none" stroke="#d9d2c6" stroke-width="2" stroke-linecap="round"></path></svg>`;
   const SHORT = { P1P1: null, M1M1: null, LOYALTY: null, DEFENSE: null };
 
   // what is notable about a permanent, on the card itself
@@ -153,7 +152,7 @@ window.Table = (() => {
       const d = Math.max(18, Math.round(size * 0.29));
       const mark = el("span", "sickmark", { width: px(d), height: px(d) });
       mark.title = "Summoning sick";
-      mark.insertAdjacentHTML("beforeend", HOURGLASS);
+      mark.insertAdjacentHTML("beforeend", window.Skin.hourglass);
       e.append(mark);
     }
     if (c.damage) e.append(el("span", "damage", { fontSize: px(Math.max(14, size * 0.24)) }, String(c.damage)));
@@ -397,7 +396,7 @@ window.Table = (() => {
       const at = y + i * size * 1.5;
       const [g, fg] = COUNTER[k.kind] ?? [];
       if (g) glyph(ctx, g, x, at + 4, size, fg);
-      else word(ctx, k.kind.slice(0, 1) + k.kind.slice(1, 3).toLowerCase(), x - 4, at + 6, { size: size * 0.72, weight: 600, fg: "#c9c3b9" });
+      else word(ctx, k.kind.slice(0, 1) + k.kind.slice(1, 3).toLowerCase(), x - 4, at + 6, { size: size * 0.72, weight: 600, fg: "var(--later-step)" });
       word(ctx, String(k.n), x + size * 1.2, at, { size: size * 1.13, weight: 700, big: true, fg: "var(--ink)" });
     });
   }
@@ -476,7 +475,7 @@ window.Table = (() => {
     const x0 = g.bounds[k], x1 = g.bounds[k + 1];
     const open = () => ctx.openZone(p.id);
     const field = sortField(p.battlefield);
-    const fg = p.lost ? "#6f6a63" : p.active ? "var(--gold)" : "#cfc9c0";
+    const fg = p.lost ? "var(--lost)" : p.active ? "var(--gold)" : "var(--ink-other)";
     if (!g.multi) {
       library(ctx, p, 34, 30, 78, 2);
       top(ctx, p, 34, 30, 78);
@@ -485,14 +484,15 @@ window.Table = (() => {
       commandZone(ctx, p, 250, 30, 60);
       const after = backs(ctx, p.hand - (p.seen?.length ?? 0), 560, -52, 62, 34, 7, p.id);
       [...(p.seen ?? []), ...p.shown].forEach((c, i) => card(c, 72, { x: after + 10 + i * 64, y: -20, turn: -3 + i * 2.5, z: 48, eye: true }, ctx));
-      const life = el("div", "life", { left: px(936), top: px(-14), width: px(190), textAlign: "right", fontSize: "150px", fontWeight: 700, color: p.lost ? "#6f6a63" : "var(--ink-dim)", zIndex: 30 }, String(p.life));
+      const life = el("div", "life", { left: px(936), top: px(-14), width: px(190), textAlign: "right", fontSize: "150px", fontWeight: 700, color: p.lost ? "var(--lost)" : "var(--ink-dim)", zIndex: 30 }, String(p.life));
       ctx.layer.append(lifeTotal(ctx, life, p.id));
       ctx.lives.set(p.id, [1080, 80]);
       word(ctx, p.name, 936, 148, { size: 25, weight: 600, fg }).style.width = "190px";
       ctx.layer.lastChild.style.textAlign = "right";
       awayMark(ctx, p, 936, 178, true);
       playerCounters(ctx, p, 1140, 40, 26);
-      stopLine(ctx, p, 796, 190, 330);
+      // under a stack its words reach in from the right, so the stops stop short of them
+      stopLine(ctx, p, 796, 190, ctx.stacked ? 234 : 330);
       const left = p.command.length ? 330 + p.command.length * 72 : 300;
       row([...field.lands, ...field.rest], Math.max(left, 290), 900, () => 36, 72, ctx);
       // as far as the life and the stops, which stand at the right
@@ -530,7 +530,7 @@ window.Table = (() => {
   function mine(ctx, g, p, board) {
     const open = () => ctx.openZone(p.id);
     const multi = g.multi;
-    const life = el("div", "life", { left: px(22), top: px(multi ? 474 : 452), fontSize: px(multi ? 200 : 232), fontWeight: 800, letterSpacing: "-5px", color: p.lost ? "#6f6a63" : "#f4efe6", zIndex: 30 }, String(p.life));
+    const life = el("div", "life", { left: px(22), top: px(multi ? 474 : 452), fontSize: px(multi ? 200 : 232), fontWeight: 800, letterSpacing: "-5px", color: p.lost ? "var(--lost)" : "var(--ink-life)", zIndex: 30 }, String(p.life));
     ctx.layer.append(lifeTotal(ctx, life, p.id));
     ctx.lives.set(p.id, [110, multi ? 570 : 560]);
     playerCounters(ctx, p, 206, multi ? 498 : 476, 30);
@@ -603,8 +603,9 @@ window.Table = (() => {
     const n = items.length + (ghost ? 1 : 0);
     const step = Math.min(35, n > 1 ? 300 / (n - 1) : 35);
     const label = (y, who, what) => {
-      const e = el("div", "word", { right: px(208), left: "auto", top: px(y + 3), height: "30px", display: "flex", gap: "9px", fontSize: "21px", fontWeight: 600, zIndex: 760 });
-      e.append(el("span", null, { color: "var(--ink-dim)" }, who), el("span", null, { color: "var(--gold)" }, what));
+      // at most as wide as the room that the opponent's stops leave it; a long aim is cut with dots
+      const e = el("div", "word", { right: px(208), left: "auto", top: px(y + 3), height: "30px", maxWidth: "190px", display: "flex", gap: "9px", fontSize: "21px", fontWeight: 600, zIndex: 760 });
+      e.append(el("span", null, { color: "var(--ink-dim)", flex: "none" }, who), el("span", null, { color: "var(--gold)", minWidth: "0", overflow: "hidden", textOverflow: "ellipsis" }, what));
       ctx.layer.append(e);
     };
     items.forEach((it, i) => {
@@ -852,7 +853,7 @@ window.Table = (() => {
     section(`${whose} exile`, p.exile);
     const lit = [...p.graveyard, ...p.exile].some((c) => ctx.lit.get(c.id) === "usable");
     if (lit) {
-      const note = el("div", "word", { position: "absolute", left: "64px", top: px(y), fontSize: "22px", color: "#ffcf8a" }, "lit: yours to cast or use from here");
+      const note = el("div", "word", { position: "absolute", left: "64px", top: px(y), fontSize: "22px", color: "var(--lit-note)" }, "lit: yours to cast or use from here");
       inner.append(note);
     }
     const shut = el("button", "close second", { position: "absolute", right: "40px", top: "24px", left: "auto", bottom: "auto", width: "auto" }, "Close");
@@ -900,6 +901,7 @@ window.Table = (() => {
     };
     if (board) {
       ({ on: ctx.under, hosted: ctx.hosted } = underneath(board));
+      ctx.stacked = board.stack.length > 0 || !!ctx.ghost;
       g.foes.forEach((p, k) => opponent(ctx, g, p, k));
       mine(ctx, g, g.me, board);
       turn(ctx, g, board);

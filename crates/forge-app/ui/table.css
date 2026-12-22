@@ -1,5 +1,8 @@
 /* Where things are and how big: the same for every skin. Colours, fonts and the drawn table are in skins/. */
 
+/* the mana symbols are data, not look: the same font in every skin */
+@font-face { font-family: Mana; src: url(fonts/mana.woff2) format("woff2"); }
+
 html, body { margin: 0; height: 100%; overflow: hidden; }
 #stage { position: absolute; left: 0; top: 0; width: 1440px; height: 900px; overflow: hidden; transform-origin: 0 0;
   font-size: 20px; line-height: 1.15; user-select: none; -webkit-user-select: none; }
@@ -10,7 +13,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; }
 .layer > * { pointer-events: auto; }
 .svg-layer { pointer-events: none; }
 /* the steel (steel.js): each picture a layer of its own, so that what changes over it does not draw it again */
-.steel { position: absolute; left: 0; top: 0; background: #1b1d1f; }
+.steel { position: absolute; left: 0; top: 0; }
 .steel > canvas { position: absolute; display: block; will-change: transform; }
 
 .card { position: absolute; box-sizing: border-box; overflow: visible; cursor: default; }
@@ -29,11 +32,11 @@ html, body { margin: 0; height: 100%; overflow: hidden; }
 .card .damage { position: absolute; left: 6%; bottom: 4%; font-weight: 800; }
 .card .counters { position: absolute; left: 4%; top: 22%; display: flex; flex-direction: column; gap: 2px; }
 .card .counter { border-radius: 3px; padding: 0 3px; font-weight: 700; white-space: nowrap; }
-.card .eye { position: absolute; left: -8px; top: -10px; filter: drop-shadow(0 2px 2px #000); }
-.card .mark { position: absolute; right: -6px; top: -12px; font-family: Mana; filter: drop-shadow(0 2px 2px #000); }
+.card .eye { position: absolute; left: -8px; top: -10px; }
+.card .mark { position: absolute; right: -6px; top: -12px; font-family: Mana; }
 .card .mark.middle { right: auto; left: 50%; top: 42%; transform: translate(-50%, -50%); line-height: 1; pointer-events: none; }
 .pipglyph { display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; font-family: Mana;
-  line-height: 1; flex: none; color: #14120d; }
+  line-height: 1; flex: none; }
 .pipglyph.digit { font-family: var(--face); font-weight: 700; }
 
 .back, .library { position: absolute; box-sizing: border-box; }
@@ -76,7 +79,7 @@ body[data-sick=marked] .card .sickmark { display: block; }
 .act { right: 4px; bottom: 70px; width: 268px; height: 124px; padding: 0 !important; font-size: 60px; font-weight: 800; line-height: 1; }
 .act > span { position: relative; display: block; transform: rotate(-3deg); text-align: center; }
 .act.small > span { font-size: 44px; }
-.act[disabled] { filter: grayscale(1) brightness(.6); cursor: default; }
+.act[disabled] { cursor: default; }
 .second { right: 4px; bottom: 18px; width: 268px; height: 46px; font-size: 25px; font-weight: 600; text-align: center !important; }
 .corner { position: absolute; bottom: 16px; height: 46px; padding: 0 8px !important; font-size: 23px; font-weight: 600; }
 
@@ -134,9 +137,8 @@ body { --tt: 100ms; }
 @media (prefers-reduced-motion: reduce) { body { --tt: 0s !important; } }
 
 /* a card looked at closely: big in the middle over the table, its actions beside it */
-.closeup { position: absolute; inset: 0; background: rgba(6, 7, 8, .62); }
-.closeup .card.big { box-shadow: 0 0 0 3px #0b0c0e, 0 18px 60px rgba(0, 0, 0, .8); }
-.closeup-counters { position: absolute; right: 960px; top: 450px; width: 260px; transform: translateY(-50%); text-align: right; font-family: var(--face); font-size: 24px; color: var(--ink); text-shadow: var(--shadow); line-height: 1.5; }
+.closeup { position: absolute; inset: 0; }
+.closeup-counters { position: absolute; right: 960px; top: 450px; width: 260px; transform: translateY(-50%); text-align: right; font-size: 24px; line-height: 1.5; }
 .closeup-acts { position: absolute; left: 960px; top: 450px; width: 300px; transform: translateY(-50%); display: flex; flex-direction: column; align-items: center; gap: 14px; }
 .closeup-acts .act, .closeup-acts .second { position: relative; right: auto; bottom: auto; }
 .closeup-acts .second { height: auto; min-height: 36px; line-height: 1.2; }

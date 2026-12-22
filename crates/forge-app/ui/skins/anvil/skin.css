@@ -4,7 +4,6 @@
 
 @font-face { font-family: Grenze; src: url(../../fonts/Grenze.ttf) format("truetype"); font-weight: 100 900; }
 @font-face { font-family: "Grenze Gotisch"; src: url(../../fonts/GrenzeGotisch.ttf) format("truetype"); font-weight: 100 900; }
-@font-face { font-family: Mana; src: url(../../fonts/mana.woff2) format("woff2"); }
 
 :root {
   --room: #0d0e10;
@@ -41,10 +40,27 @@
   --pool-glow: 0 0 0 2.5px #0b0c0e, 0 0 10px 3px rgba(255, 110, 30, .75), 0 3px 4px rgba(0, 0, 0, .8);
   --cold-glow: 0 0 0 2.5px #0b0c0e, 0 3px 4px rgba(0, 0, 0, .8);
   --veil: rgba(6, 7, 8, .82);
+  --steel: #1b1d1f;
+  --lost: #6f6a63; --ink-other: #cfc9c0; --ink-life: #f4efe6; --lit-note: #ffcf8a;
+  --pip-ink: #14120d;
+  --thumb: #3a3e43;
+  --closeup: rgba(6, 7, 8, .62);
   --energy: #ffe3a0; --poison: #b9e08a; --cast-mark: #ffb12b;
 }
 
 body { background: var(--room); color: var(--ink); font-family: var(--face); }
+
+/* what table.css and menus.css leave to the skin */
+.steel { background: var(--steel); }
+.card .eye, .card .mark { filter: drop-shadow(0 2px 2px #000); }
+.pipglyph { color: var(--pip-ink); }
+.act[disabled] { filter: grayscale(1) brightness(.6); }
+.closeup { background: var(--closeup); }
+.closeup .card.big { box-shadow: 0 0 0 3px #0b0c0e, 0 18px 60px rgba(0, 0, 0, .8); }
+.closeup-counters { font-family: var(--face); color: var(--ink); text-shadow: var(--shadow); }
+.spane::-webkit-scrollbar-thumb { background: var(--thumb); }
+.underlined.on { text-decoration-color: var(--cast-mark); }
+.lm-art { border-color: var(--black); }
 
 .life { font-family: var(--gothic); text-shadow: var(--engraved); }
 .word { text-shadow: var(--shadow); }
@@ -172,7 +188,7 @@ select.plain option { background: #1b1d20; color: var(--ink); }
 .foe.lost { opacity: .45; }
 .foe-name { font-weight: 600; text-shadow: var(--shadow); }
 .foe-life { font-family: var(--gothic); font-weight: 700; text-shadow: var(--engraved); }
-.my-life { font-family: var(--gothic); font-weight: 800; color: #f4efe6; text-shadow: 0 -4px 3px #050506, 0 3px 1px rgba(255, 255, 255, .3); }
+.my-life { font-family: var(--gothic); font-weight: 800; color: var(--ink-life); text-shadow: 0 -4px 3px #050506, 0 3px 1px rgba(255, 255, 255, .3); }
 .paused:hover .back-word { color: var(--gold); }
 .kind { color: var(--later-step); font-family: var(--gothic); font-weight: 500; text-shadow: var(--shadow); }
 .kind.on { color: var(--now-step); font-weight: 700; }
@@ -215,7 +231,7 @@ select.plain option { background: #1b1d20; color: var(--ink); }
 .pick-format { color: var(--ink-faint); font-weight: 600; text-shadow: var(--shadow); }
 .pick-fault { color: var(--ember); font-weight: 600; text-shadow: var(--shadow); }
 .pick-box::-webkit-scrollbar { width: 10px; }
-.pick-box::-webkit-scrollbar-thumb { background: #3a3e43; border-radius: 5px; }
+.pick-box::-webkit-scrollbar-thumb { background: var(--thumb); border-radius: 5px; }
 .chance-title { color: var(--gold); font-weight: 600; text-shadow: var(--shadow); }
 .chance .step-button { color: var(--ink); font-family: var(--gothic); font-weight: 700; text-shadow: var(--shadow); }
 .chance .step-button:hover { color: var(--gold); }
@@ -345,7 +361,7 @@ select.plain option { background: #1b1d20; color: var(--ink); }
 .dk-fix { color: var(--gold); font-weight: 700; text-shadow: 0 0 10px rgba(255, 140, 26, .7), 0 2px 3px #000; text-decoration: underline; text-decoration-color: var(--cast-mark); text-decoration-thickness: 2px; text-underline-offset: 5px; }
 .dk-line-note { color: #ffa65a; font-weight: 600; text-shadow: 0 0 8px rgba(255, 90, 20, .6), 0 2px 3px #000; }
 .dk-lines::-webkit-scrollbar { width: 10px; }
-.dk-lines::-webkit-scrollbar-thumb { background: #3a3e43; border-radius: 5px; }
+.dk-lines::-webkit-scrollbar-thumb { background: var(--thumb); border-radius: 5px; }
 
 /* stops: a drilled hole in the steel, or a drop of molten metal in it where play stops */
 :root { --later-minor: #a39d94; }

@@ -80,6 +80,7 @@ window.Menus = (() => {
     host.invoke("catalog").then((c) => {
       m.catalog = c;
       m.settings = c.settings;
+      if (window.Skins.want(c.settings.skin)) return;
       host.look?.();
       m.setup = c.setup;
       while (m.setup.seats.length < 3) m.setup.seats.push({ name: ["Ada", "Ben", "Cleo"][m.setup.seats.length], seated: true, ai: "Default", deck: "random:colors", bracket: 5 });
@@ -968,7 +969,7 @@ window.Menus = (() => {
     }
     if (m.pick.tab !== "random") {
       const find = el("div", "pick-find", { left: "1010px", top: "30px" });
-      find.insertAdjacentHTML("beforeend", `<svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><circle cx="14" cy="14" r="10" fill="none" stroke-width="3.5"></circle><path d="M22 22l9 9" stroke-width="4.5" stroke-linecap="round"></path></svg>`);
+      find.insertAdjacentHTML("beforeend", window.Skin.glass(34));
       const input = el("input", "find");
       input.setAttribute("aria-label", "Find a deck or commander");
       input.value = m.pick.q;

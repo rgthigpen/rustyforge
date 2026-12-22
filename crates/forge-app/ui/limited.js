@@ -208,15 +208,6 @@ window.Limited = (() => {
   const maxOf = (p) => (m.kind === "sealed" ? p.maxSealed ?? 8 : p.maxPod);
   const podOf = (p) => Math.max(2, Math.min(m.pod, maxOf(p)));
 
-  // the color of a pack's foil, from its code
-  function foilOf(code) {
-    let h = 7;
-    for (const ch of code) h = (h * 31 + ch.charCodeAt(0)) % 360;
-    return `hsl(${h} 30% 29%)`;
-  }
-
-  const PACK = "M4 0l6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 4 5V227l-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-4-5Z";
-
   // a booster: crimped at both ends, the art of the set on its front (a drawn foil while there is none)
   function pack(p, slot, on) {
     const w = on ? 172 : 140;
@@ -231,8 +222,8 @@ window.Limited = (() => {
     b.setAttribute("aria-label", p.name);
     b.setAttribute("aria-pressed", on ? "true" : "false");
     const random = p === RANDOM;
-    const foil = random ? "#3a3f45" : foilOf(p.code ?? p.id);
-    b.insertAdjacentHTML("beforeend", `<svg width="100%" height="100%" viewBox="-5 0 150 232" preserveAspectRatio="none" aria-hidden="true"><path d="${PACK}" fill="${foil}" stroke="#0b0c0e" stroke-width="3"></path><path d="M3 18H139M1 214H138" stroke="#000" stroke-opacity=".35" stroke-width="2"></path><path d="M14 0L44 0 18 232H4Z" fill="#fff" opacity=".16"></path><path d="M120 0H132L112 232H98Z" fill="#fff" opacity=".1"></path></svg>`);
+    const foil = window.Skin.foil(random ? null : p.code ?? p.id);
+    b.insertAdjacentHTML("beforeend", window.Skin.pack(foil));
     const art = el("div", "lm-art");
     art.style.setProperty("--foil", foil);
     if (random) { art.classList.add("random"); art.style.fontSize = px(Math.round(w * 0.56)); art.textContent = "?"; }
@@ -281,7 +272,7 @@ window.Limited = (() => {
     });
     // the search
     layer.append(el("div", "dk-qwell lm-find", { left: "1080px", top: "40px", width: "308px", height: "52px" }));
-    layer.insertAdjacentHTML("beforeend", `<svg class="dk-glass" width="26" height="26" viewBox="0 0 34 34" aria-hidden="true" style="left:1092px;top:51px"><circle cx="14" cy="14" r="10" fill="none" stroke-width="3.5"></circle><path d="M22 22l9 9" stroke-width="4.5" stroke-linecap="round"></path></svg>`);
+    layer.insertAdjacentHTML("beforeend", window.Skin.glass(26, "dk-glass", "left:1092px;top:51px"));
     const input = el("input", "dk-query lm-input", { left: "1128px", top: "48px", width: "254px", height: "36px" });
     input.setAttribute("aria-label", "Find a set");
     input.placeholder = m.tab === "sets" || mixing() ? "Find a set" : m.tab === "cubes" ? "Find a cube" : "Find";

@@ -32,7 +32,9 @@ window.Settings = (() => {
   function change(patch) {
     const s = api.state.settings;
     Object.assign(s, patch);
-    api.host.invoke("save_settings", { settings: s }).catch((e) => { note = String(e); api.host.draw(); });
+    const saved = api.host.invoke("save_settings", { settings: s }).catch((e) => { note = String(e); api.host.draw(); });
+    // another skin is another page: loaded again, once it is saved
+    if ("skin" in patch) saved.then(() => window.Skins.want(patch.skin));
     api.host.look?.();
     if ("forge_decks" in patch || "illegal_play" in patch) api.refreshDecks();
     api.host.draw();
@@ -112,9 +114,19 @@ window.Settings = (() => {
     if (o.later) b.disabled = true;
     else b.onclick = o.click;
     if (o.on != null) b.setAttribute("aria-pressed", !!o.on);
-    if (o.font) b.style.fontSize = px(o.font);
+    if (o.size) b.style.fontSize = px(o.size);
     layer.append(b);
     return b;
+  }
+
+  // the skins there are, side by side, each in the colours it says it has; the one in use is lit
+  function skins(layer, x, y, w, h, font) {
+    const all = window.Skins.list, now = window.Skins.id;
+    const wide = Math.min(w, Math.floor((all.length > 2 ? 3 * w : 4 * w) / all.length - 12));
+    all.forEach((k, i) => {
+      const b = box(layer, x + i * (wide + 12), y, wide, h, { on: k.id === now, label: `${k.name} skin`, text: k.name, size: wide < w ? Math.round(font * 0.8) : font, click: () => change({ skin: k.id }) });
+      Object.assign(b.style, k.look);
+    });
   }
 
   // a key: a small steel cap with its letter struck in it
@@ -209,12 +221,10 @@ window.Settings = (() => {
     name.onchange = () => change({ name: name.value.trim() || "You" });
     layer.append(name);
     layer.append(el("span", "slabel", { left: "44px", top: "246px" }, "avatar"));
-    box(layer, 164, 232, 52, 52, { later: true, round: true, label: "Avatar, later", text: "+", font: 30 });
+    box(layer, 164, 232, 52, 52, { later: true, round: true, label: "Avatar, later", text: "+", size: 30 });
     layer.append(el("span", "snote", { left: "228px", top: "246px" }, "later"));
     layer.append(el("span", "slabel", { left: "44px", top: "326px" }, "skin"));
-    box(layer, 164, 306, 96, 62, { on: true, label: "Anvil skin", text: "Anvil", font: 24, click: () => change({ skin: "anvil" }) });
-    for (const i of [0, 1]) box(layer, 276 + i * 78, 312, 64, 50, { later: true, label: "Another skin, later" });
-    layer.append(el("span", "snote", { left: "278px", top: "368px" }, "later"));
+    skins(layer, 164, 306, 96, 62, 24);
 
     // opponents and decks
     title(layer, "Opponents", 510, 26);
@@ -416,7 +426,7 @@ window.Settings = (() => {
       b.setAttribute("aria-label", aria);
       b.setAttribute("aria-pressed", on);
       const inner = el("span", "shape-in", { left: k === "keep" ? "33px" : "8px", width: k === "keep" ? "164px" : "214px" });
-      inner.innerHTML = `<svg width="100%" height="102" viewBox="0 0 100 102" preserveAspectRatio="none" aria-hidden="true" style="display:block"><path d="M0 58L18 54 34 57 52 50 70 52 86 46 100 45" fill="none" stroke="#040405" stroke-width="4" vector-effect="non-scaling-stroke"></path><path d="M0 58L18 54 34 57" fill="none" stroke="#ff7d1c" stroke-width="3" vector-effect="non-scaling-stroke"></path></svg>`;
+      inner.innerHTML = window.Skin.shape();
       b.append(inner);
       b.onclick = () => change({ shape: k });
       layer.append(b);
@@ -435,9 +445,7 @@ window.Settings = (() => {
     row(layer, "sound", 790, 562, 120, [["later", false, null, true]]);
     row(layer, "music", 790, 608, 120, [["later", false, null, true]]);
     layer.append(el("span", "slabel", { left: "790px", top: "696px" }, "skin"));
-    box(layer, 910, 676, 150, 94, { on: true, label: "Anvil skin", text: "Anvil", font: 32, click: () => change({ skin: "anvil" }) });
-    for (const i of [0, 1]) box(layer, 1084 + i * 136, 684, 116, 78, { later: true, label: "Another skin, later" });
-    layer.append(el("span", "snote", { left: "1088px", top: "770px" }, "later"));
+    skins(layer, 910, 676, 150, 94, 32);
     layer.append(api.button("Back", 24, 838, "corner", () => { api.state.screen = "settings"; api.host.draw(); }));
   }
 

@@ -126,7 +126,7 @@ button.sheading { height: 52px; display: flex; align-items: center; gap: 10px; t
 /* the main settings screen scrolls: its pane is as big as the window and its layer taller */
 .spane { position: absolute; overflow-y: auto; overflow-x: hidden; }
 .spane::-webkit-scrollbar { width: 10px; }
-.spane::-webkit-scrollbar-thumb { background: #3a3e43; border-radius: 5px; }
+.spane::-webkit-scrollbar-thumb { border-radius: 5px; }
 
 /* online with friends: the code, the name, the seats of a room */
 .code-slot { box-sizing: border-box; top: 196px; width: 88px; height: 116px; border-radius: 5px; font-size: 78px; line-height: 114px; font-weight: 700; text-align: center; pointer-events: none; }
@@ -147,5 +147,5 @@ button.sheading { height: 52px; display: flex; align-items: center; gap: 10px; t
 .waiting { font-size: 34px; line-height: 1; white-space: nowrap; }
 .match-word { font-size: 27px; }
 .underlined.slim { font-size: 23px; height: 46px; }
-.underlined.on { text-decoration-color: #ffb12b; text-decoration-thickness: 3px; }
+.underlined.on { text-decoration-thickness: 3px; }
 .kind:disabled, .format:disabled { cursor: default; }

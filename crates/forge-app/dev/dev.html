@@ -10,7 +10,7 @@
 <link rel="stylesheet" href="../ui/menus.css">
 <link rel="stylesheet" href="../ui/decks.css">
 <link rel="stylesheet" href="../ui/limited.css">
-<link rel="stylesheet" href="../ui/skins/anvil/skin.css">
+<script src="../ui/skins/skins.js"></script>
 <style>
   #fixtures { position: fixed; right: 4px; top: 4px; z-index: 99999; font: 12px system-ui; opacity: .35; }
   #fixtures:hover { opacity: 1; }
@@ -40,6 +40,8 @@ async function catalogNow() {
   const mine = [["Boros Burn", "Modern", "RW"], [params.has("longdeck") ? "Abcdefghij".repeat(6) : "Mono Green Stompy", "Modern", "G"], ["Izzet Tempo", "Pioneer", "UR"]];
   const own = mine.map(([name, format, colors], i) => ({ colors, commanders: [], format, id: `own:${format}/${i}.dck`, name, size: 60, top, yours: true }));
   c.decks = [...own, ...c.decks].filter((d) => !goneDecks.has(d.id));
+  // the skin that is loaded is the one that is saved
+  c.settings.skin = window.Skins.id;
   return c;
 }
 window.__TAURI__ = {
@@ -114,7 +116,6 @@ window.__TAURI__ = {
   event: { listen: (name, f) => { (window.__listen ??= {})[name] = f; return Promise.resolve(() => {}); } },
 };
 </script>
-<script src="../ui/skins/anvil/skin.js"></script>
 <script src="../ui/steel.js"></script>
 <script src="../ui/motion.js"></script>
 <script src="../ui/table.js"></script>

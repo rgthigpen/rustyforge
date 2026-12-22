@@ -285,7 +285,7 @@ window.Decks = (() => {
 
   // ember lines across what shows of a card that the game forbids
   function ember(layer, x, y, w, h) {
-    layer.insertAdjacentHTML("beforeend", `<svg class="dk-ember" viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true" style="left:${px(x)};top:${px(y)};width:${px(w)};height:${px(h)}"><path d="M-3 31L12 24 20 29 36 13 45 19 58 7 69 15 84 4 103 10" fill="none" stroke="#ffc06a" stroke-width="2.4" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path><path d="M36 13l-3 14 5 13M69 15l4 12-6 13" fill="none" stroke="#ff7d1c" stroke-width="1.8" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path></svg>`);
+    layer.insertAdjacentHTML("beforeend", window.Skin.ember(`left:${px(x)};top:${px(y)};width:${px(w)};height:${px(h)}`));
   }
 
   // the crack is at the top of the deck, or at the bottom of the screen while the results are pulled down
@@ -372,7 +372,7 @@ window.Decks = (() => {
   function buildSearchBox(layer) {
     const pool = building();
     layer.append(el("div", "dk-qwell" + (pool ? " pool" : ""), { left: "20px", top: "14px", width: "308px", height: pool ? "52px" : "94px" }));
-    layer.insertAdjacentHTML("beforeend", `<svg class="dk-glass" width="26" height="26" viewBox="0 0 34 34" aria-hidden="true" style="left:30px;top:${building() ? 25 : 24}px"><circle cx="14" cy="14" r="10" fill="none" stroke-width="3.5"></circle><path d="M22 22l9 9" stroke-width="4.5" stroke-linecap="round"></path></svg>`);
+    layer.insertAdjacentHTML("beforeend", window.Skin.glass(26, "dk-glass", `left:30px;top:${building() ? 25 : 24}px`));
     const q = el("textarea", "dk-query", { left: "62px", top: pool ? "20px" : "18px", width: "260px", height: pool ? "36px" : "84px" });
     q.setAttribute("aria-label", pool ? "Search your pool" : "Search cards (Scryfall syntax)");
     q.placeholder = pool ? "Search your pool" : "Search cards";
@@ -1864,7 +1864,7 @@ window.Decks = (() => {
     });
     // which way the packs go: an arrow at the middle of the table, pointing left or right
     const left = ev.direction === "left";
-    L.insertAdjacentHTML("beforeend", `<svg class="lm-arrow" width="44" height="28" viewBox="0 0 44 28" aria-hidden="true" style="left:150px;top:244px${left ? ";transform:rotate(180deg)" : ""}"><path d="M5 14H37M26 4L38 14 26 24" fill="none" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"></path></svg>`);
+    L.insertAdjacentHTML("beforeend", window.Skin.next(`left:150px;top:244px${left ? ";transform:rotate(180deg)" : ""}`));
     L.append(el("div", "lm-word lm-note", { left: "122px", top: "292px" }, `passing ${ev.direction}`));
     L.append(el("div", "lm-word lm-note", { left: "28px", top: "438px" }, "your colors"));
     const have = {};
