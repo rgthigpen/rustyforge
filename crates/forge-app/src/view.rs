@@ -586,6 +586,12 @@ fn ask_in(eyes: &Eyes, d: &Decision, refusal: Option<String>) -> Value {
             }
             match c {
                 Choice::Pass => out["kind"] = json!("pass"),
+                // two life for a Phyrexian symbol: the window lights the player's own life total for it
+                Choice::Text(t)
+                    if t == forge_engine::decide::PAY_LIFE && matches!(d.question, Question::PayMana(_)) =>
+                {
+                    out["kind"] = json!("life");
+                }
                 Choice::Player(p) => out["player"] = json!(p.0),
                 // whom it attacks, to click
                 Choice::Attack(_, t) => out["at"] = eyes.target(*t),

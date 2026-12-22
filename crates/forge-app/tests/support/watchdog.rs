@@ -354,7 +354,11 @@ impl Spy for Watchdog {
         }
         let mut allowed: HashSet<&str> = HashSet::new();
         // the app's own words, which are also the names of cards ("Cancel")
-        allowed.extend([forge_engine::decide::PAY_AUTO, forge_engine::decide::PAY_CANCEL]);
+        allowed.extend([
+            forge_engine::decide::PAY_AUTO,
+            forge_engine::decide::PAY_CANCEL,
+            forge_engine::decide::PAY_LIFE,
+        ]);
         // somebody who decides for another player (a turn that is taken over) is shown that player's side of the table
         let mut eyes = vec![me];
         if let Some(other) = message["board"]["me"].as_u64().filter(|o| *o as usize != seat) {

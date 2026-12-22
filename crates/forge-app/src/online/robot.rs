@@ -100,6 +100,8 @@ impl Brain {
             let sources: Vec<usize> = (0..choices.len()).filter(|i| choices[*i]["kind"] == "mana").collect();
             return Reply::Pick(vec![match (at("Auto"), at("Cancel")) {
                 (_, Some(cancel)) if self.cancels && self.chance(3) => cancel,
+                // two life for a Phyrexian symbol, now and then
+                _ if at("Life").is_some() && self.chance(25) => at("Life").unwrap_or(0),
                 (Some(auto), _) if sources.is_empty() || self.chance(30) => auto,
                 _ if !sources.is_empty() => sources[self.below(sources.len())],
                 _ => 0,

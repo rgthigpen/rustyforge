@@ -622,10 +622,20 @@ impl Game {
             return Ok(true);
         }
         let Some(helped) = self.assist(io, bill, &mut owed)? else { return Ok(false) };
+        // symbols paid with life by hand when "Auto" went on from there, and how many of them were Phyrexian
+        let (mut by_life, mut by_life_marked) = (0, 0);
         let by_hand = if io[self.who_decides(p)].pays_by_hand(self, p) {
             match self.pay_by_hand(io, bill, &owed)? {
                 ByHand::Paid(spend, life) => Some((Some(spend), life)),
-                ByHand::Auto => None,
+                ByHand::Auto(rest) => {
+                    // the life chosen by hand stays chosen: the engine pays what is left
+                    if let Some((left, n, marked)) = rest {
+                        owed = left;
+                        by_life = n;
+                        by_life_marked = marked;
+                    }
+                    None
+                }
                 ByHand::Cancel => return Ok(false),
             }
         } else {
@@ -670,9 +680,10 @@ impl Game {
             receipt.mana = mana;
         }
         receipt.mana.extend(helped);
+        let life = life + by_life;
         if bill.is_spell() {
             // life for black mana is not the same. Java: `setSpendPhyrexianMana`
-            let marked = owed.symbols.iter().filter(|s| s.is_phyrexian()).count() as i32;
+            let marked = owed.symbols.iter().filter(|s| s.is_phyrexian()).count() as i32 + by_life_marked;
             self.card_mut(bill.source()).compleated += 2 * life.min(marked);
         }
         for _ in 0..life {
@@ -686,9 +697,13 @@ impl Game {
     fn pay_by_hand(&mut self, io: Io<'_, '_>, bill: &Bill<'_>, owed: &Owed) -> Result<ByHand, Stop> {
         let p = bill.payer;
         let source = bill.source();
+        // what is still owed after the life paid by hand, and how many symbols that was (of them Phyrexian)
+        let mut left = owed.clone();
+        let (mut by_life, mut marked) = (0, 0);
         loop {
-            if let Some((spend, life)) = self.spend_from_pool(owed, bill, self.player(p).life) {
-                return Ok(ByHand::Paid(spend, life));
+            // life is paid only when it is clicked, as in Java: the mana made has to pay the rest
+            if let Some((spend, _)) = self.spend_from_pool(&left, bill, 0) {
+                return Ok(ByHand::Paid(spend, by_life));
             }
             let mut choices: Vec<Choice> = self
                 .actions(p, true)
@@ -697,14 +712,32 @@ impl Game {
                 .collect();
             choices.push(Choice::Text(AUTO.to_owned()));
             choices.push(Choice::Text(CANCEL.to_owned()));
-            let cost = owed_text(owed);
+            // two life for one more symbol, as clicking one's own life total does. Java: `onPlayerSelected`
+            let symbol = left
+                .symbols
+                .iter()
+                .position(|s| s.is_phyrexian())
+                .or_else(|| left.symbols.iter().position(|s| left.takes_life(*s)));
+            let life = symbol.is_some() && self.player(p).life >= 2 * (by_life + 1) && !self.cant_pay_life(bill);
+            if life {
+                choices.push(Choice::Text(LIFE.to_owned()));
+            }
+            let cost = owed_text(&left);
             let picked =
                 self.ask_about(io, p, Question::PayMana(source), Some(source), choices.clone(), 1, 1, Some(cost))?;
             match picked.first().and_then(|i| choices.get(*i)) {
                 Some(Choice::MakeMana(id, i)) => {
                     self.make_mana(io, p, *id, *i)?;
                 }
-                Some(Choice::Text(t)) if t == AUTO => return Ok(ByHand::Auto),
+                Some(Choice::Text(t)) if t == AUTO => {
+                    return Ok(ByHand::Auto((by_life > 0).then_some((left, by_life, marked))));
+                }
+                Some(Choice::Text(t)) if t == LIFE && life => {
+                    if let Some(at) = symbol {
+                        marked += i32::from(left.symbols.remove(at).is_phyrexian());
+                        by_life += 1;
+                    }
+                }
                 _ => return Ok(ByHand::Cancel),
             }
         }
@@ -1609,11 +1642,12 @@ fn distinct(wanted: &[(Vec<CardId>, usize)], used: &mut Vec<CardId>) -> bool {
 enum ByHand {
     /// The mana that was made pays it, spent like this, with this much life for black mana.
     Paid(Spend, i32),
-    Auto,
+    /// The engine pays the rest: what is owed then, with the symbols paid with life by hand and the Phyrexian ones of them.
+    Auto(Option<(Owed, i32, i32)>),
     Cancel,
 }
 
-use crate::decide::{PAY_AUTO as AUTO, PAY_CANCEL as CANCEL};
+use crate::decide::{PAY_AUTO as AUTO, PAY_CANCEL as CANCEL, PAY_LIFE as LIFE};
 
 /// What is owed, in mana symbols, as the question says it.
 fn owed_text(owed: &Owed) -> String {

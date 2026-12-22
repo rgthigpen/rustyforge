@@ -138,8 +138,10 @@ body { --tt: 100ms; }
 
 /* a card looked at closely: big in the middle over the table, its actions beside it */
 .closeup { position: absolute; inset: 0; }
-.closeup-counters { position: absolute; right: 960px; top: 450px; width: 260px; transform: translateY(-50%); text-align: right; font-size: 24px; line-height: 1.5; }
-.closeup-acts { position: absolute; left: 960px; top: 450px; width: 300px; transform: translateY(-50%); display: flex; flex-direction: column; align-items: center; gap: 14px; }
+/* both on the right of the card (which is 400 wide at 520-920, 170-730 high): what is on it level with its top, what
+   can be done with it level with its bottom, clear of the table's words on the left */
+.closeup-counters { position: absolute; left: 960px; top: 170px; width: 300px; text-align: left; font-size: 26px; line-height: 1.5; }
+.closeup-acts { position: absolute; left: 960px; bottom: 170px; width: 300px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
 .closeup-acts .act, .closeup-acts .second { position: relative; right: auto; bottom: auto; }
 .closeup-acts .second { height: auto; min-height: 36px; line-height: 1.2; }
 /* a card that is dragged to the battlefield to play it */

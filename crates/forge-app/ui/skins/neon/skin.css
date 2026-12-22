@@ -47,7 +47,7 @@
   --lost: #5b6590; --ink-other: #c3d0ee; --ink-life: #f0f6ff; --lit-note: #ffc27a;
   --pip-ink: #0a0716;
   --thumb: #4a3b9a;
-  --closeup: rgba(4, 3, 10, .66);
+  --closeup: rgba(4, 3, 10, .86);
   --energy: #7df9ff; --poison: #a6ff8a; --cast-mark: #2de2ff;
 }
 body { background: var(--room); color: var(--ink); font-family: var(--face); }
@@ -60,6 +60,10 @@ body { background: var(--room); color: var(--ink); font-family: var(--face); }
 .closeup { background: var(--closeup); }
 .closeup .card.big { box-shadow: 0 0 0 3px #07060f, 0 0 0 4px rgba(125, 249, 255, .55), 0 0 44px rgba(45, 226, 255, .22), 0 18px 60px rgba(0, 0, 0, .8); }
 .closeup-counters { font-family: var(--face); color: var(--ink); text-shadow: var(--shadow); }
+.closeup-counters .pt { display: inline-block; padding: 0 10px; color: #14120d; background: var(--pt-paper); text-shadow: none; }
+.closeup-counters .pt.up { background: var(--pt-up); color: #fff; }
+.closeup-counters .pt.down { background: var(--pt-down); color: #fff; }
+.closeup-counters .damage { color: #ff4d7d; }
 .spane::-webkit-scrollbar-thumb { background: var(--thumb); }
 .underlined.on { text-decoration-color: var(--cast-mark); }
 .lm-art { border-color: var(--black); }

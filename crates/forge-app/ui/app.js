@@ -252,6 +252,14 @@
       for (const id of byCard.keys()) out.lit.set(id, "usable");
       if (a.source?.id != null) out.lit.set(a.source.id, "target");
       out.onCard = (id) => (byCard.has(id) ? () => reply([byCard.get(id).i]) : null);
+      // one's own life total pays two life for a Phyrexian symbol, if that is offered. Java: `onPlayerSelected`
+      const life = a.choices.find((c) => c.kind === "life");
+      if (life) {
+        const me = a.board?.me ?? ui.board?.me;
+        out.litPlayers.set(me, "usable");
+        out.playerTips = new Map([[me, "Pay 2 life"]]);
+        out.onPlayer = (pid) => (pid === me ? () => reply([life.i]) : null);
+      }
       return out;
     }
     // a spell that an effect casts chooses its targets too, with no way back
@@ -1159,12 +1167,22 @@
     const e = window.Table.card({ ...c, tapped: false, sick: false }, size, { x: 720 - size / 2, y: 450 - size * 0.7, upright: true, still: true, apart: true }, ctx);
     // its counters, beside it, where they hide none of its text
     const line = (k) => (k.kind === "P1P1" ? `+1/+1 ×${k.n}` : k.kind === "M1M1" ? `−1/−1 ×${k.n}` : `${k.kind.slice(0, 1)}${k.kind.slice(1).toLowerCase().replace(/_/g, " ")} ${k.n}`);
-    const kept = (c.counters ?? []).filter((k) => k.n);
-    if (kept.length) {
-      const side = el("div", "closeup-counters");
-      for (const k of kept) side.append(el("div", "counter-line", null, line(k)));
-      box.append(side);
+    const kept = (c.counters ?? []).filter((k) => k.n && k.kind !== "LOYALTY" && k.kind !== "DEFENSE");
+    const side = el("div", "closeup-counters");
+    // what the badges would say: power/toughness when it is not the printed one, loyalty, defense, damage
+    const now = c.now ?? c.pt;
+    const base = c.base ?? c.pt;
+    if (now && base && (now[0] !== base[0] || now[1] !== base[1])) {
+      const up = now[0] > base[0] || now[1] > base[1];
+      side.append(el("div", "counter-line pt " + (up ? "up" : "down"), null, now.join("/")));
     }
+    for (const [kind, word] of [["LOYALTY", "Loyalty"], ["DEFENSE", "Defense"]]) {
+      const n = (c.counters ?? []).find((k) => k.kind === kind)?.n;
+      if (n != null) side.append(el("div", "counter-line", null, `${word} ${n}`));
+    }
+    if (c.damage) side.append(el("div", "counter-line damage", null, `Damage ${c.damage}`));
+    for (const k of kept) side.append(el("div", "counter-line", null, line(k)));
+    if (side.children.length) box.append(side);
     delete e.dataset.id;
     e.removeAttribute("title");
     e.classList.add("big");

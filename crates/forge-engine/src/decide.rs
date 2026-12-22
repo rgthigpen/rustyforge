@@ -12,6 +12,8 @@ use crate::state::{CardId, Game, PlayerId, Target};
 /// The words of the choices of [`Question::PayMana`] that are not mana abilities.
 pub const PAY_AUTO: &str = "Auto";
 pub const PAY_CANCEL: &str = "Cancel";
+/// Pays two life for one Phyrexian symbol (or black mana where that is allowed), as clicking one's own life total does.
+pub const PAY_LIFE: &str = "Life";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Question {

@@ -128,7 +128,8 @@ window.Table = (() => {
     const loyalty = (c.counters ?? []).find((k) => k.kind === "LOYALTY")?.n;
     const defense = (c.counters ?? []).find((k) => k.kind === "DEFENSE")?.n;
     const badge = now ? now.join("/") : loyalty != null ? String(loyalty) : defense != null ? String(defense) : null;
-    if (badge) {
+    // `apart` (the close-up): nothing of its state is drawn on the card, app.js lists it beside it
+    if (badge && !o.apart) {
       const pt = el("span", "pt", { fontSize: px(Math.max(11, size * 0.15)), minWidth: px(size * 0.36), padding: "0 3px", lineHeight: px(Math.max(14, size * 0.2)) }, badge);
       const base = c.base ?? c.pt;
       if (now && base) {
@@ -155,7 +156,7 @@ window.Table = (() => {
       mark.insertAdjacentHTML("beforeend", window.Skin.hourglass);
       e.append(mark);
     }
-    if (c.damage) e.append(el("span", "damage", { fontSize: px(Math.max(14, size * 0.24)) }, String(c.damage)));
+    if (c.damage && !o.apart) e.append(el("span", "damage", { fontSize: px(Math.max(14, size * 0.24)) }, String(c.damage)));
   }
 
   // a card at a place: `o` has x, y (top left before turning), turn (degrees), look, and more
@@ -380,6 +381,8 @@ window.Table = (() => {
     e.dataset.player = pid;
     const look = ctx.litPlayers?.get(pid);
     if (look) e.classList.add("look-" + look);
+    const tip = ctx.playerTips?.get(pid);
+    if (tip) e.title = tip;
     const act = ctx.onPlayer?.(pid);
     if (act) {
       e.classList.add("can");
@@ -895,7 +898,7 @@ window.Table = (() => {
     const play = ui.play ?? {};
     const ctx = {
       layer, at: new Map(), boxes: new Map(), lives: new Map(), stackAt: [], arrows: [], laid: 0, ask: ui.ask, picture: ui.picture, openZone: ui.openZone,
-      lit: play.lit ?? lights(ui.ask), marks: play.marks, litPlayers: play.litPlayers, onCard: play.onCard, onPlayer: play.onPlayer, ghost: play.ghost, tips: play.tips,
+      lit: play.lit ?? lights(ui.ask), marks: play.marks, litPlayers: play.litPlayers, playerTips: play.playerTips, onCard: play.onCard, onPlayer: play.onPlayer, ghost: play.ghost, tips: play.tips,
       extraArrows: play.arrows, arrowsSeen: ui.arrowsSeen, byId: cardsOf(board), onItem: play.onItem, litItems: play.litItems,
       me: board?.me, awayText: ui.awayText, onRemove: ui.onRemove, stopsOf: ui.stopsOf, onStop: ui.onStop, onStopWindow: ui.openStops, scale: ui.scale ?? 1,
     };
