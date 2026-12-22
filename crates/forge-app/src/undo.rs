@@ -141,9 +141,11 @@ impl Undo {
         self.journal().next = step;
     }
 
-    /// How many steps were written down.
+    /// How many steps the game has had: while it is played again, as far as that has come, not all that is written
+    /// down. A copy of the game made then is of that step.
     pub fn steps(&self) -> usize {
-        self.journal().steps.len()
+        let j = self.journal();
+        if j.next < j.until { j.next } else { j.steps.len() }
     }
 
     /// The next step while the game is played again. `None` once it is live: the first time, what was told of the log
@@ -174,7 +176,12 @@ impl Undo {
     fn astray(&self) {
         let mut j = self.journal();
         eprintln!("undo: the game went another way than before at step {}", j.next);
-        j.until = j.next;
+        // what was written down after here is of the other way: forgotten, so that what comes now is written in its
+        // place and the answers that can be taken back are of this game
+        let next = j.next;
+        j.steps.truncate(next);
+        j.points.retain(|p| p.at < next);
+        j.until = next;
     }
 }
 
@@ -275,4 +282,53 @@ pub fn note(game: &Game, who: PlayerId, me: PlayerId) -> Value {
         (json!({ "p": name, "s": who.0, "me": false }), " takes back an action")
     };
     json!({ "k": "other", "p": [subject, verb], "t": game.turn, "f": format!("{:?}", game.phase) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn written(n: usize) -> Undo {
+        let undo = Undo::default();
+        for _ in 0..n {
+            undo.record(Step::Priority(false));
+        }
+        undo
+    }
+
+    fn point(at: usize) -> Point {
+        Point { at, p: PlayerId(0), chance: 0, known: Vec::new(), log: 0 }
+    }
+
+    /// A copy of the game made while it is played again is of the step that has been played, not of the last one
+    /// written down: played again from that copy later, it is given the answers that come after it.
+    #[test]
+    fn a_copy_made_while_played_again_is_of_its_own_step() {
+        let undo = written(10);
+        undo.journal().wanted = Some(8);
+        assert_eq!(undo.rewind(), Some(8));
+        assert_eq!(undo.steps(), 0);
+        undo.journal().next = 5;
+        assert_eq!(undo.steps(), 5);
+        undo.journal().next = 8;
+        assert_eq!(undo.steps(), 8);
+    }
+
+    /// Once the game goes another way than before, what was written down after is forgotten, and so are the answers
+    /// given there.
+    #[test]
+    fn going_another_way_forgets_what_came_after() {
+        let undo = written(10);
+        undo.journal().points = vec![point(2), point(6), point(9)];
+        undo.journal().wanted = Some(9);
+        undo.rewind();
+        undo.journal().next = 4;
+        undo.astray();
+        undo.record(Step::Priority(true));
+        let j = undo.journal();
+        assert_eq!(j.steps.len(), 5);
+        assert!(matches!(j.steps[4], Step::Priority(true)));
+        assert_eq!(j.points.iter().map(|p| p.at).collect::<Vec<_>>(), vec![2]);
+        assert_eq!(j.until, 4);
+    }
 }
