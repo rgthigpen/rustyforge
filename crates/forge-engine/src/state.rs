@@ -1003,6 +1003,8 @@ pub struct Game {
     pub longest_turn: u32,
     /// Which commander game this is. Set it right after [`Game::new`], before [`Game::add_commanders`].
     pub variant: crate::commander::Variant,
+    /// How the opening hands are redrawn. Java: `StaticData.getMulliganRule`.
+    pub mulligan: crate::mulligan::Mulligan,
     /// How many replacement effects are being applied to what the one before has made of an event.
     pub(crate) nested: usize,
     /// Ends the game with [`crate::Stop::Left`] once this is set, which can be done from another thread while the game
@@ -1221,6 +1223,7 @@ impl Game {
             guarded: false,
             longest_turn: crate::turn::LONGEST_TURN,
             variant: crate::commander::Variant::default(),
+            mulligan: crate::mulligan::Mulligan::default(),
             nested: 0,
             leave: Arc::default(),
             still: crate::still::Still::default(),

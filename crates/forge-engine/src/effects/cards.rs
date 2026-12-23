@@ -515,6 +515,40 @@ impl Act for LookAtTop {
     }
 }
 
+impl Game {
+    /// A player scries, outside of any effect. Java: `GameAction.scry`, as the mulligan uses it.
+    pub(crate) fn scry_now(&mut self, io: Io<'_, '_>, p: PlayerId, n: i32) -> Result<(), Stop> {
+        let Some(n) = self.does(io, Target::Player(p), Doing::Scry, n)?.filter(|n| *n > 0) else {
+            return Ok(());
+        };
+        let top: Vec<_> = self.player(p).library.iter().take(usize::try_from(n).unwrap_or(0)).copied().collect();
+        self.look_at(p, &top);
+        let away = self.ask_cards(io, p, Question::ScryBottom, None, choices(&top), 0, top.len())?;
+        let mut kept: Vec<_> = top.iter().copied().filter(|id| !away.contains(id)).collect();
+        if kept.len() > 1 {
+            kept = self.ask_cards(io, p, Question::ScryTop, None, choices(&kept), kept.len(), kept.len())?;
+        }
+        let stay: Vec<_> = kept.iter().rev().copied().collect();
+        self.move_cards(io, &stay, Zone::Library)?;
+        self.move_cards_with(io, &away, Zone::Library, &Arrival { position: -1, ..Arrival::default() })?;
+        self.player_mut(p).scried += 1;
+        self.scry_event(p, top.len() as i32, away.len() as i32);
+        self.note(Kind::Other, |s| {
+            let mut said = s.player(p).verb("scries").text(format!(" {}", top.len()));
+            let mut sep = ": ";
+            if !stay.is_empty() {
+                said = said.t(sep).text(format!("{} on top", stay.len()));
+                sep = ", ";
+            }
+            if !away.is_empty() {
+                said = said.t(sep).text(format!("{} on the bottom", away.len()));
+            }
+            said
+        });
+        Ok(())
+    }
+}
+
 impl Act for Explore {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let n = g.amount(&self.amount, ctx, steps);

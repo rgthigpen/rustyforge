@@ -7,7 +7,7 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 
 use forge_engine::agents::Simple;
-use forge_engine::{Agent, Decision, Game, Outcome, PlayerId, Question};
+use forge_engine::{Agent, Decision, Game, Mulligan, Outcome, PlayerId, Question};
 use serde_json::Value;
 
 use super::chance;
@@ -158,9 +158,17 @@ pub fn play(world: &World, plan: Plan) -> Result<Option<Finished>, String> {
     let prints = printings(&entries);
     // the same chance each time the game is begun anew to take an answer back (`crate::undo`): online a fresh key
     let key = key.or_else(|| online.then(chance::key));
-    let begin = || match key {
-        Some(key) => setup::keyed_game(&world.library, kind, players.clone(), &world.cards, true, key),
-        None => setup::game(&world.library, kind, players.clone(), &world.cards, seed, true),
+    // the host's rule for the mulligan holds for everybody at the table
+    let rule = live.lock().ok().and_then(|s| Mulligan::named(&s.mulligan)).unwrap_or_default();
+    let begin = || {
+        let game = match key {
+            Some(key) => setup::keyed_game(&world.library, kind, players.clone(), &world.cards, true, key),
+            None => setup::game(&world.library, kind, players.clone(), &world.cards, seed, true),
+        };
+        game.map(|mut g| {
+            g.mulligan = rule;
+            g
+        })
     };
     let mut game = begin()?;
     let undo = Arc::new(Undo::default());

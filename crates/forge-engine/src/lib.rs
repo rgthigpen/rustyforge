@@ -40,6 +40,7 @@ pub mod looks;
 pub mod lower;
 pub mod mana;
 pub mod mechanics;
+pub mod mulligan;
 mod pay;
 pub mod players;
 mod poison;
@@ -64,5 +65,6 @@ pub mod words;
 
 pub use decide::{Agent, Choice, Decision, Payment, Question, Wanted};
 pub use library::Library;
+pub use mulligan::Mulligan;
 pub use state::{Game, PlayerId};
 pub use turn::{Outcome, Stop};

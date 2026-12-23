@@ -37,6 +37,7 @@ Usage: forge [--res DIR] COMMAND
   sim DECK DECK [N] [SEED]  let two automatic players play N games (default 100)
   stress [N] [SEED]         play N games with random decks of every playable card
 
+  [--mulligan RULE]         for play, sim and ai-vs: london (default), vancouver, paris, original or houston
   ai-vs [N] [SEED]          play N games of the AI against the simple player with random decks
                             (--planning off|on|wait: plan ahead in the background; wait = wait for the plan)
   bench [--set A|B|C|D|all] [--games N] [--seed S] [--sprt]
@@ -187,6 +188,10 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     if let Err(why) = aivs::take_eval(&mut args) {
+        eprintln!("{why}\n{USAGE}");
+        return ExitCode::from(2);
+    }
+    if let Err(why) = games::take_mulligan(&mut args) {
         eprintln!("{why}\n{USAGE}");
         return ExitCode::from(2);
     }

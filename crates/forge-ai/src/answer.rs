@@ -376,7 +376,8 @@ fn mulligan(g: &Game, d: &Decision, taken: usize) -> Vec<usize> {
     let me = d.player;
     let hand = g.player(me).hand.clone();
     let free = g.players.len() > 2 || g.variant == Variant::Brawl;
-    let n = taken.saturating_sub(usize::from(free));
+    // Java: `cardsToBottomIfKept` of the rule
+    let n = g.mulligan.bottom_if_kept(taken, free);
     let bottom = bottom_cards(g, me, &hand, n);
     let kept: Vec<CardId> = hand.iter().copied().filter(|id| !bottom.contains(id)).collect();
     let keep = !only_lands_and_creature_auras(g, &kept) && !(!hand.is_empty() && score_hand(g, me, &hand, n) <= 0);

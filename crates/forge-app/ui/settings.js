@@ -321,8 +321,8 @@ window.Settings = (() => {
     const byHand = s.pay_by_hand !== false;
     if (full) row(layer, "paying mana", x + 380, y + 46, 140, [["tap", byHand, () => change({ pay_by_hand: true })], ["auto", !byHand, () => change({ pay_by_hand: false })]]);
     row(layer, "try first", x2, y2 + 46, lw2, [["yes", s.try_first, () => change({ try_first: true })], ["no", !s.try_first, () => change({ try_first: false })]]);
-    const others = full ? ["Vancouver", "Paris", "Original", "Houston"].map((m) => [m, false, null, true]) : [];
-    row(layer, "mulligan", x2, y2 + 92, lw2, [["London", true, () => change({ mulligan: "london" })], ...others], small(full ? "later" : "others later"));
+    const rule = ["london", "vancouver", "paris", "original", "houston"].includes(s.mulligan) ? s.mulligan : "london";
+    row(layer, "mulligan", x2, y2 + 92, lw2, pick(["london", "vancouver", "paris", "original", "houston"].map((m) => [m, m[0].toUpperCase() + m.slice(1)]), rule, "mulligan"));
   }
 
   // the rows of the table's settings

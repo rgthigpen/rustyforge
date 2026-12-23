@@ -29,10 +29,25 @@ pub fn new_game(library: &Library, decks: Vec<Named>, seed: i64, keep_log: bool)
     let outside: Vec<_> = decks.iter().map(|(_, _, outside)| outside.clone()).collect();
     let decks = decks.into_iter().map(|(name, deck, _)| (name, deck)).collect();
     let mut game = Game::new(library.clone(), decks, seed, keep_log);
+    game.mulligan = MULLIGAN.get().copied().unwrap_or_default();
     for (p, cards) in game.player_ids().zip(outside) {
         game.add_sideboard(p, cards);
     }
     game
+}
+
+/// The mulligan rule of the games that are played here, from `--mulligan RULE`.
+static MULLIGAN: std::sync::OnceLock<forge_engine::Mulligan> = std::sync::OnceLock::new();
+
+/// Takes `--mulligan london|vancouver|paris|original|houston` out of `args`. `Err` if it is wrong.
+pub fn take_mulligan(args: &mut Vec<String>) -> Result<(), String> {
+    if let Some(i) = args.iter().position(|a| a == "--mulligan") {
+        let rule = args.get(i + 1).and_then(|v| forge_engine::Mulligan::named(v));
+        let rule = rule.ok_or("--mulligan needs london, vancouver, paris, original or houston")?;
+        let _ = MULLIGAN.set(rule);
+        args.drain(i..=i + 1);
+    }
+    Ok(())
 }
 
 /// Cards to put decks together from.
