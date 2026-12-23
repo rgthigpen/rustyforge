@@ -622,6 +622,9 @@ impl Game {
             return Ok(true);
         }
         let Some(helped) = self.assist(io, bill, &mut owed)? else { return Ok(false) };
+        if io[self.who_decides(p)].pays_by_hand(self, p) {
+            self.help_by_hand(io, cost, bill, &mut owed)?;
+        }
         // symbols paid with life by hand when "Auto" went on from there, and how many of them were Phyrexian
         let (mut by_life, mut by_life_marked) = (0, 0);
         let by_hand = if io[self.who_decides(p)].pays_by_hand(self, p) {
@@ -741,6 +744,59 @@ impl Game {
                 _ => return Ok(ByHand::Cancel),
             }
         }
+    }
+
+    /// Asks a person who pays by hand what to exile for delve and what to tap for improvise and convoke, as Java asks
+    /// before any mana is paid (`CostAdjustment.adjust`). What is chosen pays what it can of what is owed.
+    fn help_by_hand(&mut self, io: Io<'_, '_>, cost: &Cost, bill: &Bill<'_>, owed: &mut Owed) -> Result<(), Stop> {
+        let (p, source) = (bill.payer, bill.source());
+        let might = self.helpers(cost, bill);
+        let kinds = [
+            (might.exile, Question::Delve as fn(CardId) -> Question, false),
+            (might.improvise, Question::Improvise, false),
+            (might.convoke, Question::Convoke, true),
+        ];
+        for (cards, question, by_color) in kinds {
+            // a card that is gone or tapped by now cannot help
+            let cards: Vec<_> = cards
+                .into_iter()
+                .filter(|id| {
+                    let c = self.card(*id);
+                    matches!(c.zone, Zone::Battlefield | Zone::Graveyard) && !c.tapped
+                })
+                .collect();
+            // only convoke pays for colored mana
+            let owes = if by_color { owed.mana_value() } else { owed.generic };
+            let most = cards.len().min(usize::try_from(owes).unwrap_or(0));
+            if most == 0 {
+                continue;
+            }
+            let choices = cards.iter().copied().map(Choice::Card).collect();
+            let chosen = self.ask_cards(io, p, question(source), Some(source), choices, 0, most)?;
+            let mut helpers = Vec::new();
+            for id in chosen {
+                // a creature pays for a symbol of its color that is still owed, else for generic mana
+                let symbol = if by_color { self.convoke_symbol(id, owed) } else { None };
+                match symbol {
+                    Some(s) => owed.less_symbol(s, 1),
+                    None => owed.less_generic(1),
+                }
+                helpers.push((id, symbol));
+            }
+            // what they pay is off what is owed already
+            self.help(io, source, &helpers, &mut Owed::default())?;
+        }
+        Ok(())
+    }
+
+    /// The symbol that a creature convokes, if it has a color that something owed takes.
+    fn convoke_symbol(&self, id: CardId, owed: &Owed) -> Option<ManaSymbol> {
+        let colors = self.card(id).rules.colors;
+        [Colors::WHITE, Colors::BLUE, Colors::BLACK, Colors::RED, Colors::GREEN]
+            .into_iter()
+            .filter(|c| colors.intersects(*c))
+            .find(|c| owed.symbols.iter().any(|s| s.colors().intersects(*c)))
+            .and_then(|c| ManaSymbol::parse(["W", "U", "B", "R", "G"][c.0.trailing_zeros() as usize]))
     }
 
     /// Taps or exiles what helps to pay: for a symbol, or for generic mana.

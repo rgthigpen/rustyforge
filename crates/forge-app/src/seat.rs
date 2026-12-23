@@ -253,6 +253,8 @@ impl Seat {
 
     /// Sends a question, numbered, to whoever is at the other end of the line.
     fn show(&mut self, game: &Game, mut ask: Value) {
+        // what was held back of the table for this person is older than the question
+        self.table.hold_off(self.me);
         self.undo.asked(game, self.me);
         self.q += 1;
         ask["q"] = json!(self.q);

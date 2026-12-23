@@ -2,8 +2,9 @@
 //!
 //! While one player is asked, the others get `watch`: their own view of the board and who is waited for, nothing about
 //! the question. It is sent only when it changed for that player, at most ten times a second for each, and the last
-//! state always arrives (the seat that waits looks again every tenth of a second). What the computers do shows the same
-//! way. In a game on this computer's window nobody watches: the window sees its own questions only.
+//! state always arrives: what was too soon is sent a tenth of a second later, unless a question came first. What the
+//! computers do shows the same way, in a game on this computer's window as on the internet, so that the window follows
+//! the turn (which step it is) also when nobody asks it anything.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -36,7 +37,7 @@ pub type Seated = (Arc<dyn Line>, Arc<Ctl>, Arc<Book>);
 struct Watcher {
     line: Arc<dyn Line>,
     ctl: Arc<Ctl>,
-    sent: Mutex<Sent>,
+    sent: Arc<Mutex<Sent>>,
 }
 
 #[derive(Default)]
@@ -47,6 +48,12 @@ struct Sent {
     at: Option<Instant>,
     /// Something was not sent because it was too soon.
     waiting: bool,
+    /// What was too soon, as it was then: sent a little later, unless something newer or a question comes first.
+    pending: Option<Value>,
+    /// A thread is to send `pending`.
+    scheduled: bool,
+    /// The game is over: nothing more is sent, so that nothing comes after what says so.
+    closed: bool,
 }
 
 pub struct Table {
@@ -60,32 +67,30 @@ pub struct Table {
     asked: Mutex<Option<PlayerId>>,
     /// Someone came or went: the watchers have news.
     stale: AtomicBool,
+    /// Whether the board names who is waited for: on the internet, where it is somebody else's turn to think; not on
+    /// this computer, where it would only flash the computer's name at each of its moves.
+    names_who: bool,
     spy: Option<Arc<dyn Spy>>,
 }
 
 impl Table {
-    /// A game on this computer's window: the engine's numbers, and nobody watches. `books` are the logs of the seats
-    /// that people sit in.
-    pub fn local(names: Vec<String>, books: Vec<Option<Arc<Book>>>) -> Self {
-        let keeps = books.iter().map(Option::is_some).collect();
+    /// A game on this computer's window: the engine's numbers. `persons` is the line and control of the seats that
+    /// people sit in: they watch what the others do.
+    pub fn local(names: Vec<String>, persons: Vec<Option<Seated>>) -> Self {
+        let keeps = persons.iter().map(Option::is_some).collect();
         let views = (0..names.len())
             .map(|i| {
                 let view = Viewer::local(PlayerId(i as u8));
-                Mutex::new(match books.get(i).cloned().flatten() {
-                    Some(book) => view.reading(book),
+                Mutex::new(match persons.get(i).and_then(|p| p.as_ref()) {
+                    Some((_, _, book)) => view.reading(Arc::clone(book)),
                     None => view,
                 })
             })
             .collect();
-        Self {
-            keeps,
-            watchers: names.iter().map(|_| None).collect(),
-            names,
-            views,
-            asked: Mutex::new(None),
-            stale: AtomicBool::new(false),
-            spy: None,
-        }
+        let watchers =
+            persons.into_iter().map(|p| p.map(|(line, ctl, _)| Watcher { line, ctl, sent: Arc::default() })).collect();
+        let (asked, stale) = (Mutex::new(None), AtomicBool::new(false));
+        Self { keeps, watchers, names, views, asked, stale, names_who: false, spy: None }
     }
 
     /// A game over the internet: each person has their own numbers and watches. `persons` is the line and control of
@@ -106,11 +111,10 @@ impl Table {
             })
             .collect();
         let keeps = persons.iter().map(Option::is_some).collect();
-        let watchers = persons
-            .into_iter()
-            .map(|p| p.map(|(line, ctl, _)| Watcher { line, ctl, sent: Mutex::new(Sent::default()) }))
-            .collect();
-        Self { names, views, keeps, watchers, asked: Mutex::new(None), stale: AtomicBool::new(false), spy }
+        let watchers =
+            persons.into_iter().map(|p| p.map(|(line, ctl, _)| Watcher { line, ctl, sent: Arc::default() })).collect();
+        let (asked, stale) = (Mutex::new(None), AtomicBool::new(false));
+        Self { names, views, keeps, watchers, asked, stale, names_who: true, spy }
     }
 
     /// Entries of the log that this person will read, as they were just made.
@@ -148,6 +152,28 @@ impl Table {
         }
     }
 
+    /// A question is about to go to this player: what was held back for them is older than it, and is not sent.
+    pub fn hold_off(&self, p: PlayerId) {
+        if let Some(Some(w)) = self.watchers.get(usize::from(p.0))
+            && let Ok(mut sent) = w.sent.lock()
+        {
+            sent.pending = None;
+            sent.waiting = false;
+        }
+    }
+
+    /// The game is over: what was held back is dropped and nothing more is sent, so that the end of the game is the last
+    /// thing each person was told (it is sent again to one who comes back).
+    pub fn close(&self) {
+        for w in self.watchers.iter().flatten() {
+            if let Ok(mut sent) = w.sent.lock() {
+                sent.closed = true;
+                sent.pending = None;
+                sent.waiting = false;
+            }
+        }
+    }
+
     /// Somebody's connection changed: the others are told at the next look.
     pub fn changed(&self) {
         self.stale.store(true, Ordering::SeqCst);
@@ -168,6 +194,7 @@ impl Table {
                 if let Ok(mut sent) = w.sent.lock() {
                     sent.last = None;
                     sent.waiting = false;
+                    sent.pending = None;
                 }
                 continue;
             }
@@ -286,17 +313,53 @@ impl Table {
 
     fn tell(&self, game: &Game, i: usize, w: &Watcher, asked: Option<PlayerId>, held: bool) {
         let Ok(mut sent) = w.sent.lock() else { return };
-        if sent.at.is_some_and(|t| t.elapsed() < EVERY) {
-            sent.waiting = true;
+        if sent.closed {
             return;
         }
         let _ = held;
         let away = self.away_list();
-        let waiting = asked.map(|p| json!({ "id": p.0, "name": self.names[usize::from(p.0)] }));
+        let waiting =
+            asked.filter(|_| self.names_who).map(|p| json!({ "id": p.0, "name": self.names[usize::from(p.0)] }));
         let board = self.view(PlayerId(i as u8)).board(game, asked);
         let message = json!({ "board": board, "waiting": waiting, "away": away });
+        let soon = sent.at.is_some_and(|t| t.elapsed() < EVERY);
+        if soon {
+            // too soon: it goes a little later, as it is now, unless something newer or a question comes first
+            sent.waiting = true;
+            self.spied(i, game, &message, "watch");
+            sent.pending = Some(message);
+            if !sent.scheduled {
+                sent.scheduled = true;
+                let wait = EVERY.saturating_sub(sent.at.map_or(Duration::ZERO, |t| t.elapsed()));
+                let (shared, line) = (Arc::clone(&w.sent), Arc::clone(&w.line));
+                let spawned = std::thread::Builder::new().name("watch".into()).spawn(move || {
+                    std::thread::sleep(wait);
+                    let Ok(mut s) = shared.lock() else { return };
+                    s.scheduled = false;
+                    if s.closed {
+                        s.pending = None;
+                        return;
+                    }
+                    if let Some(message) = s.pending.take() {
+                        let text = message.to_string();
+                        s.waiting = false;
+                        if s.last.as_deref() != Some(text.as_str()) {
+                            s.last = Some(text);
+                            s.at = Some(Instant::now());
+                            // sent while `sent` is held, so that a question that comes now goes after it
+                            line.watch(message);
+                        }
+                    }
+                });
+                if spawned.is_err() {
+                    sent.scheduled = false;
+                }
+            }
+            return;
+        }
         let text = message.to_string();
         sent.waiting = false;
+        sent.pending = None;
         if sent.last.as_deref() == Some(text.as_str()) {
             return;
         }

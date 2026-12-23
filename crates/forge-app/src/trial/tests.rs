@@ -210,3 +210,32 @@ fn what_is_tried_names_its_card_and_aims() {
     let hidden = names(&trying(&game, THEM, &Choice::Cast(bolt), &[]));
     assert!(!hidden.contains("Bolt Of Test"), "{hidden}");
 }
+
+#[test]
+fn a_mode_says_the_name_of_its_card_and_not_cardname() {
+    let mut game = game();
+    let beast = place(&mut game, ME, "Beast Of Test", Zone::Battlefield);
+    let modes = ["Put two +1/+1 counters on CARDNAME.", "NICKNAME gains flying."];
+    let choices = modes.iter().map(|t| Choice::Mode((*t).to_owned())).collect();
+    let d =
+        Decision { player: ME, question: Question::Mode, source: Some(beast), choices, min: 1, max: 1, about: None };
+    let seen = ask(&game, &d, None);
+    assert_eq!(seen["choices"][0]["text"], "Put two +1/+1 counters on Beast Of Test.", "{seen}");
+    assert_eq!(seen["choices"][1]["text"], "Beast gains flying.", "{seen}");
+}
+
+#[test]
+fn what_resolves_is_sent_with_the_question() {
+    let mut game = game();
+    place(&mut game, ME, "Mountain", Zone::Battlefield);
+    let bolt = place(&mut game, ME, "Bolt Of Test", Zone::Hand);
+    let (mut copy, _) = try_choice(&game, ME, &Choice::Cast(bolt), Box::new(AtThem), 1).expect("tried");
+    assert!(crate::view::board(&copy, ME, None).get("resolving").is_none());
+    // it has left the stack, and is being resolved
+    let item = copy.stack.pop().expect("on the stack");
+    copy.resolving_item = Some(Arc::new(item));
+    let board = crate::view::board(&copy, ME, None);
+    assert_eq!(board["stack"], json!([]));
+    assert_eq!(board["resolving"]["card"]["name"], "Bolt Of Test", "{board}");
+    assert_eq!(board["resolving"]["targets"], json!([{ "player": 1 }]), "{board}");
+}

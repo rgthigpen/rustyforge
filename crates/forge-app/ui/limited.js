@@ -8,8 +8,13 @@ window.Limited = (() => {
   const { el, px } = window.Table;
   const M = window.Motion;
 
-  const JAG = [-5, 9, -7, 6, -10, 8, -4, 10, -8, 5, -6, 7, -9, 4, 8, -5, 6];
-  const crackPts = (y0, rise) => { const pts = []; for (let x = -20, i = 0; x <= 1470; x += 90, i += 1) pts.push([x, y0 - (x * rise) / 1440 + (i ? JAG[i % JAG.length] : 0)]); return pts; };
+  // how far a line wanders from its course is the skin's: none for a straight line
+  const JAG = [-5, 9, -7, 6, -10, 8, -4, 10, -8, 5, -6, 7, -9, 4, 8, -5, 6].map(window.Skin.lines.jag);
+  const crackPts = (y0, rise) => {
+    const pts = [], [c, k] = window.Skin.lines.crack(y0, rise / 1440, 1440);
+    for (let x = -20, i = 0; x <= 1470; x += 90, i += 1) pts.push([x, c - x * k + (i ? JAG[i % JAG.length] : 0)]);
+    return pts;
+  };
   const NUMBER = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
   const TILT = [-2, 1, -0.6, 1.6, -1.2, 0.8, -1.6, 1.2];
   const SLOTS = 8;
@@ -245,7 +250,7 @@ window.Limited = (() => {
     return b;
   }
 
-  const crackAt = (x) => 560 - (x * 46) / 1440;
+  const crackAt = (x) => { const [c, k] = window.Skin.lines.crack(560, 46 / 1440, 1440); return c - x * k; };
 
   // the hollow of a new cube, at the front of the row of cubes
   function hollow(slot) {
@@ -323,8 +328,8 @@ window.Limited = (() => {
     }
     // draft or sealed, along the crack
     const draft = m.kind === "draft";
-    layer.append(link("Draft", 60, crackAt(60) + 18, draft ? 62 : 40, { goth: true, on: draft, tf: "rotate(-1.8deg)", click: () => { m.kind = "draft"; m.cur = 0; host.draw(); } }));
-    layer.append(link("Sealed", draft ? 226 : 180, crackAt(226) + (draft ? 32 : 14), draft ? 40 : 62, { goth: true, on: !draft, tf: "rotate(-1.8deg)", click: () => { m.kind = "sealed"; m.cur = 0; host.draw(); } }));
+    layer.append(link("Draft", 60, crackAt(60) + 18, draft ? 62 : 40, { goth: true, on: draft, tf: `rotate(${-1.8 * window.Skin.lines.lean}deg)`, click: () => { m.kind = "draft"; m.cur = 0; host.draw(); } }));
+    layer.append(link("Sealed", draft ? 226 : 180, crackAt(226) + (draft ? 32 : 14), draft ? 40 : 62, { goth: true, on: !draft, tf: `rotate(${-1.8 * window.Skin.lines.lean}deg)`, click: () => { m.kind = "sealed"; m.cur = 0; host.draw(); } }));
     if (p || mixing()) {
       const n = mixing() ? m.mix[m.kind].length : draft ? p.draftPacks : p.sealedPacks;
       layer.append(word(`${NUMBER[n] ?? n} ${n === 1 ? "pack" : "packs"}`, 64, 662, "lm-note"));
@@ -433,11 +438,11 @@ window.Limited = (() => {
     stage.append(layer);
     if (!v) { layer.append(word(m.status || "…", 60, 400, "dim big-word")); layer.append(button("Back", 22, 838, "corner", back)); return; }
     layer.append(el("h2", "engraved lm-heading lm-start", { left: "50px", top: "34px" }, full(v)));
-    const at = (x) => 470 - (x * 40) / 1440;
+    const at = (x) => { const [c, k] = window.Skin.lines.crack(470, 40 / 1440, 1440); return c - x * k; };
     // the rounds along the crack: molten up to the one that is played
     COLUMNS.forEach((x, i) => {
       const r = i + 1, now = !v.over && r === v.round, past = r < v.round || (v.over && r <= v.round);
-      layer.append(el("div", "mword lm-round" + (now ? " now" : past ? " past" : ""), { left: px(x), top: px(at(x) + (now ? 20 : 26)), fontSize: px(now ? 54 : 34), transform: "rotate(-1.6deg)" }, `Round ${r}`));
+      layer.append(el("div", "mword lm-round" + (now ? " now" : past ? " past" : ""), { left: px(x), top: px(at(x) + (now ? 20 : 26)), fontSize: px(now ? 54 : 34), transform: `rotate(${-1.6 * window.Skin.lines.lean}deg)` }, `Round ${r}`));
     });
     // everybody's matches, over their round
     v.rounds.forEach((r, i) => {

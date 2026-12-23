@@ -117,6 +117,20 @@ for (const id of folders) {
   const skin = window.Skin;
   if (!skin) { fail(`skins/${id}/skin.js does not set window.Skin`); continue; }
   if (skin.name !== id) fail(`skins/${id}/skin.js: Skin.name is ${JSON.stringify(skin.name)}, not ${JSON.stringify(id)}`);
+  // the shape of the lines that part the screen: declared, and what the layout asks of it works
+  const L = skin.lines;
+  if (!L || !["cracked", "straight"].includes(L.shape)) fail(`skins/${id}/skin.js: Skin.lines.shape is ${JSON.stringify(L?.shape)}, not "cracked" or "straight"`);
+  else {
+    const css = texts.get(path.join(skinsDir, id, "skin.css")) ?? "";
+    const lean = Number(/--lean\s*:\s*([\d.]+)/.exec(css)?.[1]);
+    if (L.lean !== lean) fail(`skins/${id}: Skin.lines.lean is ${L.lean} but --lean in skin.css is ${lean}`);
+    const [c0, slope] = L.crack(400, 0.1, 1000);
+    if (L.shape === "straight" && !(slope === 0 && L.jag(7) === 0 && L.lean === 0)) fail(`skins/${id}: a straight skin has no slope, no jag and no lean`);
+    if (L.shape === "straight" && c0 !== 350) fail(`skins/${id}: a straight line is level at the middle of the slanted one (${c0}, not 350)`);
+    if (L.shape === "cracked" && !(c0 === 400 && slope === 0.1 && L.jag(7) === 7 && L.lean === 1)) fail(`skins/${id}: a cracked line keeps its slope and jag`);
+    const ys = new Set(L.flat([[0, 5], [10, 9]]).map((q) => q[1]));
+    if (L.shape === "straight" && ys.size !== 1) fail(`skins/${id}: Skin.lines.flat does not make a point list level`);
+  }
   const missing = [...wanted].filter((k) => !(k in skin)).sort();
   if (missing.length) fail(`skins/${id}/skin.js: window.Skin has no ${missing.join(" ")}`);
   // the members that can be tried here are, with the arguments that the layout gives them

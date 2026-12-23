@@ -6,6 +6,7 @@
 @font-face { font-family: "Grenze Gotisch"; src: url(../../fonts/GrenzeGotisch.ttf) format("truetype"); font-weight: 100 900; }
 
 :root {
+  --lean: 1;
   --room: #0d0e10;
   --ink: #efe9df;
   --ink-soft: #d9d2c6;
@@ -78,6 +79,9 @@ body { background: var(--room); color: var(--ink); font-family: var(--face); }
 .card.look-trigger { box-shadow: var(--look-trigger); }
 .card.look-pay { box-shadow: var(--look-pay); }
 .card.look-dim { filter: brightness(.62); }
+/* what is being resolved: off the stack, so a dashed ring marks it as the thing the question is about */
+.card.resolving { outline: 3px dashed var(--gold); outline-offset: 6px; }
+.resolving-text { color: var(--ink-dim); }
 .card .frame { color: #14120d; }
 /* the card under the mouse: a ring of bright cold steel, apart from the heat of what can be done with it */
 #raised > .card { outline: 4px solid #eef6fb; outline-offset: 3px; filter: drop-shadow(0 0 3px #000) drop-shadow(0 0 14px rgba(206, 226, 240, .75)); }

@@ -787,6 +787,44 @@ fn choosing(library: &Library, out: &Path) -> Vec<String> {
     // discarding two from the hand, picked on the table
     let h = hand(&game, me);
     write("ask-22-discard", ask(&game, Question::Discard, None, cards(&h), 2, 2));
+    // convoke, which creatures to tap for a spell; the modes of a card that names itself; a question while a trigger
+    // resolves, which is no longer on the stack
+    let mut convoke = game.clone();
+    for name in ["Grizzly Bears", "Grizzly Bears", "Siege Wurm"] {
+        put(&mut convoke, me, name, if name == "Siege Wurm" { Zone::Hand } else { Zone::Battlefield });
+    }
+    let wurm = named(&convoke, Zone::Hand, me, "Siege Wurm");
+    let creatures: Vec<_> = convoke
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|id| convoke.card(*id).controller == me && convoke.card(*id).rules.is(CoreType::Creature))
+        .collect();
+    write(
+        "ask-26-convoke",
+        ask(&convoke, Question::Convoke(wurm.unwrap_or(creatures[0])), wurm, cards(&creatures), 0, 3),
+    );
+    let mut knight = game.clone();
+    let autumn = put(&mut knight, me, "Knight of Autumn", Zone::Battlefield);
+    let knight_modes =
+        ["Put two +1/+1 counters on Knight of Autumn.", "Destroy target artifact or enchantment.", "You gain 4 life."];
+    let mode = knight_modes.iter().map(|t| Choice::Mode((*t).to_owned())).collect();
+    write("ask-27-knight-mode", ask(&knight, Question::Mode, autumn, mode, 1, 1));
+    let mut resolving = ask(
+        &game,
+        Question::PayTrigger("You may pay {G/W}. If you do, draw a card.".into()),
+        seer,
+        vec![Choice::Yes, Choice::No],
+        1,
+        1,
+    );
+    let source = resolving["board"]["players"][0]["battlefield"].as_array().and_then(|b| b.last().cloned());
+    resolving["board"]["resolving"] = json!({
+        "i": 0, "who": 0, "spell": false, "trigger": true, "card": source,
+        "text": "Whenever another creature enters under your control, you may pay {G/W}. If you do, draw a card.",
+        "targets": [],
+    });
+    write("ask-28-resolving", resolving);
     // the end of a game, won and lost
     let board = view::board(&game, me, None);
     write("ask-23-won", json!({ "over": "You won on turn 9.", "board": board }));

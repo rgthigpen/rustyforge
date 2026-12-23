@@ -5,7 +5,7 @@
 use forge_cards::CoreType;
 use forge_cards::mana::Colors;
 use forge_engine::decide::{Choice, Wanted};
-use forge_engine::describe::{choice, question};
+use forge_engine::describe::{choice, own_words, question};
 use forge_engine::rules::{CounterKind, Face, Kw, Phase, Special, Way, Zone};
 use forge_engine::state::{CardId, StackItem, Target};
 use forge_engine::{Decision, Game, PlayerId, Question};
@@ -350,30 +350,36 @@ impl<'a> Eyes<'a> {
 
     /// Spells and abilities on the stack, the oldest first, each as its card with what it targets.
     fn stack(&self) -> Vec<Value> {
-        let game = self.game;
-        game.stack
-            .iter()
-            .enumerate()
-            .map(|(i, item)| {
-                let source = item.spell.unwrap_or(item.ctx.source.obj.id);
-                let card = match item.spell {
-                    Some(id) => self.any(id),
-                    // an ability shows the card it comes from as it was then
-                    None => self.card(source).unwrap_or_else(|| self.back(source)),
-                };
-                let targets: Vec<Value> = targets_of(item).map(|t| self.target(t)).collect();
-                let text = (item.spell.is_none() && self.knows(source)).then(|| item.text.clone());
-                json!({
-                    "i": i,
-                    "who": item.ctx.you.0,
-                    "spell": item.spell.is_some(),
-                    "trigger": item.trigger.is_some(),
-                    "card": card,
-                    "text": text,
-                    "targets": targets,
-                })
-            })
-            .collect()
+        self.game.stack.iter().enumerate().map(|(i, item)| self.stack_item(i, item)).collect()
+    }
+
+    /// The spell or ability that is resolving, which is no longer on the stack: shown as an item of its own, by the same
+    /// rules as the stack.
+    fn resolving(&self) -> Value {
+        match &self.game.resolving_item {
+            Some(item) => self.stack_item(self.game.stack.len(), item),
+            None => Value::Null,
+        }
+    }
+
+    fn stack_item(&self, i: usize, item: &forge_engine::state::StackItem) -> Value {
+        let source = item.spell.unwrap_or(item.ctx.source.obj.id);
+        let card = match item.spell {
+            Some(id) => self.any(id),
+            // an ability shows the card it comes from as it was then
+            None => self.card(source).unwrap_or_else(|| self.back(source)),
+        };
+        let targets: Vec<Value> = targets_of(item).map(|t| self.target(t)).collect();
+        let text = (item.spell.is_none() && self.knows(source)).then(|| own_words(&item.text, self.game.name(source)));
+        json!({
+            "i": i,
+            "who": item.ctx.you.0,
+            "spell": item.spell.is_some(),
+            "trigger": item.trigger.is_some(),
+            "card": card,
+            "text": text,
+            "targets": targets,
+        })
     }
 }
 
@@ -435,7 +441,7 @@ pub fn board(game: &Game, me: PlayerId, priority: Option<PlayerId>) -> Value {
 fn board_in(eyes: &Eyes, priority: Option<PlayerId>) -> Value {
     let (game, me) = (eyes.game, eyes.me);
     let players: Vec<Value> = game.player_ids().map(|p| eyes.player(p)).collect();
-    json!({
+    let mut board = json!({
         "me": me.0,
         "turn": game.turn,
         "phase": format!("{:?}", game.phase),
@@ -444,7 +450,12 @@ fn board_in(eyes: &Eyes, priority: Option<PlayerId>) -> Value {
         "priority": priority.map(|p| p.0),
         "players": players,
         "stack": eyes.stack(),
-    })
+    });
+    // what is being resolved, if anything: it has left the stack, but a question about it is still about it
+    if game.resolving_item.is_some() {
+        board["resolving"] = eyes.resolving();
+    }
+    board
 }
 
 /// The card that a choice is about, if any, for the window to light up.
@@ -495,8 +506,9 @@ fn way(game: &Game, c: &Choice) -> Option<String> {
         };
         format!("{name} {cost}").trim().to_owned()
     };
-    let ability =
-        |id: CardId, i: usize| game.card(id).rules.activated.get(i).map(|a| a.text.clone()).unwrap_or_default();
+    let ability = |id: CardId, i: usize| {
+        game.card(id).rules.activated.get(i).map(|a| own_words(&a.text, game.name(id))).unwrap_or_default()
+    };
     Some(match c {
         Choice::PlayLand(_) => "Play".to_owned(),
         Choice::Cast(id) => cast(*id, Way::default()),
@@ -514,7 +526,7 @@ fn way(game: &Game, c: &Choice) -> Option<String> {
                 if a.cost.parts.iter().any(|p| matches!(p.pay, forge_engine::rules::Pay::Tap)) {
                     cost.push_str("{T}");
                 }
-                let what = short(&a.text, 30);
+                let what = short(&own_words(&a.text, game.name(*id)), 30);
                 if cost.is_empty() { what } else { format!("{cost} {what}") }
             }
             None => "Use".to_owned(),
@@ -561,6 +573,10 @@ fn ask_in(eyes: &Eyes, d: &Decision, refusal: Option<String>) -> Value {
         .filter(|(i, c)| listed(c) || (blank && *i < d.min.max(1)))
         .map(|(i, c)| {
             let mut text = choice(game, c);
+            // the script's CARDNAME is the card's name, as it is for the player who may see the card
+            if let Some(src) = d.source.filter(|id| eyes.knows(*id)) {
+                text = own_words(&text, game.name(src));
+            }
             if blank {
                 text = "a card".to_owned();
             }
@@ -611,7 +627,7 @@ fn ask_in(eyes: &Eyes, d: &Decision, refusal: Option<String>) -> Value {
                     out["card"] = json!(eyes.num(*source));
                     out["kind"] = json!(if matches!(c, Choice::Trigger { .. }) { "trigger" } else { "card" });
                     out["face"] = eyes.any(*source);
-                    out["what"] = json!(eyes.knows(*source).then(|| short(text, 90)));
+                    out["what"] = json!(eyes.knows(*source).then(|| short(&own_words(text, game.name(*source)), 90)));
                     if !eyes.knows(*source) {
                         out["text"] = json!("");
                     }
@@ -619,7 +635,7 @@ fn ask_in(eyes: &Eyes, d: &Decision, refusal: Option<String>) -> Value {
                 Choice::Ability { source, below, text } => {
                     out["item"] = json!(below);
                     out["face"] = eyes.any(*source);
-                    out["what"] = json!(eyes.knows(*source).then(|| short(text, 90)));
+                    out["what"] = json!(eyes.knows(*source).then(|| short(&own_words(text, game.name(*source)), 90)));
                 }
                 _ => {}
             }
@@ -881,8 +897,8 @@ fn preview_in(now: &Eyes, later: &Eyes, picked: &Choice) -> Value {
             continue;
         }
         match triggers.iter_mut().find(|(id, ..)| *id == from) {
-            Some((_, _, texts)) => texts.push(t.text.clone()),
-            None => triggers.push((from, t.ctx.you, vec![t.text.clone()])),
+            Some((_, _, texts)) => texts.push(own_words(&t.text, now.game.name(from))),
+            None => triggers.push((from, t.ctx.you, vec![own_words(&t.text, now.game.name(from))])),
         }
     }
     let triggers: Vec<Value> = triggers

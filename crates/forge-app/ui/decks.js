@@ -27,8 +27,13 @@ window.Decks = (() => {
   const KWS = ["flying", "trample", "haste", "vigilance", "deathtouch", "lifelink", "first strike", "double strike", "reach", "flash", "hexproof", "menace",
     "defender", "indestructible", "ward", "prowess"];
   const TILT = [-1.2, 0.8, -0.4, 1.4, -0.9, 0.5, 1.1, -1.5, 0.3, -0.6, 1.2, -0.3, 0.7, -1];
-  const JAG = [-5, 9, -7, 6, -10, 8, -4, 10, -8, 5, -6, 7, -9, 4, 8, -5, 6];
-  const crackPts = (y0, rise) => { const pts = []; for (let x = -20, i = 0; x <= 1470; x += 90, i += 1) pts.push([x, y0 - (x * rise) / 1440 + (i ? JAG[i % JAG.length] : 0)]); return pts; };
+  // how far a line wanders from its course is the skin's: none for a straight line
+  const JAG = [-5, 9, -7, 6, -10, 8, -4, 10, -8, 5, -6, 7, -9, 4, 8, -5, 6].map(window.Skin.lines.jag);
+  const crackPts = (y0, rise) => {
+    const pts = [], [c, k] = window.Skin.lines.crack(y0, rise / 1440, 1440);
+    for (let x = -20, i = 0; x <= 1470; x += 90, i += 1) pts.push([x, c - x * k + (i ? JAG[i % JAG.length] : 0)]);
+    return pts;
+  };
 
   const s = {
     draft: null, saved: "", view: null,
@@ -1603,7 +1608,7 @@ window.Decks = (() => {
     const imp = s.imp;
     const paste = imp.tab === "import";
     const V = [];
-    for (let y = -20, i = 0; y <= 930; y += 70, i += 1) V.push([690 + (i ? JAG[i % JAG.length] : 0) + Math.sin(i) * 6, y]);
+    for (let y = -20, i = 0; y <= 930; y += 70, i += 1) V.push([690 + (i ? JAG[i % JAG.length] : 0) + window.Skin.lines.jag(Math.sin(i) * 6), y]);
     const hot = paste ? V.slice(0, 6) : V.slice(0, 3);
     stage.append(window.Steel(window.Skin.slab({ crack: V, glows: [{ pts: hot, w: 40, o: 0.6 }], warm: hot, hot: hot.slice(0, -1), white: hot.slice(0, -2) })));
     stage.lastChild.classList.add("svg-layer");

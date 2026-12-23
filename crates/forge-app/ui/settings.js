@@ -43,17 +43,19 @@ window.Settings = (() => {
   // ---- the steel: jagged lines like the table's crack ---------------------------------------------------------
 
   const JAGS = [-5, 9, -7, 6, -10, 8, -4, 10, -8, 5, -6, 7, -9, 4, 8, -5, 6];
-  function crackOf(y0, rise, seed = 0) {
-    const pts = [];
-    for (let x = -20, i = 0; x <= 1480; x += 90, i += 1) pts.push([x, y0 - ((x + 20) * rise) / 1460 + (i ? JAGS[(i + seed) % JAGS.length] * 0.8 : 0)]);
+  function crackOf(y0, rise, seed = 0, at) {
+    const pts = [], [c, k] = window.Skin.lines.crack(y0, rise / 1460, 1460, at);
+    for (let x = -20, i = 0; x <= 1480; x += 90, i += 1) pts.push([x, c - (x + 20) * k + (i ? window.Skin.lines.jag(JAGS[(i + seed) % JAGS.length] * 0.8) : 0)]);
     return pts;
   }
+  // how steeply a line of `rise` runs, in degrees, for the words along it
+  const lean = (rise) => -(Math.atan(window.Skin.lines.crack(0, rise / 1460, 1460)[1]) * 180) / Math.PI;
   function yAt(pts, x) {
     for (let i = 1; i < pts.length; i += 1) if (x <= pts[i][0]) { const [a, b] = [pts[i - 1], pts[i]]; return a[1] + ((b[1] - a[1]) * (x - a[0])) / (b[0] - a[0]); }
     return pts[pts.length - 1][1];
   }
   const between = (pts, a, b) => [[a, yAt(pts, a)], ...pts.filter((q) => q[0] > a && q[0] < b), [b, yAt(pts, b)]];
-  const fork = (C, x0, pts) => pts.map(([dx, y], i) => [x0 + dx, i === 0 ? yAt(C, x0) + 2 : y]);
+  const fork = (C, x0, pts) => pts.map(([dx, y], i) => [x0 + window.Skin.lines.jag(dx), i === 0 ? yAt(C, x0) + 2 : y]);
 
   function slab(stage, layer, o) {
     stage.append(window.Steel(window.Skin.slab(o)));
@@ -198,7 +200,7 @@ window.Settings = (() => {
     const layer = el("div", "layer menus", { height: px(TALL) });
     const cat = api.state.catalog;
     if (!cacheAsked) askCache();
-    const C = crackOf(452, 60);
+    const C = crackOf(452, 60, 0, 0.1);
     const LEFT = fork(C, 470, [[0, 0], [12, 380], [-8, 320], [6, 250], [-16, 180], [-4, 110], [-22, 40], [-14, -24]]);
     const RIGHT = fork(C, 962, [[0, 0], [-14, 360], [10, 300], [0, 230], [24, 160], [16, 90], [34, 30], [28, -24]]);
     const hot = between(C, -20, 250);
@@ -338,7 +340,7 @@ window.Settings = (() => {
   // the twelve steps written under a turn line, each with its stud: a button that sets or clears the stop
   function steps(layer, pts, rise, key, who) {
     const set = api.state.settings[key];
-    const rot = -(Math.atan(rise / 1460) * 180) / Math.PI;
+    const rot = lean(rise);
     let x = 40;
     const hot = [];
     STEPS.forEach(([name, big, long], i) => {
@@ -373,7 +375,7 @@ window.Settings = (() => {
     });
     layer.append(el("h1", "engraved screen-title", { left: "40px", top: "26px" }, "Playing"));
     layer.append(...made.children);
-    const rot = (Math.atan(-56 / 1460) * 180) / Math.PI;
+    const rot = lean(56);
     layer.append(el("div", "turnword mine", { left: "30px", top: px(yAt(A, 30) - 58), transform: `rotate(${rot}deg)` }, "Your turns"));
     layer.append(el("div", "turnword", { left: "30px", top: px(yAt(B, 30) - 58), transform: `rotate(${rot}deg)` }, "Opponents' turns"));
     priority(layer, 40, 590, 40, 682, 190, 190, true);

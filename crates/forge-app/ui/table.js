@@ -202,12 +202,13 @@ window.Table = (() => {
     const order = board.players.map((_, i) => board.players[(board.me + i) % n]);
     const me = order[0], foes = order.slice(1);
     const multi = foes.length > 1;
-    const c0 = multi ? 418 : 412, slope = multi ? 0.07 : 0.101;
+    const [c0, slope] = window.Skin.lines.crack(multi ? 418 : 412, multi ? 0.07 : 0.101, W);
+    const jag = window.Skin.lines.jag;
     const crackY = (x) => c0 - x * slope;
     const crack = [];
     for (let x = -20; x <= W + 20; x += 90) {
       const k = Math.round(x / 90);
-      crack.push([x, crackY(x) + (x % 90 === 0 ? JAG[((k % 10) + 10) % 10] : 0)]);
+      crack.push([x, crackY(x) + (x % 90 === 0 ? jag(JAG[((k % 10) + 10) % 10]) : 0)]);
     }
     crack.push([W + 20, crackY(W + 20)]);
     // the plates of the opponents, parted by forks of the crack
@@ -216,7 +217,7 @@ window.Table = (() => {
     bounds.push(W);
     const forks = bounds.slice(1, -1).map((x0, k) => {
       const y0 = crackY(x0);
-      const pts = DRIFT.map((dx, i) => [x0 + dx * (k % 2 ? -1 : 1), i === DRIFT.length - 1 ? -24 : y0 - ((y0 + 24) * i) / (DRIFT.length - 1)]);
+      const pts = DRIFT.map((dx, i) => [x0 + jag(dx) * (k % 2 ? -1 : 1), i === DRIFT.length - 1 ? -24 : y0 - ((y0 + 24) * i) / (DRIFT.length - 1)]);
       const active = foes[k]?.active || foes[k + 1]?.active;
       return { x: x0, pts, active };
     });
@@ -642,11 +643,13 @@ window.Table = (() => {
   function stack(ctx, g, board) {
     const items = board.stack;
     const ghost = ctx.ghost;
-    if (!items.length && !ghost) return;
+    // what is being resolved has left the stack: it lies on top of it, marked, while a question about it is asked
+    const res = board.resolving;
+    if (!items.length && !ghost && !res) return;
     const name = (pid) => (pid === board.me ? "You" : board.players[pid]?.name ?? "");
     const aimName = (t) => (t.player != null ? name(t.player) : t.item != null ? (board.stack[t.item]?.card?.name ?? "a spell") : t.name ?? "a hidden card");
     const first = g.multi ? 348 : 196;
-    const n = items.length + (ghost ? 1 : 0);
+    const n = items.length + (res ? 1 : 0) + (ghost ? 1 : 0);
     const step = Math.min(35, n > 1 ? 300 / (n - 1) : 35);
     const label = (y, who, what) => {
       // at most as wide as the room that the opponent's stops leave it; a long aim is cut with dots
@@ -660,7 +663,7 @@ window.Table = (() => {
       ctx.stackAt[i] = [1320, y + 60];
       // an ability on the stack that a question offers is picked here: one of several of a card is told by where it is
       const lit = ctx.litItems?.get(i);
-      const look = lit ?? (isTop && !ghost ? "target" : it.trigger ? "trigger" : undefined);
+      const look = lit ?? (isTop && !ghost && !res ? "target" : it.trigger ? "trigger" : undefined);
       const e = card(it.card, 150, { x: 1246, y, turn: [1.2, -0.8, 0.6, -1.2, 0.8][i % 5], look, z: 700 + i, upright: true }, ctx);
       const act = ctx.onItem?.(i);
       if (act) {
@@ -669,15 +672,33 @@ window.Table = (() => {
       }
       const aims = it.targets.map(aimName);
       label(y, name(it.who), aims.length ? "at " + aims.join(", ") : it.spell ? "" : it.trigger ? "trigger" : "ability");
-      if (isTop && !ghost) {
+      if (isTop && !ghost && !res) {
         for (const t of it.targets) {
           const to = aimAt(ctx, t);
           if (to) ctx.arrows.push([[1250, y + 60], to, 11, "hot"]);
         }
       }
     });
-    if (ghost) {
+    if (res) {
       const y = first + items.length * step;
+      ctx.stackAt[items.length] = [1320, y + 60];
+      const e = card(res.card, 150, { x: 1246, y, turn: 0, look: "target", z: 750, upright: true, still: true }, ctx);
+      e.classList.add("resolving");
+      const aims = res.targets.map(aimName);
+      label(y, name(res.who), aims.length ? "resolving, at " + aims.join(", ") : "resolving");
+      // what it does, beside it: small, a few lines
+      if (res.text) {
+        const said = el("div", "word resolving-text", { right: px(208), left: "auto", top: px(y + 40), width: "190px", whiteSpace: "normal", fontSize: "17px", lineHeight: "20px", display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: "3", overflow: "hidden", zIndex: 760, textAlign: "right" }, res.text);
+        said.title = res.text;
+        ctx.layer.append(said);
+      }
+      for (const t of res.targets) {
+        const to = aimAt(ctx, t);
+        if (to) ctx.arrows.push([[1250, y + 60], to, 11, "hot"]);
+      }
+    }
+    if (ghost) {
+      const y = first + (items.length + (res ? 1 : 0)) * step;
       if (ghost.card) card(ghost.card, 150, { x: 1246, y, turn: 0, look: "target", z: 760, upright: true, still: true }, ctx);
       ctx.ghostAt = [1250, y + 60];
       const aims = (ghost.targets ?? []).map(aimName);
@@ -748,7 +769,7 @@ window.Table = (() => {
     const rot = (Math.atan(-g.slope) * 180) / Math.PI;
     const active = board.players[board.active];
     const whose = board.waiting ?? (active.id === board.me ? "Your turn" : `${active.name}'s turn`);
-    const w = el("div", "whose", { left: "24px", top: px(g.crackY(24) - 68), fontSize: "30px", fontWeight: 700, transform: `rotate(${rot}deg)`, zIndex: 20 }, whose);
+    const w = el("div", "whose", { left: "24px", top: px(g.crackY(24) + (g.multi && !window.Skin.lines.lean ? 52 : -68)), fontSize: "30px", fontWeight: 700, transform: `rotate(${rot}deg)`, zIndex: 20 }, whose);
     ctx.layer.append(w);
     const set = ctx.stopsOf?.(active.id) ?? defaultStops(active.id === board.me);
     const who = active.id === board.me ? "your turns" : `${active.name}'s turns`;
@@ -947,7 +968,7 @@ window.Table = (() => {
     };
     if (board) {
       ({ on: ctx.under, hosted: ctx.hosted } = underneath(board));
-      ctx.stacked = board.stack.length > 0 || !!ctx.ghost;
+      ctx.stacked = board.stack.length > 0 || !!ctx.ghost || !!board.resolving;
       g.foes.forEach((p, k) => opponent(ctx, g, p, k));
       mine(ctx, g, g.me, board);
       turn(ctx, g, board);

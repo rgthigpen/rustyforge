@@ -166,5 +166,13 @@ window.Skin = (() => {
   const PACK = "M4 0l6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 4 5V227l-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-4-5Z";
   const pack = (color) => `<svg width="100%" height="100%" viewBox="-5 0 150 232" preserveAspectRatio="none" aria-hidden="true"><path d="${PACK}" fill="${color}" stroke="#0b0c0e" stroke-width="3"></path><path d="M3 18H139M1 214H138" stroke="#000" stroke-opacity=".35" stroke-width="2"></path><path d="M14 0L44 0 18 232H4Z" fill="#fff" opacity=".16"></path><path d="M120 0H132L112 232H98Z" fill="#fff" opacity=".1"></path></svg>`;
 
-  return { name: "anvil", table, slab, arrow, billet, fit, eye, handle, hourglass, glass, ember, next, shape, foil, pack };
+  // the shape of the lines that part the screen, which the layout follows: where it sets words and cards along a line
+  // it asks here. Anvil's are cracks: they run slanted and jag. `crack(c0, slope, span)` is the height at the left and
+  // the slope of a line that is `slope` per pixel over `span` pixels (a level line is as high as it is at `at`, 0 to 1
+  // of the way along, which is the middle if not said); `jag(v)` is how far a point wanders from the
+  // course; `flat(points)` is a list of points on the line; `lean` is 1 for lines that slant, 0 for level ones
+  // (skin.css has the same in --lean)
+  const lines = { shape: "cracked", lean: 1, crack: (c0, slope) => [c0, slope], jag: (v) => v, flat: (pts) => pts };
+
+  return { name: "anvil", lines, table, slab, arrow, billet, fit, eye, handle, hourglass, glass, ember, next, shape, foil, pack };
 })();

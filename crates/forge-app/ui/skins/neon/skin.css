@@ -9,6 +9,7 @@
 @font-face { font-family: Orbitron; src: url(fonts/Orbitron.ttf) format("truetype"); font-weight: 400 900; }
 
 :root {
+  --lean: 0;
   --room: #05040c;
   --ink: #e6f0ff;
   --ink-soft: #c3d0ee;
@@ -81,6 +82,9 @@ body { background: var(--room); color: var(--ink); font-family: var(--face); }
 .card.look-trigger { box-shadow: var(--look-trigger); }
 .card.look-pay { box-shadow: var(--look-pay); }
 .card.look-dim { filter: brightness(.62); }
+/* what is being resolved: off the stack, so a dashed ring marks it as the thing the question is about */
+.card.resolving { outline: 3px dashed var(--gold); outline-offset: 6px; }
+.resolving-text { color: var(--ink-dim); }
 .card .frame { color: #0f0d1a; }
 /* the card under the mouse: a ring of bright cyan-white light, apart from the heat of what can be done with it */
 #raised > .card { outline: 4px solid #e8fdff; outline-offset: 3px; filter: drop-shadow(0 0 3px #000) drop-shadow(0 0 14px rgba(125, 249, 255, .8)); }

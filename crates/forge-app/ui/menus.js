@@ -181,7 +181,7 @@ window.Menus = (() => {
   // ---- the main menu ------------------------------------------------------------------------------------------
 
   // the crack runs uphill; the forge's heat comes up it from the left and pours out as the billet
-  const C = [[-20, 650], [100, 632], [190, 642], [300, 612], [420, 606], [530, 584], [650, 588], [770, 562], [890, 566], [1010, 540], [1130, 544], [1250, 518], [1460, 506]];
+  const C = window.Skin.lines.flat([[-20, 650], [100, 632], [190, 642], [300, 612], [420, 606], [530, 584], [650, 588], [770, 562], [890, 566], [1010, 540], [1130, 544], [1250, 518], [1460, 506]]);
   function crackAt(x) {
     for (let i = 1; i < C.length; i += 1) if (x <= C[i][0]) { const [a, b] = [C[i - 1], C[i]]; return a[1] + ((b[1] - a[1]) * (x - a[0])) / (b[0] - a[0]); }
     return C[C.length - 1][1];
@@ -258,16 +258,18 @@ window.Menus = (() => {
 
   // the crack: the game is chosen along it, and it burns up to the chosen kind
   const JAG = [-5, 9, -7, 6, -10, 8, -4, 10, -8, 5];
-  const crackY = (x) => 418 - x * 0.07;
+  const lines = window.Skin.lines;
+  const [LEVEL, SLOPE] = lines.crack(418, 0.07, 1440);
+  const crackY = (x) => LEVEL - x * SLOPE;
   const alongWith = (crack) => (from, to) => {
     const at = [from];
     for (let x = 90 * Math.ceil((from + 1) / 90); x < to; x += 90) at.push(x);
     at.push(to);
-    return at.map((x) => [x, crack(x) + (x % 90 === 0 ? JAG[(((x / 90) % 10) + 10) % 10] : 0)]);
+    return at.map((x) => [x, crack(x) + (x % 90 === 0 ? lines.jag(JAG[(((x / 90) % 10) + 10) % 10]) : 0)]);
   };
   const along = alongWith(crackY);
   function fork(pts, x) {
-    return pts.map(([a, y]) => [a - pts[0][0] + x, y > 0 ? (y * (crackY(x) + 2)) / pts[0][1] : y]);
+    return pts.map(([a, y]) => [lines.jag(a - pts[0][0]) + x, y > 0 ? (y * (crackY(x) + 2)) / pts[0][1] : y]);
   }
   const [F1, F2] = [438, 962];
   const LEFT = fork([[438, 389], [452, 338], [428, 286], [440, 226], [414, 168], [426, 104], [400, 48], [408, -24]], F1);
@@ -301,7 +303,7 @@ window.Menus = (() => {
     const multi = R ? view.seats.length > 2 : many();
     const persons = R ? window.Online.persons(view) : 0;
     // the game types struck along the crack, the chosen one big
-    const kinds = el("div", "kinds", { left: "22px", top: "422px" });
+    const kinds = el("div", "kinds", { left: "22px", top: px(Math.round(crackY(22) + 6)) });
     let kx = 22;
     let hot = 300;
     m.catalog.kinds.forEach((k, i) => {
@@ -338,7 +340,7 @@ window.Menus = (() => {
     layer.append(kinds);
     // formats, only where the deck rules come from a format: struck just under the crack
     if (!kind.commander) {
-      const row = el("div", "formats", { left: "26px", top: "472px" });
+      const row = el("div", "formats", { left: "26px", top: px(Math.round(crackY(26) + 56)) });
       const names = control ? ["Any", ...m.catalog.formats.main] : [s.format];
       const shownMore = m.catalog.formats.more.includes(s.format);
       if (shownMore && control) names.push(s.format);
@@ -663,7 +665,8 @@ window.Menus = (() => {
   const hostIt = () => goTo("online_host", { kind: m.setup.kind, format: m.setup.format, games: m.setup.games }, true);
   const goBack = () => goTo("online_rejoin", {}, false);
 
-  const crackOn = (x) => 520 - x * 0.05;
+  const [LEVEL_ON, SLOPE_ON] = lines.crack(520, 0.05, 1440);
+  const crackOn = (x) => LEVEL_ON - x * SLOPE_ON;
   const alongOn = alongWith(crackOn);
   let focusCode = true;
 

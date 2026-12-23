@@ -51,6 +51,8 @@ fn policy(ask: &Value) -> Reply {
 struct Recorder {
     tx: Mutex<mpsc::Sender<Answer>>,
     asks: Mutex<Vec<Value>>,
+    /// The steps of the boards that came between questions, while the computer played or a step went by.
+    watched: Mutex<Vec<u64>>,
     stop: Arc<AtomicBool>,
 }
 
@@ -66,8 +68,10 @@ impl Line for Recorder {
         }
         let _ = self.tx.lock().unwrap().send(Answer { q, reply: policy(&ask) });
     }
-    fn watch(&self, _: Value) {
-        panic!("a game on the window is not watched");
+    // the window follows the turn between its questions too; when these come depends on the clock, so they are not in
+    // what is compared
+    fn watch(&self, watch: Value) {
+        self.watched.lock().unwrap().push(watch["board"]["step"].as_u64().unwrap_or(99));
     }
     fn over(&self, _: Over) {}
 }
@@ -95,7 +99,12 @@ fn a_local_game_asks_what_it_asked() {
     };
     let (tx, rx) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
-    let rec = Arc::new(Recorder { tx: Mutex::new(tx), asks: Mutex::default(), stop: Arc::clone(&stop) });
+    let rec = Arc::new(Recorder {
+        tx: Mutex::new(tx),
+        asks: Mutex::default(),
+        watched: Mutex::default(),
+        stop: Arc::clone(&stop),
+    });
     let person = Person {
         line: rec.clone(),
         answers: rx,
@@ -123,6 +132,9 @@ fn a_local_game_asks_what_it_asked() {
         let _ = play(&world, plan);
     });
     big.unwrap().join().unwrap();
+    let watched = rec.watched.lock().unwrap().clone();
+    assert!(!watched.is_empty(), "the window saw nothing between its questions");
+    assert!(watched.iter().all(|s| *s < 12), "a board between questions with no step of the turn: {watched:?}");
     let asks = rec.asks.lock().unwrap();
     // how many lines the log has, and whether an answer can be taken back, are not what is asked
     let bare = |ask: &Value| {

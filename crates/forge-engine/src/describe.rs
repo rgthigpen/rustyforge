@@ -74,6 +74,12 @@ pub fn choice(game: &Game, c: &Choice) -> String {
     }
 }
 
+/// A text from a card's script with the card's name where the script has CARDNAME or NICKNAME (and ORIGINALHOST).
+/// Java: `SpellAbility.toUnsuppressedString`, `Trigger.toString`.
+pub fn own_words(text: &str, name: &str) -> String {
+    crate::log::in_own_words(text, name).replace("ORIGINALHOST", name)
+}
+
 /// What a decision asks, and the card that asks it.
 pub fn question(game: &Game, d: &Decision) -> String {
     let from = d.source.map_or_else(String::new, |id| format!(" ({})", game.name(id)));
@@ -99,6 +105,9 @@ pub fn question(game: &Game, d: &Decision) -> String {
         Question::X => "Choose X:".to_owned(),
         Question::Extra(extra) => format!("Also pay for {extra:?}?"),
         Question::MoreMana { .. } => "How much more mana to pay, for a +1/+1 counter each?".to_owned(),
+        Question::Convoke(_) => "Tap creatures to convoke:".to_owned(),
+        Question::Improvise(_) => "Tap artifacts to improvise:".to_owned(),
+        Question::Delve(_) => "Exile cards to delve:".to_owned(),
         Question::PayMana(id) => format!("Pay for {}", permanent(game, *id)),
         Question::Times(extra) => format!("How often to pay for {extra:?}?"),
         Question::Exert => "Exert it as it attacks?".to_owned(),
@@ -178,5 +187,7 @@ pub fn question(game: &Game, d: &Decision) -> String {
         Question::Replacement => "Which of these applies first?".to_owned(),
         Question::KeepLegend => "Keep which one?".to_owned(),
     };
+    // what a script says about CARDNAME is about the card that asks
+    let text = d.source.map_or(text.clone(), |id| own_words(&text, game.name(id)));
     text + &from
 }

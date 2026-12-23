@@ -22,6 +22,13 @@ pub enum Question {
     /// Which mana ability to use next to pay for this card or its ability, or to pay the rest by itself ("Auto"), or
     /// to give up paying ("Cancel"). For a player who pays by hand ([`Agent::pays_by_hand`]). Java: `InputPayMana`.
     PayMana(CardId),
+    /// Which untapped creatures to tap for convoke, to pay this card's generic mana or mana of their colors. For a
+    /// player who pays by hand. Java: `chooseCardsForConvokeOrImprovise`.
+    Convoke(CardId),
+    /// Which untapped artifacts to tap for improvise, to pay this card's generic mana.
+    Improvise(CardId),
+    /// Which cards of the graveyard to exile for delve, to pay this card's generic mana. Java: `chooseCardsToDelve`.
+    Delve(CardId),
     Mulligan,
     /// Cards to put on the bottom after a mulligan.
     Bottom,

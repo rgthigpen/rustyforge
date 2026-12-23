@@ -172,8 +172,8 @@ pub fn play(world: &World, plan: Plan) -> Result<Option<Finished>, String> {
             Who::Computer(_) => None,
         })
         .collect();
-    let books: Vec<Option<Arc<Book>>> = persons.iter().map(|p| p.as_ref().map(|s| Arc::clone(&s.2))).collect();
-    let table = Arc::new(if online { Table::online(names, persons, &prints, spy) } else { Table::local(names, books) });
+    let table =
+        Arc::new(if online { Table::online(names, persons, &prints, spy) } else { Table::local(names, persons) });
     let mut agents: Vec<Box<dyn Agent>> = Vec::new();
     for (i, e) in entries.into_iter().enumerate() {
         let me = PlayerId(i as u8);
@@ -243,6 +243,8 @@ pub fn play(world: &World, plan: Plan) -> Result<Option<Finished>, String> {
             other => break other,
         }
     };
+    // the end of the game, or of the program, is the last thing anybody at the table is told
+    table.close();
     if stop.load(Ordering::SeqCst) {
         return Ok(None);
     }

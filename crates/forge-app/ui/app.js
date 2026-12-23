@@ -129,7 +129,7 @@
   const DO = { cast: "Cast", play: "Play", activate: "Use", special: "Do" };
   // what picking cards does, for the molten button; and doing none of it, for the underlined one
   const VERB = { Discard: "Discard", Sacrifice: "Sacrifice", Reveal: "Reveal", Bottom: "Bottom", Splice: "Splice", Find: "Take",
-    KeepLegend: "Keep", UntapSome: "Untap", OpeningHand: "Use", Draft: "Draft", CardName: "Make", Target: "Target", AttachTo: "Attach" };
+    KeepLegend: "Keep", UntapSome: "Untap", Convoke: "Tap", Improvise: "Tap", Delve: "Exile", OpeningHand: "Use", Draft: "Draft", CardName: "Make", Target: "Target", AttachTo: "Attach" };
   const NONE = { Gift: "No gift", Assist: "No help", Splice: "No splice", OpeningHand: "None", Find: "Find nothing", UntapSome: "None", PlayAs: "Leave it" };
   // the kinds of mana and the colours as the engine names them
   const COLOR = { white: "W", blue: "U", black: "B", red: "R", green: "G", colorless: "C" };

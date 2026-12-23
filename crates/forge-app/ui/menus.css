@@ -9,9 +9,9 @@
 .title { margin: 0; font-size: 156px; line-height: 1; letter-spacing: -2px; white-space: nowrap; }
 .billet { display: block; box-sizing: border-box; padding: 0 !important; text-align: center !important; }
 .billet > span { position: relative; display: block; transform: rotate(-3deg); }
-.item { height: 60px; padding: 0 8px !important; font-size: 54px; line-height: 60px; transform: rotate(-5deg); transform-origin: left center; }
+.item { height: 60px; padding: 0 8px !important; font-size: 54px; line-height: 60px; transform: rotate(calc(var(--lean) * -5deg)); transform-origin: left center; }
 .item.later { height: 44px; padding: 0 6px !important; font-size: 27px; line-height: 44px; }
-.later-word { font-size: 21px; transform: rotate(-5deg); transform-origin: left center; }
+.later-word { font-size: 21px; transform: rotate(calc(var(--lean) * -5deg)); transform-origin: left center; }
 .corner { height: 46px; padding: 0 8px !important; font-size: 23px; font-weight: 600; }
 .underlined { font-size: 25px; font-weight: 600; height: 46px; }
 
@@ -26,10 +26,10 @@
 .back-word { font-size: 27px; height: auto; }
 
 /* the setup table */
-.kinds { display: flex; align-items: baseline; gap: 22px; height: 44px; transform: rotate(-4deg); transform-origin: left center; white-space: nowrap; }
+.kinds { display: flex; align-items: baseline; gap: 22px; height: 44px; transform: rotate(calc(var(--lean) * -4deg)); transform-origin: left center; white-space: nowrap; }
 .kind { height: 44px; padding: 0 4px !important; font-size: 25px; line-height: 44px; white-space: nowrap; }
 .kind.on { font-size: 44px; }
-.formats { display: flex; align-items: baseline; gap: 16px; height: 44px; transform: rotate(-4deg); transform-origin: left center; white-space: nowrap; }
+.formats { display: flex; align-items: baseline; gap: 16px; height: 44px; transform: rotate(calc(var(--lean) * -4deg)); transform-origin: left center; white-space: nowrap; }
 .format { height: 44px; padding: 0 4px !important; font-size: 23px; line-height: 44px; white-space: nowrap; }
 .more-list { display: flex; flex-direction: column; gap: 2px; padding: 8px 14px; z-index: 10; }
 .seat-name { font-size: 64px; line-height: 1; letter-spacing: -0.016em; }
