@@ -42,11 +42,21 @@ async function catalogNow() {
   c.decks = [...own, ...c.decks].filter((d) => !goneDecks.has(d.id));
   // the skin that is loaded is the one that is saved
   c.settings.skin = window.Skins.id;
+  if (params.get("avatar")) c.settings.avatar = params.get("avatar");
   return c;
 }
 window.__TAURI__ = {
   core: {
-    convertFileSrc: (key, protocol) => `${protocol}-missing/${encodeURIComponent(key)}`,
+    // ?avatars: the art of a card is stood in for by a drawing whose colours come from its name
+    convertFileSrc: (key, protocol) => {
+      if (key.startsWith("a|") && params.has("avatars")) {
+        let h = 0;
+        for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) % 360;
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="150"><rect width="200" height="150" fill="hsl(${h},55%,45%)"/><circle cx="${60 + (h % 80)}" cy="70" r="46" fill="hsl(${(h + 120) % 360},70%,65%)"/><path d="M0 150L70 60 130 110 200 40V150Z" fill="hsl(${(h + 200) % 360},40%,25%)"/></svg>`;
+        return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+      }
+      return `${protocol}-missing/${encodeURIComponent(key)}`;
+    },
     invoke: async (cmd, args) => {
       console.log("invoke", cmd, args);
       if (cmd === "catalog") return catalogNow();
@@ -59,6 +69,7 @@ window.__TAURI__ = {
         const all = a.log_entries ?? [];
         return { from: args.from, total: all.length, entries: all.slice(args.from, args.from + 120) };
       }
+      if (cmd === "random_card") return ["Serra Angel", "Llanowar Elves", "Shivan Dragon", "Counterspell"][Math.floor(Math.random() * 4)];
       if (cmd === "update_ready") return params.get("update"); // ?update=0.2.0: that version waits for a restart
       // draft and sealed, from dev/limited (limited-mock.js)
       if (cmd.startsWith("limited_") || cmd.startsWith("cube_") || (cmd === "search_cards" && args.within) || (cmd === "deck_check" && args.draft.limited) || (cmd === "deck_import" && args.cube)) {
@@ -118,6 +129,7 @@ window.__TAURI__ = {
 </script>
 <script src="../ui/steel.js"></script>
 <script src="../ui/motion.js"></script>
+<script src="../ui/avatar.js"></script>
 <script src="../ui/table.js"></script>
 <script src="../ui/settings.js"></script>
 <script src="../ui/update.js"></script>
@@ -136,6 +148,8 @@ window.__TAURI__ = {
 <script src="../ui/app.js"></script>
 <script src="../ui/raise.js"></script>
 <script>
+// ?avatars: the players of the fixtures have a card each
+if (params.has("avatars")) window.Avatar.names({ You: "Llanowar Elves", Opponent: "Serra Angel", Ada: "Shivan Dragon", Ben: "Counterspell", Cleo: "Lightning Bolt" });
 // ?decks=duel or ?decks=commander opens the deck builder; &look=<name>, &adv, &import
 if (params.get("decks")) {
   setTimeout(() => {

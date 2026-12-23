@@ -72,6 +72,9 @@
   // the settings, as the menus keep them
   const settings = () => window.Menus.state.settings ?? {};
 
+  // the pictures of the players are asked for the way card pictures are
+  window.Avatar.picture(ui.picture);
+
   // what the settings say about how the table looks and moves; applied as soon as one is chosen
   function look() {
     const s = settings();

@@ -60,6 +60,8 @@ enum Slot {
     Computer {
         ai: String,
         name: String,
+        /// The card whose art is its picture, drawn when it sat down.
+        avatar: String,
     },
     Person(Key),
 }
@@ -106,6 +108,8 @@ impl Phase {
 /// A person in the room.
 struct Person {
     name: String,
+    /// The card whose art is their picture, as they said (`Prefs`).
+    avatar: String,
     /// Secret between the host and this person: it brings them back to their seat. Never sent to anybody else, never
     /// shown or logged.
     token: [u8; 16],
@@ -197,6 +201,11 @@ pub fn clean_name(raw: &str) -> String {
     if name.is_empty() || name.eq_ignore_ascii_case("you") { "Player".to_owned() } else { name }
 }
 
+/// The name of a card for a picture: no control characters, at most 80 characters.
+fn clean_avatar(raw: &str) -> String {
+    raw.chars().filter(|c| !c.is_control()).take(80).collect::<String>().trim().to_owned()
+}
+
 /// `name`, or `name 2`, `name 3`... if it is taken.
 pub fn unique(name: &str, taken: &[String]) -> String {
     let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
@@ -232,7 +241,8 @@ impl Room {
         for (i, ai) in cfg.computers.iter().enumerate() {
             let name = unique(setup::NAMES[i % setup::NAMES.len()], &names);
             names.push(name.clone());
-            slots.push(Slot::Computer { ai: ai.clone(), name });
+            let avatar = world.random_card();
+            slots.push(Slot::Computer { ai: ai.clone(), name, avatar });
         }
         let n = slots.len();
         Ok(Self {
@@ -319,6 +329,7 @@ impl Room {
             deck_ok: false,
             away: false,
             ai: None,
+            avatar: String::new(),
         };
         let seats = self
             .seats
@@ -326,13 +337,14 @@ impl Room {
             .map(|s| match s {
                 Slot::Open => blank("open"),
                 Slot::Nobody => blank("nobody"),
-                Slot::Computer { ai, name } => SeatView {
+                Slot::Computer { ai, name, avatar } => SeatView {
                     name: name.clone(),
                     who: "computer".into(),
                     ready: true,
                     deck_ok: true,
                     away: false,
                     ai: Some(ai.clone()),
+                    avatar: avatar.clone(),
                 },
                 Slot::Person(k) => {
                     let p = self.people.get(k);
@@ -350,6 +362,7 @@ impl Room {
                         deck_ok,
                         away: p.is_some_and(|p| p.away),
                         ai: None,
+                        avatar: p.map(|p| p.avatar.clone()).unwrap_or_default(),
                     }
                 }
             })
@@ -504,6 +517,7 @@ impl Room {
         super::chance::fill(&mut token);
         let person = Person {
             name: name.clone(),
+            avatar: String::new(),
             token,
             seat: Some(seat),
             ready: false,
@@ -594,10 +608,15 @@ impl Room {
                 }
             }
             ToHost::Prefs(prefs) => {
-                if let Some(p) = self.people.get(&key)
-                    && let Ok(mut s) = p.settings.lock()
-                {
-                    prefs.apply(&mut s);
+                let avatar = clean_avatar(&prefs.avatar);
+                if let Some(p) = self.people.get_mut(&key) {
+                    if let Ok(mut s) = p.settings.lock() {
+                        prefs.apply(&mut s);
+                    }
+                    if p.avatar != avatar {
+                        p.avatar = avatar;
+                        self.broadcast();
+                    }
                 }
             }
             ToHost::Stop { whose, step, on } => {
@@ -943,7 +962,11 @@ impl Room {
             Slot::Computer { name, .. } => name.clone(),
             _ => self.fresh_name(""),
         };
-        self.seats[seat] = Slot::Computer { ai: ai.to_owned(), name };
+        let avatar = match &self.seats[seat] {
+            Slot::Computer { avatar, .. } => avatar.clone(),
+            _ => self.world.random_card(),
+        };
+        self.seats[seat] = Slot::Computer { ai: ai.to_owned(), name, avatar };
         self.computer_decks[seat] = deck;
         self.broadcast();
         Ok(())

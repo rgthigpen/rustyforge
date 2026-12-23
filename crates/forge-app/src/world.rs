@@ -119,6 +119,15 @@ impl World {
         })
     }
 
+    /// The name of a card that can be played, drawn at random: for the picture of a computer player.
+    pub fn random_card(&self) -> String {
+        let mut raw = [0u8; 8];
+        let _ = getrandom::fill(&mut raw);
+        let items: Vec<&str> =
+            self.index().items.iter().filter(|i| i.playable && !i.basic).map(|i| i.name.as_str()).collect();
+        if items.is_empty() { String::new() } else { items[u64::from_le_bytes(raw) as usize % items.len()].to_owned() }
+    }
+
     /// The card search. Slow the first time: it needs what the engine can play.
     pub fn index(&self) -> &Index {
         self.index.get_or_init(|| {

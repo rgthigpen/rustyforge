@@ -387,6 +387,8 @@ window.Menus = (() => {
     }
     // you, below, where your life will be
     layer.append(el("div", "engraved you-name", { left: "22px", top: "510px" }, "You"));
+    const mineFace = window.Avatar.node(m.settings?.avatar, 64, 28, 748);
+    if (mineFace) layer.append(mineFace);
     const mine = s.you.deck;
     const d = deckById(mine);
     const me = R ? view.seats[view.you] : null;
@@ -455,25 +457,18 @@ window.Menus = (() => {
   function computerSeat(layer, seat, sx, k, one, o) {
     const size = one ? 130 : 120, cx = one ? 300 : sx, cy = one ? 52 : 132, tx = one ? 466 : sx + 146, ty = one ? 64 : 136;
     const lean = [1.5, -2, 2.5][k];
-    layer.append(nameWord(seat.name, sx, one ? 26 : 18, one, "engraved seat-name"));
-    const ai = el("div", "ai", { left: px(sx + 2), top: px(one ? 146 : 84) });
-    ai.append(el("span", "dim", null, "AI"));
-    const profile = el("button", "underlined", null, seat.ai || "Default");
-    profile.setAttribute("aria-label", `AI: ${seat.ai}. Change it`);
-    profile.onclick = () => {
-      const list = m.catalog.ais;
-      seat.ai = list[(list.indexOf(seat.ai) + 1) % list.length];
-      if (o.changed) o.changed(); else save();
-      host.draw();
-    };
-    ai.append(profile);
+    const face = o.avatar !== undefined ? o.avatar : seat.avatar;
+    if (face === undefined || face === "") ensureAvatar(seat, o);
+    const nx = seatAvatar(layer, face, sx, one ? 26 : 18, one);
+    layer.append(nameWord(seat.name, nx, one ? 26 : 18, one, "engraved seat-name", sx));
     if (o.leave) {
+      const ai = el("div", "ai", { left: px(sx + 2), top: px(one ? 146 : 84) });
       const leave = el("button", o.leave.text === "×" ? "leave" : "underlined", null, o.leave.text);
       leave.setAttribute("aria-label", o.leave.label);
       leave.onclick = o.leave.go;
       ai.append(leave);
+      layer.append(ai);
     }
-    layer.append(ai);
     const d = deckById(seat.deck);
     deckPile(layer, d, cx, cy, size, lean, { label: `${seat.name}'s deck`, onclick: o.pick });
     layer.append(word(d ? d.name : randomName(seat.deck), tx, ty, "deck-name" + (one ? " one" : ""), { maxWidth: px(Math.min(one ? 600 : 290, 1430 - tx)) }));
@@ -485,9 +480,26 @@ window.Menus = (() => {
     if (fault) layer.append(word(fault[0], tx + 2, ty + (one ? 126 : 104), "ember", { title: fault[1] }));
   }
 
-  // a name that is struck at its size, or smaller if it would run into the next seat
-  function nameWord(text, x, y, one, cls) {
-    const base = one ? 104 : 64, room = one ? 700 : 440;
+  // the picture before a seat's name: where the name then starts
+  function seatAvatar(layer, card, sx, y, one) {
+    const d = one ? 84 : 52;
+    const a = window.Avatar.node(card, d, sx, y + (one ? 10 : 4));
+    if (!a) return sx;
+    layer.append(a);
+    return sx + d + 12;
+  }
+
+  // a computer that sits at the setup table without a picture gets the art of a card at random, once: it is kept
+  const seeking = new WeakSet();
+  function ensureAvatar(seat, o) {
+    if (o.avatar !== undefined || seeking.has(seat)) return;
+    seeking.add(seat);
+    host.invoke("random_card").then((name) => { if (name) { seat.avatar = name; save(); host.draw(); } }).catch(() => {});
+  }
+
+  // a name that is struck at its size, or smaller if it would run into the next seat; `from` is where the seat starts
+  function nameWord(text, x, y, one, cls, from = x) {
+    const base = one ? 104 : 64, room = (one ? 700 : 440) - (x - from);
     const size = Math.max(26, Math.min(base, Math.floor(room / (0.74 * Math.max(1, [...text].length)))));
     return word(text, x, y, cls + (one ? " one" : ""), { fontSize: px(size), maxWidth: px(room) });
   }
@@ -526,6 +538,7 @@ window.Menus = (() => {
       if (c) {
         computerSeat(layer, c, sx, k, one, {
           pick: () => openPicker("r" + i),
+          avatar: seat.avatar ?? "",
           changed: () => pushComputer(i),
           leave: { text: "Open the seat", label: `Open the seat of ${seat.name}`, go: () => roomDo("room_seat", seatArgs(i, "open")) },
         });
@@ -533,7 +546,8 @@ window.Menus = (() => {
       }
     }
     const title = open ? "Open" : nobody ? "Nobody" : seat.name;
-    layer.append(nameWord(title, sx, nameY, one, "engraved seat-name" + (open || nobody || seat.away ? " empty" : "")));
+    const nx = open || nobody ? sx : seatAvatar(layer, seat.avatar, sx, nameY, one);
+    layer.append(nameWord(title, nx, nameY, one, "engraved seat-name" + (open || nobody || seat.away ? " empty" : ""), sx));
     if (between && !open && !nobody) studs(layer, sx + 4, nameY + (one ? 104 : 64) + 6, 20, 30, view, i);
     if (open) {
       layer.append(el("div", "hollow still", spot));
@@ -765,6 +779,7 @@ window.Menus = (() => {
     if (!R) return;
     const first = !R.view;
     R.view = view;
+    window.Avatar.names(Object.fromEntries(view.seats.filter((x) => x.name).map((x) => [x.name, x.avatar ?? ""])));
     if (first) Object.assign(m.online, { busy: null, saved: null, code: "" });
     m.setup.kind = view.kind;
     m.setup.format = view.format;
@@ -832,6 +847,10 @@ window.Menus = (() => {
       return;
     }
     leaveFirst("Leave the game in progress?", () => {
+      // who has which picture at this table
+      const faces = { [m.settings?.name?.trim() || "You"]: m.settings?.avatar ?? "" };
+      for (const x of s.seats.slice(0, many() ? 3 : 1)) if (x.seated) faces[x.name] = x.avatar ?? "";
+      window.Avatar.names(faces);
       m.status = "Shuffling…";
       host.draw();
       host.start(s).then(() => { m.status = ""; }).catch((e) => { m.status = String(e); host.draw(); });

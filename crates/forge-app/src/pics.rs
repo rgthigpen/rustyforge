@@ -436,6 +436,23 @@ pub struct Pics {
     downloads: std::sync::atomic::AtomicBool,
     /// Which printing a card gets when nobody chose one (the settings).
     rule: Mutex<crate::printings::Rule>,
+    /// The language the pictures of cards are asked for in, as Scryfall writes it (`en`, `de`, ...).
+    language: Mutex<String>,
+}
+
+/// Scryfall's code for a language of the settings (`de-DE`), `en` for any that it has no pictures in.
+pub fn scryfall_language(setting: &str) -> &'static str {
+    match setting {
+        "de-DE" => "de",
+        "fr-FR" => "fr",
+        "it-IT" => "it",
+        "es-ES" => "es",
+        "pt-BR" => "pt",
+        "ja-JP" => "ja",
+        "ko-KR" => "ko",
+        "zh-CN" => "zhs",
+        _ => "en",
+    }
 }
 
 impl Pics {
@@ -456,6 +473,15 @@ impl Pics {
             agent: config.into(),
             downloads: std::sync::atomic::AtomicBool::new(true),
             rule: Mutex::default(),
+            language: Mutex::new("en".to_owned()),
+        }
+    }
+
+    /// Changes the language that the pictures of cards are asked for in, a setting such as `de-DE`; a card that
+    /// Scryfall has no picture of in it is shown in the language of its edition, as before.
+    pub fn set_language(&self, setting: &str) {
+        if let Ok(mut l) = self.language.lock() {
+            *l = scryfall_language(setting).to_owned();
         }
     }
 
@@ -498,7 +524,7 @@ impl Pics {
     /// Where a picture is kept, and the addresses to get it from, the best first.
     fn plan(&self, want: &Want) -> Option<(PathBuf, Vec<String>)> {
         let index = self.index();
-        let (file, prints) = if want.token {
+        let (mut file, prints) = if want.token {
             let prints: Vec<Print> = index.tokens.get(&want.name)?.iter().take(TRIES).cloned().collect();
             let first = prints.first()?;
             let edition = &index.editions[first.edition];
@@ -537,6 +563,25 @@ impl Pics {
             let any = first.replacen(&format!("/{}?", index.editions[p.edition].lang), "?", 1);
             if any != *first {
                 urls.insert(1, any);
+            }
+        }
+        // the chosen language first, the picture of the edition's own language after it, kept under the language
+        // asked for so that a card without a print in it is not asked for again. The art of a card has no language.
+        let lang = self.language.lock().map(|l| l.clone()).unwrap_or_default();
+        if lang != "en"
+            && !want.token
+            && !want.art
+            && let (Some(first), Some(p)) = (urls.first(), prints.first())
+        {
+            let own = &index.editions[p.edition].lang;
+            let chosen = first.replacen(&format!("/{own}?"), &format!("/{lang}?"), 1);
+            if chosen != *first {
+                urls.insert(0, chosen);
+                if let Some(folder) = file.parent().and_then(Path::parent).map(Path::to_path_buf)
+                    && let (Some(set), Some(name)) = (file.parent().and_then(Path::file_name), file.file_name())
+                {
+                    file = folder.join(format!("cards-{lang}")).join(set).join(name);
+                }
             }
         }
         Some((file, urls))
@@ -724,6 +769,14 @@ mod tests {
         );
         assert_eq!(Want::parse("x|y|"), None);
         assert_eq!(Want::parse("c|y|sideways"), None);
+    }
+
+    #[test]
+    fn languages_as_scryfall_writes_them() {
+        assert_eq!(scryfall_language("de-DE"), "de");
+        assert_eq!(scryfall_language("zh-CN"), "zhs");
+        assert_eq!(scryfall_language("en-US"), "en");
+        assert_eq!(scryfall_language("xx"), "en");
     }
 
     #[test]

@@ -220,6 +220,7 @@ fn save_settings(table: State<'_, Table>, settings: Settings) -> Result<(), Stri
     let settings = Settings { folder: old.folder, decks_folder: old.decks_folder, ..settings };
     table.pics.set_downloads(settings.pictures);
     table.pics.set_rule(settings.rule());
+    table.pics.set_language(&settings.language);
     if let Some(Ok(world)) = table.world.get() {
         world.apply(&settings);
     }
@@ -230,6 +231,12 @@ fn save_settings(table: State<'_, Table>, settings: Settings) -> Result<(), Stri
         j.client.prefs(forge_app::online::proto::Prefs::of(&settings));
     }
     setup::save(&setup::settings_file(), &settings)
+}
+
+/// The name of a card chosen at random for the picture of a computer player.
+#[tauri::command(async)]
+fn random_card(table: State<'_, Table>) -> Result<String, String> {
+    Ok(world(&table)?.random_card())
 }
 
 /// Turns a stop on or off for one player, for this game only. Everyone's stops, by seat.
@@ -812,6 +819,8 @@ fn online_deck(table: State<'_, Table>, kind: String, format: String, deck: Stri
     note_deck(&table.pics, &text);
     let joined = table.joined.lock().map_err(error)?;
     let j = joined.as_ref().ok_or("You are not in a room.")?;
+    // who sits here is told with the deck, so that the others see the picture too
+    j.client.prefs(forge_app::online::proto::Prefs::of(&settings));
     if j.client.deck(&text) { Ok(()) } else { Err("The host can't be reached.".to_owned()) }
 }
 
@@ -1321,6 +1330,7 @@ fn main() {
     let settings: Settings = setup::load(&setup::settings_file());
     pics.set_downloads(settings.pictures);
     pics.set_rule(settings.rule());
+    pics.set_language(&settings.language);
     let live = Arc::new(Mutex::new(settings));
     // the cards and decks load while the menu is drawn, and then what the engine can play
     let world: Arc<OnceLock<Result<Arc<World>, String>>> = Arc::default();
@@ -1456,6 +1466,7 @@ fn main() {
             limited_delete,
             limited_build,
             limited_suggest,
+            random_card,
             limited_deck,
             limited_ready,
             limited_rounds,

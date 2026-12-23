@@ -116,6 +116,8 @@ pub struct Prefs {
     pub pay_by_hand: bool,
     /// What is chosen is tried on a copy of the game, and shown before it is done.
     pub try_first: bool,
+    /// The name of the card whose art is the person's picture; each window gets the picture itself.
+    pub avatar: String,
 }
 
 impl Default for Prefs {
@@ -134,6 +136,7 @@ impl Prefs {
             stack_stop: s.stack_stop,
             pay_by_hand: s.pay_by_hand,
             try_first: s.try_first,
+            avatar: s.avatar.clone(),
         }
     }
 
@@ -181,6 +184,8 @@ pub struct SeatView {
     pub away: bool,
     /// The computer's AI (`Default`, `Simple`).
     pub ai: Option<String>,
+    /// The card whose art is the seat's picture; empty for none.
+    pub avatar: String,
 }
 
 /// A message from a client that is read, or `None` if it is not one of ours.

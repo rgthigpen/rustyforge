@@ -522,6 +522,12 @@ window.Table = (() => {
     if (right) for (const e of [a, r]) if (e) Object.assign(e.style, { width: "190px", textAlign: "right", left: px(x) });
   }
 
+  // the picture of a player, if the table knows a card for them
+  function avatar(ctx, p, size, x, y) {
+    const a = window.Avatar.node(window.Avatar.of(p.name), size, x, y);
+    if (a) { a.style.zIndex = 300; ctx.layer.append(a); }
+  }
+
   function opponent(ctx, g, p, k) {
     const x0 = g.bounds[k], x1 = g.bounds[k + 1];
     const open = () => ctx.openZone(p.id);
@@ -541,6 +547,7 @@ window.Table = (() => {
       ctx.lives.set(p.id, [1080, 80]);
       word(ctx, p.name, 936, 148, { size: 25, weight: 600, fg }).style.width = "190px";
       ctx.layer.lastChild.style.textAlign = "right";
+      avatar(ctx, p, 46, 1136, 136);
       awayMark(ctx, p, 936, 178, true);
       playerCounters(ctx, p, 1140, 40, 26);
       // under a stack its words reach in from the right, so the stops stop short of them
@@ -564,6 +571,7 @@ window.Table = (() => {
     // and not over the words "Exile" under the graveyard
     const ny = Math.max(ny0 - Math.max(0, Math.min(48, ny0 - 172)), p.exile.length ? 162 : 0);
     // a button only while this player can be chosen
+    avatar(ctx, p, 32, x0 + 26 + Math.min(120, 14 * [...p.name].length + 12), ny - 4);
     const who = el(ctx.onPlayer?.(p.id) ? "button" : "div", null, { position: "absolute", left: px(x0 + 26), top: px(ny), color: fg, zIndex: 300 });
     who.append(el("span", "word", { position: "static", display: "block", font: "600 25px/1 var(--face)" }, p.name));
     who.append(el("span", "life", { position: "static", display: "block", marginTop: "-10px", fontSize: "96px", fontWeight: 700, letterSpacing: "-2px" }, String(p.life)));
@@ -587,7 +595,9 @@ window.Table = (() => {
     const life = el("div", "life", { left: px(22), top: px(multi ? 474 : 452), fontSize: px(multi ? 200 : 232), fontWeight: 800, letterSpacing: "-5px", color: p.lost ? "var(--lost)" : "var(--ink-life)", zIndex: 30 }, String(p.life));
     ctx.layer.append(lifeTotal(ctx, life, p.id));
     ctx.lives.set(p.id, [110, multi ? 570 : 560]);
-    playerCounters(ctx, p, 206, multi ? 498 : 476, 30);
+    const face = window.Avatar.of(p.name);
+    playerCounters(ctx, p, face ? 276 : 206, multi ? 498 : 476, 30);
+    avatar(ctx, p, 56, 210, multi ? 492 : 470);
     // commander damage dealt to you, by commander
     p.commander_damage.forEach((d, i) => word(ctx, `${d.name} ${d.n} of 21`, 28, 664 + i * 24, { size: 21 }));
     if (p.monarch) word(ctx, "Monarch", 28, 640, { size: 19, fg: "var(--gold)" });

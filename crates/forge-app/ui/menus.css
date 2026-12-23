@@ -149,3 +149,5 @@ button.sheading { height: 52px; display: flex; align-items: center; gap: 10px; t
 .underlined.slim { font-size: 23px; height: 46px; }
 .underlined.on { text-decoration-thickness: 3px; }
 .kind:disabled, .format:disabled { cursor: default; }
+
+.avatar-list { display: flex; flex-direction: column; align-items: flex-start; z-index: 5; padding: 4px 10px; border-radius: 6px; background: var(--veil); }

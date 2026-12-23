@@ -243,6 +243,9 @@ ${rain.join("")}
   const PACK = "M4 0l6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 4 5V227l-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-4-5Z";
   const pack = (color) => `<svg width="100%" height="100%" viewBox="-5 0 150 232" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="holo" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${MAGENTA}" stop-opacity=".55"/><stop offset=".3" stop-color="${CYAN}" stop-opacity=".45"/><stop offset=".55" stop-color="${VIOLET}" stop-opacity=".5"/><stop offset=".8" stop-color="#ffb547" stop-opacity=".3"/><stop offset="1" stop-color="${CYAN}" stop-opacity=".5"/></linearGradient></defs><path d="${PACK}" fill="${color}" stroke="#05040c" stroke-width="3"></path><path d="${PACK}" fill="url(#holo)"></path><path d="M3 18H139M1 214H138" stroke="#7df9ff" stroke-opacity=".5" stroke-width="1.5"></path><path d="M14 0L44 0 18 232H4Z" fill="#fff" opacity=".14"></path><path d="M120 0H132L112 232H98Z" fill="#fff" opacity=".1"></path><path d="${PACK}" fill="none" stroke="#7df9ff" stroke-opacity=".55" stroke-width="1.2"></path></svg>`;
 
+  // a round picture of a player: the art of a card, with the ring that the skin draws round it
+  const avatar = (size) => `<svg width="${size}" height="${size}" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="46" fill="none" stroke="#02010a" stroke-width="8"></circle><circle cx="50" cy="50" r="47" fill="none" stroke="#2de2ff" stroke-width="2"></circle><path d="M14 72A42 42 0 0 0 66 91" fill="none" stroke="#ff2a8a" stroke-width="3" stroke-linecap="round"></path></svg>`;
+
   // the shape of the lines that part the screen, which the layout follows (see Anvil's): Neon's are straight and
   // level, at the height that the slanted line has in the middle (or at `at` of its way, 0 to 1)
   const lines = {
@@ -256,5 +259,5 @@ ${rain.join("")}
   // the planar die, a cube showing one of its sides on the right face: the walk, the chaos spiral, or blank
   const die = (side) => `<svg viewBox="0 0 56 56" aria-hidden="true"><path d="M28 5L51 17 28 29 5 17Z" fill="#241a45" stroke="#7df9ff" stroke-width="2.5" stroke-linejoin="round"></path><path d="M5 17L28 29V53L5 41Z" fill="#120d24" stroke="#7df9ff" stroke-width="2.5" stroke-linejoin="round"></path><path d="M51 17L28 29V53L51 41Z" fill="#120d24" stroke="#7df9ff" stroke-width="2.5" stroke-linejoin="round"></path>${side === "Chaos" ? '<path d="M39 36c-2-4-7-3-7 1s6 5 8 1" fill="none" stroke="#ff4fd8" stroke-width="2.4" stroke-linecap="round"></path>' : side === "Planeswalk" ? '<path d="M39 28L43 36 39 44 35 36Z" fill="none" stroke="#7df9ff" stroke-width="2.2" stroke-linejoin="round"></path>' : '<circle cx="39.5" cy="36" r="2.4" fill="#7df9ff"></circle>'}<circle cx="16" cy="32" r="2" fill="#7df9ff"></circle><circle cx="28" cy="16.5" r="2" fill="#7df9ff"></circle></svg>`;
 
-  return { name: "neon", lines, table, slab, arrow, billet, fit, eye, handle, hourglass, die, glass: lens, ember, next, shape, foil, pack };
+  return { name: "neon", lines, table, slab, arrow, billet, fit, eye, handle, hourglass, die, glass: lens, ember, next, shape, foil, pack, avatar };
 })();

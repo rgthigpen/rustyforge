@@ -33,11 +33,20 @@ pub struct Seat {
     pub deck: String,
     /// The highest Commander bracket of a random commander deck.
     pub bracket: u8,
+    /// The card whose art is a computer's picture; chosen when it first sits down.
+    pub avatar: String,
 }
 
 impl Default for Seat {
     fn default() -> Self {
-        Self { name: String::new(), seated: true, ai: AIS[0].to_owned(), deck: String::new(), bracket: 5 }
+        Self {
+            name: String::new(),
+            seated: true,
+            ai: AIS[0].to_owned(),
+            deck: String::new(),
+            bracket: 5,
+            avatar: String::new(),
+        }
     }
 }
 
@@ -126,6 +135,8 @@ pub struct Settings {
     /// `main` for sets sold in boxes, `any` for any set.
     pub from: String,
     pub language: String,
+    /// The name of the card whose art is the player's picture; empty for none.
+    pub avatar: String,
     /// The stops for the player's own turns and for the turns of the opponents, at the start of every game.
     pub stops_yours: StopSet,
     pub stops_theirs: StopSet,
@@ -175,6 +186,7 @@ impl Default for Settings {
             printing: text("newest"),
             from: text("main"),
             language: text("en-US"),
+            avatar: String::new(),
             stops_yours: YOURS,
             stops_theirs: THEIRS,
             mana_stop: true,

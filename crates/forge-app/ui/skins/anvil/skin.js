@@ -166,6 +166,9 @@ window.Skin = (() => {
   const PACK = "M4 0l6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 4 5V227l-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-4-5Z";
   const pack = (color) => `<svg width="100%" height="100%" viewBox="-5 0 150 232" preserveAspectRatio="none" aria-hidden="true"><path d="${PACK}" fill="${color}" stroke="#0b0c0e" stroke-width="3"></path><path d="M3 18H139M1 214H138" stroke="#000" stroke-opacity=".35" stroke-width="2"></path><path d="M14 0L44 0 18 232H4Z" fill="#fff" opacity=".16"></path><path d="M120 0H132L112 232H98Z" fill="#fff" opacity=".1"></path></svg>`;
 
+  // a round picture of a player: the art of a card, with the ring that the skin draws round it
+  const avatar = (size) => `<svg width="${size}" height="${size}" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="46" fill="none" stroke="#0b0c0e" stroke-width="8"></circle><circle cx="50" cy="50" r="49" fill="none" stroke="#6b7078" stroke-width="2"></circle><path d="M14 72A42 42 0 0 0 66 91" fill="none" stroke="#ff7d1c" stroke-width="3" stroke-linecap="round"></path></svg>`;
+
   // the shape of the lines that part the screen, which the layout follows: where it sets words and cards along a line
   // it asks here. Anvil's are cracks: they run slanted and jag. `crack(c0, slope, span)` is the height at the left and
   // the slope of a line that is `slope` per pixel over `span` pixels (a level line is as high as it is at `at`, 0 to 1
@@ -178,5 +181,5 @@ window.Skin = (() => {
   // the planar die, a cube showing one of its sides on the right face: the walk, the chaos spiral, or blank
   const die = (side) => `<svg viewBox="0 0 56 56" aria-hidden="true"><path d="M28 5L51 17 28 29 5 17Z" fill="#3d4348" stroke="#ffe3a0" stroke-width="2.5" stroke-linejoin="round"></path><path d="M5 17L28 29V53L5 41Z" fill="#2b2f33" stroke="#ffe3a0" stroke-width="2.5" stroke-linejoin="round"></path><path d="M51 17L28 29V53L51 41Z" fill="#2b2f33" stroke="#ffe3a0" stroke-width="2.5" stroke-linejoin="round"></path>${side === "Chaos" ? '<path d="M39 36c-2-4-7-3-7 1s6 5 8 1" fill="none" stroke="#ff7d1c" stroke-width="2.4" stroke-linecap="round"></path>' : side === "Planeswalk" ? '<path d="M39 28L43 36 39 44 35 36Z" fill="none" stroke="#ffe3a0" stroke-width="2.2" stroke-linejoin="round"></path>' : '<circle cx="39.5" cy="36" r="2.4" fill="#ffe3a0"></circle>'}<circle cx="16" cy="32" r="2" fill="#ffe3a0"></circle><circle cx="28" cy="16.5" r="2" fill="#ffe3a0"></circle></svg>`;
 
-  return { name: "anvil", lines, table, slab, arrow, billet, fit, eye, handle, hourglass, die, glass, ember, next, shape, foil, pack };
+  return { name: "anvil", lines, table, slab, arrow, billet, fit, eye, handle, hourglass, die, glass, ember, next, shape, foil, pack, avatar };
 })();

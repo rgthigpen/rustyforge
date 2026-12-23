@@ -108,6 +108,50 @@ window.Settings = (() => {
   });
   const small = (text) => el("span", "snote", null, text);
 
+  // the avatar: a round hollow, or the art of the card chosen; click it to choose a card by name, type and pick
+  let av = null, avAsked = 0;
+  function avatarPicker(layer, x, y, d) {
+    const s = api.state.settings;
+    const b = el("button", "sbox avatar-btn", { left: px(x), top: px(y), width: px(d), height: px(d), borderRadius: "50%" });
+    b.setAttribute("aria-label", s.avatar ? `Avatar: ${s.avatar}. Change it` : "Choose an avatar");
+    if (s.avatar) b.title = s.avatar;
+    b.append(window.Avatar.node(s.avatar, d, 0, 0, true));
+    b.onclick = () => { av = av ? null : { q: "", found: [] }; api.host.draw(); };
+    layer.append(b);
+    if (!av) return;
+    const find = el("input", "find", { left: px(x + d + 14), top: px(y - 4), width: "260px", height: "44px", fontSize: "28px" });
+    find.setAttribute("aria-label", "Card name");
+    find.setAttribute("autocomplete", "off");
+    find.spellcheck = false;
+    find.value = av.q;
+    find.oninput = () => {
+      av.q = find.value;
+      const n = ++avAsked;
+      if (!av.q.trim()) { av.found = []; api.host.draw(); return; }
+      api.host.invoke("search_cards", { query: av.q, page: 0, per: 6 }).then((r) => {
+        if (n !== avAsked || !av) return;
+        av.found = r.cards.map((c) => c.name);
+        av.focus = true;
+        api.host.draw();
+      }).catch(() => {});
+    };
+    layer.append(find);
+    const list = el("div", "avatar-list", { left: px(x + d + 14), top: px(y + 44) });
+    av.found.forEach((name) => {
+      const o = el("button", "sopt", null, name);
+      o.onclick = () => { av = null; change({ avatar: name }); };
+      list.append(o);
+    });
+    if (s.avatar) {
+      const none = el("button", "sopt", null, "×");
+      none.setAttribute("aria-label", "No avatar");
+      none.onclick = () => { av = null; change({ avatar: "" }); };
+      list.append(none);
+    }
+    layer.append(list);
+    setTimeout(() => { find.focus(); find.setSelectionRange(av?.q.length ?? 0, av?.q.length ?? 0); }, 0);
+  }
+
   // a box in the steel: a hollow for what comes later, or a choice drawn small
   function box(layer, x, y, w, h, o = {}) {
     const b = el("button", "sbox" + (o.on ? " on" : "") + (o.later ? " later" : ""), { left: px(x), top: px(y), width: px(w), height: px(h), borderRadius: o.round ? "50%" : "4px" });
@@ -214,7 +258,7 @@ window.Settings = (() => {
     });
     layer.append(el("h1", "engraved screen-title", { left: "40px", top: "26px" }, "Settings"));
 
-    // you: the name, a picture later, the skin
+    // you: the name, the avatar, the skin
     layer.append(el("span", "slabel", { left: "44px", top: "118px" }, "your name"));
     const name = el("input", "find name-input", { left: "40px", top: "146px", width: "380px", height: "66px", fontSize: "56px" });
     name.setAttribute("aria-label", "Your name");
@@ -223,14 +267,12 @@ window.Settings = (() => {
     name.onchange = () => change({ name: name.value.trim() || "You" });
     layer.append(name);
     layer.append(el("span", "slabel", { left: "44px", top: "246px" }, "avatar"));
-    box(layer, 164, 232, 52, 52, { later: true, round: true, label: "Avatar, later", text: "+", size: 30 });
-    layer.append(el("span", "snote", { left: "228px", top: "246px" }, "later"));
+    avatarPicker(layer, 164, 232, 52);
     layer.append(el("span", "slabel", { left: "44px", top: "326px" }, "skin"));
     skins(layer, 164, 306, 96, 62, 24);
 
     // opponents and decks
     title(layer, "Opponents", 510, 26);
-    row(layer, "AI", 510, 88, 110, [["Default", true, () => {}]], small("per seat, at the setup table"));
     row(layer, "pace", 510, 134, 110, pick(["at once", "quick", "slow"], s.pace, "pace"));
     row(layer, "planning", 510, 180, 110, [["on", s.planning !== false, () => change({ planning: true })], ["off", s.planning === false, () => change({ planning: false })]], small("plans its turn meanwhile"));
     title(layer, "Decks", 510, 240);
@@ -246,7 +288,7 @@ window.Settings = (() => {
     row(layer, "printing", 1012, 134, 120, pick(["newest", "original"], s.printing, "printing"));
     row(layer, "from", 1012, 180, 120, pick([["main", "main sets"], ["any", "any set"]], s.from, "from"));
     const at = Math.max(0, LANGS.findIndex(([k]) => k === s.language));
-    row(layer, "language", 1012, 226, 120, [[LANGS[at][1], true, () => change({ language: LANGS[(at + 1) % LANGS.length][0] })]], at ? small("names stay English for now") : null);
+    row(layer, "language", 1012, 226, 120, [[LANGS[at][1], true, () => change({ language: LANGS[(at + 1) % LANGS.length][0] })]]);
     row(layer, "kept", 1012, 272, 120, [], [el("span", "spath", null, cache ? size(cache.bytes) : "…"), clearButton()]);
     layer.append(el("span", "snote", { left: "1144px", top: "318px" }, shorten(cache?.dir)));
     row(layer, "updates", 1012, 338, 120, [["by itself", s.auto_update !== false, () => change({ auto_update: true })], ["never", s.auto_update === false, () => change({ auto_update: false })]]);
@@ -261,7 +303,6 @@ window.Settings = (() => {
     // the table
     head(layer, "Table", 1012, 482, () => { api.state.screen = "settings-table"; api.host.draw(); });
     tableRows(layer, 1012, 540, 150, 46, false);
-    row(layer, "sound", 1012, 770, 150, [["later", false, null, true]]);
     stage.append(pinned);
     pinned.append(el("span", "snote", { left: "1250px", top: "851px" }, cat?.version ?? ""));
     pinned.append(api.button("Credits", 1310, 838, "corner", () => { api.state.screen = "credits"; api.host.draw(); }));
@@ -444,8 +485,6 @@ window.Settings = (() => {
     // the rest
     row(layer, "moves", 790, 470, 120, pick(["at once", "quick", "slow"], s.moves, "moves"));
     row(layer, "log", 790, 516, 120, pick(["hidden", "beside"], s.log, "log"));
-    row(layer, "sound", 790, 562, 120, [["later", false, null, true]]);
-    row(layer, "music", 790, 608, 120, [["later", false, null, true]]);
     layer.append(el("span", "slabel", { left: "790px", top: "696px" }, "skin"));
     skins(layer, 910, 676, 150, 94, 32);
     layer.append(api.button("Back", 24, 838, "corner", () => { api.state.screen = "settings"; api.host.draw(); }));
