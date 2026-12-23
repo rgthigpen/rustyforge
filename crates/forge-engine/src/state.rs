@@ -1022,6 +1022,8 @@ pub struct Game {
     /// Nobody is asked in the first upkeep of the game, because Java began the game in it: something took away the
     /// untap step of the first turn (`PhaseHandler.setupFirstTurn`).
     pub(crate) first_upkeep_unasked: bool,
+    /// How many upkeep steps have begun in the game. Java: `PhaseHandler.nUpkeepsThisGame`.
+    pub(crate) upkeeps_begun: u32,
     /// The last roll of the planar die, who rolled it and how many have been rolled in the game, for a window to say.
     pub last_planar: Option<(PlayerId, crate::planechase::PlanarDie, u32)>,
     /// Every roll of the planar die: who, what, and in which turn.
@@ -1251,6 +1253,7 @@ impl Game {
             planes_of: PlayerId(0),
             planar_rolls: 0,
             first_upkeep_unasked: false,
+            upkeeps_begun: 0,
             last_planar: None,
             planar_log: Vec::new(),
             nested: 0,

@@ -4,7 +4,7 @@
 mod common;
 
 use common::*;
-use forge_engine::rules::Zone;
+use forge_engine::rules::{CounterKind, Kw, Zone};
 use forge_engine::state::CardId;
 
 /// Two players with planar decks, in a game of Planechase. `me` goes first.
@@ -171,4 +171,148 @@ fn a_plane_owner_who_loses_takes_the_plane_with_them() {
     assert_eq!(p.zone(mine[0]), Zone::Nowhere, "{}", p.log());
     // and whoever has the turn turns up the top card of their planar deck
     assert_eq!(p.zone(yours[0]), Zone::Command, "{}", p.log());
+}
+
+/// What the tokens on the table are: who has them, what they are, whether they have menace and how big they are.
+fn tokens(p: &Position) -> Vec<(forge_engine::PlayerId, String, bool, i32)> {
+    let mut all: Vec<_> = p
+        .game
+        .battlefield
+        .iter()
+        .filter(|id| p.game.card(**id).token)
+        .map(|id| {
+            (
+                p.game.card(*id).controller,
+                p.game.name(*id).to_owned(),
+                p.game.has(*id, Kw::Menace),
+                p.game.card(*id).now.power,
+            )
+        })
+        .collect();
+    all.sort();
+    all
+}
+
+/// Java: `ChooseCardEffect` with `ChosenMap$` and `CopyPermanentEffect` with `Defined$ ChosenMap`.
+#[test]
+fn caught_in_a_parallel_universe_copies_what_the_player_to_the_left_has_with_menace() {
+    let (mut p, mine, _) = table(&["Plain Plane", "Caught in a Parallel Universe", "Akoum"], &[]);
+    p.field(ME, &["Grizzly Bears"]);
+    p.field(YOU, &["Hill Giant"]);
+    planar_rolls(&[0]);
+    p.moves(ME, &["main1", "use Planar Dice"]);
+    p.run(1);
+    // each of them chose the only creature there was, and the tokens go to whoever chose
+    let want = vec![(ME, "Hill Giant".to_owned(), true, 3), (YOU, "Grizzly Bears".to_owned(), true, 2)];
+    assert_eq!(tokens(&p), want, "{}", p.log());
+    // and then it planeswalked on, to Akoum
+    assert_eq!(p.zone(mine[2]), Zone::Command, "{}", p.log());
+    assert_eq!(p.zone(mine[1]), Zone::PlanarDeck, "{}", p.log());
+}
+
+/// Java: `ChooseCardEffect` with `ChosenMap$`, `CopyPermanentEffect` with `ChosenMapIndex$` and `CountersPutAllEffect`
+/// with `AmountByChosenMap$`.
+#[test]
+fn human_time_lord_meta_crisis_copies_the_first_creature_and_adds_the_power_of_the_second() {
+    let (mut p, mine, _) = table(&["Plain Plane", "Human-Time Lord Meta-Crisis", "Akoum"], &[]);
+    let giant = p.field(ME, &["Hill Giant", "Grizzly Bears"]);
+    p.field(YOU, &["Grizzly Bears"]);
+    planar_rolls(&[0]);
+    // the first one chosen is the one that is copied, and the second one says how many counters it gets
+    p.moves(ME, &["main1", "use Planar Dice", "Hill Giant", "Grizzly Bears"]);
+    p.run(1);
+    let want = vec![(ME, "Hill Giant".to_owned(), false, 5), (YOU, "Grizzly Bears".to_owned(), false, 2)];
+    assert_eq!(tokens(&p), want, "{}", p.log());
+    let token =
+        *p.game.battlefield.iter().find(|id| p.game.card(**id).token && p.game.card(**id).controller == ME).unwrap();
+    assert_eq!(p.game.card(token).counters(&CounterKind::P1P1), 2, "{}", p.log());
+    assert!(p.game.card(giant[0]).counters.is_empty(), "{}", p.log());
+    assert_eq!(p.zone(mine[2]), Zone::Command, "{}", p.log());
+}
+
+/// Java: Jund gives devour to the spell while it is on the stack, `AnimateEffect` with `Duration$ Permanent`.
+#[test]
+fn jund_gives_creature_spells_devour_as_they_enter() {
+    let (mut p, _, _) = table(&["Jund", "Plain Plane"], &[]);
+    p.field(ME, &["Mountain"; 4]);
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    let giant = p.hand(ME, &["Hill Giant"])[0];
+    p.moves(ME, &["main1", "cast Hill Giant", "then yes", "Grizzly Bears"]);
+    p.run(1);
+    // five counters for the one creature that was sacrificed
+    assert_eq!(p.zone(bears), Zone::Graveyard, "{}", p.log());
+    assert_eq!(p.game.card(giant).counters(&CounterKind::P1P1), 5, "{}", p.log());
+    assert_eq!(p.game.card(giant).now.power, 8, "{}", p.log());
+}
+
+/// Java: `FlipCoinEffect` runs its `WinSubAbility$` as it is, and nobody ever chooses targets for it
+/// (`SpellAbility.setupTargets` only goes through `SubAbility$`), so the damage has no target.
+#[test]
+fn kerblam_gives_artifacts_an_ability_that_flips_a_coin() {
+    let (mut p, _, _) = table(&["Kerblam! Warehouse", "Plain Plane"], &[]);
+    let rock = p.field(ME, &["Inert Rock"])[0];
+    planar_rolls(&[1]);
+    p.moves(ME, &["main1", "use Planar Dice", "use Inert Rock"]);
+    p.run(1);
+    assert_eq!(p.zone(rock), Zone::Graveyard, "{}", p.log());
+    assert!(p.log().contains("coin"), "{}", p.log());
+    assert_eq!((p.life(ME), p.life(YOU)), (20, 20), "{}", p.log());
+}
+
+/// Java: `Blitz:3:Spell.Creature+wasCastFromYourHand` from a static ability that affects the stack.
+#[test]
+fn the_caldaia_gives_creature_spells_from_the_hand_blitz() {
+    let (mut p, _, _) = table(&["The Caldaia", "Plain Plane"], &[]);
+    p.field(ME, &["Mountain"; 3]);
+    let giant = p.hand(ME, &["Hill Giant"])[0];
+    p.moves(ME, &["main1", "cast Hill Giant with Blitz", "attack Hill Giant"]);
+    p.run(1);
+    // it has haste, and it is sacrificed at the end of the turn, and then it draws although it was only given blitz
+    // while it was on the stack (seed 97400, game 44)
+    assert_eq!(p.life(YOU), 17, "{}", p.log());
+    assert_eq!(p.zone(giant), Zone::Graveyard, "{}", p.log());
+    assert_eq!(p.game.player(ME).library.len(), cards_left() - 1, "{}", p.log());
+}
+
+const GREEN: &str = "Green Anchor (You may play an additional land during each of your turns.)";
+const RED: &str = "Red Waterfall (Creatures you control get +2/+0 and have haste.)";
+
+/// Java: `Trigger.phasesCheck` with `FirstUpkeepThisGame$`, `BookkeepingEffect` with `NoteCards$` and the
+/// `NotedFor` property of players.
+#[test]
+fn two_streams_facility_has_everybody_choose_in_the_first_upkeep() {
+    let (mut p, _, _) = table(&["Two Streams Facility", "Plain Plane"], &["Plain Plane"]);
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    p.moves(ME, &[&format!("then {RED}")]);
+    p.moves(YOU, &[&format!("then {GREEN}")]);
+    p.run(1);
+    let noted = |who| p.game.player(who).notes.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>();
+    assert_eq!(
+        (noted(ME), noted(YOU)),
+        (vec!["RedWaterfall".to_owned()], vec!["GreenAnchor".to_owned()]),
+        "{}",
+        p.log()
+    );
+    // creatures of whoever chose red get +2/+0 and haste, and whoever chose green may play two lands
+    assert_eq!(p.game.card(bears).now.power, 4, "{}", p.log());
+    assert!(p.game.has(bears, Kw::Haste), "{}", p.log());
+    assert_eq!((p.game.player(ME).land_plays, p.game.player(YOU).land_plays), (Some(1), Some(2)), "{}", p.log());
+}
+
+/// Java: `BookkeepingEffect` with `RememberObjects$` and `ClearNotedCardsFor$` in one.
+#[test]
+fn chaos_at_two_streams_facility_has_everybody_choose_the_other() {
+    let (mut p, _, _) = table(&["Two Streams Facility", "Plain Plane"], &["Plain Plane"]);
+    planar_rolls(&[1]);
+    p.moves(ME, &[&format!("then {RED}"), "main1", "use Planar Dice"]);
+    p.moves(YOU, &[&format!("then {GREEN}")]);
+    p.run(1);
+    let noted = |who| p.game.player(who).notes.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>();
+    assert_eq!(
+        (noted(ME), noted(YOU)),
+        (vec!["GreenAnchor".to_owned()], vec!["RedWaterfall".to_owned()]),
+        "{}",
+        p.log()
+    );
+    assert_eq!((p.game.player(ME).land_plays, p.game.player(YOU).land_plays), (Some(2), Some(1)), "{}", p.log());
 }

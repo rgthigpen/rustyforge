@@ -262,7 +262,12 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
             ))?;
             let text = format!("Ripple {} - {}", k.details, l.script().name);
             // it is put in line by hand
-            let event = Event::Phase { phases: vec![Phase::Upkeep], player: l.filter("You")?, second_main: false };
+            let event = Event::Phase {
+                phases: vec![Phase::Upkeep],
+                player: l.filter("You")?,
+                second_main: false,
+                first_ever: false,
+            };
             rules.when_cast.push(Arc::new(Trigger {
                 optional: Some(Defined::You),
                 zones: None,
@@ -342,6 +347,8 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
             // only for a creature spell, which is what such a card is, or one that costs so much. Java looks at that
             // once it is on the stack
             let (price, only) = k.details.split_once(':').unwrap_or((&k.details, ""));
+            // "+wasCastFromYourHand" is what the way is anyway: it is cast from the hand
+            let only = only.strip_suffix("+wasCastFromYourHand").unwrap_or(only);
             let least = only.strip_prefix("Spell.Creature").and_then(|rest| match rest {
                 "" => Some(0),
                 rest => rest.strip_prefix("+cmcGE")?.parse().ok(),

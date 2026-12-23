@@ -51,7 +51,7 @@ pub(crate) fn lower(l: Lower<'_>, r: &Reader<'_>) -> Lowered<Option<AtEnd>> {
     };
     // only in a turn of the player who did this, or in any
     let player = Filter(vec![alternative(if yours { Base::You } else { Base::Player })]);
-    let event = Event::Phase { phases: vec![phase], player, second_main: false };
+    let event = Event::Phase { phases: vec![phase], player, second_main: false, first_ever: false };
     let mut effect = Effect::new(Op::Act(Arc::new(fate)));
     if let Some(value) = r.get("AtEOTCondition") {
         effect.conditions.push(Condition { value: l.amount(value)?, cmp: Cmp::Ge, to: Amount::Fixed(1) });
@@ -100,7 +100,7 @@ pub(crate) fn own_trigger(r: &Reader<'_>) -> Lowered<Option<Trigger>> {
         _ => return Err(r.bad("AtEOTTrig", text)),
     };
     let anybody = Filter(vec![alternative(Base::Player)]);
-    let event = Event::Phase { phases: vec![Phase::End], player: anybody, second_main: false };
+    let event = Event::Phase { phases: vec![Phase::End], player: anybody, second_main: false, first_ever: false };
     Ok(Some(Trigger::new(event, simple(Op::Act(Arc::new(fate))), format!("{text} at the end step"))))
 }
 

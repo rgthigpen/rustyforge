@@ -177,7 +177,12 @@ impl Game {
         let (by, card) = (self.snap(id), self.snap(helper));
         self.used_event(Use::Enlist, &by, &card);
         let trigger = Trigger::new(
-            Event::Phase { phases: vec![Phase::DeclareAttackers], player: Filter(Vec::new()), second_main: false },
+            Event::Phase {
+                phases: vec![Phase::DeclareAttackers],
+                player: Filter(Vec::new()),
+                second_main: false,
+                first_ever: false,
+            },
             simple(Op::Act(named::enlisted())),
             ENLISTED.to_owned(),
         );

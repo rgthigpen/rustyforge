@@ -182,6 +182,11 @@ struct PutAll {
     parts: Vec<(Filter, CounterKind, Amount)>,
     /// Who puts them there, or each controller on their own.
     by: Option<Defined>,
+    /// Each owner on their own.
+    by_owner: bool,
+    /// As many as the amount says of the card that the player who puts them there has chosen at this place
+    /// (`ChooseCard` with `ChosenMap$`), worked out for that card.
+    by_map: Option<(Amount, usize)>,
     remember: Remember,
 }
 
@@ -374,12 +379,23 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                     amount2.map_or(Ok(amount), |n| l.amount(n))?,
                 ));
             }
-            let by = match r.get("Placer") {
-                None => Some(Defined::You),
-                Some("Controller") => None,
-                Some(p) => Some(l.defined_with(p, aim.targets)?),
+            let (by, by_owner) = match r.get("Placer") {
+                None => (Some(Defined::You), false),
+                Some("Controller") => (None, false),
+                Some("Owner") => (None, true),
+                Some(p) => (Some(l.defined_with(p, aim.targets)?), false),
             };
-            Arc::new(PutAll { whose, from, parts, by, remember: Remember::read(r) })
+            let by_map = match r.get("AmountByChosenMap") {
+                None => None,
+                Some(_) if parts.len() > 1 => return Err(r.bad("AmountByChosenMap", "with a second part")),
+                Some(text) => {
+                    // Java: `split(" INDEX ")`
+                    let (what, index) = text.split_once(" INDEX ").unwrap_or((text, "0"));
+                    let index = index.parse().map_err(|_| r.bad("AmountByChosenMap", text))?;
+                    Some((l.amount(what)?, index))
+                }
+            };
+            Arc::new(PutAll { whose, from, parts, by, by_owner, by_map, remember: Remember::read(r) })
         }
         ApiType::AddOrRemoveCounter => Arc::new(Either {
             what: aim.who("Self")?,
@@ -961,7 +977,16 @@ impl Act for PutAll {
                 continue;
             }
             for id in g.find_of(self.from, &self.whose, filter, ctx, steps) {
-                puts.push((by.unwrap_or(g.card(id).controller), (Target::Card(g.obj(id)), kind.clone(), n)));
+                let placer = if self.by_owner { Some(g.card(id).owner) } else { by };
+                let placer = placer.unwrap_or(g.card(id).controller);
+                let mut n = n;
+                if let (0, Some((amount, index))) = (i, &self.by_map) {
+                    // Java: no card at that place for the player, no counters; the player has to have chosen
+                    let chosen = g.chosen(ctx).by_player.iter().find(|(q, _)| *q == placer);
+                    let Some(chosen) = chosen.and_then(|(_, cards)| cards.get(*index)).copied() else { continue };
+                    n = g.amount(amount, &Ctx { source: g.snap(chosen.id), ..ctx.clone() }, steps);
+                }
+                puts.push((placer, (Target::Card(g.obj(id)), kind.clone(), n)));
             }
         }
         for p in g.in_turn_order(g.alive(), None) {

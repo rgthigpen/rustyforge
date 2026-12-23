@@ -691,7 +691,12 @@ impl Game {
         let trigger = Trigger {
             conditions,
             ..Trigger::new(
-                Event::Phase { phases: vec![Phase::Upkeep], player: Filter(Vec::new()), second_main: false },
+                Event::Phase {
+                    phases: vec![Phase::Upkeep],
+                    player: Filter(Vec::new()),
+                    second_main: false,
+                    first_ever: false,
+                },
                 simple(Op::Act(act)),
                 text.to_owned(),
             )

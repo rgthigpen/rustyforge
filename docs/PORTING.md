@@ -69,6 +69,13 @@ else reads them.
 - Give cards abilities with `Lower::granted`, `gain_ability`, `gain_trigger` and `gain_static`. A
   keyword that can be printed can then also be given.
 - Keywords that Java turns into script lines are written as those lines in `keywords.rs`.
+- What a card decides as it enters (`Enters`, such as devour) is part of `Casting`, so that a keyword can give it to a
+  spell that is on the stack: `choose_entries` adds what the spell has then to what is printed.
+- A sub-ability that another effect runs on its own (`WinSubAbility$` of `FlipCoin`) gets no targets from anybody, as
+  in Java (`SpellAbility.setupTargets` only goes through `SubAbility$`): use `Lower::nested_untargeted` for those that
+  Java lets have a `ValidTgts$`, and `Lower::nested` for the rest.
+- What each player chose with `ChooseCard` and `ChosenMap$` is `Chosen::by_player`, in the order of the players.
+  `CopyPermanent` with `Defined$ ChosenMap` and `PutCounterAll` with `AmountByChosenMap$` read it.
 - What happened before now is in `annals.rs`: in this turn, in the last one and in the whole game. Counts
   look back with `Past`, filters for players with `PlayerPastStat`.
 - What only one or two cards ask for has a list of its own, so that the long ones stay readable: static

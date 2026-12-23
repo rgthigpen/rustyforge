@@ -23,20 +23,30 @@ struct Notes {
 }
 
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
+    // what it also remembers is done by `control`, which comes to these as well
+    let also = ["RememberObjects", "RememberAll", "ForgetObjects", "ImprintCards", "ForgetImprinted"];
+    if api != ApiType::Bookkeeping || also.iter().any(|key| r.peek(key).is_some()) {
+        return Ok(None);
+    }
+    Ok(build(l, r, aim)?.map(Op::Act))
+}
+
+/// The notes of a `Bookkeeping` effect, if it has any.
+pub(super) fn build(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Arc<dyn Act>>> {
     let keys = ["NoteCardsFor", "ClearNotedCardsFor", "NoteNumber"];
-    if api != ApiType::Bookkeeping || keys.iter().all(|key| r.peek(key).is_none()) {
+    if keys.iter().all(|key| r.peek(key).is_none()) {
         return Ok(None);
     }
     let note = match r.get("NoteCardsFor") {
         None => None,
         Some(name) => Some((l.defined_with(r.need("NoteCards")?, aim.targets)?, name.to_owned())),
     };
-    Ok(Some(Op::Act(Arc::new(Notes {
+    Ok(Some(Arc::new(Notes {
         who: aim.targets_first("You")?,
         note,
         number: r.get("NoteNumber").map(|n| l.amount(n)).transpose()?,
         clear: r.get("ClearNotedCardsFor").into_iter().flat_map(|n| n.split(',')).map(str::to_owned).collect(),
-    }))))
+    })))
 }
 
 impl Act for Notes {

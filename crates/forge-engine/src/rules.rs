@@ -2150,6 +2150,8 @@ pub enum Event {
         player: Filter,
         /// Only in the second main phase of a turn.
         second_main: bool,
+        /// Only if no upkeep has begun in the game yet. Java: `FirstUpkeepThisGame$`.
+        first_ever: bool,
     },
     SpellCast {
         card: Option<Filter>,

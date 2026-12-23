@@ -259,6 +259,9 @@ enum Original {
     ChosenName,
     /// Any creature card there is with this mana value, at random.
     AnyCreature(Amount),
+    /// What each player chose for the source (`ChosenMap$` of `ChooseCard`), all of it or only the card at this place.
+    /// Java: `Card.getChosenMap`.
+    ChosenMap(Option<usize>),
 }
 
 /// Whom a new creature attacks if there is an attack going on.
@@ -295,6 +298,8 @@ struct CopyTokens {
     blocking: Option<Defined>,
     /// What each token remembers.
     remembers: Option<Defined>,
+    /// Somebody is named to get them, and not each player that chose something.
+    has_controller: bool,
 }
 
 /// Java: `CloneEffect`.
@@ -366,6 +371,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             blocking: r.get("TokenBlocking").map(|d| l.defined_with(d, aim.targets)).transpose()?,
             remembers: r.get("TokenRemembered").map(|d| l.defined(d)).transpose()?,
             who: l.defined_with(r.get("Controller").unwrap_or("You"), aim.targets)?,
+            has_controller: r.get("Controller").is_some(),
             amount: l.amount(r.get("NumCopies").unwrap_or("1"))?,
             except,
             tapped: r.flag("TokenTapped")?,
@@ -379,6 +385,9 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         // only the script of Forge's AI
         r.get("AiChoiceLogic");
         let of = original(l, r, aim)?;
+        if matches!(of, Original::ChosenMap(_)) {
+            return Err(r.bad("Defined", "ChosenMap"));
+        }
         // the targets are then what becomes a copy
         let aimed = matches!(of, Original::Chosen { .. }) && r.get("ValidTgts").is_some();
         if aimed || r.get("CloneTarget") == Some("Targeted") {
@@ -430,6 +439,10 @@ fn original(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Original
         return Ok(Original::Named(l.card(name)?));
     }
     let Some(filter) = r.get("Choices").or(populate.then_some("Creature.token+YouCtrl")) else {
+        if r.get("Defined") == Some("ChosenMap") {
+            let index = r.get("ChosenMapIndex").map(|n| n.parse().map_err(|_| r.bad("ChosenMapIndex", n)));
+            return Ok(Original::ChosenMap(index.transpose()?));
+        }
         return Ok(Original::These(aim.defined_or_targets("Self")?));
     };
     Ok(Original::Chosen {
@@ -464,6 +477,8 @@ impl Original {
             found.collect::<Vec<_>>()
         };
         let found = match self {
+            // it depends on the player who gets them, see `chosen_by`
+            Self::ChosenMap(_) => return Ok(Vec::new()),
             Self::Named(rules) => return Ok(vec![(None, CardRules::clone(rules), Face::Original)]),
             Self::ChosenName => {
                 let card = g.chosen(ctx).names.last().and_then(|n| g.library.find(n).ok());
@@ -555,14 +570,42 @@ impl Act for CopyTokens {
             return Ok(());
         }
         let n = g.amount(&self.amount, ctx, steps).max(0);
-        let mut who = g.defined_players(&self.who, ctx, steps);
+        let by_map = matches!(self.of, Original::ChosenMap(_)) && !self.has_controller;
+        let mut who = if by_map {
+            g.chosen(ctx).by_player.iter().map(|(p, _)| *p).collect()
+        } else {
+            g.defined_players(&self.who, ctx, steps)
+        };
         if who.is_empty() {
             who.push(ctx.you);
         }
         let mut tokens = Vec::new();
         for p in who {
+            if by_map && !g.alive().contains(&p) {
+                continue;
+            }
+            let found = match &self.of {
+                Original::ChosenMap(index) => {
+                    // Java: `host.getChosenMap().get(controller)`
+                    let chosen = g.chosen(ctx).by_player.iter().find(|(q, _)| *q == p).map(|(_, cards)| cards.clone());
+                    let chosen = chosen.unwrap_or_default();
+                    let chosen: Vec<_> = match index {
+                        None => chosen,
+                        Some(i) => chosen.get(*i).copied().into_iter().collect(),
+                    };
+                    chosen
+                        .into_iter()
+                        .filter_map(|o| g.known(o))
+                        .map(|s| {
+                            let (rules, face) = copied(g, &s, true);
+                            (Some(s.obj), rules, face)
+                        })
+                        .collect()
+                }
+                of => of.find(g, io, ctx, steps, true)?,
+            };
             let mut copies: Vec<ToMake> = Vec::new();
-            for (of, rules, face) in self.of.find(g, io, ctx, steps, true)? {
+            for (of, rules, face) in found {
                 if rules.is(CoreType::Instant) || rules.is(CoreType::Sorcery) {
                     continue;
                 }

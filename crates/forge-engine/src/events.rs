@@ -1011,8 +1011,11 @@ impl Game {
                 self.matches(f, blocker, ctx) && attackers.iter().any(|c| card(a, c))
             }
             (Event::Blocked { card: f }, Happened::Blocked { attacker }) => self.matches(f, attacker, ctx),
-            (Event::Phase { phases, player: f, second_main }, Happened::Phase { phase: now, player }) => {
-                phases.contains(now) && (!second_main || self.mains == 2) && self.player_matches(f, *player, ctx)
+            (Event::Phase { phases, player: f, second_main, first_ever }, Happened::Phase { phase: now, player }) => {
+                phases.contains(now)
+                    && (!second_main || self.mains == 2)
+                    && (!first_ever || self.upkeeps_begun == 0)
+                    && self.player_matches(f, *player, ctx)
             }
             (Event::SpellCast { card: f, player: by }, Happened::Cast { card: c, player: p }) => {
                 card(f, c) && player(by, *p)
@@ -1130,6 +1133,7 @@ impl Game {
             self.tick_suspended();
         }
         self.annals.upkeeps += i32::from(phase == Phase::Upkeep);
+        self.upkeeps_begun += u32::from(phase == Phase::Upkeep);
         self.annals.ends += i32::from(phase == Phase::End);
         self.no_longer_later(phase);
         self.happen(Happened::Phase { phase, player }, Cause { player: Some(player), ..Cause::default() });

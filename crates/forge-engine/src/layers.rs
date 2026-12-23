@@ -18,8 +18,9 @@ use crate::log::Kind;
 use crate::lower::{activated, simple};
 use crate::replace::Replacement;
 use crate::rules::{
-    Activated, Affected, Alt, AltCast, Amount, Base, CardRules, Cmp, Cost, Count, Defined, Extra, Face, Filter, Kinds,
-    Kw, KwSet, Mummy, Op, PaysWith, Produced, Prop, SaFilter, SpendAs, Static, Trigger, Zone,
+    Activated, Affected, Alt, AltCast, Alternative, Amount, Base, CardRules, Cmp, Cost, Count, Defined, Enters, Event,
+    Extra, Face, Filter, Kinds, Kw, KwSet, Mummy, Op, PaysWith, Produced, Prop, SaFilter, SpendAs, Static, Trigger,
+    Zone,
 };
 use crate::state::{Card, CardId, Chars, Ctx, Game, Obj, PlayerId, Snap, Target};
 use crate::words::{ANY, Reworded};
@@ -84,6 +85,8 @@ pub struct Casting {
     pub pays_with: PaysWith,
     /// What can be paid in addition.
     pub optional: Vec<(Extra, Cost)>,
+    /// What it decides as it enters: a spell that is given devour while it is on the stack still has it then.
+    pub enters: Vec<Enters>,
 }
 
 impl Casting {
@@ -105,6 +108,7 @@ impl Casting {
             enchant: rules.enchant.take(),
             pays_with: take(&mut rules.pays_with),
             optional: take(&mut rules.optional),
+            enters: take(&mut rules.enters),
         }
     }
 
@@ -132,6 +136,7 @@ impl Casting {
             enchant,
             pays_with,
             optional,
+            enters,
         } = self;
         rules.ways.extend(ways.iter().cloned());
         rules.when_cast.extend(when_cast.iter().cloned());
@@ -154,6 +159,7 @@ impl Casting {
         }
         rules.pays_with = rules.pays_with.and(*pays_with);
         rules.optional.extend(optional.iter().cloned());
+        rules.enters.extend(enters.iter().cloned());
     }
 
     fn take_from(&self, rules: &mut CardRules) {
@@ -172,6 +178,7 @@ impl Casting {
             enchant,
             pays_with,
             optional,
+            enters,
         } = self;
         rules.ways.retain(|w| !ways.iter().any(|lost| Arc::ptr_eq(w, lost)));
         rules.when_cast.retain(|t| !when_cast.iter().any(|lost| Arc::ptr_eq(t, lost)));
@@ -204,6 +211,11 @@ impl Casting {
         for lost in optional {
             if let Some(i) = rules.optional.iter().position(|have| have == lost) {
                 rules.optional.remove(i);
+            }
+        }
+        for lost in enters {
+            if let Some(i) = rules.enters.iter().position(|have| have == lost) {
+                rules.enters.remove(i);
             }
         }
     }
@@ -647,6 +659,23 @@ static LAND_MANA: LazyLock<[(&str, Arc<Activated>); 5]> = LazyLock::new(|| {
 static HASTE: LazyLock<Arc<AbilityChange>> =
     LazyLock::new(|| Arc::new(AbilityChange::keywords(KwSet::EMPTY.with(Kw::Haste))));
 
+/// What a creature that was cast for its blitz cost has, although the spell was only given blitz while it was on the
+/// stack (The Caldaia): Java draws when it dies (game 44 of seed 97400).
+static BLITZED: LazyLock<Arc<Trigger>> = LazyLock::new(|| {
+    let this = Alternative {
+        negated: false,
+        base: Base::Card,
+        props: vec![(false, Prop::SelfCard), (false, Prop::CastFor(Alt::Blitz))],
+    };
+    let event = Event::ZoneChange {
+        from: Some(vec![Zone::Battlefield]),
+        to: Some(vec![Zone::Graveyard]),
+        card: Filter(vec![this]),
+    };
+    let draw = simple(Op::Draw { who: Defined::You, amount: Amount::Fixed(1) });
+    Arc::new(Trigger::new(event, draw, "When this creature dies, draw a card.".to_owned()))
+});
+
 impl CardRules {
     fn add_land_mana(&mut self) {
         if self.types.is(CoreType::Land) {
@@ -718,7 +747,6 @@ impl CardRules {
         self.triggers.extend(rest.triggers);
         self.statics.extend(rest.statics);
         self.replacements.extend(rest.replacements);
-        self.enters.extend(rest.enters);
     }
 
     pub(crate) fn gain(&mut self, gain: &Gained) {
@@ -818,6 +846,13 @@ impl Card {
 
     fn apply_changes_like(&mut self, twins: &mut Twins) {
         self.rules = twins.rules_of(self);
+        // it dies for blitz even if the keyword was only given to the spell and is gone from the permanent
+        let blitzed = self.cast.is_some_and(|cast| cast.alt == Some(Alt::Blitz) && !cast.copied);
+        if self.zone == Zone::Battlefield && blitzed && !self.rules.named.iter().any(|n| n.name.starts_with("Blitz")) {
+            let mut rules = CardRules::clone(&self.rules);
+            rules.triggers.push(Arc::clone(&BLITZED));
+            self.rules = Arc::new(rules);
+        }
         self.apply_keywords();
         self.apply_size();
     }

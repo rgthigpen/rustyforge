@@ -164,7 +164,12 @@ pub(crate) fn doom() -> Arc<dyn Act> {
 impl Act for Doom {
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let trigger = Trigger::new(
-            Event::Phase { phases: vec![Phase::EndCombat], player: Filter(Vec::new()), second_main: false },
+            Event::Phase {
+                phases: vec![Phase::EndCombat],
+                player: Filter(Vec::new()),
+                second_main: false,
+                first_ever: false,
+            },
             simple(Op::Act(Arc::new(Doomed))),
             "At end of combat, the controller of the creature that blocked CARDNAME sacrifices that creature."
                 .replace("CARDNAME", &ctx.source.rules.name),
@@ -456,6 +461,18 @@ impl Game {
             marks.enchants = how.enchants.iter().find(|(c, _)| *c == id).map(|(_, p)| *p);
             let old = self.snap(id);
             let you = how.controller.unwrap_or(if old.zone == Zone::Stack { old.controller } else { old.owner });
+            // what a spell was given while it was on the stack, such as devour from Jund, is still there as it enters
+            let given: Vec<_> = if old.zone == Zone::Stack {
+                let more = self.card(id).rules.enters.iter();
+                more.filter(|e| !rules.enters.contains(e)).cloned().collect()
+            } else {
+                Vec::new()
+            };
+            let rules = if given.is_empty() {
+                rules
+            } else {
+                Arc::new(CardRules { enters: [&rules.enters[..], &given[..]].concat(), ..CardRules::clone(&rules) })
+            };
             // something that is there can take these abilities away before they do anything
             let rules = if rules.enters.is_empty() { rules } else { self.rules_as_it_arrives(id, you, &rules, None) };
             self.choose_entry_of(io, ids, id, &rules, marks, you, how)?;

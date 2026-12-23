@@ -290,6 +290,7 @@ impl Act for Skip {
                     phases,
                     player: Filter(vec![crate::lower::alternative(Base::You)]),
                     second_main: false,
+                    first_ever: false,
                 };
                 let trigger = Trigger::new(event, simple(Op::Act(Arc::new(then))), String::new());
                 let trigger = Arc::new(Trigger { immediate: true, ..trigger });

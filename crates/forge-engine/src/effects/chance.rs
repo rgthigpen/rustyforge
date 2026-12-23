@@ -75,7 +75,6 @@ struct Flip {
 }
 
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
-    let nested = |key: &str| r.get(key).map(|name| l.nested(name)).transpose();
     let named = |key: &str| r.get(key).map(str::to_owned);
     let op: Arc<dyn Act> = match api {
         ApiType::RollDice => {
@@ -133,8 +132,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 who: l.defined_with(r.get("Flipper").unwrap_or("You"), aim.targets)?,
                 amount: l.amount(amount.unwrap_or("1"))?,
                 no_call,
-                won: nested(won)?,
-                lost: nested(lost)?,
+                won: r.get(won).map(|name| l.nested_untargeted(name)).transpose()?,
+                lost: r.get(lost).map(|name| l.nested_untargeted(name)).transpose()?,
                 until_lost: r.get("FlipUntilYouLose").is_some(),
                 remember_winner: r.get("RememberWinner").is_some(),
                 remember_loser: r.get("RememberLoser").is_some(),

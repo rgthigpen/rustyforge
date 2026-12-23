@@ -2245,6 +2245,17 @@ impl<'a> Lower<'a> {
         Ok(effect)
     }
 
+    /// A sub-ability that another effect contains, which may have targets that nobody ever chooses. Java:
+    /// `SpellAbility.setupTargets` only goes through `SubAbility$`, and so an ability that is run as part of
+    /// another one (`WinSubAbility$` of a coin flip) has none when it resolves, and does what it does to nothing.
+    pub(crate) fn nested_untargeted(self, name: &str) -> Lowered<Arc<Effect>> {
+        let effect = self.sub(name)?;
+        if effect.chain().any(|e| matches!(e.op, Op::Charm { .. })) {
+            return Err(format!("sub-ability {name} with modes"));
+        }
+        Ok(effect)
+    }
+
     /// A sub-ability that can only be chosen if some requirements are met.
     pub(crate) fn restricted(self, name: &str) -> Lowered<(Arc<Effect>, Vec<Condition>)> {
         const THESE: [&str; 6] =
@@ -3395,12 +3406,23 @@ impl<'a> Lower<'a> {
             T::Phase => Event::Phase {
                 // Java looks at the untap step for this once the upkeep has begun but is not counted yet:
                 // `PhaseHandler.isFirstUpkeep`. An additional upkeep has no such step before it
-                phases: phases(if r.get("FirstUpkeep").is_some() { "Untap" } else { r.need("Phase")? })?,
+                phases: phases(if r.get("FirstUpkeep").is_some() || r.peek("FirstUpkeepThisGame").is_some() {
+                    "Untap"
+                } else {
+                    r.need("Phase")?
+                })?,
                 player: cx.filter(r.get("ValidPlayer").unwrap_or("Player"))?,
                 second_main: match r.get("PhaseCount") {
                     None => false,
                     Some("2") => true,
                     Some(n) => return Err(r.bad("PhaseCount", n)),
+                },
+                first_ever: {
+                    // the same looking at the untap step as for `FirstUpkeep`, which the phase would say otherwise
+                    if r.peek("FirstUpkeepThisGame").is_some() && r.peek("Phase").is_some() {
+                        return Err("param Phase with FirstUpkeepThisGame".to_owned());
+                    }
+                    r.get("FirstUpkeepThisGame").is_some()
                 },
             },
             T::SpellCast => Event::SpellCast { card: filter("ValidCard")?, player: filter("ValidActivatingPlayer")? },

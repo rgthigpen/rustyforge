@@ -669,6 +669,8 @@ struct Note {
     imprint: Option<Defined>,
     forget_imprinted: Option<Defined>,
     all: Option<(Vec<Zone>, Filter)>,
+    /// What the players note, which comes after what is remembered and before what is forgotten.
+    notes: Option<Arc<dyn Act>>,
 }
 
 /// Java: `TwoPilesEffect`.
@@ -729,7 +731,9 @@ pub(super) fn lower_more(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'
             };
             let zones = crate::lower::zones(r.get("RememberZone").unwrap_or("Battlefield"))?;
             let all = r.get("RememberAll").map(|f| l.filter_by_type(f)).transpose()?.map(|f| (zones, f));
+            let notes = if api == ApiType::Bookkeeping { super::notes::build(l, r, aim)? } else { None };
             Arc::new(Note {
+                notes,
                 remember: with("RememberObjects")?,
                 forget: with("ForgetObjects")?,
                 imprint: with("ImprintCards")?,
@@ -925,7 +929,7 @@ impl Act for Vote {
 }
 
 impl Act for Note {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         if let Some(d) = &self.remember {
             g.remember(ctx, g.defined(d, ctx, steps));
         }
@@ -933,6 +937,9 @@ impl Act for Note {
             let found: Vec<_> =
                 zones.iter().flat_map(|z| g.find(*z, f, ctx)).map(|id| Target::Card(g.obj(id))).collect();
             g.remember(ctx, found);
+        }
+        if let Some(notes) = &self.notes {
+            notes.run(g, io, ctx, steps)?;
         }
         if let Some(d) = &self.forget {
             g.defined(d, ctx, steps).into_iter().for_each(|t| g.forget(ctx, t));

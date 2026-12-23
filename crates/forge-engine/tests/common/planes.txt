@@ -77,3 +77,66 @@ T:Mode$ ChaosEnsues | TriggerZones$ Command | Execute$ Chaos | TriggerDescriptio
 SVar:Chaos:DB$ GainLife | LifeAmount$ 3
 T:Mode$ PlanarDice | TriggerZones$ Command | Execute$ Rolled | TriggerDescription$ Whenever you roll the planar die, you draw a card.
 SVar:Rolled:DB$ Draw
+
+Name:Caught in a Parallel Universe
+ManaCost:no cost
+Types:Phenomenon
+T:Mode$ PlaneswalkedTo | ValidCard$ Card.Self | Execute$ TrigChooseCard | TriggerDescription$ When you encounter CARDNAME, each player chooses a creature controlled by the player to their left. Each player creates a token that's a copy of the creature they chose, except it has menace. (Then planeswalk away from this phenomenon.)
+SVar:TrigChooseCard:DB$ ChooseCard | Defined$ Player | Choices$ Creature | ControlledByPlayer$ Left | ChoiceTitle$ Choose a creature controlled by the player to your left | Reveal$ True | Mandatory$ True | ChosenMap$ True | SubAbility$ DBClone
+SVar:DBClone:DB$ CopyPermanent | Defined$ ChosenMap | AddKeywords$ Menace | SubAbility$ DBPlaneswalk
+SVar:DBPlaneswalk:DB$ Planeswalk
+
+Name:Human-Time Lord Meta-Crisis
+ManaCost:no cost
+Types:Phenomenon
+T:Mode$ PlaneswalkedTo | ValidCard$ Card.Self | Execute$ TrigChooseCard | TriggerDescription$ When you encounter CARDNAME, each player chooses one or two creatures they control. Each player creates a token that's a copy of the first creature they chose, except it isn't legendary. Then each player who chose a second creature puts a number of +1/+1 counters on the token they created equal to the power of the second creature they chose. (Then planeswalk away from this phenomenon.)
+SVar:TrigChooseCard:DB$ ChooseCard | Defined$ Player | Choices$ Creature | ControlledByPlayer$ Chooser | ChoiceTitle$ Choose one or two creatures you control | Reveal$ True | MinAmount$ 1 | Amount$ 2 | Mandatory$ True | ChosenMap$ True | SubAbility$ DBClone
+SVar:DBClone:DB$ CopyPermanent | Defined$ ChosenMap | ChosenMapIndex$ 0 | NonLegendary$ True | RememberTokens$ True | SubAbility$ DBPutCountersAll
+SVar:DBPutCountersAll:DB$ PutCounterAll | Placer$ Owner | ValidCards$ Card.IsRemembered | CounterType$ P1P1 | AmountByChosenMap$ Count$CardPower INDEX 1 | SubAbility$ DBPlaneswalk
+SVar:DBPlaneswalk:DB$ Planeswalk | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+
+Name:Jund
+ManaCost:no cost
+Types:Plane Alara
+T:Mode$ SpellCast | ValidCard$ Creature.Black,Creature.Red,Creature.Green | ValidActivatingPlayer$ Player | TriggerZones$ Command | Execute$ DevourPump | TriggerDescription$ Whenever a player casts a black, red, or green creature spell, it gains devour 5. (As the creature enters, its controller may sacrifice any number of creatures. The creature enters with five times that many +1/+1 counters on it.)
+SVar:DevourPump:DB$ Animate | Defined$ TriggeredCardLKICopy | Keywords$ Devour:5 | Duration$ Permanent
+T:Mode$ ChaosEnsues | TriggerZones$ Command | Execute$ RolledChaos | TriggerDescription$ Whenever chaos ensues, create two 1/1 red Goblin creature tokens.
+SVar:RolledChaos:DB$ Token | TokenAmount$ 2 | TokenScript$ r_1_1_goblin | TokenOwner$ You
+
+Name:Kerblam! Warehouse
+ManaCost:no cost
+Types:Plane Kandoka
+T:Mode$ DamageDoneOnce | ValidSource$ Creature.YouCtrl | ValidTarget$ Player | CombatDamage$ True | Execute$ TrigToken | TriggerZones$ Command | TriggerDescription$ Whenever one or more creatures you control deal combat damage to a player, create a Treasure token.
+SVar:TrigToken:DB$ Token | TokenScript$ c_a_treasure_sac | TokenOwner$ You
+T:Mode$ ChaosEnsues | TriggerZones$ Command | Execute$ TrigAnimateAll | TriggerDescription$ Whenever chaos ensues, until your next turn, noncreature artifacts you control gain "{T}, Sacrifice this artifact: Flip a coin. If you win the flip, this artifact deals 3 damage to any target."
+SVar:TrigAnimateAll:DB$ AnimateAll | ValidCards$ Artifact.nonCreature+YouCtrl | Abilities$ ABExplode | Duration$ UntilYourNextTurn
+SVar:ABExplode:AB$ FlipCoin | Cost$ T Sac<1/CARDNAME/this artifact> | WinSubAbility$ DBDamage | SpellDescription$ Flip a coin. If you win the flip, this artifact deals 3 damage to any target.
+SVar:DBDamage:DB$ DealDamage | ValidTgts$ Any | NumDmg$ 3
+
+Name:The Caldaia
+ManaCost:no cost
+Types:Plane Capenna
+S:Mode$ Continuous | EffectZone$ Command | Affected$ Creature.YouCtrl | AffectedZone$ Stack | AddKeyword$ Blitz:3:Spell.Creature+wasCastFromYourHand | Description$ Creature spells you cast from your hand have blitz {3}. (If you cast a spell for its blitz cost, it gains haste and "When this creature dies, draw a card." Sacrifice it at the beginning of the next end step.)
+T:Mode$ ChaosEnsues | TriggerZones$ Command | Execute$ RolledChaos | TriggerDescription$ Whenever chaos ensues, return target creature card from your graveyard to your hand.
+SVar:RolledChaos:DB$ ChangeZone | Origin$ Graveyard | Destination$ Hand | ValidTgts$ Creature.YouCtrl
+
+Name:Two Streams Facility
+ManaCost:no cost
+Types:Plane Apalapucia
+T:Mode$ PlaneswalkedTo | ValidCard$ Card.Self | Execute$ TrigChoose | TriggerDescription$ Whenever you planeswalk to CARDNAME and at the beginning of the first upkeep of the game, each player chooses green anchor or red waterfall.
+T:Mode$ Phase | FirstUpkeepThisGame$ True | Execute$ TrigChoose | TriggerZones$ Command | Secondary$ True | TriggerDescription$ Whenever you planeswalk to CARDNAME and at the beginning of the first upkeep of the game, each player chooses green anchor or red waterfall.
+SVar:TrigChoose:DB$ GenericChoice | Defined$ Player | TempRemember$ Chooser | Choices$ GreenAnchor,RedWaterfall | ShowChoice$ ExceptSelf
+SVar:GreenAnchor:DB$ Bookkeeping | Defined$ Remembered | NoteCards$ Self | NoteCardsFor$ GreenAnchor | SpellDescription$ Green Anchor (You may play an additional land during each of your turns.)
+SVar:RedWaterfall:DB$ Bookkeeping | Defined$ Remembered | NoteCards$ Self | NoteCardsFor$ RedWaterfall | SpellDescription$ Red Waterfall (Creatures you control get +2/+0 and have haste.)
+S:Mode$ Continuous | EffectZone$ Command | Affected$ Player.NotedForGreenAnchor | AdjustLandPlays$ 1 | Description$ Each player who last chose green anchor may play an additional land during each of their turns.
+S:Mode$ Continuous | EffectZone$ Command | Affected$ Creature.ControlledBy Player.NotedForRedWaterfall | AddPower$ 2 | AddKeyword$ Haste | Description$ Creatures controlled by players who last chose red waterfall get +2/+0 and have haste.
+T:Mode$ ChaosEnsues | TriggerZones$ Command | Execute$ TrigSwitch | TriggerDescription$ Whenever chaos ensues, each player who last chose green anchor chooses red waterfall, and vice versa.
+SVar:TrigSwitch:DB$ Bookkeeping | RememberObjects$ Player.NotedForRedWaterfall | Defined$ Player | ClearNotedCardsFor$ GreenAnchor,RedWaterfall | SubAbility$ GreenToRed
+SVar:GreenToRed:DB$ Bookkeeping | Defined$ Player.!IsRemembered | NoteCards$ Self | NoteCardsFor$ RedWaterfall | SubAbility$ RedToGreen
+SVar:RedToGreen:DB$ Bookkeeping | Defined$ Remembered | NoteCards$ Self | NoteCardsFor$ GreenAnchor | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+
+Name:Inert Rock
+ManaCost:1
+Types:Artifact

@@ -73,7 +73,12 @@ impl Act for Earthbend {
         }
         for land in lands {
             let trigger = Trigger::new(
-                Event::Phase { phases: vec![Phase::End], player: Filter(Vec::new()), second_main: false },
+                Event::Phase {
+                    phases: vec![Phase::End],
+                    player: Filter(Vec::new()),
+                    second_main: false,
+                    first_ever: false,
+                },
                 simple(Op::Act(Arc::new(Return))),
                 "When it dies or is exiled, return it to the battlefield tapped.".to_owned(),
             );

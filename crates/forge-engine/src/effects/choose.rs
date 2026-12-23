@@ -652,43 +652,48 @@ impl Act for ChooseCard {
                 let next = g.next_to(p, left);
                 open.retain(|t| matches!(t, Target::Card(o) if g.card(o.id).controller == next));
             }
-            if let Some(apart) = &self.apart {
-                chosen.extend(self.one_by_one(g, io, p, ctx, (apart, open), (least, most))?);
-                continue;
-            }
-            if !self.each.is_empty() {
-                for name in &self.each {
-                    let mut of = open.clone();
-                    of.retain(|t| matches!(t, Target::Card(o) if g.snap(o.id).types().has(name)));
-                    if !of.is_empty() {
-                        let min = usize::from(self.mandatory);
-                        chosen.extend(g.choose_objects(io, p, source, &of, (min, 1))?);
-                    }
-                }
-                continue;
-            }
             let (min, max) = (least.max(0) as usize, most as usize);
-            if self.own_and_others {
-                let (own, others): (Vec<Target>, Vec<Target>) =
-                    open.into_iter().partition(|t| matches!(t, Target::Card(o) if g.card(o.id).controller == p));
-                for open in [own, others] {
-                    let min = if self.mandatory { min.min(open.len()) } else { 0 };
-                    chosen.extend(g.choose_objects(io, p, source, &open, (min, max))?);
+            let own: Vec<Target> = 'one: {
+                if let Some(apart) = &self.apart {
+                    break 'one self.one_by_one(g, io, p, ctx, (apart, open), (least, most))?;
                 }
-                continue;
-            }
-            if self.at_random && !open.is_empty() {
-                let some = g.random_some("ChooseCardEffect", &open, max);
-                if self.by_player {
-                    let map = &mut g.chosen_mut(ctx).by_player;
-                    map.retain(|(q, _)| *q != p);
-                    map.push((p, cards(&some)));
+                if !self.each.is_empty() {
+                    let mut own = Vec::new();
+                    for name in &self.each {
+                        let mut of = open.clone();
+                        of.retain(|t| matches!(t, Target::Card(o) if g.snap(o.id).types().has(name)));
+                        if !of.is_empty() {
+                            let min = usize::from(self.mandatory);
+                            own.extend(g.choose_objects(io, p, source, &of, (min, 1))?);
+                        }
+                    }
+                    break 'one own;
                 }
-                chosen.extend(some);
-                continue;
+                if self.own_and_others {
+                    let (mine, others): (Vec<Target>, Vec<Target>) =
+                        open.into_iter().partition(|t| matches!(t, Target::Card(o) if g.card(o.id).controller == p));
+                    let mut own = Vec::new();
+                    for open in [mine, others] {
+                        let min = if self.mandatory { min.min(open.len()) } else { 0 };
+                        own.extend(g.choose_objects(io, p, source, &open, (min, max))?);
+                    }
+                    break 'one own;
+                }
+                if self.at_random && !open.is_empty() {
+                    break 'one g.random_some("ChooseCardEffect", &open, max);
+                }
+                let min = if self.mandatory { min.min(open.len()) } else { 0 };
+                g.choose_objects(io, p, source, &open, (min, max))?
+            };
+            // Java: `Card.addToChosenMap`, whatever way they were chosen
+            if self.by_player {
+                let map = &mut g.chosen_mut(ctx).by_player;
+                map.retain(|(q, _)| *q != p);
+                map.push((p, cards(&own)));
+                // Java keeps them in a `HashMap` by the number of the player
+                map.sort_by_key(|(q, _)| q.0);
             }
-            let min = if self.mandatory { min.min(open.len()) } else { 0 };
-            chosen.extend(g.choose_objects(io, p, source, &open, (min, max))?);
+            chosen.extend(own);
         }
         g.chosen_mut(ctx).cards = cards(&chosen);
         if most <= 0 {
