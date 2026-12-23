@@ -1421,6 +1421,8 @@ impl Follower {
                 .iter()
                 .position(|c| *c == Choice::Text(forge_engine::decide::PAY_AUTO.into()))
                 .map(|i| vec![i]),
+            // asked only of a person who pays by hand, which Forge's AI never is: nothing is picked by hand
+            Question::Convoke(_) | Question::Improvise(_) | Question::Delve(_) => Some(Vec::new()),
             // `PlayerControllerAi.chooseTarget` takes the first
             Question::OldTarget => Some(vec![0]),
             // Forge's AI leaves every target as it is: `PlayerControllerAi.chooseNewTargetsFor`
