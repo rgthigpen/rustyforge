@@ -26,6 +26,8 @@ window.Menus = (() => {
     loading: true,
     // the version that was downloaded and waits for a restart, if any
     update: null,
+    // where the look for a newer version is (update.js `doing`)
+    updating: null,
     // the screen of online play: the code that is typed, why a join failed, whether one is on its way (`join`,
     // `host`), the table that can be gone back to
     online: { code: "", error: "", busy: null, attempt: 0, saved: null },
@@ -77,6 +79,7 @@ window.Menus = (() => {
   function load(h) {
     host = h;
     host.invoke("update_ready").then((v) => { m.update = v; host.draw(); }).catch(() => {});
+    host.invoke("update_status").then((s) => { m.updating = s; host.draw(); }).catch(() => {});
     host.invoke("catalog").then((c) => {
       m.catalog = c;
       m.settings = c.settings;
@@ -214,7 +217,8 @@ window.Menus = (() => {
       bar.append(el("span", "mword ember small", null, ready), go);
       layer.append(bar);
     }
-    layer.append(word(window.Update.running(m.catalog?.version), 1300, 848, "dim small"));
+    // the version that runs, and what the look for a newer one is doing, against the right edge
+    layer.append(word(window.Update.corner(m.catalog?.version, m.updating), 0, 848, "dim small", { right: "40px", left: "auto", textAlign: "right" }));
   }
 
   // the paused game lies on the steel: whose turn, the life totals, yours big, your commander
@@ -1169,6 +1173,8 @@ window.Menus = (() => {
   const api = { word, button, el, px, along, state: m, get host() { return host; }, refreshDecks, refresh };
   // a newer version was downloaded: its number
   const updated = (version) => { m.update = version; host?.draw(); };
+  // where the look for a newer version is (`update_state`)
+  const updating = (s) => { m.updating = s; host?.draw(); };
 
-  return { draw, key, load, updated, ask, questionLayer, room: roomApi, state: m, openSetup, tryDeck, build, host: () => host, limited: () => window.Limited.open(host) };
+  return { draw, key, load, updated, updating, ask, questionLayer, room: roomApi, state: m, openSetup, tryDeck, build, host: () => host, limited: () => window.Limited.open(host) };
 })();

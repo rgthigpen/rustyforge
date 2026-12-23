@@ -1687,6 +1687,8 @@
   listen("limited", () => window.Limited.updated());
   // a newer version was downloaded in the background
   listen("update", (e) => window.Menus.updated(e.payload));
+  // where the look for a newer version is: checking, downloading, up to date
+  listen("update_state", (e) => window.Menus.updating(e.payload));
   listen("over", (e) => {
     ui.ask = null;
     ui.board = e.payload.view;

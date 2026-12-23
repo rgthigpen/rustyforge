@@ -537,6 +537,12 @@ fn update_ready(updates: State<'_, update::Updates>) -> Option<String> {
     updates.version()
 }
 
+/// Where the look for a newer version is: checking, downloading, ready, up to date, or nothing to say.
+#[tauri::command]
+fn update_status(updates: State<'_, update::Updates>) -> update::Status {
+    updates.status()
+}
+
 /// Installs the version that waits and starts the app again. Whatever game is played is left.
 #[tauri::command]
 fn update_restart(app: AppHandle, table: State<'_, Table>, updates: State<'_, update::Updates>) -> Result<(), String> {
@@ -1393,6 +1399,7 @@ fn main() {
             leave,
             quit_match,
             update_ready,
+            update_status,
             update_restart,
             quit,
             copy_code,
