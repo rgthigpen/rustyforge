@@ -761,3 +761,304 @@ fn who_never_gives_an_answer_does_not_hold_up_the_others() {
     assert!(questions > 21, "{questions}");
     assert_eq!(reports[0].ended, "the match is over", "{:?}", reports[0]);
 }
+
+// ---- who is waited for, and how priority passes ------------------------------------------------------------------
+
+use std::sync::Mutex;
+
+/// Each seat's last word of the table: what a `watch` said it waits for, or that it was asked itself.
+#[derive(Clone, Debug, PartialEq)]
+enum Latest {
+    Nothing,
+    Asked,
+    Watch(Value),
+}
+
+/// Plays a game of these people (seats of a room, all driven by brains). The first time each sort of question is asked,
+/// the answer waits for half a second, and then every other seat must have been told that it is the one waited for.
+/// Returns the sorts of questions that were checked and what was wrong.
+fn waited_for_in_every_question(
+    world: &Arc<forge_app::world::World>,
+    kind: Kind,
+    people: usize,
+) -> (Vec<String>, Vec<String>) {
+    use std::collections::BTreeSet;
+    let rig = Rig::new(world, config(kind, people, &[], 1, None), &[]);
+    let latest = shared(vec![Latest::Nothing; people]);
+    let checked = shared(BTreeSet::<String>::new());
+    let wrong = shared(Vec::<String>::new());
+    let mut handles = Vec::new();
+    for i in 0..people {
+        let person = raw(&rig.server, &format!("P{i}"));
+        let (latest, checked, wrong) = (Arc::clone(&latest), Arc::clone(&checked), Arc::clone(&wrong));
+        let seat = shared(None::<usize>);
+        let last_q = shared(0u64);
+        let with = move |ev: &Event| match ev {
+            Event::Room(r) => *seat.lock().unwrap() = r.you,
+            Event::Watch(w) => {
+                if let Some(me) = *seat.lock().unwrap() {
+                    latest.lock().unwrap()[me] = Latest::Watch(w["waiting"].clone());
+                }
+            }
+            Event::Ask(ask) => {
+                let Some(me) = *seat.lock().unwrap() else { return };
+                let q = ask["q"].as_u64().unwrap_or(0);
+                if std::mem::replace(&mut *last_q.lock().unwrap(), q) == q {
+                    return;
+                }
+                latest.lock().unwrap()[me] = Latest::Asked;
+                let priority = if ask["priority"] == true { " (priority)" } else { "" };
+                let sort = format!("{}{priority}", ask["asks"].as_str().unwrap_or("?"));
+                if !checked.lock().unwrap().insert(sort.clone()) {
+                    return;
+                }
+                // longer than the shortest time between two watches
+                std::thread::sleep(Duration::from_millis(500));
+                let now = latest.lock().unwrap().clone();
+                for (j, l) in now.iter().enumerate().filter(|(j, _)| *j != me) {
+                    let told = matches!(l, Latest::Watch(w) if w["id"] == me && w["name"].as_str().is_some_and(|n| !n.is_empty()));
+                    if !told {
+                        wrong
+                            .lock()
+                            .unwrap()
+                            .push(format!("{sort}: seat {j} was not told it waits for seat {me}: {l:?}"));
+                    }
+                }
+            }
+            _ => {}
+        };
+        let deck = deck_text(world, kind, 300 + i as i64);
+        let (_, handle) = drive(person, deck, 40 + i as u64, with);
+        handles.push(handle);
+    }
+    for h in handles {
+        let _ = h.join();
+    }
+    let checked: Vec<String> = checked.lock().unwrap().iter().cloned().collect();
+    let wrong = wrong.lock().unwrap().clone();
+    (checked, wrong)
+}
+
+#[test]
+fn everybody_else_is_told_who_is_waited_for_in_every_sort_of_question() {
+    let Some(world) = world() else { return eprintln!("no cards here") };
+    let (checked, wrong) = waited_for_in_every_question(&world, Kind::FreeForAll, 3);
+    eprintln!("checked: {checked:?}");
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    // the opening hand and what the turn asks
+    assert!(checked.iter().any(|s| s.starts_with("Mulligan")), "{checked:?}");
+    assert!(checked.iter().any(|s| s.contains("(priority)")), "{checked:?}");
+    assert!(checked.len() >= 4, "{checked:?}");
+}
+
+#[test]
+fn a_person_is_told_when_a_computer_is_waited_for() {
+    let Some(world) = world() else { return eprintln!("no cards here") };
+    let rig = Rig::new(&world, config(Kind::Duel, 1, &["Simple"], 1, None), &[]);
+    let seen = shared((String::new(), 0u32, Vec::<String>::new()));
+    let mine = Arc::clone(&seen);
+    let with = move |ev: &Event| match ev {
+        Event::Room(r) => {
+            if let Some(c) = r.seats.iter().find(|s| s.who == "computer") {
+                mine.lock().unwrap().0 = c.name.clone();
+            }
+        }
+        Event::Watch(w) => {
+            let mut s = mine.lock().unwrap();
+            match w["waiting"]["name"].as_str() {
+                Some(n) if n == s.0 => s.1 += 1,
+                Some(n) => s.2.push(n.to_owned()),
+                None => {}
+            }
+        }
+        _ => {}
+    };
+    let (_, handle) = drive(raw(&rig.server, "Ann"), deck_text(&world, Kind::Duel, 77), 5, with);
+    let _ = handle.join();
+    let s = seen.lock().unwrap();
+    assert!(!s.0.is_empty(), "the computer has a name");
+    assert!(s.1 > 0, "she was told that the computer is waited for");
+    assert!(s.2.is_empty(), "somebody else was named: {:?}", s.2);
+}
+
+/// What the spy knows of each time somebody is given priority.
+#[derive(Clone, Debug)]
+struct Hand {
+    seat: usize,
+    turn: u32,
+    phase: forge_engine::rules::Phase,
+    active: usize,
+    stack: Vec<String>,
+    /// What there is to see of the game: if this is the same at the next hand, nobody did anything.
+    state: Vec<i64>,
+    alive: Vec<bool>,
+}
+
+struct Order {
+    hands: Mutex<Vec<Hand>>,
+    /// The seat that is to give up: set at the first time the second player of a round gets priority after the first
+    /// passed, to the third.
+    leaver: std::sync::atomic::AtomicUsize,
+    leave: bool,
+}
+
+impl forge_app::online::table::Spy for Order {
+    fn sent(&self, _: usize, _: &forge_engine::Game, _: &Value, _: &str) {}
+    fn handed(&self, seat: usize, game: &forge_engine::Game) {
+        use forge_engine::rules::Zone;
+        use std::sync::atomic::Ordering;
+        let ids: Vec<_> = game.player_ids().collect();
+        let mut state = Vec::new();
+        for p in &ids {
+            let p = game.player(*p);
+            state.extend([i64::from(p.life), p.hand.len() as i64, p.library.len() as i64, p.graveyard.len() as i64]);
+        }
+        state.push(game.cards_in(Zone::Battlefield).len() as i64);
+        let hand = Hand {
+            seat,
+            turn: game.turn,
+            phase: game.phase,
+            active: usize::from(game.active.0),
+            stack: game.stack.iter().map(|s| format!("{:?} {:?}", s.ctx.source.obj, s.spell)).collect(),
+            state,
+            alive: ids.iter().map(|p| !game.player(*p).lost).collect(),
+        };
+        let mut hands = self.hands.lock().unwrap();
+        let second = self.leave
+            && hand.alive.iter().all(|a| *a)
+            && hands.last().is_some_and(|l| {
+                l.turn == hand.turn
+                    && l.phase == hand.phase
+                    && l.seat == hand.active
+                    && l.state == hand.state
+                    && l.stack == hand.stack
+                    && hand.stack.is_empty()
+                    && hand.seat != hand.active
+            });
+        let third = after(seat, &hand.alive);
+        hands.push(hand);
+        drop(hands);
+        if second && self.leaver.load(Ordering::SeqCst) == usize::MAX {
+            self.leaver.store(third, Ordering::SeqCst);
+            // the engine goes on only when the concession has come
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    }
+}
+
+/// The next seat after `seat` that is alive, in turn order.
+fn after(seat: usize, alive: &[bool]) -> usize {
+    (1..=alive.len()).map(|i| (seat + i) % alive.len()).find(|s| alive[*s]).unwrap_or(seat)
+}
+
+/// What is wrong with the order in which priority was given, by the rules (CR 117, 800.4a) and Java's `PhaseHandler`:
+/// the active player first; the next player in turn order after a pass; the same player again after an action; the
+/// active player after something resolved; and a step ends only when everybody who is left has passed in a row with an
+/// empty stack.
+fn priority_faults(hands: &[Hand]) -> Vec<String> {
+    let mut faults = Vec::new();
+    // the players who passed in a row before the last hand
+    let mut run: Vec<usize> = Vec::new();
+    let count = |h: &Hand| h.alive.iter().filter(|x| **x).count();
+    let first = |h: &Hand| after((h.active + h.alive.len() - 1) % h.alive.len(), &h.alive);
+    for (k, h) in hands.iter().enumerate() {
+        if k == 0 {
+            if h.seat != first(h) {
+                faults.push(format!("the first hand went to {} and not to the active player: {h:?}", h.seat));
+            }
+            continue;
+        }
+        let a = &hands[k - 1];
+        let same_step = a.turn == h.turn && a.phase == h.phase;
+        let unchanged = a.state == h.state && a.stack == h.stack;
+        if !same_step {
+            // the step ended: all who were left had passed, and nothing was on the stack
+            if a.alive == h.alive && !(a.stack.is_empty() && run.len() + 1 >= count(a)) {
+                faults.push(format!("a step ended after {} passes of {} players: {a:?}", run.len() + 1, count(a)));
+            }
+            if a.alive == h.alive && count(h) > 1 && h.seat != first(h) {
+                faults.push(format!("a step began with {} and not the active player: {h:?}", h.seat));
+            }
+            run.clear();
+        } else if h.seat == a.seat && !unchanged {
+            // acted: the same player again
+            run.clear();
+        } else if a.stack.len() > h.stack.len() || !unchanged {
+            // something resolved: the active player gets priority
+            if h.seat != first(h) {
+                faults.push(format!("after a resolution {} had priority and not the active player: {h:?}", h.seat));
+            }
+            run.clear();
+        } else {
+            // passed
+            if h.seat != after(a.seat, &h.alive) {
+                faults.push(format!("after {} came {} and not the next player: {h:?}", a.seat, h.seat));
+            }
+            if !run.contains(&a.seat) {
+                run.push(a.seat);
+            }
+            if run.contains(&h.seat) && a.alive == h.alive {
+                faults.push(format!("{} had priority again before the step was over: {h:?}", h.seat));
+            }
+        }
+    }
+    faults
+}
+
+#[test]
+fn priority_goes_round_the_table_in_turn_order_in_a_game_of_three() {
+    let Some(world) = world() else { return eprintln!("no cards here") };
+    let order = Arc::new(Order { hands: Mutex::default(), leaver: usize::MAX.into(), leave: false });
+    let spy: Arc<dyn forge_app::online::table::Spy> = order.clone();
+    let cfg = config(Kind::FreeForAll, 3, &[], 1, Some(spy));
+    let (reports, _server) = play(&world, cfg, &["Ann", "Bo", "Cy"], 11, |_, _| {}, |_, _| {});
+    for r in &reports {
+        assert_eq!(r.ended, "the match is over", "{r:?}");
+    }
+    let hands = order.hands.lock().unwrap().clone();
+    assert!(hands.len() > 100, "{} hands", hands.len());
+    assert!((0..3).all(|s| hands.iter().any(|h| h.seat == s)));
+    let faults = priority_faults(&hands);
+    assert!(faults.is_empty(), "{} of {}: {:#?}", faults.len(), hands.len(), &faults[..faults.len().min(5)]);
+}
+
+#[test]
+fn a_player_who_leaves_is_skipped_and_the_step_ends_without_giving_priority_again() {
+    use std::sync::atomic::Ordering;
+    let Some(world) = world() else { return eprintln!("no cards here") };
+    let order = Arc::new(Order { hands: Mutex::default(), leaver: usize::MAX.into(), leave: true });
+    let spy: Arc<dyn forge_app::online::table::Spy> = order.clone();
+    let rig = Rig::new(&world, config(Kind::FreeForAll, 3, &[], 1, Some(spy)), &[]);
+    let mut handles = Vec::new();
+    for i in 0..3 {
+        let watched = Arc::clone(&order);
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let with = move |_: &Event, client: &forge_app::online::client::Client| {
+            if watched.leaver.load(Ordering::SeqCst) == i && !done.swap(true, Ordering::SeqCst) {
+                client.concede();
+            }
+        };
+        let deck = deck_text(&world, Kind::FreeForAll, 500 + i as i64);
+        let (_, h) = drive_with(raw(&rig.server, &format!("P{i}")), deck, 70 + i as u64, with);
+        handles.push(h);
+    }
+    for h in handles {
+        let _ = h.join();
+    }
+    let hands = order.hands.lock().unwrap().clone();
+    let leaver = order.leaver.load(Ordering::SeqCst);
+    assert!(leaver < 3, "nobody was made to give up");
+    let at = hands.iter().position(|h| h.alive.iter().any(|a| !a)).expect("somebody left");
+    assert!(!hands[at].alive[leaver] && hands[at].alive.iter().filter(|a| **a).count() == 2, "{:?}", hands[at]);
+    assert!(hands[at].turn == 1, "the one who gave up was the first to leave: {:?}", hands[at]);
+    // nobody who left is given priority again
+    assert!(hands.iter().all(|h| h.alive[h.seat]), "a player who left was given priority");
+    // the step in which they left ended with the others, who had all passed
+    let (before, now) = (&hands[at - 1], &hands[at]);
+    assert!(
+        before.turn != now.turn || before.phase != now.phase,
+        "the step went on after the others had passed: {before:?} {now:?}"
+    );
+    let faults = priority_faults(&hands);
+    assert!(faults.is_empty(), "{:#?}", &faults[..faults.len().min(5)]);
+}

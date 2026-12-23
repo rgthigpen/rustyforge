@@ -25,6 +25,8 @@ pub trait Spy: Send + Sync {
     fn look(&self, _game: &Game) {}
     /// Entries of the log that were just made for the person in this seat, as they will read them.
     fn told(&self, _seat: usize, _game: &Game, _entries: &[Value]) {}
+    /// The seat is given priority, whether it is asked or passes at once.
+    fn handed(&self, _seat: usize, _game: &Game) {}
 }
 
 /// The shortest time between two `watch` messages to one player.
@@ -130,6 +132,13 @@ impl Table {
     pub fn spied(&self, seat: usize, game: &Game, message: &Value, kind: &str) {
         if let Some(spy) = &self.spy {
             spy.sent(seat, game, message, kind);
+        }
+    }
+
+    /// The player of this seat is given priority: a test looks at the order.
+    pub fn handed(&self, seat: usize, game: &Game) {
+        if let Some(spy) = &self.spy {
+            spy.handed(seat, game);
         }
     }
 
@@ -390,6 +399,7 @@ impl Agent for Watched {
     }
 
     fn has_priority(&mut self, game: &Game, player: PlayerId, choices: &[forge_engine::Choice]) -> bool {
+        self.table.handed(usize::from(player.0), game);
         self.inner.has_priority(game, player, choices)
     }
 

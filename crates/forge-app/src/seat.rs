@@ -645,6 +645,7 @@ impl Agent for Seat {
     /// With nothing to do but pass, the engine passes without asking: what an opponent put on the stack is shown
     /// until it is clicked away all the same (`Settings::stack_stop`).
     fn has_priority(&mut self, game: &Game, player: PlayerId, choices: &[Choice]) -> bool {
+        self.table.handed(usize::from(player.0), game);
         if player == self.me && choices.len() == 1 && !self.done() && self.stops_for_stack(game) {
             self.table.observe(game);
             let d = Decision {

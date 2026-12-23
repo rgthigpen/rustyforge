@@ -253,6 +253,17 @@ pub fn drive(
     seed: u64,
     with: impl Fn(&forge_app::online::client::Event) + Send + 'static,
 ) -> (Arc<Mutex<Seen>>, std::thread::JoinHandle<Raw>) {
+    drive_with(raw, deck, seed, move |ev, _| with(ev))
+}
+
+/// [`drive`], where `with` also gets the person's client, to send what it likes, and is called every tenth of a second
+/// when nothing comes.
+pub fn drive_with(
+    raw: Raw,
+    deck: String,
+    seed: u64,
+    with: impl Fn(&forge_app::online::client::Event, &forge_app::online::client::Client) + Send + 'static,
+) -> (Arc<Mutex<Seen>>, std::thread::JoinHandle<Raw>) {
     use forge_app::online::client::Event;
     let seen = shared(Seen::default());
     let mine = Arc::clone(&seen);
@@ -260,11 +271,22 @@ pub fn drive(
         let mut brain = forge_app::online::robot::Brain::new(seed);
         let mut last_q = 0;
         loop {
-            let Ok(ev) = raw.events.recv_timeout(Duration::from_secs(60)) else {
+            let mut waited = 0;
+            let ev = loop {
+                match raw.events.recv_timeout(Duration::from_millis(100)) {
+                    Ok(ev) => break Some(ev),
+                    Err(_) if waited < 600 => {
+                        waited += 1;
+                        with(&Event::Back, &raw.client);
+                    }
+                    Err(_) => break None,
+                }
+            };
+            let Some(ev) = ev else {
                 mine.lock().unwrap().ended = "nothing came".into();
                 break;
             };
-            with(&ev);
+            with(&ev, &raw.client);
             let mut s = mine.lock().unwrap();
             match ev {
                 Event::Welcome { token, .. } => {

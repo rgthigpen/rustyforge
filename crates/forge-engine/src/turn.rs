@@ -832,7 +832,10 @@ impl Game {
 
     /// [`Game::priority`], with `who` getting priority first.
     fn priority_from(&mut self, io: Io<'_, '_>, who: PlayerId) -> Result<(), Stop> {
-        let (mut player, mut passes) = (who, 0);
+        let mut player = who;
+        // who passed since the last thing that was done or resolved. Java goes round until it is back at the first
+        // player who passed, so that somebody who left after passing does not count for somebody who did not
+        let mut passed: Vec<PlayerId> = Vec::new();
         let mut failed: Vec<Choice> = Vec::new();
         loop {
             self.may_go_on()?;
@@ -844,13 +847,20 @@ impl Game {
                 self.repeats.clear();
             }
             if self.player(player).lost {
+                // CR 800.4a: priority goes on to the next player, and the others who passed may be all that are left
                 player = self.next_player(player);
+                if self.all_passed(&passed) {
+                    if self.round_over(io)? {
+                        return Ok(());
+                    }
+                    (player, passed) = (self.active, Vec::new());
+                }
                 continue;
             }
             let seat = self.who_decides(player);
             let mut choices = self.actions(player, io[seat].offer_mana());
             if io[seat].has_priority(self, player, &choices) {
-                passes = 0;
+                passed.clear();
             }
             choices.retain(|c| !failed.contains(c));
             let choice = if choices.len() == 1 {
@@ -860,32 +870,20 @@ impl Game {
                 choices.swap_remove(picked[0])
             };
             if choice == Choice::Pass {
-                passes += 1;
+                if !passed.contains(&player) {
+                    passed.push(player);
+                }
                 failed.clear();
                 player = self.next_player(player);
-                if passes >= self.alive().len() {
-                    if self.stack.is_empty() {
-                        if !self.skipped_to_end_of_combat {
-                            self.empty_pools(io)?;
-                        }
+                if self.all_passed(&passed) {
+                    if self.round_over(io)? {
                         return Ok(());
                     }
-                    self.resolved += 1;
-                    if self.guarded && self.resolved > self.longest_turn {
-                        return Err(Stop::Endless);
-                    }
-                    self.resolve_top(io)?;
-                    if self.turn_over || self.combat_over {
-                        if self.turn_over {
-                            self.empty_pools(io)?;
-                        }
-                        return Ok(());
-                    }
-                    (player, passes) = (self.active, 0);
+                    (player, passed) = (self.active, Vec::new());
                 }
                 continue;
             }
-            passes = 0;
+            passed.clear();
             let land = match choice {
                 Choice::PlayLand(id) => Some((id, Way::default())),
                 Choice::PlayLandAs(id, way) => Some((id, way)),
@@ -913,6 +911,34 @@ impl Game {
                 failed.push(choice);
             }
         }
+    }
+
+    /// Whether every player who is still in the game passed in a row.
+    fn all_passed(&self, passed: &[PlayerId]) -> bool {
+        !passed.is_empty() && self.alive().iter().all(|p| passed.contains(p))
+    }
+
+    /// All passed: the top of the stack resolves, or with an empty stack the step is over. True if priority is over
+    /// for this step (or the turn); false if the active player gets it again.
+    fn round_over(&mut self, io: Io<'_, '_>) -> Result<bool, Stop> {
+        if self.stack.is_empty() {
+            if !self.skipped_to_end_of_combat {
+                self.empty_pools(io)?;
+            }
+            return Ok(true);
+        }
+        self.resolved += 1;
+        if self.guarded && self.resolved > self.longest_turn {
+            return Err(Stop::Endless);
+        }
+        self.resolve_top(io)?;
+        if self.turn_over || self.combat_over {
+            if self.turn_over {
+                self.empty_pools(io)?;
+            }
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     /// Everything `p` could pick with priority now, passing first, as [`Game::priority`] offers it. Mana abilities only
