@@ -439,6 +439,15 @@ impl Game {
                         let hit = |(s, t): &(Arc<Snap>, Target)| s.obj == ctx.source.obj && *t == Target::Player(p);
                         self.attacked_this_turn.iter().any(hit)
                     }
+                    Prop::Fact(Fact::PlayerIs { what, cmp, to }) => {
+                        cmp.test(self.player_trait(what, p, ctx), self.amount(to, ctx, &[]))
+                    }
+                    Prop::Fact(Fact::HitThisCombatBy(by)) => {
+                        let from = self.defined_cards(by, ctx, &[]);
+                        let hits =
+                            &self.combat_damage_this_turn[self.combat_mark.min(self.combat_damage_this_turn.len())..];
+                        hits.iter().any(|(s, t, _)| *t == Target::Player(p) && from.iter().any(|o| o.id == s.obj.id))
+                    }
                     Prop::Fact(Fact::HitBy { by, cmp, n }) => {
                         // Java counts how often, not how many
                         let hits = self.combat_damage_this_turn.iter().filter(|(_, t, _)| *t == Target::Player(p));
@@ -753,6 +762,7 @@ impl Game {
             }
             Count::IgnoredRolls => match ctx.attempt.as_ref().map(|e| &e.what) {
                 Some(What::Roll(r)) => r.ignored,
+                Some(What::PlanarRoll { ignore, .. }) => *ignore,
                 _ => 0,
             },
             Count::Combats => i32::try_from(self.combats).unwrap_or(i32::MAX),
@@ -842,6 +852,9 @@ impl Game {
             PlayerTrait::Entered { to, from, card } => {
                 let group = Group::Entered { to: *to, from: *from, card: card.clone() };
                 self.measure(&group, &Measure::Count, &seen(), &[])
+            }
+            PlayerTrait::Planeswalked(name) => {
+                i32::from(player.planeswalked_to.iter().any(|id| self.card(*id).rules.name == *name))
             }
             PlayerTrait::Drawn => player.drawn,
             PlayerTrait::Discarded => player.discarded,
@@ -1309,6 +1322,10 @@ impl Game {
                 let n = usize::try_from(self.amount(n, ctx, steps)).unwrap_or(0);
                 self.player(ctx.you).library.iter().take(n).map(|id| Target::Card(self.obj(*id))).collect()
             }
+            Defined::EachTopLibrary => {
+                let tops = self.players.iter().filter_map(|p| p.library.first());
+                tops.map(|id| Target::Card(self.obj(*id))).collect()
+            }
             Defined::TopThird { down } => {
                 let library = &self.player(ctx.you).library;
                 let n = if *down { library.len() / 3 } else { library.len().div_ceil(3) };
@@ -1474,6 +1491,18 @@ impl Game {
                 let source = self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
                 self.defender_of(&source).map(Target::Player).into_iter().collect()
             }
+            Defined::AttackingPlayer => match &self.combat {
+                None => Vec::new(),
+                Some(combat) => {
+                    let blocked: Vec<_> = combat
+                        .attacks
+                        .iter()
+                        .filter(|a| a.blockers.iter().any(|b| b.id == ctx.source.obj.id))
+                        .map(|a| Target::Player(self.card(a.attacker.id).controller))
+                        .collect();
+                    if blocked.is_empty() { vec![Target::Player(self.active)] } else { blocked }
+                }
+            },
             Defined::DefendingPlayer => cause.and_then(|c| c.defender).map(Target::Player).into_iter().collect(),
             Defined::Event(key) => {
                 let things = cause.into_iter().flat_map(|c| c.under(*key));

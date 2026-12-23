@@ -20,6 +20,8 @@ enum Change {
     Affected(Defined),
     /// How many of the lowest dice do not count.
     Ignored(Amount),
+    /// The planar die shows this.
+    PlanarResult(crate::planechase::PlanarDie),
     /// This player chooses some that do not count.
     Chosen(Defined, Amount),
     /// This card may exchange one result with its base power or toughness.
@@ -85,13 +87,18 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>) -> Lowered<Optio
                 ("DamageAmount", T::DamageDone)
                     | ("LifeGained", T::GainLife)
                     | ("Amount", T::LifeReduced | T::CopySpell)
-                    | ("Number", T::RollDice | T::Mill | T::DrawCards)
+                    | ("Number", T::RollDice | T::RollPlanarDice | T::Mill | T::DrawCards)
                     | ("Num", T::Scry | T::Proliferate)
                     | ("Result", T::RemoveCounter)
             );
             Arc::new(match r.get("VarType").unwrap_or("amount") {
                 "amount" if fits => Change::Amount(l.amount(value)?),
-                "amount" if name == "Ignore" && event == T::RollDice => Change::Ignored(l.amount(value)?),
+                "amount" if name == "Ignore" && matches!(event, T::RollDice | T::RollPlanarDice) => {
+                    Change::Ignored(l.amount(value)?)
+                }
+                "PlanarDice" if name == "Result" && event == T::PlanarDiceResult => Change::PlanarResult(
+                    crate::planechase::PlanarDie::named(value).ok_or_else(|| r.bad("VarValue", value))?,
+                ),
                 "Map" if name == "IgnoreChosen" && event == T::RollDice => {
                     Change::Chosen(l.defined(r.need("VarKey")?)?, l.amount(value)?)
                 }
@@ -140,8 +147,15 @@ impl Act for Change {
             }
             Self::Ignored(n) => {
                 let n = g.amount(n, ctx, steps);
-                if let Some(Attempt { what: What::Roll(r), .. }) = ctx.attempt.as_deref_mut() {
-                    r.ignored = n;
+                match ctx.attempt.as_deref_mut() {
+                    Some(Attempt { what: What::Roll(r), .. }) => r.ignored = n,
+                    Some(Attempt { what: What::PlanarRoll { ignore, .. }, .. }) => *ignore = n,
+                    _ => {}
+                }
+            }
+            Self::PlanarResult(die) => {
+                if let Some(Attempt { what: What::PlanarResult(d), .. }) = ctx.attempt.as_deref_mut() {
+                    *d = *die;
                 }
             }
             Self::Chosen(who, n) => {

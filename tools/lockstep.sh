@@ -6,7 +6,9 @@
 # DECIDES says who decides: Forge's AI for every player unless told otherwise, players that do anything
 # the rules allow (RandomPlayer.java), or the two in turns around the table.
 #
-# With COMMANDER=1 in the environment everybody has a commander, and PLAYERS=N makes it N players.
+# With COMMANDER=1 in the environment everybody has a commander, and PLAYERS=N makes it N players. With PLANECHASE=1,
+# or a line `# planechase` in KNOWN (which `pc record` cannot pass on otherwise), everybody has a planar deck and it is a
+# game of Planechase; the planes among the new cards are in them.
 #
 # With OFFERS=true the recordings also have what each player could have done whenever they had priority,
 # which is compared with what is possible here. HAND says how many cards they start with and can keep.
@@ -46,7 +48,7 @@ fi
 cargo build --release --quiet
 rm -rf "$out/decks" "$out/games"
 target/release/forge --res "$forge/forge-gui/res" decks "$out/decks" "$games" "$seed" ${known:+"$known"} \
-    --players "${PLAYERS:-2}" ${COMMANDER:+--commander}
+    --players "${PLAYERS:-2}" ${COMMANDER:+--commander} ${PLANECHASE:+--planechase}
 parts=6
 [ "$games" -lt 60 ] && parts=2
 # Java does not let go of everything once a game is over, so each process only plays some 50 of them

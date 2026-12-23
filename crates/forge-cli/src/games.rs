@@ -167,7 +167,7 @@ pub fn write_decks(
     dir: &str,
     (games, seed): (i64, i64),
     known: Option<&str>,
-    format: Format,
+    mut format: Format,
 ) -> io::Result<ExitCode> {
     let library = Library::load(res)?;
     let (all, basics) = playable(&library);
@@ -176,6 +176,8 @@ pub fn write_decks(
         Some(file) => {
             let names = std::fs::read_to_string(file)?;
             let names: HashSet<&str> = names.lines().collect();
+            // a line of its own makes these games ones of Planechase, which a list of names cannot say otherwise
+            format.planechase |= names.contains("# planechase");
             all.iter().filter(|c| !names.contains(c.name.as_str())).cloned().collect()
         }
     };
@@ -201,6 +203,7 @@ pub fn write_decks(
                 ("Attractions", Zone::AttractionDeck),
                 ("Contraptions", Zone::ContraptionDeck),
                 ("Stickers", Zone::StickerSheets),
+                ("Planes", Zone::PlanarDeck),
             ];
             for (name, own) in own.map(|(name, own)| (name, lines(&cards.main, Some(own)))) {
                 if !own.is_empty() {

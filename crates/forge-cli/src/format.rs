@@ -6,7 +6,7 @@ use forge_cards::mana::Colors;
 use forge_cards::{CoreType, Supertype};
 use forge_engine::commander::identity;
 use forge_engine::rng::JavaRandom;
-use forge_engine::rules::CardRules;
+use forge_engine::rules::{CardRules, Zone};
 
 use crate::games::{Deck, Pool, add_own_decks, random_deck, sideboard};
 
@@ -14,6 +14,8 @@ use crate::games::{Deck, Pool, add_own_decks, random_deck, sideboard};
 pub struct Format {
     pub players: usize,
     pub commander: bool,
+    /// Everybody has a planar deck and the game is one of Planechase.
+    pub planechase: bool,
 }
 
 /// Cards for one player.
@@ -28,7 +30,11 @@ pub struct Cards {
 impl Format {
     /// Takes `--players N` and `--commander` out of the arguments.
     pub fn take(args: &mut Vec<String>) -> Option<Self> {
-        let mut format = Self { players: 2, commander: false };
+        let mut format = Self { players: 2, commander: false, planechase: false };
+        if let Some(i) = args.iter().position(|a| a == "--planechase") {
+            args.remove(i);
+            format.planechase = true;
+        }
         if let Some(i) = args.iter().position(|a| a == "--commander") {
             args.remove(i);
             format.commander = true;
@@ -42,12 +48,16 @@ impl Format {
 
     /// `aim` counts through the cards in the focus. The deck is about the one that it comes to.
     pub fn random_cards(self, pool: &Pool, aim: Option<usize>, rng: &mut JavaRandom) -> Cards {
-        if self.commander {
+        let mut cards = if self.commander {
             commander_deck(pool, aim, rng)
         } else {
             let main = random_deck(pool, aim, rng);
             Cards { commanders: Deck::new(), sideboard: sideboard(&main, &pool.all, rng), main }
+        };
+        if self.planechase {
+            cards.main.extend(planar_deck(pool, aim, rng));
         }
+        cards
     }
 }
 
@@ -129,4 +139,33 @@ fn commander_deck(pool: &Pool, aim: Option<usize>, rng: &mut JavaRandom) -> Card
     let mut outside = sideboard(&main, &pool.all, rng);
     outside.extend(companion.map(|(c, _)| Arc::clone(c)));
     Cards { commanders, sideboard: outside, main }
+}
+
+/// A planar deck, of the planes and phenomena that there are. Java: `DeckgenUtil.generatePlanarPool`, which makes
+/// decks much bigger than any game here goes through, with at most two phenomena. Those in the focus get a deck one
+/// after the other, as `aim` counts, and the rest is half of them and half any.
+fn planar_deck(pool: &Pool, aim: Option<usize>, rng: &mut JavaRandom) -> Deck {
+    let planar = |c: &&Arc<CardRules>| c.own_deck() == Some(Zone::PlanarDeck);
+    let all: Vec<_> = pool.all.iter().filter(planar).collect();
+    let focus: Vec<_> = pool.focus.iter().filter(planar).collect();
+    if all.is_empty() {
+        return Deck::new();
+    }
+    let size = 10 + rng.below(11);
+    let mut deck = Deck::new();
+    deck.extend(aim.and_then(|i| focus.get(i % focus.len().max(1))).map(|c| Arc::clone(c)));
+    let mut phenomena = deck.iter().filter(|c| c.is(CoreType::Phenomenon)).count();
+    for tries in 0..10_000 {
+        if deck.len() >= size {
+            break;
+        }
+        let from = if tries % 2 == 0 && !focus.is_empty() { &focus } else { &all };
+        let card = from[rng.below(from.len())];
+        let phenomenon = card.is(CoreType::Phenomenon);
+        if deck.iter().all(|c| c.name != card.name) && (!phenomenon || phenomena < 2) {
+            phenomena += usize::from(phenomenon);
+            deck.push(Arc::clone(card));
+        }
+    }
+    deck
 }

@@ -173,6 +173,13 @@ pub enum Planning {
     Wait,
 }
 
+static ROLL_GAMES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static AI_ROLLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static OTHER_ROLLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static AI_CHAOS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static AI_WALKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static TURN_SUM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 fn one(pool: &Pool, seed: i64, format: Format, planning: Planning) -> (Ended, Metrics) {
     let metrics: Rc<RefCell<Metrics>> = Rc::default();
     let run = || {
@@ -201,6 +208,24 @@ fn one(pool: &Pool, seed: i64, format: Format, planning: Planning) -> (Ended, Me
             })
             .collect();
         let result = game.play(&mut agents, 200);
+        // how the planar die was used, for `--planechase`
+        if game.planechase {
+            use std::sync::atomic::Ordering::Relaxed;
+            ROLL_GAMES.fetch_add(1, Relaxed);
+            for (who, side, turn) in &game.planar_log {
+                let mine = usize::from(who.0) == seat;
+                (if mine { &AI_ROLLS } else { &OTHER_ROLLS }).fetch_add(1, Relaxed);
+                if mine && *side == forge_engine::planechase::PlanarDie::Chaos {
+                    AI_CHAOS.fetch_add(1, Relaxed);
+                }
+                if mine && *side == forge_engine::planechase::PlanarDie::Planeswalk {
+                    AI_WALKS.fetch_add(1, Relaxed);
+                }
+                if mine {
+                    TURN_SUM.fetch_add(u64::from(*turn), Relaxed);
+                }
+            }
+        }
         (seat, result)
     };
     let ended = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
@@ -281,6 +306,18 @@ pub fn run(res: &Path, n: i64, seed: i64, format: Format, planning: Planning) ->
         all.plan.time += m.plan.time;
     }
     let played = won + lost + drawn;
+    if format.planechase {
+        use std::sync::atomic::Ordering::Relaxed;
+        let (games, ai, other) = (ROLL_GAMES.load(Relaxed), AI_ROLLS.load(Relaxed), OTHER_ROLLS.load(Relaxed));
+        println!(
+            "planar die: {games} games of Planechase; the AI rolled {ai} times ({:.2} a game: {} chaos, {} planeswalk, \
+             on average in turn {:.1}), the simple player {other}",
+            ai as f64 / games.max(1) as f64,
+            AI_CHAOS.load(Relaxed),
+            AI_WALKS.load(Relaxed),
+            TURN_SUM.load(Relaxed) as f64 / ai.max(1) as f64
+        );
+    }
     println!("AI against the simple player, {} players, {n} games, seed {seed}, planning {planning:?}", format.players);
     println!("AI won {won}, lost {lost}, draws or too long {drawn}, too slow {slow}, broke {bad}");
     if won + lost > 0 {

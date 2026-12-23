@@ -98,6 +98,7 @@ impl Game {
                     }
                 }
             }
+            self.start_planechase();
             self.use_opening_hands(io)?;
             if let Some(p) = self.starts_instead.take() {
                 (self.active, self.first) = (p, Some(p));
@@ -122,6 +123,7 @@ impl Game {
             self.active = self.next_active(io)?;
             self.next_turn_triggers();
             let next = self.active;
+            self.planes_to(next);
             self.end(|u| *u == Until::Turn(next));
             self.start_of_turn(io, next)?;
             self.pass_losers(previous);
@@ -301,11 +303,13 @@ impl Game {
             (p.drawn, p.drawn_in_step, p.crimes, p.ventured) = (0, 0, 0, 0);
             (p.drawn_extra, p.foretold) = (0, 0);
             (p.attractions_visited, p.rolls) = (0, 0);
+            p.planeswalked_to.clear();
             (p.discarded, p.surveilled, p.life_gained_this_turn) = (0, 0, 0);
             p.scried = 0;
             p.discarded_this_turn.clear();
             p.sacrificed_this_turn.clear();
         }
+        self.planar_rolls = 0;
         self.hit_players.clear();
         self.cast_this_turn.clear();
         self.aimed_this_turn.clear();
@@ -383,6 +387,7 @@ impl Game {
                 self.skipped_to_end_of_combat = false;
                 done?;
             } else if skipped || self.replace(io, begins)?.is_some() {
+                self.first_upkeep_unasked |= self.turn == 1 && phase == Phase::Untap;
                 if phase == Phase::BeginCombat {
                     phase = Phase::EndCombat;
                 }
@@ -775,10 +780,16 @@ impl Game {
                     self.roll_to_visit(io, self.active)?;
                 }
             }
-            Phase::BeginCombat => self.combats += 1,
+            Phase::BeginCombat => {
+                self.combats += 1;
+                self.combat_mark = self.combat_damage_this_turn.len();
+            }
             _ => {}
         }
         self.phase_event(phase);
+        if phase == Phase::Upkeep && std::mem::take(&mut self.first_upkeep_unasked) {
+            return Ok(());
+        }
         self.priority(io)?;
         if phase == Phase::Upkeep {
             self.end_of_upkeep(active);

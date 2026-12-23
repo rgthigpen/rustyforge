@@ -54,6 +54,8 @@ pub struct Plan {
     /// A game over the internet: secure chance and numbers made for each person, and nobody waits to pass.
     pub online: bool,
     pub planning: bool,
+    /// A game of Planechase.
+    pub planechase: bool,
     /// The host's settings: the pace of the computers.
     pub live: Arc<Mutex<Settings>>,
     pub stop: Arc<AtomicBool>,
@@ -153,7 +155,7 @@ fn printings(entries: &[Entry]) -> Vec<Printings> {
 
 /// Plays the game to its end. `Ok(None)` if it was stopped (`plan.stop`).
 pub fn play(world: &World, plan: Plan) -> Result<Option<Finished>, String> {
-    let Plan { kind, entries, seed, online, planning, live, stop, spy, key } = plan;
+    let Plan { kind, entries, seed, online, planning, planechase, live, stop, spy, key } = plan;
     let players: Vec<(String, Deck)> = entries.iter().map(|e| (e.name.clone(), e.deck.clone())).collect();
     let prints = printings(&entries);
     // the same chance each time the game is begun anew to take an answer back (`crate::undo`): online a fresh key
@@ -162,8 +164,8 @@ pub fn play(world: &World, plan: Plan) -> Result<Option<Finished>, String> {
     let rule = live.lock().ok().and_then(|s| Mulligan::named(&s.mulligan)).unwrap_or_default();
     let begin = || {
         let game = match key {
-            Some(key) => setup::keyed_game(&world.library, kind, players.clone(), &world.cards, true, key),
-            None => setup::game(&world.library, kind, players.clone(), &world.cards, seed, true),
+            Some(key) => setup::keyed_game(&world.library, kind, players.clone(), &world.cards, true, planechase, key),
+            None => setup::game(&world.library, kind, players.clone(), &world.cards, seed, true, planechase),
         };
         game.map(|mut g| {
             g.mulligan = rule;

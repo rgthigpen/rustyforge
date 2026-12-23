@@ -177,7 +177,7 @@ fn play(w: &World, kind: Kind, players: usize, life: i32) {
         // a random deck is made to fit the game
         assert_eq!(w.problem(kind, None, d), None, "{kind:?}: {}", d.name);
     }
-    let mut game = setup::game(&w.library, kind, decks, &w.cards, 11, false).expect("a game");
+    let mut game = setup::game(&w.library, kind, decks, &w.cards, 11, false, false).expect("a game");
     for p in game.player_ids().collect::<Vec<_>>() {
         assert_eq!(game.player(p).life, life, "{kind:?} with {players}");
     }

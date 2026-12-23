@@ -111,6 +111,8 @@ struct Joined {
 /// One, three or five games with the same decks, and who won which.
 struct Match {
     kind: Kind,
+    /// A game of Planechase.
+    planechase: bool,
     players: Vec<(String, Deck)>,
     /// Which computer player sits in each seat after the window's, `Default` or `Simple`.
     ais: Vec<String>,
@@ -311,7 +313,7 @@ fn start(app: AppHandle, table: State<'_, Table>, setup: Setup, seed: Option<i64
     let wins = vec![0; players.len()];
     let shown: Vec<Value> = players.iter().map(|(n, d)| json!({ "name": n, "deck": d.name })).collect();
     *table.matchup.lock().map_err(error)? =
-        Some(Match { kind, players, ais, games, played: 0, wins, seed, link: None });
+        Some(Match { kind, planechase: setup.planechase, players, ais, games, played: 0, wins, seed, link: None });
     play_next(&app, &table, &world)?;
     Ok(json!({ "players": shown }))
 }
@@ -328,10 +330,10 @@ fn next_game(app: AppHandle, table: State<'_, Table>) -> Result<(), String> {
 
 /// Plays the next game of the match in its own thread.
 fn play_next(app: &AppHandle, table: &Table, world: &Arc<World>) -> Result<(), String> {
-    let (kind, players, ais, seed) = {
+    let (kind, planechase, players, ais, seed) = {
         let m = table.matchup.lock().map_err(error)?;
         let m = m.as_ref().ok_or("No match")?;
-        (m.kind, m.players.clone(), m.ais.clone(), m.seed + i64::from(m.played))
+        (m.kind, m.planechase, m.players.clone(), m.ais.clone(), m.seed + i64::from(m.played))
     };
     for (_, deck) in &players {
         for l in deck.all().chain(&deck.extra) {
@@ -379,7 +381,8 @@ fn play_next(app: &AppHandle, table: &Table, world: &Arc<World>) -> Result<(), S
                 };
                 entries.push(Entry { name, deck, who });
             }
-            let plan = Plan { kind, entries, seed, online: false, planning, live, stop, spy: None, key: None };
+            let plan =
+                Plan { kind, entries, seed, online: false, planning, planechase, live, stop, spy: None, key: None };
             let finished = match runner::play(&world, plan) {
                 Ok(Some(f)) => f,
                 Ok(None) => return,
@@ -769,6 +772,7 @@ fn online_host(
     kind: String,
     format: String,
     games: u32,
+    planechase: bool,
 ) -> Result<String, String> {
     leave(table.clone());
     let world = world(&table)?;
@@ -780,6 +784,7 @@ fn online_host(
         kind,
         format,
         games: games.clamp(1, 5) | 1,
+        planechase,
         people: seats,
         computers: Vec::new(),
         settings: settings.clone(),
@@ -843,6 +848,11 @@ fn room_kind(table: State<'_, Table>, kind: String) -> Result<(), String> {
 #[tauri::command]
 fn room_format(table: State<'_, Table>, format: String) -> Result<(), String> {
     hosting(&table, |r| r.set_format(&format))
+}
+
+#[tauri::command]
+fn room_planechase(table: State<'_, Table>, on: bool) -> Result<(), String> {
+    hosting(&table, |r| r.set_planechase(on))
 }
 
 #[tauri::command]
@@ -1046,6 +1056,7 @@ fn limited_play(app: AppHandle, table: State<'_, Table>, id: String) -> Result<(
     let link = Link { event: id, round: setup.round, pairing: setup.pairing };
     *table.matchup.lock().map_err(error)? = Some(Match {
         kind: Kind::Duel,
+        planechase: false,
         players: vec![setup.you, setup.foe],
         ais: vec!["Default".to_owned()],
         games: 3,
@@ -1413,6 +1424,7 @@ fn main() {
             room_state,
             room_kind,
             room_format,
+            room_planechase,
             room_games,
             room_seat,
             room_remove,

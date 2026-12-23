@@ -163,8 +163,10 @@ window.Table = (() => {
 
   // a card at a place: `o` has x, y (top left before turning), turn (degrees), look, and more
   function card(c, size, o, ctx) {
-    const h = Math.round(size * 1.4);
-    const e = el("div", "card", { left: px(o.x), top: px(o.y), width: px(size), height: px(h), zIndex: o.z ?? "" });
+    // a plane lies on its side: `size` is its short side
+    const wide = !!c.wide;
+    const h = wide ? size : Math.round(size * 1.4), w = wide ? Math.round(size * 1.4) : size;
+    const e = el("div", "card" + (wide ? " wide" : ""), { left: px(o.x), top: px(o.y), width: px(w), height: px(h), zIndex: o.z ?? "" });
     e.style.transform = `rotate(${(c.tapped && !o.upright ? 90 : 0) + (o.turn ?? 0)}deg)`;
     if (c.id != null) e.dataset.id = c.id;
     // what it is, for a right click that looks at it closely, and for dragging it (app.js)
@@ -188,7 +190,7 @@ window.Table = (() => {
       e.onclick = (ev) => { ev.stopPropagation(); act(c.id, ev, c); };
     } else if (o.onclick) e.onclick = o.onclick;
     ctx.layer.append(e);
-    if (c.id != null && !ctx.at.has(c.id)) ctx.at.set(c.id, [o.x + size / 2, o.y + h / 2]);
+    if (c.id != null && !ctx.at.has(c.id)) ctx.at.set(c.id, [o.x + w / 2, o.y + h / 2]);
     return e;
   }
 
@@ -632,6 +634,44 @@ window.Table = (() => {
     void board;
   }
 
+  // ---- the planes ---------------------------------------------------------------------------------------------
+
+  // the result of the last roll of the planar die that this window has already shown
+  let rolled = null;
+
+  // the plane that is face up, where everybody sees it, and the planar die beside it
+  function planes(ctx, board) {
+    const pl = board.planes;
+    if (!pl) return;
+    const x = 1030, y = 600, size = 112;
+    pl.up.forEach((c, i) => card({ ...c, wide: true }, size, { x: x + i * 26, y: y + i * 20, turn: 0, upright: true, z: 60 + i }, ctx));
+    const box = el("div", "plane-die", { left: px(x), top: px(y + size + 40 + (pl.up.length - 1) * 20), zIndex: 70 });
+    const can = pl.die != null ? ctx.onCard?.(pl.die) : null;
+    box.insertAdjacentHTML("beforeend", window.Skin.die(pl.last?.result ?? "Blank"));
+    if (can) {
+      box.classList.add("can");
+      box.onclick = (ev) => { ev.stopPropagation(); can(pl.die, ev); };
+    }
+    // what the next roll costs: nothing the first time, and one more each time after
+    if (pl.rolls) box.append(el("span", "plane-cost", null, String(pl.rolls)));
+    box.title = pl.rolls ? `Planar die: ${pl.rolls}` : "Planar die";
+    box.setAttribute("aria-label", "Roll the planar die");
+    ctx.layer.append(box);
+    // a new result shows for a moment, and does not hold anything up
+    if (pl.last && rolled !== pl.last.n) {
+      const first = rolled === null;
+      rolled = pl.last.n;
+      if (!first) {
+        const who = pl.last.who === board.me ? "You" : board.players[pl.last.who]?.name ?? "";
+        const word = pl.last.result === "Planeswalk" ? "Planeswalk" : pl.last.result === "Chaos" ? "Chaos" : "Blank";
+        const badge = el("div", "plane-result " + word.toLowerCase(), { left: px(x - 10), top: px(y - 70), zIndex: 980 });
+        badge.append(document.createTextNode(`${who} `), el("b", null, null, word));
+        ctx.layer.append(badge);
+        setTimeout(() => badge.remove(), 2600);
+      }
+    }
+  }
+
   // ---- the stack and the turn ---------------------------------------------------------------------------------
 
   // what a spell or ability aims at, where it is on the table
@@ -973,6 +1013,7 @@ window.Table = (() => {
       mine(ctx, g, g.me, board);
       turn(ctx, g, board);
       stack(ctx, g, board);
+      planes(ctx, board);
       combat(ctx, board);
       tags(ctx, play);
       arrows(ctx);

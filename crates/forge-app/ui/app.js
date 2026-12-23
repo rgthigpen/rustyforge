@@ -148,6 +148,9 @@
       if (p.me) for (const c of p.hand_cards ?? []) ids.add(c.id);
     }
     for (const it of board?.stack ?? []) if (it.card?.id != null) ids.add(it.card.id);
+    // the planes that are face up, and the planar die
+    for (const c of board?.planes?.up ?? []) ids.add(c.id);
+    for (const d of board?.planes?.dice ?? []) ids.add(d);
     return ids;
   }
 
@@ -1003,6 +1006,8 @@
     const ACTS = ["play", "cast", "activate", "special", "mana"];
     const clickable = (c) =>
       c.player != null || c.item != null ||
+      // the planar die is a button of its own, drawn next to the plane (the dice of the others are not offered words)
+      (c.card != null && ACTS.includes(c.kind) && !!ui.board?.planes?.dice?.includes(c.card)) ||
       (c.card != null && (a.priority ? ACTS.includes(c.kind) : c.kind === "card") && !!stage.querySelector(`.card[data-id="${c.card}"]`));
     if (t?.confirm) {
       // what it is, and do it or not: what it taps and triggers is marked on the table
@@ -1165,7 +1170,7 @@
     const size = 400;
     const ctx = { layer: box, at: new Map(), lit: new Map(), marks: new Map(), tips: new Map(), picture: ui.picture, onCard: null };
     const c = faceOf({ card: ui.close.id }) ?? ui.close.c;
-    const e = window.Table.card({ ...c, tapped: false, sick: false }, size, { x: 720 - size / 2, y: 450 - size * 0.7, upright: true, still: true, apart: true }, ctx);
+    const e = window.Table.card({ ...c, tapped: false, sick: false }, size, { x: 720 - size * (c.wide ? 0.7 : 0.5), y: 450 - size * (c.wide ? 0.5 : 0.7), upright: true, still: true, apart: true }, ctx);
     // its counters, beside it, where they hide none of its text
     const line = (k) => (k.kind === "P1P1" ? `+1/+1 ×${k.n}` : k.kind === "M1M1" ? `−1/−1 ×${k.n}` : `${k.kind.slice(0, 1)}${k.kind.slice(1).toLowerCase().replace(/_/g, " ")} ${k.n}`);
     const kept = (c.counters ?? []).filter((k) => k.n && k.kind !== "LOYALTY" && k.kind !== "DEFENSE");

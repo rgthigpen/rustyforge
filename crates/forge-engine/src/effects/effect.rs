@@ -171,7 +171,10 @@ fn make_effect(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<MakeEffec
         rules.triggers.push(Arc::new(Trigger { zones: here(), immediate: true, ..trigger }));
     };
     if let Some(from) = forget {
-        watch(Event::RememberedLeft { from: any_zones(from)?, to_any: false }, Arc::new(Forget));
+        // Java compares the word with the name of the zone a card left, so that `True` is a zone that nothing leaves
+        if from != "True" {
+            watch(Event::RememberedLeft { from: any_zones(from)?, to_any: false }, Arc::new(Forget));
+        }
         if from != "Stack" && !on_cast.is_some_and(|v| v.eq_ignore_ascii_case("False")) {
             let card = Some(inside.filter("Card.IsRemembered")?);
             watch(Event::SpellCast { card, player: None }, Arc::new(Forget));

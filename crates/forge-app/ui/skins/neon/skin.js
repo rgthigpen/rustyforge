@@ -252,5 +252,9 @@ ${rain.join("")}
     flat: (pts) => { const y = pts.reduce((n, q) => n + q[1], 0) / pts.length; return pts.map(([x]) => [x, y]); },
   };
 
-  return { name: "neon", lines, table, slab, arrow, billet, fit, eye, handle, hourglass, glass: lens, ember, next, shape, foil, pack };
+
+  // the planar die, a cube showing one of its sides on the right face: the walk, the chaos spiral, or blank
+  const die = (side) => `<svg viewBox="0 0 56 56" aria-hidden="true"><path d="M28 5L51 17 28 29 5 17Z" fill="#241a45" stroke="#7df9ff" stroke-width="2.5" stroke-linejoin="round"></path><path d="M5 17L28 29V53L5 41Z" fill="#120d24" stroke="#7df9ff" stroke-width="2.5" stroke-linejoin="round"></path><path d="M51 17L28 29V53L51 41Z" fill="#120d24" stroke="#7df9ff" stroke-width="2.5" stroke-linejoin="round"></path>${side === "Chaos" ? '<path d="M39 36c-2-4-7-3-7 1s6 5 8 1" fill="none" stroke="#ff4fd8" stroke-width="2.4" stroke-linecap="round"></path>' : side === "Planeswalk" ? '<path d="M39 28L43 36 39 44 35 36Z" fill="none" stroke="#7df9ff" stroke-width="2.2" stroke-linejoin="round"></path>' : '<circle cx="39.5" cy="36" r="2.4" fill="#7df9ff"></circle>'}<circle cx="16" cy="32" r="2" fill="#7df9ff"></circle><circle cx="28" cy="16.5" r="2" fill="#7df9ff"></circle></svg>`;
+
+  return { name: "neon", lines, table, slab, arrow, billet, fit, eye, handle, hourglass, die, glass: lens, ember, next, shape, foil, pack };
 })();

@@ -50,6 +50,8 @@ pub struct Setup {
     pub format: String,
     /// One, three or five games.
     pub games: u8,
+    /// A game of Planechase: everybody has a planar deck.
+    pub planechase: bool,
     pub you: Seat,
     /// The opponents' seats, across the table: one, or three for the games with more players.
     pub seats: Vec<Seat>,
@@ -64,6 +66,7 @@ impl Default for Setup {
             kind: Kind::Duel.key().into(),
             format: "Any".into(),
             games: 1,
+            planechase: false,
             you: seat("", "random:colors"),
             seats: NAMES.iter().map(|n| seat(n, "random:colors")).collect(),
         }
@@ -277,8 +280,9 @@ pub fn game(
     cards: &Cards,
     seed: i64,
     log: bool,
+    planechase: bool,
 ) -> Result<Game, String> {
-    make(library, kind, players, cards, seed, log, None)
+    make(library, kind, players, cards, seed, log, planechase, None)
 }
 
 /// The same for a game over the internet: the chance of the whole game is secure and new, and the cards of each deck
@@ -290,8 +294,18 @@ pub fn secure_game(
     players: Vec<(String, Deck)>,
     cards: &Cards,
     log: bool,
+    planechase: bool,
 ) -> Result<Game, String> {
-    make(library, kind, players, cards, crate::online::chance::seed(), log, Some(crate::online::chance::key()))
+    make(
+        library,
+        kind,
+        players,
+        cards,
+        crate::online::chance::seed(),
+        log,
+        planechase,
+        Some(crate::online::chance::key()),
+    )
 }
 
 /// The same game again: all of its chance comes from `key`. For tests, which play a game twice.
@@ -301,11 +315,13 @@ pub fn keyed_game(
     players: Vec<(String, Deck)>,
     cards: &Cards,
     log: bool,
+    planechase: bool,
     key: [u8; 32],
 ) -> Result<Game, String> {
-    make(library, kind, players, cards, 0, log, Some(key))
+    make(library, kind, players, cards, 0, log, planechase, Some(key))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn make(
     library: &Library,
     kind: Kind,
@@ -313,6 +329,7 @@ fn make(
     cards: &Cards,
     seed: i64,
     log: bool,
+    planechase: bool,
     key: Option<[u8; 32]>,
 ) -> Result<Game, String> {
     let secure = key.is_some();
@@ -349,6 +366,9 @@ fn make(
     }
     if let Some(v) = variant(kind) {
         game.variant = v;
+    }
+    if planechase {
+        game.add_random_planar_decks();
     }
     let ids: Vec<_> = game.player_ids().collect();
     for (p, (_, _, side, leaders)) in ids.into_iter().zip(built) {

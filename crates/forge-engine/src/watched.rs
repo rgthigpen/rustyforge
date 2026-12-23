@@ -28,6 +28,8 @@ pub enum Key {
     LifeFrom,
     Card,
     Cards,
+    /// The cards that chaos ensues for, if it is not for all.
+    Affected,
     /// What did it, where that is a spell or ability.
     Cause,
     /// Who controls what destroyed something.
@@ -100,6 +102,7 @@ impl Key {
         matches!(
             self,
             Self::Cards
+                | Self::Affected
                 | Self::LastField
                 | Self::Fighters
                 | Self::Sources
@@ -371,6 +374,8 @@ pub enum Test {
     LikeSource(Filter),
     /// Only during the turn of the trigger's controller, or only not then.
     YourTurn(bool),
+    /// If the event is about some cards only, all of them are the source of the trigger.
+    Hosted(Key),
 }
 
 /// Events that only exist in this form, and what Java lets their abilities refer to.
@@ -398,6 +403,8 @@ pub(crate) fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         T::CounterPlayerAddedAll => &[Key::Source, Key::Object],
         T::Adapt | T::BecomeMonstrous | T::BecomeRenowned | T::Connives | T::Specializes => &[Key::Card],
         T::LosesGame | T::TurnBegin | T::Foretell => &[Key::Player],
+        T::ChaosEnsues | T::PlanarDice => &[Key::Player],
+        T::PlaneswalkedTo | T::PlaneswalkedFrom => &[Key::Cards],
         T::ExcessDamage => &[Key::Target],
         T::ExcessDamageAll => &[Key::Targets],
         T::TokenCreated => &[Key::Player, Key::Card],
@@ -647,6 +654,18 @@ impl Lower<'_> {
                     tests.push(Test::Flag(Flag::Own, true));
                 }
             }
+            T::PlanarDice => {
+                any(&mut tests, "ValidPlayer", Key::Player)?;
+                if let Some(name) = r.get("Result") {
+                    let die = crate::planechase::PlanarDie::named(name).ok_or_else(|| r.bad("Result", name))?;
+                    tests.push(Test::Amount(Cmp::Eq, die.number()));
+                }
+            }
+            T::ChaosEnsues => {
+                any(&mut tests, "ValidPlayer", Key::Player)?;
+                tests.push(Test::Hosted(Key::Affected));
+            }
+            T::PlaneswalkedTo | T::PlaneswalkedFrom => any(&mut tests, "ValidCard", Key::Cards)?,
             T::DungeonCompleted | T::TakesInitiative | T::LosesGame | T::TurnBegin | T::Foretell => {
                 any(&mut tests, "ValidPlayer", Key::Player)?
             }
@@ -1597,6 +1616,7 @@ impl Game {
                     cause.card.as_ref().is_some_and(|s| self.target_fits(&cause, f, &self.ctx_of(Arc::clone(s))))
                 }
                 Test::YourTurn(yours) => (self.active == ctx.you) == *yours,
+                Test::Hosted(key) => cause.under(*key).all(|t| card_of(t) == Some(ctx.source.obj)),
             };
             if !pass {
                 return None;

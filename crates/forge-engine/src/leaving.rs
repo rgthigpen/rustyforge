@@ -20,8 +20,16 @@ impl Game {
         for p in losers {
             let inside = self.player_ids().filter(|p| !self.player(*p).gone).count();
             self.player_mut(p).gone = true;
+            let planes = self.active_planes().to_vec();
+            let controlled = planes.iter().any(|id| self.card(*id).controller == p);
+            let owned: Vec<_> = planes.iter().copied().filter(|id| self.card(*id).owner == p).collect();
+            let leaving: Vec<_> = owned.iter().map(|id| self.snap(*id)).collect();
             // nothing leaves with the last one. Java: `Game.onPlayerLost` asks whether there are more than two
             if inside <= 2 {
+                // the planes are looked after even then, as Java's `onPlayerLost` does before it goes on
+                if !self.alive().is_empty() {
+                    self.planes_after_loss(io, p, controlled, &leaving)?;
+                }
                 if !self.alive().is_empty() {
                     self.replace_lost_monarch();
                     self.replace_lost_initiative();
@@ -42,6 +50,7 @@ impl Game {
             }
             // what those had exiled until they leave is back at once. Java: `Card.runLeavesPlayCommands`
             self.return_cards(io)?;
+            self.planes_after_loss(io, p, controlled, &leaving)?;
             // an effect that had come to them from somebody who lost before is not passed on again. Java:
             // `Game.onPlayerLost` only does that for their own, and nobody looks at their zones any more
             for id in self.player(p).command.clone() {
@@ -98,7 +107,7 @@ impl Game {
             all.extend(player.graveyard.iter().chain(&player.hand).chain(&player.library));
             all.extend(field.filter(|id| self.card(**id).controller == p));
             all.extend(player.exile.iter().chain(&player.command));
-            all.extend(player.attraction_deck.iter().chain(&player.contraption_deck));
+            all.extend(player.attraction_deck.iter().chain(&player.contraption_deck).chain(&player.planar_deck));
             all.extend(player.junkyard.iter().chain(&player.sheets));
         }
         all.extend(self.stack.iter().filter_map(|s| s.spell));
@@ -195,7 +204,8 @@ impl Game {
         let card = self.card_mut(id);
         card.changes.retain(|a| !matches!(a.what, What::Control(q) if q == p));
         card.apply_control();
-        if card.controller == p {
+        // a plane is the planar controller's, not a thing that they hold on to
+        if card.controller == p && !card.rules.is_planar() {
             self.stack.retain(|s| s.spell != Some(id));
             self.move_cards(io, &[id], Zone::Exile)?;
         }

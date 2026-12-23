@@ -123,6 +123,7 @@ fn a_local_game_asks_what_it_asked() {
         seed,
         online: false,
         planning: false,
+        planechase: false,
         live: Arc::new(Mutex::new(settings)),
         stop,
         spy: None,

@@ -323,6 +323,15 @@ window.Menus = (() => {
       if (on) hot = kx + gap + w;
       kx += w + 22 + gap;
     });
+    // Planechase goes with any of them, like Forge's variant: on or off
+    if (control || s.planechase) {
+      const b = el("button", "kind variant" + (s.planechase ? " armed" : ""), { position: "absolute", left: "1210px", top: px(Math.round(crackY(1210) + 54)) }, "Planechase");
+      b.setAttribute("aria-pressed", !!s.planechase);
+      if (!control) b.disabled = true;
+      else if (R) b.onclick = () => roomDo("room_planechase", { on: !s.planechase });
+      else b.onclick = () => { s.planechase = !s.planechase; save(); refresh(); host.draw(); };
+      layer.append(b);
+    }
     const occupied = (seat) => seat && (seat.who === "person" || seat.who === "computer");
     const seated = (k) => (R ? occupied(across[k]?.seat) : s.seats[k].seated);
     const plates = multi ? [
@@ -662,7 +671,7 @@ window.Menus = (() => {
   }
 
   const join = () => goTo("online_join", { code: m.online.code }, false);
-  const hostIt = () => goTo("online_host", { kind: m.setup.kind, format: m.setup.format, games: m.setup.games }, true);
+  const hostIt = () => goTo("online_host", { kind: m.setup.kind, format: m.setup.format, games: m.setup.games, planechase: !!m.setup.planechase }, true);
   const goBack = () => goTo("online_rejoin", {}, false);
 
   const [LEVEL_ON, SLOPE_ON] = lines.crack(520, 0.05, 1440);
@@ -760,6 +769,7 @@ window.Menus = (() => {
     m.setup.kind = view.kind;
     m.setup.format = view.format;
     m.setup.games = view.games;
+    m.setup.planechase = !!view.planechase;
     syncComputers();
     const before = m.setup.you.deck;
     fitDecks();

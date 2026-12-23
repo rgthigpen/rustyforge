@@ -80,6 +80,7 @@ Usage: forge [--res DIR] COMMAND
                             says how many of the cards that are not on that list were used
   combats FILE... [-v]      compare which attacks and blocks are allowed on boards from tools/combats.sh
   --commander, --players N  for stress and decks: give everybody commanders; how many players there are
+  --planechase              for stress and decks: give everybody a planar deck (and decks, with `# planechase` in KNOWN)
 
   exercised [--used|--random|--only-ai|--unused] DIR...
                             count the playable cards used in recorded games that match: by a player who

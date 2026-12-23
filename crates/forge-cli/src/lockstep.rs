@@ -119,7 +119,7 @@ const SPELL_CARD: &str = "it targeted the card of a spell instead of the spell";
 const DYING_BLOCKER: &str = "a dying blocker used an ability when that is not allowed";
 
 /// Lines that make up one state.
-const STATE: [&str; 13] = [
+const STATE: [&str; 15] = [
     "state",
     "player",
     "commander",
@@ -133,6 +133,8 @@ const STATE: [&str; 13] = [
     "keeps",
     "on",
     "phased",
+    "planes",
+    "planardeck",
 ];
 
 struct Follower {
@@ -318,6 +320,20 @@ impl Follower {
                 "state" => priority.into_iter().for_each(|p| self.compare_turn(g, r, p, &mut differences)),
                 "player" => self.compare_player(g, r, &mut differences),
                 "commander" => self.compare_commanders(g, r, &mut differences),
+                "planes" => {
+                    let java: Vec<_> = list(r.get(1)).filter_map(|id| self.ids.get(&id).copied()).collect();
+                    if java != g.active_planes() {
+                        let here: Vec<_> = g.active_planes().iter().map(|id| g.name(*id)).collect();
+                        differences.push(format!("planes: Java {}, here {here:?}", r.get(1)));
+                    }
+                }
+                "planardeck" => {
+                    let Some(p) = player(r.get(1)) else { continue };
+                    let java: Vec<_> = list(r.get(2)).filter_map(|id| self.ids.get(&id).copied()).collect();
+                    if java != g.player(p).planar_deck {
+                        differences.push(format!("{} planar deck: Java {}", r.get(1), r.get(2)));
+                    }
+                }
                 // see `compare_details`
                 "permanent" if priority.is_none() && self.is_down(g, r.id(1)) => {}
                 "permanent" => self.compare_permanent(g, r, priority.is_none(), &mut differences),
@@ -357,7 +373,7 @@ impl Follower {
                 java.values().map(|r| format!("{} of {}", effect_name(r.get(2)), r.get(3))).collect();
             let other = |id: &CardId| {
                 let c = g.card(*id);
-                c.commander || c.companion || c.rules.is(CoreType::Dungeon)
+                c.commander || c.companion || c.rules.is(CoreType::Dungeon) || c.rules.is_planar()
             };
             let here = g.cards_in(Zone::Command).into_iter().filter(|id| !other(id) && !lies_with_loser(g, *id));
             let mut here: Vec<_> = here.map(|id| format!("{} of p{}", g.name(id), g.card(id).controller.0)).collect();
@@ -4214,6 +4230,16 @@ impl Agent for Seat {
         }
     }
 
+    fn planar_die(&mut self, _: &Game, _: PlayerId) -> Option<usize> {
+        let mut f = self.0.borrow_mut();
+        // the symbols are the first two sides of what Java rolls, and no other side makes a difference
+        Some(match f.next("planar", |_| true)?.get(1) {
+            "Planeswalk" => 0,
+            "Chaos" => 1,
+            _ => 2,
+        })
+    }
+
     fn die(&mut self, _: &Game, sides: i32) -> Option<i32> {
         let mut f = self.0.borrow_mut();
         f.next("die", |r| r.get(1) == sides.to_string())?.get(2).parse().ok()
@@ -4669,6 +4695,7 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
     let nobody = (0..players).map(|i| (format!("p{i}"), Vec::new())).collect();
     let mut game = Game::new(library.clone(), nobody, 0, true);
     game.guarded = true;
+    game.planechase = records.iter().any(|r| r.kind() == "planechase");
     let mut ids = HashMap::new();
     let mut names: HashMap<String, _> = HashMap::new();
     let mut named = |name: &str| match names.get(name) {
@@ -4703,6 +4730,9 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
             "AttractionDeck" => Zone::AttractionDeck,
             "Sideboard" => Zone::Sideboard,
             "ContraptionDeck" => Zone::ContraptionDeck,
+            "PlanarDeck" => Zone::PlanarDeck,
+            // the plane that is face up when the game begins
+            "PlaneUp" => Zone::Command,
             "StickerSheets" => Zone::StickerSheets,
             _ => Zone::Library,
         };
@@ -4711,7 +4741,10 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
         if placed {
             game.card_mut(card).zone = start;
             game.zone_list(p, start).into_iter().for_each(|l| l.push(card));
-            if start == Zone::Command {
+            if r.get(4) == "PlaneUp" {
+                game.player_mut(p).planes.push(card);
+                game.planes_of = p;
+            } else if start == Zone::Command {
                 game.make_commander(card);
             }
             if r.get(4) == "Companion" {

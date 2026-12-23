@@ -592,7 +592,9 @@ fn looker(r: &Reader<'_>) -> Lowered<Option<Viewer>> {
 
 /// Permission to look at cards that would be hidden.
 pub(crate) fn may_look(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>) -> Lowered<Static> {
-    if r.get("EffectZone").is_some_and(|z| z != "Battlefield" && !(l.in_effect && z == "Command")) {
+    // a plane is in the command zone, as an effect is
+    let plane = l.face.types.core.contains(&CoreType::Plane);
+    if r.get("EffectZone").is_some_and(|z| z != "Battlefield" && !((l.in_effect || plane) && z == "Command")) {
         return Err("param Continuous EffectZone".to_owned());
     }
     Ok(Static::Look {

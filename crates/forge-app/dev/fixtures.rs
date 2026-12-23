@@ -144,6 +144,19 @@ fn main() {
         menus(&res, &out.with_file_name("menus"));
     }
     limited(&res, &out.with_file_name("limited"));
+    // `--planes` writes only a game of Planechase, and adds it to the list
+    if std::env::args().any(|a| a == "--planes") {
+        let library = Library::load(&res).expect("Forge's cards");
+        let name = planes(&library, &out);
+        let file = out.join("index.json");
+        let mut list: Vec<String> =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap_or_default()).unwrap_or_default();
+        if !list.contains(&name) {
+            list.push(name);
+        }
+        std::fs::write(file, serde_json::to_string_pretty(&list).expect("names")).expect("the index");
+        return;
+    }
     // `--menus` and `--limited` write only those
     if std::env::args().any(|a| a == "--menus" || a == "--limited") {
         return;
@@ -250,6 +263,36 @@ impl Agent for Writer<'_> {
             None => (0..d.min.max(1).min(d.choices.len())).collect(),
         }
     }
+}
+
+/// A game of Planechase in my first main phase: a plane face up, the planar die as something to do, and a roll that was made.
+fn planes(library: &Library, out: &Path) -> String {
+    let me = PlayerId(0);
+    let Ok(mountain) = library.find("Mountain") else { panic!("Mountain") };
+    let deck = vec![mountain; 20];
+    let mut game = Game::new(library.clone(), vec![("You".into(), deck.clone()), ("Opponent".into(), deck)], 3, true);
+    game.planechase = true;
+    for (p, names) in [(me, ["Akoum", "Shiv", "Naya"]), (PlayerId(1), ["Kessig", "Llanowar", "Tazeem"])] {
+        for name in names {
+            if let Ok(rules) = library.find(name) {
+                game.place(rules, p, Zone::PlanarDeck);
+            }
+        }
+    }
+    (game.turn, game.phase, game.active) = (5, Phase::Main1, me);
+    game.start_planechase();
+    for name in ["Mountain", "Mountain", "Mountain"] {
+        if let Ok(rules) = library.find(name) {
+            game.place(rules, me, Zone::Battlefield);
+        }
+    }
+    game.planar_rolls = 1;
+    game.last_planar = Some((me, forge_engine::planechase::PlanarDie::Blank, 1));
+    let choices = game.priority_choices(me, true);
+    let d = Decision { player: me, question: Question::Priority, source: None, choices, min: 1, max: 1, about: None };
+    let name = "plane-1-die";
+    std::fs::write(out.join(format!("{name}.json")), view::ask(&game, &d, None).to_string()).expect("the fixture");
+    name.to_owned()
 }
 
 /// A position for playing by clicking: my first main phase, with creatures that trigger on spells, mana, a burn spell,

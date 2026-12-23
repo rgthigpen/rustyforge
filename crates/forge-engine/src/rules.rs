@@ -144,6 +144,8 @@ pub enum Zone {
     /// Java keeps these apart from the command zone, which they belong to.
     AttractionDeck,
     ContraptionDeck,
+    /// Planes and phenomena, face down, in the order they will be met.
+    PlanarDeck,
     StickerSheets,
     Junkyard,
     /// What a player owns outside the game.
@@ -724,6 +726,8 @@ pub enum PlayerFold {
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlayerTrait {
     Life,
+    /// Whether the player has planeswalked to a plane of this name this turn: 1 or 0.
+    Planeswalked(String),
     /// What `StoreSVar` has kept for the player.
     Stored,
     CardsIn(Zone),
@@ -1047,6 +1051,8 @@ pub enum Defined {
     ExiledWith,
     /// Cards from the top of your library, or the bottom one.
     TopOfLibrary(Box<Amount>),
+    /// The top card of every library. Java: `sharesCardTypeWith EachTopLibrary`.
+    EachTopLibrary,
     /// The top third of your library, rounded up or down.
     TopThird {
         down: bool,
@@ -1088,6 +1094,8 @@ pub enum Defined {
     /// Who chose the modes, if that was an opponent.
     ModeChooser,
     DefendingPlayer,
+    /// Whoever attacks, or whose creature the source blocks. Java: `AbilityUtils.getDefinedPlayers`.
+    AttackingPlayer,
     /// Whom the source, or what it is attached to, is attacking.
     AttackedBySource,
     /// What the event has under this name.
@@ -1144,6 +1152,7 @@ impl Defined {
             | Self::TriggerPlayer
             | Self::ModeChooser
             | Self::DefendingPlayer
+            | Self::AttackingPlayer
             | Self::AttackedBySource
             | Self::ControllerOf(_)
             | Self::OwnerOf(_) => true,
@@ -2841,6 +2850,8 @@ pub enum Enters {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CardRules {
+    /// What a plane says to the AI about when to roll the planar die. Java: `AIRollPlanarDieParams`.
+    pub roll_hint: Option<Arc<str>>,
     pub pays_with: PaysWith,
     pub name: String,
     /// `None` if it cannot be cast.
@@ -2989,10 +3000,18 @@ impl CardRules {
         self.name.is_empty() && self.also_called.is_none()
     }
 
+    /// A plane or a phenomenon.
+    pub fn is_planar(&self) -> bool {
+        self.is(CoreType::Plane) || self.is(CoreType::Phenomenon)
+    }
+
     /// The deck of its own that it is a card of. Java: `CardType.getGamePieceType`.
     pub fn own_deck(&self) -> Option<Zone> {
         if self.is(CoreType::Stickers) {
             return Some(Zone::StickerSheets);
+        }
+        if self.is(CoreType::Plane) || self.is(CoreType::Phenomenon) {
+            return Some(Zone::PlanarDeck);
         }
         let decks = [("Attraction", Zone::AttractionDeck), ("Contraption", Zone::ContraptionDeck)];
         decks.into_iter().find(|(t, _)| self.types.has_subtype(t)).map(|(_, deck)| deck)

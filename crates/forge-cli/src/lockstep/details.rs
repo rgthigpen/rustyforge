@@ -16,7 +16,7 @@ const KINDS: &str = " about act announce attack attackcost block card cardname c
      counters damage die draft draw dungeon effect end exert fight final gift hand heap help is keeps keyword made \
      mana mayattack mayblock modes move named number of offer offers on onstack opening order over paid pass paying \
      pending permanent phased picks player protection random replace retarget reveal sacrifice scry shuffle splice \
-     stack state tap token tryattack tryblock type undrawn version waiting writes ";
+     stack state tap token tryattack tryblock type undrawn version waiting writes planechase planes planardeck planar ";
 
 /// What a recording has that is no difference, but should be known: how often, by what it is.
 pub type Notes = BTreeMap<String, usize>;

@@ -159,6 +159,19 @@ pub enum Occasion {
         player: Option<Filter>,
         sides: Option<i32>,
     },
+    /// A player rolls the planar die.
+    PlanarRolls {
+        player: Option<Filter>,
+    },
+    /// What the planar die shows.
+    PlanarResult {
+        roll: Option<crate::planechase::PlanarDie>,
+    },
+    /// A player would planeswalk, and it is the die that makes them if `die`.
+    Planeswalks {
+        player: Option<Filter>,
+        die: bool,
+    },
     /// A player assembles a Contraption, or a creature does it for them.
     Assembles {
         player: Option<Filter>,
@@ -396,6 +409,16 @@ pub enum What {
     LoseGame(Loss),
     WinGame,
     Roll(Rolling),
+    /// The planar die, and how many of it, and how many results are left out.
+    PlanarRoll {
+        rolls: i32,
+        ignore: i32,
+    },
+    PlanarResult(crate::planechase::PlanarDie),
+    /// Whether the die said so.
+    Planeswalk {
+        die: bool,
+    },
     /// By this creature, if not by the player.
     Assemble(Option<Arc<Snap>>),
     TurnUp,
@@ -463,6 +486,7 @@ impl Attempt {
             What::Counters { list, .. } => list.iter().map(|(_, n)| n).sum(),
             What::Tokens(list) => list.iter().map(|(.., n)| n).sum(),
             What::Roll(r) => r.dice,
+            What::PlanarRoll { rolls, .. } => *rolls,
             What::Do { n, .. } | What::LoseCounters { left: n, .. } => *n,
             _ => 0,
         }
@@ -473,6 +497,7 @@ impl Attempt {
             What::Damage(d) => d.amount = n,
             What::GainLife(old) | What::LoseLife { amount: old, .. } | What::CopySpell(old, _) => *old = n,
             What::Roll(r) => r.dice = n,
+            What::PlanarRoll { rolls, .. } => *rolls = n,
             What::Do { n: old, .. } | What::LoseCounters { left: old, .. } => *old = n,
             _ => {}
         }
@@ -733,6 +758,9 @@ impl Game {
             What::WinGame if you => "you would win the game".to_owned(),
             What::WinGame => format!("{subject} would win the game"),
             What::Roll(r) => format!("{subject} would roll {}", plural(r.dice, "die", "dice")),
+            What::PlanarRoll { .. } => format!("{subject} would roll the planar die"),
+            What::PlanarResult(d) => format!("{subject} would roll {} on the planar die", d.name()),
+            What::Planeswalk { .. } => format!("{subject} would planeswalk"),
             What::TurnUp => format!("{subject} would be turned face up"),
             What::Transform => format!("{subject} would transform"),
             What::LoseMana => format!("{subject} would lose mana"),
@@ -1047,6 +1075,11 @@ impl Game {
             }
             (Occasion::WinsGame { player: f }, What::WinGame) => player(f),
             (Occasion::Rolls { player: f, sides }, What::Roll(r)) => player(f) && sides.is_none_or(|n| n == r.sides),
+            (Occasion::PlanarRolls { player: f }, What::PlanarRoll { .. }) => player(f),
+            (Occasion::PlanarResult { roll }, What::PlanarResult(d)) => roll.is_none_or(|r| r == *d),
+            (Occasion::Planeswalks { player: f, die }, What::Planeswalk { die: by_die }) => {
+                player(f) && (!die || *by_die)
+            }
             (Occasion::Assembles { player: f, by }, What::Assemble(who)) => {
                 let fits = |f: &Filter| who.as_ref().is_some_and(|s| self.matches(f, s, ctx));
                 player(f) && by.as_ref().is_none_or(fits)
@@ -1154,6 +1187,9 @@ impl Occasion {
                 | (Self::WinsGame { .. }, What::WinGame)
                 | (Self::Assembles { .. }, What::Assemble(_))
                 | (Self::Rolls { .. }, What::Roll(_))
+                | (Self::PlanarRolls { .. }, What::PlanarRoll { .. })
+                | (Self::PlanarResult { .. }, What::PlanarResult(_))
+                | (Self::Planeswalks { .. }, What::Planeswalk { .. })
                 | (Self::TurnsUp { .. }, What::TurnUp)
                 | (Self::Transforms { .. }, What::Transform)
                 | (Self::ManaMade { .. }, What::Mana { .. })
@@ -1354,6 +1390,23 @@ impl Lower<'_> {
             T::RollDice => Occasion::Rolls {
                 player: filter("ValidPlayer")?,
                 sides: r.get("ValidSides").map(|n| n.parse().map_err(|_| r.bad("ValidSides", n))).transpose()?,
+            },
+            T::RollPlanarDice => Occasion::PlanarRolls { player: filter("ValidPlayer")? },
+            T::PlanarDiceResult => Occasion::PlanarResult {
+                roll: match r.get("ValidRoll") {
+                    None => None,
+                    Some(name) => {
+                        Some(crate::planechase::PlanarDie::named(name).ok_or_else(|| r.bad("ValidRoll", name))?)
+                    }
+                },
+            },
+            T::Planeswalk => Occasion::Planeswalks {
+                player: filter("ValidPlayer")?,
+                die: match r.get("ValidCause") {
+                    None => false,
+                    Some("PlanarDie") => true,
+                    Some(cause) => return Err(r.bad("ValidCause", cause)),
+                },
             },
             T::AssembleContraption => Occasion::Assembles { player: filter("ValidPlayer")?, by: filter("ValidCause")? },
             T::GameWin => Occasion::WinsGame { player: filter("ValidPlayer")? },

@@ -533,6 +533,13 @@ pub struct Player {
     pub command: Vec<CardId>,
     pub attraction_deck: Vec<CardId>,
     pub contraption_deck: Vec<CardId>,
+    /// Java: `ZoneType.PlanarDeck`, top card first.
+    pub planar_deck: Vec<CardId>,
+    /// The planes and phenomena that are face up in the command zone because of this player. Java:
+    /// `Player.currentPlanes`.
+    pub planes: Vec<CardId>,
+    /// What this player planeswalked to this turn. Java: `Player.planeswalkedToThisTurn`.
+    pub planeswalked_to: Vec<CardId>,
     /// Of stickers.
     pub sheets: Vec<CardId>,
     /// The sprocket the CRANK! counter is on.
@@ -1005,6 +1012,20 @@ pub struct Game {
     pub variant: crate::commander::Variant,
     /// How the opening hands are redrawn. Java: `StaticData.getMulliganRule`.
     pub mulligan: crate::mulligan::Mulligan,
+    /// Whether this is a game of Planechase, which is when Java's `Game.getActivePlanes` is not null. Set it before the
+    /// game begins, see [`Game::start_planechase`].
+    pub planechase: bool,
+    /// Whose planes `Game.activePlanes` is: the list of the player who walked there last.
+    pub planes_of: PlayerId,
+    /// How often the planar die was rolled as a special action this turn. Java: `PhaseHandler`.
+    pub planar_rolls: i32,
+    /// Nobody is asked in the first upkeep of the game, because Java began the game in it: something took away the
+    /// untap step of the first turn (`PhaseHandler.setupFirstTurn`).
+    pub(crate) first_upkeep_unasked: bool,
+    /// The last roll of the planar die, who rolled it and how many have been rolled in the game, for a window to say.
+    pub last_planar: Option<(PlayerId, crate::planechase::PlanarDie, u32)>,
+    /// Every roll of the planar die: who, what, and in which turn.
+    pub planar_log: Vec<(PlayerId, crate::planechase::PlanarDie, u32)>,
     /// How many replacement effects are being applied to what the one before has made of an event.
     pub(crate) nested: usize,
     /// Ends the game with [`crate::Stop::Left`] once this is set, which can be done from another thread while the game
@@ -1147,6 +1168,8 @@ pub struct Game {
     pub damage_this_turn: Vec<(Obj, Target, i32)>,
     /// The combat damage among that, by sources as they were.
     pub combat_damage_this_turn: Vec<(Arc<Snap>, Target, i32)>,
+    /// How much of that was there when the combat began.
+    pub(crate) combat_mark: usize,
     /// Counters put on cards this turn: by whom, on what, which, and how many.
     pub counters_this_turn: Vec<(PlayerId, Arc<Snap>, CounterKind, i32)>,
     /// What has been drawn since an effect began to draw that also wants to know what is drawn because a
@@ -1224,6 +1247,12 @@ impl Game {
             longest_turn: crate::turn::LONGEST_TURN,
             variant: crate::commander::Variant::default(),
             mulligan: crate::mulligan::Mulligan::default(),
+            planechase: false,
+            planes_of: PlayerId(0),
+            planar_rolls: 0,
+            first_upkeep_unasked: false,
+            last_planar: None,
+            planar_log: Vec::new(),
             nested: 0,
             leave: Arc::default(),
             still: crate::still::Still::default(),
@@ -1302,6 +1331,7 @@ impl Game {
             attacked_this_turn: Vec::new(),
             damage_this_turn: Vec::new(),
             combat_damage_this_turn: Vec::new(),
+            combat_mark: 0,
             counters_this_turn: Vec::new(),
             drawn_anyway: None,
             last_excess: Vec::new(),
@@ -1339,6 +1369,7 @@ impl Game {
             let (own, deck): (Vec<_>, Vec<_>) = deck.into_iter().partition(|rules| rules.own_deck().is_some());
             let library = deck.into_iter().map(|rules| game.create(rules, owner, Zone::Library, false)).collect();
             let (mut attractions, mut contraptions, mut sheets) = (Vec::new(), Vec::new(), Vec::new());
+            let mut planes = Vec::new();
             for mut rules in own {
                 // which of its printings this is
                 if !rules.other_lights.is_empty() {
@@ -1350,12 +1381,15 @@ impl Game {
                 let list = match deck {
                     Zone::ContraptionDeck => &mut contraptions,
                     Zone::StickerSheets => &mut sheets,
+                    Zone::PlanarDeck => &mut planes,
                     _ => &mut attractions,
                 };
                 list.push(game.create(rules, owner, deck, false));
             }
             game.rng.shuffle(&mut attractions);
             game.rng.shuffle(&mut contraptions);
+            // Java: `Player.initVariantsZones`
+            game.rng.shuffle(&mut planes);
             // CR 123.2c: three of them, at random
             if sheets.len() > 3 {
                 game.rng.shuffle(&mut sheets);
@@ -1369,11 +1403,14 @@ impl Game {
                 land_plays: Some(1),
                 attraction_deck: attractions,
                 contraption_deck: contraptions,
+                planar_deck: planes,
                 sheets,
                 ..player
             });
             game.annals.players.push(crate::annals::PlayerPast::default());
         }
+        // Java: a deck with planes is only used with the Planechase variant
+        game.planechase = game.players.iter().any(|p| !p.planar_deck.is_empty());
         game
     }
 
@@ -1767,6 +1804,7 @@ impl Game {
             Zone::Command => &mut self.player_mut(owner).command,
             Zone::AttractionDeck => &mut self.player_mut(owner).attraction_deck,
             Zone::ContraptionDeck => &mut self.player_mut(owner).contraption_deck,
+            Zone::PlanarDeck => &mut self.player_mut(owner).planar_deck,
             Zone::StickerSheets => &mut self.player_mut(owner).sheets,
             Zone::Junkyard => &mut self.player_mut(owner).junkyard,
             Zone::Sideboard => &mut self.player_mut(owner).sideboard,
@@ -1793,6 +1831,7 @@ impl Game {
             Zone::Command => from(|p| &p.command),
             Zone::AttractionDeck => from(|p| &p.attraction_deck),
             Zone::ContraptionDeck => from(|p| &p.contraption_deck),
+            Zone::PlanarDeck => from(|p| &p.planar_deck),
             Zone::StickerSheets => from(|p| &p.sheets),
             Zone::Junkyard => from(|p| &p.junkyard),
             Zone::Sideboard => from(|p| &p.sideboard),
@@ -1844,6 +1883,7 @@ impl Game {
             Zone::Command,
             Zone::AttractionDeck,
             Zone::ContraptionDeck,
+            Zone::PlanarDeck,
             Zone::StickerSheets,
             Zone::Junkyard,
             Zone::Sideboard,

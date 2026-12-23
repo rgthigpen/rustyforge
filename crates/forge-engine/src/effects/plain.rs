@@ -42,9 +42,6 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             aim.mark();
             Plain::Nothing
         }
-        // only planes and what is like them have anything that this makes trigger. Java: `ChaosEnsuesEffect`, which
-        // leaves unless planes are used
-        ApiType::ChaosEnsues if r.peek("Defined").is_none() => Plain::Nothing,
         ApiType::RemoveFromGame => Plain::Vanish(aim.who("Self")?),
         ApiType::RemoveFromMatch => {
             r.get("LogMessage");

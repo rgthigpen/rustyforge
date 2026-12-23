@@ -62,6 +62,7 @@ mod notes;
 mod odds;
 mod phasing;
 mod plain;
+mod planes;
 pub(crate) mod play;
 mod poison;
 pub(crate) mod protect;
@@ -152,6 +153,11 @@ pub trait Act: std::fmt::Debug + Send + Sync + std::panic::RefUnwindSafe {
         None
     }
 
+    /// Whether this rolls the planar die, which the AI decides about by what the plane says.
+    fn rolls_planar_die(&self) -> bool {
+        false
+    }
+
     /// For choosing a color: out of these, as kinds of mana.
     fn colors(&self) -> Option<u8> {
         None
@@ -219,6 +225,7 @@ const FAMILIES: &[Family] = &[
     named::lower,
     phasing::lower,
     plain::lower,
+    planes::lower,
     lessen::lower,
     retarget::lower,
     rooms::lower,

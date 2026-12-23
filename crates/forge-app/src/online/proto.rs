@@ -156,6 +156,9 @@ pub struct RoomView {
     /// `duel`, `commander`, ... (`formats::Kind::key`).
     pub kind: String,
     pub format: String,
+    /// A game of Planechase.
+    #[serde(default)]
+    pub planechase: bool,
     /// Games in the match, and how many are played; wins by seat.
     pub games: u32,
     pub played: u32,

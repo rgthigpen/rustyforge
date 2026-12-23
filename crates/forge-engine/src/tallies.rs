@@ -44,6 +44,8 @@ pub enum Tally {
     /// The creatures of whoever controls what the source is attached to.
     CreaturesOfHost,
     Regenerated,
+    /// How often the planar die was rolled this turn as a special action.
+    PlanarRolls,
 }
 
 /// What is measured of several cards that few cards measure.
@@ -53,6 +55,7 @@ pub enum Odd {
     AllTypes,
     ColorPairs,
     WalkerTypes,
+    LandTypes,
     /// The most of them that share a card type with one of them.
     SharingType,
 }
@@ -137,6 +140,7 @@ impl Lower<'_> {
             "CardNumAttacksThisTurn" => Tally::AttacksThisTurn,
             "EnchantedControllerCreatures" => Tally::CreaturesOfHost,
             "RegeneratedThisTurn" => Tally::Regenerated,
+            "PlanarDiceSpecialActionThisTurn" => Tally::PlanarRolls,
             _ if word == "IsPrime" => Tally::Prime(self.amount(rest).map_err(|_| missing())?),
             _ => {
                 if let Some(d) = body.strip_prefix("HasNumChosenColors.") {
@@ -175,6 +179,7 @@ impl Lower<'_> {
             "AllTypes" => Odd::AllTypes,
             "DifferentColorPair" => Odd::ColorPairs,
             "PlaneswalkerType" => Odd::WalkerTypes,
+            "LandType" => Odd::LandTypes,
             "SharesCardTypes" => Odd::SharingType,
             _ => return None,
         })
@@ -280,6 +285,7 @@ impl Game {
                 let theirs = |id: &&CardId| Some(self.card(**id).controller) == host && creature(self.card(**id));
                 count(self.battlefield.iter().filter(theirs).count())
             }
+            Tally::PlanarRolls => self.planar_rolls,
             Tally::Regenerated => count(self.annals.regenerated.iter().filter(|o| **o == ctx.source.obj).count()),
         }
     }
@@ -310,6 +316,13 @@ impl Game {
             Odd::WalkerTypes => {
                 let walkers = cards.iter().filter(|c| c.types().is(CoreType::Planeswalker));
                 let mut types: Vec<_> = walkers.flat_map(|c| &c.types().subtypes).collect();
+                types.sort_unstable();
+                types.dedup();
+                count(types.len())
+            }
+            Odd::LandTypes => {
+                let lands = cards.iter().filter(|c| c.types().is(CoreType::Land));
+                let mut types: Vec<_> = lands.flat_map(|c| &c.types().subtypes).collect();
                 types.sort_unstable();
                 types.dedup();
                 count(types.len())

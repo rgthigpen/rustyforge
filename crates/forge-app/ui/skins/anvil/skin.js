@@ -174,5 +174,9 @@ window.Skin = (() => {
   // (skin.css has the same in --lean)
   const lines = { shape: "cracked", lean: 1, crack: (c0, slope) => [c0, slope], jag: (v) => v, flat: (pts) => pts };
 
-  return { name: "anvil", lines, table, slab, arrow, billet, fit, eye, handle, hourglass, glass, ember, next, shape, foil, pack };
+
+  // the planar die, a cube showing one of its sides on the right face: the walk, the chaos spiral, or blank
+  const die = (side) => `<svg viewBox="0 0 56 56" aria-hidden="true"><path d="M28 5L51 17 28 29 5 17Z" fill="#3d4348" stroke="#ffe3a0" stroke-width="2.5" stroke-linejoin="round"></path><path d="M5 17L28 29V53L5 41Z" fill="#2b2f33" stroke="#ffe3a0" stroke-width="2.5" stroke-linejoin="round"></path><path d="M51 17L28 29V53L51 41Z" fill="#2b2f33" stroke="#ffe3a0" stroke-width="2.5" stroke-linejoin="round"></path>${side === "Chaos" ? '<path d="M39 36c-2-4-7-3-7 1s6 5 8 1" fill="none" stroke="#ff7d1c" stroke-width="2.4" stroke-linecap="round"></path>' : side === "Planeswalk" ? '<path d="M39 28L43 36 39 44 35 36Z" fill="none" stroke="#ffe3a0" stroke-width="2.2" stroke-linejoin="round"></path>' : '<circle cx="39.5" cy="36" r="2.4" fill="#ffe3a0"></circle>'}<circle cx="16" cy="32" r="2" fill="#ffe3a0"></circle><circle cx="28" cy="16.5" r="2" fill="#ffe3a0"></circle></svg>`;
+
+  return { name: "anvil", lines, table, slab, arrow, billet, fit, eye, handle, hourglass, die, glass, ember, next, shape, foil, pack };
 })();

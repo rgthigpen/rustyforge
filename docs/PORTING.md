@@ -102,7 +102,9 @@ target/release/forge playable --names > target/known.txt     # before you start
    `tools/lockstep.sh $FORGE $FORGE_JAR 300 SEED target/known.txt`
    Only one recording runs at a time on a machine, so this can wait a while. With `COMMANDER=1` in
    front everybody has a commander, and with `PLAYERS=4` there are four players. Cards about either
-   are proven in such games.
+   are proven in such games. With `PLANECHASE=1`, or a line `# planechase` in the known list (the only way
+   `pc record` can say it), everybody has a planar deck and it is a game of Planechase; the planes among the new
+   cards are in those decks.
 4. Each difference is a bug here until the Java source shows otherwise. Find the reason in Java; do
    not adjust until it fits. If the replay needs to know something, `tools/lockstep/Record.java` can
    write it down and `crates/forge-cli/src/lockstep.rs` read it. `AI_ODDITY` is only for Forge's AI

@@ -25,6 +25,7 @@ pub mod group;
 pub mod hidden;
 pub mod life;
 pub mod plan;
+pub mod planes;
 pub mod playout;
 pub mod prof;
 
@@ -509,7 +510,22 @@ impl Ai {
         Some(index)
     }
 
+    /// What to do with priority. The planar die is only rolled when there is nothing else to do. Java:
+    /// `AiController.chooseSpellAbilityToPlay`.
     fn priority(&mut self, g: &Game, d: &Decision) -> usize {
+        let index = self.priority_usual(g, d);
+        let rolls = d.choices.iter().position(|c| matches!(c, Choice::Activate(id, i) if g.rolls_planar_die(*id, *i)));
+        match rolls {
+            Some(roll)
+                if d.choices[index] == Choice::Pass && g.stack.is_empty() && planes::wants_to_roll(g, d.player) =>
+            {
+                roll
+            }
+            _ => index,
+        }
+    }
+
+    fn priority_usual(&mut self, g: &Game, d: &Decision) -> usize {
         let _t = prof::span("priority (all)");
         let started = Instant::now();
         let me = d.player;
@@ -522,8 +538,9 @@ impl Ai {
             return pass;
         }
         let mut seen_kinds = HashSet::new();
+        let die = |c: &Choice| matches!(c, Choice::Activate(id, i) if g.rolls_planar_die(*id, *i));
         let mut candidates: Vec<&Choice> =
-            d.choices.iter().filter(|c| Self::kind(g, c).is_some_and(|k| seen_kinds.insert(k))).collect();
+            d.choices.iter().filter(|c| !die(c) && Self::kind(g, c).is_some_and(|k| seen_kinds.insert(k))).collect();
         // every way of acting, before a plan narrows them down: a land is played from these
         let all = candidates.clone();
         if candidates.is_empty() || self.actions >= MOST_ACTIONS {

@@ -69,6 +69,7 @@ fn main() {
         kind,
         format,
         games,
+        planechase: false,
         people,
         computers: vec!["Default".to_owned(); computers],
         settings,

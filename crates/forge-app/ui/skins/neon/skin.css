@@ -635,3 +635,15 @@ h2.lm-start { color: #aebbe0; }
 .dk-variant.on { font-size: 26px; }
 .dk-variants { gap: 12px; }
 .dk-badge { font-family: var(--face); font-weight: 700; }
+
+/* a plane lies on its side and the planar die beside it; the result of a roll shows for a moment */
+.card.wide { box-shadow: 0 0 14px #ff4fd8; }
+.plane-result { color: #7df9ff; -webkit-text-stroke: 6px #120d24; paint-order: stroke fill; font-family: var(--gothic, inherit); }
+.plane-result.chaos { color: #ff4fd8; }
+.plane-die.can svg rect { stroke: #ff4fd8; }
+
+/* Planechase, which goes with any kind of game: struck small, lit while it is on */
+button.kind.variant { font-size: 26px; opacity: 0.8; }
+button.kind.variant.armed { opacity: 1; color: #ff4fd8; text-decoration: underline; }
+.plane-cost { color: #120d24; background: #7df9ff; border-radius: 14px; }
+.plane-die.can svg path { stroke: #ff4fd8; }

@@ -18,6 +18,11 @@ html, body { margin: 0; height: 100%; overflow: hidden; }
 
 .card { position: absolute; box-sizing: border-box; overflow: visible; cursor: default; }
 .card.can, .life.can, button.can { cursor: pointer; }
+.plane-die { position: absolute; width: 56px; height: 56px; }
+.plane-die.can { cursor: pointer; }
+.plane-die svg { width: 100%; height: 100%; display: block; }
+.plane-result { position: absolute; pointer-events: none; font-size: 34px; font-weight: 600; white-space: nowrap; animation: plane-result 2.6s ease-out forwards; }
+@keyframes plane-result { 0% { opacity: 0; transform: translateY(12px); } 12% { opacity: 1; transform: none; } 80% { opacity: 1; } 100% { opacity: 0; } }
 .card > .face { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; }
 .card > .face > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
 .card .frame { position: absolute; inset: 0; box-sizing: border-box; display: flex; flex-direction: column; overflow: hidden;
@@ -146,3 +151,5 @@ body { --tt: 100ms; }
 .closeup-acts .second { height: auto; min-height: 36px; line-height: 1.2; }
 /* a card that is dragged to the battlefield to play it */
 .card.dragged { position: fixed; pointer-events: none; z-index: 3000; opacity: .9; transition: none; }
+.plane-die { width: 64px; height: 64px; }
+.plane-cost { position: absolute; right: -8px; top: -6px; min-width: 26px; text-align: center; font-weight: 700; font-size: 22px; }

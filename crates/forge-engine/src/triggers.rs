@@ -430,7 +430,10 @@ impl Game {
         let lost = self.lost_triggers.iter().filter(|(o, _)| !gone && *o == now.obj).map(|(_, t)| (usize::MAX, t));
         let all = here.chain(before).chain(lost).map(|t| (t, false)).chain(gained.map(|t| (t, true)));
         for ((index, trigger), gained) in all {
-            if !wanted(trigger) || !trigger.works_in(now.zone) || unseen && trigger.zones.is_some() {
+            // chaos can ensue for a plane that is somewhere else
+            let named = matches!(w.event, Happened::Watched(TriggerType::ChaosEnsues))
+                && w.cause.under(Key::Affected).any(|t| matches!(t, Thing::Card(s) if s.obj.id == now.obj.id));
+            if !wanted(trigger) || !(trigger.works_in(now.zone) || named) || unseen && trigger.zones.is_some() {
                 continue;
             }
             let looks_back = trigger.event.looks_back();

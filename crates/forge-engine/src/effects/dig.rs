@@ -31,6 +31,8 @@ enum Take {
 #[derive(Debug)]
 struct Dig {
     who: Defined,
+    /// Whose deck: the library, or the planar deck.
+    from: Zone,
     look: Amount,
     take: Take,
     filter: Option<Filter>,
@@ -96,6 +98,8 @@ struct DigMultiple {
 #[derive(Debug)]
 struct DigUntil {
     who: Defined,
+    /// Whose deck: the library, or the planar deck.
+    from: Zone,
     until: Filter,
     amount: Amount,
     /// Stops after so many cards, or so much mana value, instead.
@@ -160,6 +164,15 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     }))
 }
 
+/// Which deck a dig looks at: the library, or the planar deck of Planechase.
+fn deck_zone(r: &Reader<'_>, key: &str) -> Lowered<Zone> {
+    match r.get(key) {
+        None | Some("Library") => Ok(Zone::Library),
+        Some("PlanarDeck") => Ok(Zone::PlanarDeck),
+        Some(other) => Err(r.bad(key, other)),
+    }
+}
+
 fn position(r: &Reader<'_>, key: &str, default: i32) -> Lowered<i32> {
     r.get(key).map_or(Ok(default), |p| p.parse().map_err(|_| r.bad(key, p)))
 }
@@ -175,6 +188,7 @@ fn dig(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
     let remembered = r.get("RememberMovedToZone").unwrap_or_default();
     let reader = Dig {
         who: aim.defined_first("You")?,
+        from: deck_zone(r, "SourceZone")?,
         look: l.amount(r.need("DigNum")?)?,
         powers: r.flag("WithDifferentPowers")?,
         take: match r.get("ChangeNum") {
@@ -237,6 +251,7 @@ fn dig_until(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
     }
     Ok(Op::Act(Arc::new(DigUntil {
         who: aim.targets_first("You")?,
+        from: deck_zone(r, "DigZone")?,
         until: l.filter(r.get("Valid").unwrap_or("Card"))?,
         amount: amount("Amount")?.unwrap_or(Amount::Fixed(1)),
         most: amount("MaxRevealed")?,
@@ -282,7 +297,7 @@ impl Act for Dig {
         // Forge keeps using the last chooser for the players after that
         let mut chooser = ctx.you;
         for p in g.defined_players(&self.who, ctx, steps) {
-            let mut top = g.player(p).library.clone();
+            let mut top = g.deck_of(p, self.from);
             if self.from_bottom {
                 top.reverse();
             }
@@ -546,7 +561,7 @@ impl DigUntil {
             return Ok(());
         }
         let (mut found, mut revealed, mut left) = (Vec::new(), Vec::new(), total);
-        for id in g.player(p).library.iter().take(most).copied().collect::<Vec<_>>() {
+        for id in g.deck_of(p, self.from).into_iter().take(most) {
             revealed.push(id);
             if let Some(left) = &mut left {
                 *left -= mana_value(&g.snap(id));
@@ -574,7 +589,7 @@ impl DigUntil {
         let shuffle = self.shuffle && (!self.shuffle_if_none || found.is_empty());
         let same_place = self.rest_to.map(|(z, _)| z) == self.found_to.map(|(z, _)| z);
         // Forge moves everything one by one if it all ends up in the same zone
-        let together = self.found_to.is_some() && same_place;
+        let together = self.found_to.is_some() && same_place && self.from == Zone::Library;
         if let Some((mut to, position)) = self.found_to {
             let mut moving = Vec::new();
             for id in if together { revealed.clone() } else { found.clone() } {

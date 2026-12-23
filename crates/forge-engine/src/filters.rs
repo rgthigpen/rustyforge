@@ -134,8 +134,18 @@ pub enum Fact {
     /// About players: the source attacked them this turn.
     AttackedBySource,
     CreatedToken,
+    /// About players: what is counted of them compares so with this. Java: `Condition` in `PlayerProperty`.
+    PlayerIs {
+        what: crate::rules::PlayerTrait,
+        cmp: Cmp,
+        to: Amount,
+    },
     /// It dealt combat damage this turn to something like this.
     Hit(Filter),
+    /// It dealt combat damage to something in this combat.
+    HitThisCombat,
+    /// About players: one of these dealt them combat damage in this combat.
+    HitThisCombatBy(Defined),
     /// About players: an opponent of all of these.
     OpponentOf(Defined),
     /// Has one of these creature types.
@@ -261,6 +271,8 @@ impl Lower<'_> {
                     Fact::Blocks { by_it: true, what: self.filter(f)? }
                 } else if let Some(f) = name.strip_prefix("blockedByValidThisTurn ") {
                     Fact::Blocks { by_it: false, what: self.filter(f)? }
+                } else if name == "dealtCombatDamageThisCombat" {
+                    Fact::HitThisCombat
                 } else if let Some(f) = name.strip_prefix("dealtCombatDamageThisTurn ") {
                     Fact::Hit(self.filter(f)?)
                 } else if let Some(d) = name.strip_prefix("attacking ") {
@@ -355,7 +367,13 @@ impl Game {
             | Fact::OpponentOf(_)
             | Fact::Compared { .. }
             | Fact::HitBy { .. }
+            | Fact::HitThisCombatBy(_)
+            | Fact::PlayerIs { .. }
             | Fact::AttackedBySource => false,
+            Fact::HitThisCombat => self.combat_damage_this_turn
+                [self.combat_mark.min(self.combat_damage_this_turn.len())..]
+                .iter()
+                .any(|(s, ..)| s.obj == card.obj),
             Fact::CreatedToken => (card.token || self.card(card.obj.id).token_card) && card.cast.is_none(),
             Fact::Hit(f) => {
                 let hits = self.combat_damage_this_turn.iter().filter(|(s, ..)| s.obj == card.obj);

@@ -71,8 +71,14 @@ impl Library {
         Ok(Self::of(cards, tokens))
     }
 
-    pub fn of(cards: CardDb, tokens: HashMap<String, Entry>) -> Self {
+    pub fn of(cards: CardDb, mut tokens: HashMap<String, Entry>) -> Self {
         let types = cards.types.clone();
+        // what every player of Planechase has, which no script of Forge's has
+        let (raw, problems) = forge_cards::script::RawCard::parse(crate::planechase::PLANAR_DICE);
+        let (card, more) = forge_cards::compile::compile(&raw, &types, |_| None);
+        let path = std::path::PathBuf::from("planar_dice.txt");
+        let entry = Entry { path, raw, card, problems: [problems, more].concat(), printed: Default::default() };
+        tokens.insert("planar_dice".to_owned(), entry);
         Self(Arc::new(Shelf {
             tokens,
             types,

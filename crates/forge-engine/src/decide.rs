@@ -384,6 +384,11 @@ pub trait Agent {
     fn settled(&mut self, _game: &Game, _decision: &Decision, _answer: &[usize]) {}
 
     /// The result of a die with this many sides, or `None` to leave it to the engine.
+    /// Which side of the planar die comes up for this player, 0 to 5: 0 is the planeswalker symbol, 1 the chaos symbol.
+    fn planar_die(&mut self, _game: &Game, _player: PlayerId) -> Option<usize> {
+        None
+    }
+
     fn die(&mut self, _game: &Game, _sides: i32) -> Option<i32> {
         None
     }

@@ -9,7 +9,7 @@ players, and Commander, against the computer; the terminal plays two-player game
 ## Scope
 
 In: the desktop game that `forge.sh` starts. Constructed, Commander and its variants, draft, sealed,
-the deck editor, and every card mechanic, including Adventure cards such as Bonecrusher Giant.
+the deck editor, Planechase, and every card mechanic, including Adventure cards such as Bonecrusher Giant.
 
 Out: the RPG mode that `forge-adventure.sh` starts (map, shops, bosses), Quest, Rogue Commander,
 Planar Conquest and the mobile apps.

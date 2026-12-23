@@ -731,7 +731,8 @@ pub fn simulate(
             break;
         }
         let game_seed = seed.wrapping_add(played);
-        let mut game = crate::setup::game(&world.library, Game::Duel, players.clone(), &world.cards, game_seed, false)?;
+        let mut game =
+            crate::setup::game(&world.library, Game::Duel, players.clone(), &world.cards, game_seed, false, false)?;
         let mut agents: Vec<Box<dyn Agent>> = (0..2)
             .map(|i| {
                 Box::new(forge_ai::Ai::new(game_seed.wrapping_add(i)).unplanned().without_playouts()) as Box<dyn Agent>

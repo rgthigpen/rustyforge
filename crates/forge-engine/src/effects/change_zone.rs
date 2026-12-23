@@ -1435,7 +1435,8 @@ impl Game {
 
     /// Java: `SpellAbilityEffect.handleExiledWith`.
     fn exiling_with(&self, o: Obj, to: Zone) -> Option<Obj> {
-        let here = self.is_current(o) && matches!(self.card(o.id).zone, Zone::Battlefield | Zone::Stack);
+        let here =
+            self.is_current(o) && matches!(self.card(o.id).zone, Zone::Battlefield | Zone::Stack | Zone::Command);
         (to == Zone::Exile && here).then_some(o)
     }
 

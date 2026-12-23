@@ -25,7 +25,12 @@ pub(crate) fn after_move(known: u32, from: Zone, to: Zone, owner: PlayerId) -> u
     match to {
         Zone::Hand => before | bit(owner),
         Zone::Library => before,
-        Zone::AttractionDeck | Zone::ContraptionDeck | Zone::Sideboard | Zone::Nowhere | Zone::StickerSheets => 0,
+        Zone::AttractionDeck
+        | Zone::ContraptionDeck
+        | Zone::PlanarDeck
+        | Zone::Sideboard
+        | Zone::Nowhere
+        | Zone::StickerSheets => 0,
         _ => ALL,
     }
 }

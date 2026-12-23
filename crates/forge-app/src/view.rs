@@ -83,6 +83,7 @@ impl<'a> Eyes<'a> {
         let c = self.game.card(id);
         let down = c.face.is_down() || c.rules.name.is_empty();
         match c.zone {
+            Zone::PlanarDeck => self.shown(id),
             Zone::Hand | Zone::Library => c.owner == self.me && c.zone == Zone::Hand || self.shown(id),
             Zone::Exile => !down || self.shown(id),
             Zone::Battlefield | Zone::Stack => !down || c.controller == self.me || self.shown(id),
@@ -146,6 +147,10 @@ impl<'a> Eyes<'a> {
         }
         if c.token {
             out.insert("token".into(), json!(true));
+        }
+        // planes and phenomena lie on their side
+        if rules.is_planar() {
+            out.insert("wide".into(), json!(true));
         }
         if down {
             out.insert("face_down".into(), json!(true));
@@ -283,6 +288,8 @@ impl<'a> Eyes<'a> {
             .iter()
             // Java draws no `DetachedCardEffect`, which is how it keeps commanders out of hands and libraries
             .filter(|id| game.card(**id).rules.name != "Commander Effect")
+            // the planes are on the table of everybody, and the planar die is a button of its own
+            .filter(|id| !game.card(**id).rules.is_planar() && game.card(**id).rules.name != "Planar Dice")
             .map(|id| {
                 let c = game.card(*id);
                 let mut card = self.any(*id);
@@ -331,6 +338,26 @@ impl<'a> Eyes<'a> {
             "monarch": game.monarch == Some(p),
             "initiative": game.initiative == Some(p),
             "battlefield": battlefield,
+        })
+    }
+
+    /// The planes that are face up, the planar decks and the planar die, in a game of Planechase.
+    fn planes(&self) -> Value {
+        let game = self.game;
+        let up: Vec<Value> = game.active_planes().iter().map(|id| self.any(*id)).collect();
+        let decks: Vec<usize> = game.player_ids().map(|p| game.player(p).planar_deck.len()).collect();
+        // the die that this player has, which is asked about as a card
+        let die = game.player(self.me).command.iter().find(|id| game.card(**id).rules.name == "Planar Dice");
+        let last = game.last_planar.map(|(who, result, n)| json!({ "who": who.0, "result": result.name(), "n": n }));
+        json!({
+            "up": up,
+            "controller": game.active_planes().first().map(|id| game.card(*id).controller.0),
+            "decks": decks,
+            "die": die.map(|id| self.num(*id)),
+            // the dice of the others can be used by this player too, as Forge has it, and are not drawn
+            "dice": game.player_ids().filter_map(|p| game.player(p).command.iter().find(|id| game.card(**id).rules.name == "Planar Dice")).map(|id| self.num(*id)).collect::<Vec<_>>(),
+            "rolls": game.planar_rolls,
+            "last": last,
         })
     }
 
@@ -455,6 +482,9 @@ fn board_in(eyes: &Eyes, priority: Option<PlayerId>) -> Value {
     if game.resolving_item.is_some() {
         board["resolving"] = eyes.resolving();
     }
+    if game.planechase {
+        board["planes"] = eyes.planes();
+    }
     board
 }
 
@@ -520,6 +550,11 @@ fn way(game: &Game, c: &Choice) -> Option<String> {
             other => words(&format!("{other:?}")),
         },
         // what it costs in mana and taps, and then what it does
+        // the cost of the planar die is one more for each time it was rolled this turn
+        Choice::Activate(id, i) if game.rolls_planar_die(*id, *i) => {
+            let cost = if game.planar_rolls > 0 { format!("{{{}}} ", game.planar_rolls) } else { String::new() };
+            format!("{cost}Roll the planar die")
+        }
         Choice::Activate(id, i) => match game.card(*id).rules.activated.get(*i) {
             Some(a) => {
                 let mut cost = mana_text(&a.cost.mana);

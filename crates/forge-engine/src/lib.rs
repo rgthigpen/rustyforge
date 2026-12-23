@@ -42,6 +42,7 @@ pub mod mana;
 pub mod mechanics;
 pub mod mulligan;
 mod pay;
+pub mod planechase;
 pub mod players;
 mod poison;
 pub mod protection;

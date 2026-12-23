@@ -111,6 +111,7 @@ impl Game {
                 command: player.command,
                 attraction_deck: player.attraction_deck,
                 contraption_deck: player.contraption_deck,
+                planar_deck: player.planar_deck,
                 sheets: player.sheets,
                 junkyard: player.junkyard,
                 commanders: player.commanders,

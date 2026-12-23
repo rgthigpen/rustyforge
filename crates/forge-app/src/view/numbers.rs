@@ -148,6 +148,7 @@ impl Numbers {
                 }
                 Zone::AttractionDeck
                 | Zone::ContraptionDeck
+                | Zone::PlanarDeck
                 | Zone::StickerSheets
                 | Zone::Sideboard
                 | Zone::Nowhere => Mode::Hidden,

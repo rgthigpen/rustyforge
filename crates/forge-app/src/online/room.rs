@@ -37,6 +37,8 @@ pub struct Config {
     pub format: String,
     /// One, three or five games.
     pub games: u32,
+    /// A game of Planechase: everybody has a planar deck.
+    pub planechase: bool,
     /// Seats of people, and the computers that fill the other seats, by AI name.
     pub people: usize,
     pub computers: Vec<String>,
@@ -355,6 +357,7 @@ impl Room {
         RoomView {
             kind: self.cfg.kind.key().to_owned(),
             format: self.cfg.format.clone(),
+            planechase: self.cfg.planechase,
             games: self.cfg.games,
             played: self.played,
             wins: self.wins.clone(),
@@ -882,6 +885,14 @@ impl Room {
         Ok(())
     }
 
+    /// Whether the game is one of Planechase.
+    pub fn set_planechase(&mut self, on: bool) -> Result<(), String> {
+        self.in_lobby()?;
+        self.cfg.planechase = on;
+        self.broadcast();
+        Ok(())
+    }
+
     /// One, three or five games.
     pub fn set_games(&mut self, games: u32) -> Result<(), String> {
         self.in_lobby()?;
@@ -1097,6 +1108,7 @@ impl Room {
             seed: 0,
             online: true,
             planning: self.cfg.settings.planning,
+            planechase: self.cfg.planechase,
             live: Arc::clone(&self.live),
             stop: Arc::clone(&self.stop),
             spy: self.cfg.spy.clone(),

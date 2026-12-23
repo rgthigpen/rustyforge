@@ -294,7 +294,9 @@ impl Game {
     pub(crate) fn bless(&mut self) {
         for p in self.alive() {
             let own = |g: &Self, id: &CardId| g.card(*id).controller == p;
-            let ascends = self.battlefield.iter().any(|id| own(self, id) && self.has(*id, Kw::Ascend));
+            // a plane that is face up counts too. Java: `CardFactoryUtil`, `Ascend` for `card.isPlane()`
+            let planes = self.active_planes().iter();
+            let ascends = self.battlefield.iter().chain(planes).any(|id| own(self, id) && self.has(*id, Kw::Ascend));
             if ascends && !self.player(p).standing.blessed {
                 self.try_bless(p);
             }

@@ -100,6 +100,7 @@ const UNREAD: &[(&str, &str)] = &[
     // `Charm` reads what each of its modes costs
     ("", "Pawprint"),
     // `TokenEffect` and `ImmediateTriggerEffect` never ask for these
+    ("DigUntil", "ValidPlayer"),
     ("Token", "Destination"),
     ("Token", "EffectZone"),
     ("ImmediateTrigger", "Defined"),
@@ -540,6 +541,10 @@ impl<'a> Lower<'a> {
                 .map(|(_, v)| v.attraction_lights.clone())
                 .filter(|l| !l.is_empty())
                 .collect(),
+            roll_hint: match f.svars.get("AIRollPlanarDieParams") {
+                Some(SVar::Text(text)) => Some(Arc::from(text.as_str())),
+                _ => None,
+            },
             ..CardRules::default()
         }
     }
@@ -553,7 +558,7 @@ impl<'a> Lower<'a> {
             ) || mentions(f, "Count$Presence_");
         for t in &f.types.core {
             use CoreType as T;
-            if matches!(t, T::Conspiracy | T::Phenomenon | T::Plane | T::Scheme | T::Vanguard) {
+            if matches!(t, T::Conspiracy | T::Scheme | T::Vanguard) {
                 missing.push(format!("type {t}"));
             }
         }
@@ -1037,10 +1042,20 @@ impl<'a> Lower<'a> {
                 | (Some(ReplacementType::LifeReduced | ReplacementType::CopySpell), "Amount")
                 | (Some(ReplacementType::AddCounter), "CounterNum")
                 | (Some(ReplacementType::CreateToken), "TokenNum")
-                | (Some(ReplacementType::RollDice | ReplacementType::DrawCards | ReplacementType::Mill), "Number")
+                | (
+                    Some(
+                        ReplacementType::RollDice
+                        | ReplacementType::RollPlanarDice
+                        | ReplacementType::DrawCards
+                        | ReplacementType::Mill,
+                    ),
+                    "Number",
+                )
                 | (Some(ReplacementType::Scry | ReplacementType::Proliferate), "Num")
                 | (Some(ReplacementType::PayLife), "Amount") => count(Count::Replaced),
-                (Some(ReplacementType::RollDice), "Ignore") => count(Count::IgnoredRolls),
+                (Some(ReplacementType::RollDice | ReplacementType::RollPlanarDice), "Ignore") => {
+                    count(Count::IgnoredRolls)
+                }
                 _ => Err(missing()),
             },
             "TriggerRemembered" if self.recalls => match e.body.as_str() {
@@ -1161,10 +1176,16 @@ impl<'a> Lower<'a> {
             "TotalCommanderCastFromCommandZone" => of(PlayerTrait::CommanderCasts),
             "LandsPlayed" => of(PlayerTrait::LandsPlayed),
             "AttractionsVisitedThisTurn" => of(PlayerTrait::AttractionsVisited),
+            _ if rest.starts_with("PlaneswalkedToThisTurn ") => {
+                of(PlayerTrait::Planeswalked(rest["PlaneswalkedToThisTurn ".len()..].to_owned()))
+            }
             "CardsDrawn" => of(PlayerTrait::Drawn),
             "RingTemptedYou" => of(PlayerTrait::Tempted),
             "SVarAmount" => of(PlayerTrait::Stored),
             "CardsDiscardedThisTurn" => of(PlayerTrait::Discarded),
+            _ if rest.starts_with("Counters.") && !matches!(rest, "Counters.POISON" | "Counters.RAD") => {
+                counter_kind(&rest["Counters.".len()..]).and_then(|k| of(PlayerTrait::Counters(k)))
+            }
             "Counters.POISON" => of(PlayerTrait::Counters(crate::poison::poison())),
             "Counters.RAD" => of(PlayerTrait::Counters(crate::poison::rad())),
             "CreaturesInPlay" => {
@@ -1838,6 +1859,25 @@ impl<'a> Lower<'a> {
             "VenturedThisTurn" => Prop::Ventured,
             "BeenAttackedThisCombat" => Prop::Attacked,
             "attackedBySourceThisTurn" => Prop::Fact(Fact::AttackedBySource),
+            _ if name.starts_with("Condition") => {
+                let (head, stat) = name.split_once(' ').ok_or_else(|| format!("filter player {name}"))?;
+                let (cmp, calc) = match head.strip_prefix("Condition").filter(|c| !c.is_empty()) {
+                    Some(c) => (c[..2].to_owned(), c[2..].to_owned()),
+                    None => ("GE".to_owned(), "1".to_owned()),
+                };
+                let (cmp, to) = self.compare(&format!("{cmp}{calc}"))?;
+                let what = match self.player_count(Defined::You, false, stat) {
+                    Some(Ok(Amount::Count(c))) => match *c {
+                        Count::OfPlayers(_, _, what) => what,
+                        _ => return Err(format!("filter player {head}")),
+                    },
+                    _ => return Err(format!("filter player {head}")),
+                };
+                Prop::Fact(Fact::PlayerIs { what, cmp, to })
+            }
+            _ if name.starts_with("wasDealtCombatDamageThisCombatBy ") => Prop::Fact(Fact::HitThisCombatBy(
+                self.defined(name["wasDealtCombatDamageThisCombatBy ".len()..].trim())?,
+            )),
             _ if name.starts_with("wasDealtCombatDamageThisTurnBy") => {
                 let by = name["wasDealtCombatDamageThisTurnBy".len()..].trim();
                 let (by, compare) = by.rsplit_once(' ').unwrap_or((by, "GE1"));
@@ -1989,6 +2029,7 @@ impl<'a> Lower<'a> {
             "ImprintedOwner" => owner(Defined::Imprinted),
             "ExiledWith" => Defined::ExiledWith,
             "TopOfLibrary" => Defined::TopOfLibrary(Box::new(Amount::Fixed(1))),
+            "EachTopLibrary" => Defined::EachTopLibrary,
             "BottomOfLibrary" => Defined::BottomOfLibrary,
             "TopThirdOfLibrary" => Defined::TopThird { down: false },
             "TopThirdRoundedDownOfLibrary" => Defined::TopThird { down: true },
@@ -2163,6 +2204,7 @@ impl<'a> Lower<'a> {
             "TriggeredPlayer" | "TriggeredActivator" => Defined::TriggerPlayer,
             "TriggeredDefendingPlayer" => Defined::DefendingPlayer,
             "DefendingPlayer" => Defined::AttackedBySource,
+            "AttackingPlayer" => Defined::AttackingPlayer,
             "TriggeredAttackerController" if blocks => controller(Defined::TriggerTarget),
             "TriggeredAttackerController" => controller(Defined::TriggerCard),
             "TriggeredAttackerOwner" if !blocks => owner(Defined::TriggerCard),
@@ -4541,6 +4583,7 @@ pub(crate) fn zone(name: &str) -> Lowered<Zone> {
         "Stack" => Zone::Stack,
         "AttractionDeck" => Zone::AttractionDeck,
         "ContraptionDeck" => Zone::ContraptionDeck,
+        "PlanarDeck" => Zone::PlanarDeck,
         "Command" => Zone::Command,
         "Sideboard" => Zone::Sideboard,
         _ => return Err(format!("zone {name}")),

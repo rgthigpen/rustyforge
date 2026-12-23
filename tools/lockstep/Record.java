@@ -203,6 +203,7 @@ public final class Record {
                             : line.equalsIgnoreCase("[Commander]") ? DeckSection.Commander
                             : line.equalsIgnoreCase("[Attractions]") ? DeckSection.Attractions
                             : line.equalsIgnoreCase("[Contraptions]") ? DeckSection.Contraptions
+                            : line.equalsIgnoreCase("[Planes]") ? DeckSection.Planes
                             : line.equalsIgnoreCase("[Sideboard]") ? DeckSection.Sideboard
                             : line.equalsIgnoreCase("[Stickers]") ? DeckSection.Stickers : null;
                 } else if (section != null && !line.isBlank()) {
@@ -255,13 +256,22 @@ public final class Record {
         recorder.draws = new Draws(seed, recorder);
         MyRandom.setRandom(recorder.draws);
         GameRules rules = new GameRules(type);
-        rules.setAppliedVariants(EnumSet.of(type));
+        // a deck with planes is one of Planechase
+        boolean planechase = decks.stream().anyMatch(d -> d.has(DeckSection.Planes));
+        EnumSet<GameType> variants = EnumSet.of(type);
+        if (planechase) {
+            variants.add(GameType.Planechase);
+        }
+        rules.setAppliedVariants(variants);
         List<RegisteredPlayer> players = new ArrayList<>();
         for (int i = 0; i < decks.size(); i++) {
             // in mixed games they take turns at being the random one
             boolean random = decides.equals("random") || decides.equals("mixed") && (seed + i) % 2 == 0;
             Random dice = random ? new Random(seed * 31 + i) : null;
-            RegisteredPlayer player = type == GameType.Commander ? RegisteredPlayer.forCommander(decks.get(i)) : new RegisteredPlayer(decks.get(i));
+            RegisteredPlayer player = planechase
+                    ? RegisteredPlayer.forVariants(decks.size(), variants, decks.get(i), null, false,
+                            decks.get(i).has(DeckSection.Planes) ? decks.get(i).get(DeckSection.Planes).toFlatList() : List.of(), null)
+                    : type == GameType.Commander ? RegisteredPlayer.forCommander(decks.get(i)) : new RegisteredPlayer(decks.get(i));
             if (HAND > 0) {
                 player.setStartingHand(HAND);
             }
@@ -604,6 +614,15 @@ public final class Record {
                     for (Card c : p.getCardsIn(ZoneType.Battlefield)) {
                         line("card", c.getId(), who(p), c.getName(), "Battlefield");
                     }
+                    // the planar deck as it is once the first plane is face up, and that plane
+                    for (Card c : p.getCardsIn(ZoneType.PlanarDeck)) {
+                        line("card", c.getId(), who(p), c.getName(), "PlanarDeck");
+                    }
+                    for (Card c : p.getCardsIn(ZoneType.Command)) {
+                        if (c.isPlane() || c.isPhenomenon()) {
+                            line("card", c.getId(), who(p), c.getName(), "PlaneUp");
+                        }
+                    }
                     for (ZoneType z : List.of(ZoneType.ContraptionDeck, ZoneType.StickerSheets, ZoneType.Sideboard)) {
                         for (Card c : p.getCardsIn(z)) {
                             line("card", c.getId(), who(p), c.getName(), z);
@@ -614,6 +633,9 @@ public final class Record {
                         line("card", c.getId(), who(p), c.getName(), "AttractionDeck",
                                 c.getAttractionLights().stream().sorted().map(String::valueOf).collect(Collectors.joining(",")));
                     }
+                }
+                if (game.getActivePlanes() != null) {
+                    line("planechase");
                 }
                 line("writes", "effects");
                 line("version", 2);
@@ -655,6 +677,15 @@ public final class Record {
                         ids(p.getCardsIn(ZoneType.AttractionDeck)), ids(p.getCardsIn(ZoneType.Junkyard)),
                         ids(p.getCardsIn(ZoneType.ContraptionDeck)), ids(p.getCardsIn(ZoneType.StickerSheets)),
                         ids(p.getCardsIn(ZoneType.Sideboard)));
+            }
+            if (game.getActivePlanes() != null) {
+                // who has which plane face up, and what is left in each planar deck
+                line("planes", ids(game.getActivePlanes()));
+                for (Player p : game.getRegisteredPlayers()) {
+                    if (!p.hasLost()) {
+                        line("planardeck", who(p), ids(p.getCardsIn(ZoneType.PlanarDeck)));
+                    }
+                }
             }
             for (Player p : game.getPlayers()) {
                 if (!p.getCommanders().isEmpty()) {
@@ -892,7 +923,11 @@ public final class Record {
 
         @Subscribe
         public void rolled(GameEventRollDie e) {
-            line("die", e.sides(), e.result());
+            if (e.planar() != null) {
+                line("planar", e.planar().name());
+            } else {
+                line("die", e.sides(), e.result());
+            }
         }
 
         @Subscribe

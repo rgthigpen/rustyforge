@@ -688,7 +688,7 @@ impl Game {
         Ok(())
     }
     /// Puts a card into a zone, where it becomes something new.
-    fn put(&mut self, id: CardId, old: &Arc<Snap>, to: Zone, how: Arrival) {
+    pub(crate) fn put(&mut self, id: CardId, old: &Arc<Snap>, to: Zone, how: Arrival) {
         let (owner, prepared) = (old.owner, how.prepared);
         let from_stack = old.zone == Zone::Stack;
         if to != Zone::Battlefield {
@@ -737,7 +737,8 @@ impl Game {
         card.changes.clear();
         card.altered = false;
         // CR 123.5
-        let hidden = [Zone::Library, Zone::Hand, Zone::AttractionDeck, Zone::ContraptionDeck, Zone::Sideboard];
+        let hidden =
+            [Zone::Library, Zone::Hand, Zone::AttractionDeck, Zone::ContraptionDeck, Zone::PlanarDeck, Zone::Sideboard];
         if hidden.contains(&to) || to == Zone::Nowhere {
             card.stickers.clear();
         }
@@ -817,15 +818,15 @@ impl Game {
         for part in parts {
             // Java: `Zone.add` leaves out tokens, although they know where they went until they cease to exist
             let card = self.card(part);
-            let copy = card.prepared_by.is_some() && to == Zone::Exile;
+            let (copy, planar) = (card.prepared_by.is_some() && to == Zone::Exile, card.rules.is_planar());
             if card.token && !copy && !matches!(to, Zone::Battlefield | Zone::Stack) {
                 continue;
             }
             if let Some(list) = self.zone_list(card.owner, to) {
                 match usize::try_from(how.position) {
-                    Ok(at) if to == Zone::Library => list.insert(at.min(list.len()), part),
+                    Ok(at) if matches!(to, Zone::Library | Zone::PlanarDeck) => list.insert(at.min(list.len()), part),
                     // commanders come before everything else there
-                    _ if to == Zone::Command => list.insert(0, part),
+                    _ if to == Zone::Command && !planar => list.insert(0, part),
                     _ => list.push(part),
                 }
             }
@@ -933,7 +934,8 @@ impl Game {
 
     /// Puts abilities in line whose only trigger is how things are. Java: `TriggerType.Always`.
     pub(crate) fn state_triggers(&mut self) {
-        for id in self.battlefield.clone() {
+        // a plane that is face up has them too
+        for id in self.battlefield.iter().chain(self.active_planes()).copied().collect::<Vec<_>>() {
             let rules = Arc::clone(&self.card(id).rules);
             for trigger in rules.triggers.iter().filter(|t| t.event == Event::State) {
                 let same = |ctx: &Ctx, t: &Arc<Trigger>| ctx.source.obj.id == id && Arc::ptr_eq(t, trigger);

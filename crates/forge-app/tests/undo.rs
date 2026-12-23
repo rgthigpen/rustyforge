@@ -135,8 +135,18 @@ fn an_answer_taken_back_comes_back_as_it_was() {
             Entry { name: "Ada".into(), deck: d2, who: Who::Computer("Simple".into()) },
         ];
         let live = Arc::new(Mutex::new(settings));
-        let plan =
-            Plan { kind: Kind::Duel, entries, seed, online: false, planning: false, live, stop, spy: None, key: None };
+        let plan = Plan {
+            kind: Kind::Duel,
+            entries,
+            seed,
+            online: false,
+            planning: false,
+            planechase: false,
+            live,
+            stop,
+            spy: None,
+            key: None,
+        };
         let w = Arc::clone(&world);
         let big = std::thread::Builder::new().stack_size(64 << 20).spawn(move || play(&w, plan).map(|f| f.is_some()));
         let finished = big.unwrap().join().unwrap();
@@ -210,8 +220,18 @@ fn play_local(
         Entry { name: "Ada".into(), deck: d2, who: Who::Computer("Simple".into()) },
     ];
     let live = Arc::new(Mutex::new(settings));
-    let plan =
-        Plan { kind: Kind::Duel, entries, seed, online: false, planning: false, live, stop, spy: None, key: None };
+    let plan = Plan {
+        kind: Kind::Duel,
+        entries,
+        seed,
+        online: false,
+        planning: false,
+        planechase: false,
+        live,
+        stop,
+        spy: None,
+        key: None,
+    };
     let big = std::thread::Builder::new().stack_size(64 << 20).spawn(move || play(&world, plan).map(|f| f.is_some()));
     big.unwrap().join().unwrap() == Ok(true)
 }
