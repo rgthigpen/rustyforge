@@ -335,3 +335,19 @@ fn a_plan_made_in_the_background_is_followed_on_the_next_turn() {
     let acts = |v: &[(u32, Choice)]| v.iter().filter(|(_, c)| *c != Choice::Pass).count();
     assert_eq!(acts(&with), acts(&without));
 }
+
+/// A land is played whenever one may be, even under a measure that thinks mana is worth nothing: the measure only
+/// says which land (the user's rule).
+#[test]
+fn plays_a_land_even_when_mana_is_worth_nothing() {
+    let rates =
+        forge_ai::life::Rates { mana_short: 0.0, mana_enough: 0.0, color: 0.0, ..forge_ai::life::Rates::default() };
+    let mut p = Position::new();
+    let land = p.hand(ME, &["Mountain"])[0];
+    let mut ai = Ai::new(7).without_playouts().valuing(forge_ai::eval::Eval::Life(rates));
+    ai.planning = false;
+    let mut agents: Vec<Box<dyn Agent>> = vec![Box::new(ai), Box::new(Simple::default())];
+    let until = p.game.turn + 1;
+    p.game.resume(&mut agents, until).expect("played");
+    assert_eq!(p.zone(land), Zone::Battlefield, "{}", p.log());
+}

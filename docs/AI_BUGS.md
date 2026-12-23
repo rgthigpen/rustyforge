@@ -329,6 +329,10 @@ errors 5%). Planning is off in the benchmark unless `--planning on|wait` is give
   play-outs for combat, against the version before both: A 55.3% (51.9-58.7, 832 games) on the benchmark's decks and
   54.8% (51.4-58.2, 832) on the fresh ones (`bench/fresh`); B 24.8% (20.5-29.0), so even in Commander; C 95/95; the
   same speed as before. The scoring alone had 52.3% (50.8-53.8, 4,080) on both sets of decks.
+- A land is always played when one may be; the measure only says which (the user's rule of 2026-12-22, after fitted
+  weights that valued mana little made the AI stop playing lands): A 49.0% (46.1-51.9, 1,120 games, the sequential
+  test said no better), B 25.2% (21.0-29.5), C 96/96, 0.78x the mean decision time of the version before; the slowest
+  decisions are over the limits as they were before. Accepted as a fix of at least 48%.
 
 ## Deck building for draft and sealed
 

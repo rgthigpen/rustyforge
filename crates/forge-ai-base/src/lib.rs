@@ -477,6 +477,38 @@ impl Ai {
         }
     }
 
+    /// The land to play, if one may be played now: the one that makes the position best, played whether or not that is
+    /// better than passing.
+    fn land_to_play(&mut self, g: &Game, d: &Decision, candidates: &[&Choice]) -> Option<usize> {
+        let lands: Vec<&Choice> =
+            candidates.iter().copied().filter(|c| matches!(c, Choice::PlayLand(_) | Choice::PlayLandAs(..))).collect();
+        let me = d.player;
+        let mut best: Option<(i64, usize, Option<Pin>)> = None;
+        if lands.len() == 1 {
+            best = Some((0, d.choices.iter().position(|o| o == lands[0])?, None));
+        } else if !lands.is_empty() {
+            let seed = self.rng.below(1 << 30) as i64;
+            let stats = DeckStats::of(g, me);
+            for c in lands {
+                let Some(index) = d.choices.iter().position(|o| o == c) else { continue };
+                let Some(run) = self.run(g, me, seed, &stats, Some(c), &Pick::Usual) else { continue };
+                let pin = run.seen.as_ref().map(|s| Pin {
+                    question: s.question.clone(),
+                    choices: s.choices.clone(),
+                    answer: s.taken.clone(),
+                });
+                if best.as_ref().is_none_or(|(b, ..)| run.score > *b) {
+                    best = Some((run.score, index, pin));
+                }
+            }
+        }
+        let (_, index, pin) = best?;
+        self.actions += 1;
+        self.pin = pin;
+        self.metrics.borrow_mut().decisions += 1;
+        Some(index)
+    }
+
     fn priority(&mut self, g: &Game, d: &Decision) -> usize {
         let _t = prof::span("priority (all)");
         let started = Instant::now();
@@ -492,6 +524,8 @@ impl Ai {
         let mut seen_kinds = HashSet::new();
         let mut candidates: Vec<&Choice> =
             d.choices.iter().filter(|c| Self::kind(g, c).is_some_and(|k| seen_kinds.insert(k))).collect();
+        // every way of acting, before a plan narrows them down: a land is played from these
+        let all = candidates.clone();
         if candidates.is_empty() || self.actions >= MOST_ACTIONS {
             return pass;
         }
@@ -504,7 +538,7 @@ impl Ai {
         if self.planning && g.active == me && g.stack.is_empty() {
             match self.consult(g, d, &candidates) {
                 Consult::Normal => {}
-                Consult::Pass => return pass,
+                Consult::Pass => return self.land_to_play(g, d, &all).unwrap_or(pass),
                 Consult::Take(index, pin) => {
                     self.actions += 1;
                     self.pin = pin;
@@ -517,6 +551,16 @@ impl Ai {
                     self.metrics.borrow_mut().weighed += 1;
                 }
             }
+        }
+        // a land is always played when one may be: the measure only says which one (the user's rule, whatever the
+        // measure thinks a land is worth)
+        if let Some(index) = self.land_to_play(g, d, &all) {
+            if step == Some(index)
+                && let Some(f) = self.following.as_mut()
+            {
+                f.cursor += 1;
+            }
+            return index;
         }
         if self.quiet == Some(here) {
             return pass;
