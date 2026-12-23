@@ -2614,3 +2614,107 @@ fn homesickness_stuns_only_creatures() {
     p.run(1);
     assert_eq!((counters(&p, bears), p.game.player(ME).counters.len()), (1, 0), "{}", p.log());
 }
+
+fn tickets() -> forge_engine::rules::CounterKind {
+    forge_engine::rules::CounterKind::Named("TICKET".into())
+}
+
+fn indestructible(p: &Position, id: forge_engine::state::CardId) -> bool {
+    p.game.card(id).now.kws.has(Kw::Indestructible)
+}
+
+/// The sticker is on a Grizzly Bears on the battlefield, and the Chameleon has its ability.
+#[test]
+fn clandestine_chameleon_has_the_abilities_of_stickers_on_other_cards() {
+    let mut p = with_lands();
+    p.put(ME, Zone::StickerSheets, &["Unsanctioned Ancient Juggler"]);
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    let chameleon = p.hand(ME, &["Clandestine Chameleon"])[0];
+    p.game.player_mut(ME).counters.push((tickets(), 2));
+    let sticker = "Unsanctioned Ancient Juggler STK8: Indestructible";
+    p.moves(ME, &["cast Clandestine Chameleon", "then Grizzly Bears", &format!("then {sticker}")]);
+    p.run(1);
+    assert_eq!(p.game.card(bears).stickers.len(), 1, "{}", p.log());
+    assert!(indestructible(&p, bears) && indestructible(&p, chameleon), "{}", p.log());
+}
+
+/// A sticker on a card in the graveyard counts too.
+#[test]
+fn clandestine_chameleon_has_the_abilities_of_stickers_in_the_graveyard() {
+    let mut p = with_lands();
+    p.put(ME, Zone::StickerSheets, &["Unsanctioned Ancient Juggler"]);
+    let bears = p.put(ME, Zone::Graveyard, &["Grizzly Bears"])[0];
+    let chameleon = p.field(ME, &["Clandestine Chameleon"])[0];
+    p.hand(ME, &["Scampire"]);
+    p.game.player_mut(ME).counters.push((tickets(), 3));
+    let sticker = "Unsanctioned Ancient Juggler STK8: Indestructible";
+    p.moves(ME, &["cast Scampire", "then Grizzly Bears", &format!("then {sticker}")]);
+    p.run(1);
+    assert_eq!((p.zone(bears), p.game.card(bears).stickers.len()), (Zone::Graveyard, 1), "{}", p.log());
+    assert!(indestructible(&p, chameleon), "{}", p.log());
+}
+
+/// Nothing is gained without a sticker.
+#[test]
+fn clandestine_chameleon_alone_has_nothing() {
+    let mut p = with_lands();
+    let chameleon = p.field(ME, &["Clandestine Chameleon"])[0];
+    p.run(1);
+    assert!(!indestructible(&p, chameleon), "{}", p.log());
+}
+
+/// The sticker costs nothing, whatever X is, and the equipped creature has what is on the Equipment.
+#[test]
+fn pin_collection_gives_its_stickers_to_the_equipped_creature() {
+    let mut p = with_lands();
+    p.put(ME, Zone::StickerSheets, &["Unsanctioned Ancient Juggler"]);
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    let pins = p.hand(ME, &["Pin Collection"])[0];
+    let sticker = "Unsanctioned Ancient Juggler STK8: Indestructible";
+    p.moves(ME, &["cast Pin Collection", "4", &format!("then {sticker}")]);
+    p.moves(ME, &["use Pin Collection"]);
+    p.run(1);
+    assert_eq!(p.game.card(pins).stickers.len(), 1, "{}", p.log());
+    assert!(p.game.player(ME).counters.iter().all(|(k, n)| *k != tickets() || *n == 0), "{}", p.log());
+    // it has its own sticker as well
+    assert!(indestructible(&p, pins) && indestructible(&p, bears), "{}", p.log());
+    assert_eq!((p.game.card(bears).now.power, p.game.card(bears).now.toughness), (3, 3), "{}", p.log());
+}
+
+/// A sticker that costs four tickets is not there for X = 3.
+#[test]
+#[should_panic(expected = "never happened")]
+fn pin_collection_does_not_offer_stickers_that_cost_more_than_x() {
+    let mut p = with_lands();
+    p.put(ME, Zone::StickerSheets, &["Unsanctioned Ancient Juggler"]);
+    p.hand(ME, &["Pin Collection"]);
+    p.moves(ME, &["cast Pin Collection", "3", "then Unsanctioned Ancient Juggler STK8: Indestructible"]);
+    p.run(1);
+}
+
+/// One die is rolled twice as it enters, without the Whacker doing anything yet. Then it trades the result of the
+/// die that Chicken à la King rolls.
+#[test]
+fn the_squirrel_whacker_trades_a_die_for_power_or_toughness() {
+    let game = |answers: &[&str]| {
+        let mut p = with_lands();
+        let whacker = p.hand(ME, &["Vedalken Squirrel-Whacker"])[0];
+        p.field(ME, &["Chicken à la King", "Storm Crow"]);
+        p.moves(ME, &["cast Vedalken Squirrel-Whacker"]);
+        p.run(1);
+        p.moves(ME, &[&["use Chicken à la King"], answers].concat());
+        p.run(2);
+        (whacker, p)
+    };
+    let (whacker, p) = game(&[]);
+    let size = p.game.card(whacker).now.own_size;
+    let log = p.log();
+    let at = log.rfind(" rolls ").expect("a die is rolled") + " rolls ".len();
+    let n: i32 = log[at..=at].parse().expect("one die");
+    assert!(!log.contains("exchanged"), "{log}");
+    for (side, then) in [("power", (n, size.1)), ("toughness", (size.0, n))] {
+        let (whacker, p) = game(&[&format!("then {n}"), &format!("then {side}")]);
+        assert_eq!(p.game.card(whacker).now.own_size, then, "{}", p.log());
+        assert!(p.log().contains(&format!("{n} is exchanged with its base {side}")), "{}", p.log());
+    }
+}

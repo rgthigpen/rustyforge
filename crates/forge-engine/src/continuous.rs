@@ -76,8 +76,15 @@ impl<'a> Lower<'a> {
         };
         let abilities = self.static_abilities(r)?;
         let copied_from = || r.get("GainsAbilitiesOfZones").map_or(Ok(vec![Zone::Battlefield]), zone_list);
-        // `GainsStickerAbilitiesOf` has no place here. Java makes new triggers every time it looks at static
-        // abilities, and all of them trigger: `StaticAbilityContinuous.applyContinuousAbility`
+        let stickers = match (r.get("GainsStickerAbilitiesOfDefined"), r.get("GainsStickerAbilitiesOf")) {
+            (Some(d), _) => {
+                // Java does not look at the zones for a defined card
+                r.get("GainsAbilitiesOfZones");
+                Some(CopiedFrom::Defined(self.defined(d)?))
+            }
+            (None, Some(f)) => Some(CopiedFrom::Cards(self.filter(f)?, copied_from()?)),
+            (None, None) => None,
+        };
         let (defined, theirs) = (r.get("GainsAbilitiesOfDefined"), r.get("GainsAbilitiesOf"));
         let triggers = r.get("GainsTriggerAbsOf");
         let copies = if defined.or(theirs).or(triggers).is_none() {
@@ -145,6 +152,7 @@ impl<'a> Lower<'a> {
             },
             abilities,
             copies,
+            stickers,
             shared: self.shared_keywords(r, "AddKeyword")?,
             by_number: match (r.get("CalcKeywordN"), r.peek("AddKeyword")) {
                 (None, _) => None,

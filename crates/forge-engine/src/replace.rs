@@ -354,6 +354,8 @@ pub struct Rolling {
     pub ignored: i32,
     /// Who chooses results that do not count either, and how many.
     pub chosen: Vec<(PlayerId, i32)>,
+    /// Cards whose base power or toughness their controller may exchange with a result (Java: `DicePTExchanges`).
+    pub swaps: Vec<CardId>,
 }
 
 /// What is about to happen.

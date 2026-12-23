@@ -22,6 +22,8 @@ enum Change {
     Ignored(Amount),
     /// This player chooses some that do not count.
     Chosen(Defined, Amount),
+    /// This card may exchange one result with its base power or toughness.
+    Swaps(Defined),
 }
 
 /// Java: `ReplaceDamageEffect`.
@@ -93,6 +95,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>) -> Lowered<Optio
                 "Map" if name == "IgnoreChosen" && event == T::RollDice => {
                     Change::Chosen(l.defined(r.need("VarKey")?)?, l.amount(value)?)
                 }
+                "CardSet" if name == "DicePTExchanges" && event == T::RollDice => Change::Swaps(l.defined(value)?),
                 "Card" | "Player" | "GameEntity" if name == "Affected" => Change::Affected(l.defined(value)?),
                 kind => return Err(format!("value ReplaceEffect VarName$ {name} VarType$ {kind}")),
             })
@@ -146,6 +149,16 @@ impl Act for Change {
                 if let Some(Attempt { what: What::Roll(r), .. }) = ctx.attempt.as_deref_mut() {
                     r.chosen.retain(|(p, _)| !who.contains(p));
                     r.chosen.extend(who.into_iter().map(|p| (p, n)));
+                }
+            }
+            Self::Swaps(card) => {
+                // Java adds the first one to a set
+                let first = g.defined_cards(card, ctx, steps).first().map(|o| o.id);
+                let attempt = ctx.attempt.as_deref_mut();
+                if let (Some(Attempt { what: What::Roll(r), .. }), Some(id)) = (attempt, first)
+                    && !r.swaps.contains(&id)
+                {
+                    r.swaps.push(id);
                 }
             }
             Self::Nothing => {}

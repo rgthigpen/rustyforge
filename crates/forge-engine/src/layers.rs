@@ -12,7 +12,7 @@ use forge_cards::types::{TypeChange, TypeLine};
 use forge_cards::{CoreType, Supertype};
 
 use crate::cost::{Bill, Of};
-use crate::effects::stickers::renamed;
+use crate::effects::stickers::{StickerKind, renamed};
 use crate::lasting::Until;
 use crate::log::Kind;
 use crate::lower::{activated, simple};
@@ -264,6 +264,8 @@ pub struct Modifiers {
     pub colors: Option<ColorChange>,
     pub abilities: Option<Arc<AbilityChange>>,
     pub copies: Option<CopiedAbilities>,
+    /// All abilities of the ability stickers on these cards. Java: `GainsStickerAbilitiesOf`.
+    pub stickers: Option<CopiedFrom>,
     pub shared: Option<SharedKeywords>,
     /// Instead one of these, by a number that is worked out each time. Java: `CalcKeywordN`.
     pub by_number: Option<(Amount, Vec<Arc<AbilityChange>>)>,
@@ -418,7 +420,11 @@ impl Modifiers {
             Layer::Types => self.types.is_some(),
             Layer::Colors => self.colors.is_some(),
             Layer::Abilities => {
-                self.abilities.is_some() || self.copies.is_some() || self.shared.is_some() || self.by_number.is_some()
+                self.abilities.is_some()
+                    || self.copies.is_some()
+                    || self.stickers.is_some()
+                    || self.shared.is_some()
+                    || self.by_number.is_some()
             }
             Layer::Characteristic => cda && (self.set_power.is_some() || self.set_toughness.is_some()),
             Layer::SetSize => !cda && (self.set_power.is_some() || self.set_toughness.is_some()),
@@ -1387,9 +1393,17 @@ impl Game {
                     }
                     None => match &m.abilities {
                         Some(change) => self.given_by(change, self.obj(l.host)),
-                        None if m.shared.is_some() || m.by_number.is_some() => Arc::default(),
+                        None if m.shared.is_some() || m.by_number.is_some() || m.stickers.is_some() => Arc::default(),
                         None => return,
                     },
+                };
+                let change = match &m.stickers {
+                    Some(from) => {
+                        let mut change = AbilityChange::clone(&change);
+                        self.sticker_abilities(from, &self.ctx(l.host), &mut change.gain);
+                        Arc::new(change)
+                    }
+                    None => change,
                 };
                 let change = match &m.by_number {
                     Some((n, each)) => {
@@ -1482,6 +1496,24 @@ impl Game {
             }
         }
         gain
+    }
+
+    /// What the ability stickers on some cards give. Java: `StaticAbilityContinuous.cardsGainedFrom`, which does not
+    /// look at the zones for a defined card, and what is done with each of its `AppliedSticker`s.
+    fn sticker_abilities(&self, from: &CopiedFrom, ctx: &Ctx, gain: &mut Gained) {
+        let cards: Vec<CardId> = match from {
+            CopiedFrom::Cards(filter, zones) => {
+                let there = zones.iter().flat_map(|z| self.cards_in(*z)).map(|id| self.look(id));
+                there.filter(|card| self.matches(filter, card, ctx)).map(|card| card.obj.id).collect()
+            }
+            CopiedFrom::Defined(d) => self.defined_cards(d, ctx, &[]).into_iter().map(|o| o.id).collect(),
+        };
+        for id in cards {
+            let stickers = self.card(id).stickers.iter().map(|s| &s.sticker);
+            for change in stickers.filter(|s| s.kind == StickerKind::Ability).filter_map(|s| s.gain.as_ref()) {
+                gain.add(change.gain.clone());
+            }
+        }
     }
 
     fn copy_abilities(&self, copies: &CopiedAbilities, ctx: &Ctx, gain: &mut Gained) {

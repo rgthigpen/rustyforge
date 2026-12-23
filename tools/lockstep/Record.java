@@ -64,6 +64,7 @@ import forge.game.event.EventValueChangeType;
 import forge.game.event.GameEventFlipCoin;
 import forge.game.event.GameEventManaPool;
 import forge.game.event.GameEventPlayerPriority;
+import forge.game.ability.effects.RollDiceEffect;
 import forge.game.event.GameEventRollDie;
 import forge.game.event.GameEventShuffle;
 import forge.game.event.GameEventSpellAbilityCast;
@@ -1021,6 +1022,26 @@ public final class Record {
         @Override
         public Integer chooseRollToIgnore(List<Integer> rolls) {
             return chose(null, "number", new int[] { rolls.size(), 1, 1 }, () -> super.chooseRollToIgnore(rolls), n -> n);
+        }
+
+        /** Which result, by its place in the list that Java was given, as two can be the same. */
+        @Override
+        public RollDiceEffect.DieRollResult chooseRollToSwap(List<RollDiceEffect.DieRollResult> rolls) {
+            RollDiceEffect.DieRollResult r = super.chooseRollToSwap(rolls);
+            if (!rolls.isEmpty()) {
+                out.line("choose", Recorder.who(player), 0, "number", r == null ? "" : r.getModifiedValue(), r == null ? "" : rolls.indexOf(r));
+                of(rolls.size(), 0, 1);
+            }
+            return r;
+        }
+
+        /** Yes is power. */
+        @Override
+        public String chooseRollSwapValue(List<String> swapChoices, Integer currentResult, int power, int toughness) {
+            String s = super.chooseRollSwapValue(swapChoices, currentResult, power, toughness);
+            out.line("choose", Recorder.who(player), 0, "binary", s == null ? "" : swapChoices.indexOf(s) == 0 ? "yes" : "no");
+            of(swapChoices.size(), 0, 1);
+            return s;
         }
 
         @Override

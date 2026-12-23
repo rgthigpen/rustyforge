@@ -1992,3 +1992,37 @@ Types:Instant
 A:SP$ Draw | NumCards$ 2 | ValidTgts$ Player | SubAbility$ DBTap | SpellDescription$ Target player draws two cards. Tap up to two target creatures. Put a stun counter on each of them. (If a permanent with a stun counter would become untapped, remove one from it instead.)
 SVar:DBTap:DB$ Tap | TargetMin$ 0 | TargetMax$ 2 | ValidTgts$ Creature | SubAbility$ DBPutCounter
 SVar:DBPutCounter:DB$ PutCounter | Defined$ TargetedCard | CounterType$ STUN | CounterNum$ 1
+
+Name:Clandestine Chameleon
+ManaCost:3 G
+Types:Creature Lizard Guest
+PT:4/3
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigTicket | TriggerDescription$ When CARDNAME enters, you get {TK}{TK}, then you may put a sticker on a nonland permanent you own.
+SVar:TrigTicket:DB$ PutCounter | Defined$ You | CounterType$ TICKET | CounterNum$ 2 | SubAbility$ DBSticker
+SVar:DBSticker:DB$ PutSticker | Choices$ Permanent.nonLand+YouOwn | ChoiceTitle$ Choose a nonland permanent you own | Optional$ True
+S:Mode$ Continuous | Affected$ Card.Self | GainsStickerAbilitiesOf$ Card.YouOwn+Other | GainsAbilitiesOfZones$ Battlefield,Graveyard | Description$ CARDNAME has all abilities of ability stickers on other permanents you own and cards in your graveyard.
+DeckHas:Ability$Graveyard
+Oracle:When Clandestine Chameleon enters, you get {TK}{TK}, then you may put a sticker on a nonland permanent you own.\nClandestine Chameleon has all abilities of ability stickers on other permanents you own and cards in your graveyard.
+
+Name:Pin Collection
+ManaCost:X W
+Types:Artifact Equipment
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigSticker | TriggerDescription$ When this Equipment enters, you may put an ability sticker with ticket cost X or less on it without paying that sticker's ticket cost.
+SVar:TrigSticker:DB$ PutSticker | Kind$ Ability | Defined$ Self | Optional$ True | MaxTickets$ X | NoTicketCost$ True
+SVar:X:Count$xPaid
+S:Mode$ Continuous | Affected$ Creature.EquippedBy | AddPower$ 1 | AddToughness$ 1 | GainsStickerAbilitiesOfDefined$ Self | Description$ Equipped creature gets +1/+1 and has all abilities of ability stickers on CARDNAME.
+K:Equip:2
+Oracle:When this Equipment enters, you may put an ability sticker with ticket cost X or less on it without paying that sticker's ticket cost.\nEquipped creature gets +1/+1 and has all abilities of ability stickers on this Equipment.\nEquip {2}
+
+Name:Vedalken Squirrel-Whacker
+ManaCost:3 U
+Types:Creature Vedalken Guest
+PT:*/*
+K:ETBReplacement:Other:TrigRoll
+SVar:TrigRoll:DB$ RollDice | ResultSVar$ diePwr | SubAbility$ RollTough | SpellDescription$ As CARDNAME enters, roll a six-sided die twice. Its base power becomes the first result and its base toughness becomes the second result.
+SVar:RollTough:DB$ RollDice | ResultSVar$ dieTgn | SubAbility$ DBAnimate
+SVar:DBAnimate:DB$ Animate | Defined$ Self | Power$ diePwr | Toughness$ dieTgn | Duration$ Permanent
+R:Event$ RollDice | ActiveZones$ Battlefield | ValidPlayer$ You | ValidSides$ 6 | ReplaceWith$ SwapRoll | Description$ If you would roll one or more six-sided dice, instead roll them and you may exchange one result with this creature's base power or base toughness.
+SVar:SwapRoll:DB$ ReplaceEffect | VarName$ DicePTExchanges | VarType$ CardSet | VarValue$ Self
+AI:RemoveDeck:All
+Oracle:As this creature enters, roll a six-sided die twice. Its base power becomes the first result and its base toughness becomes the second result.\nIf you would roll one or more six-sided dice, instead roll them and you may exchange one result with this creature's base power or base toughness.

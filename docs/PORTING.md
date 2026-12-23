@@ -232,7 +232,6 @@ card here asks for. None of them is impossible.
 | Conundrum Sphinx | A named card for each player. Here a card has the names that were chosen for it |
 | Martyrdom | `TransferActivator$`: an ability that somebody gives away but only they can use |
 | Thromok the Insatiable | `Devour:X` where X is what it has devoured |
-| Vedalken Squirrel-Whacker | Trading a die result for power or toughness (`DicePTExchanges`) |
 | Wall of Shadows | Asks for the words in `ValidTgts$`, which are gone once they are read |
 | Gutmorn, Pactbound Servant | A trigger whose controller is named by `TriggerController$` and that has conditions as well |
 | Backdraft | The damage that a spell, kept as a copy, dealt this turn |
@@ -274,17 +273,10 @@ Read this before you try these again.
 Left out by the user's decision on 2026-12-17, for now, together with Planechase, Archenemy, Vanguard,
 Conspiracy and ante: the cards that planeswalk or roll the planar die (the five Paths, Start the TARDIS, TARDIS,
 Susan Foreman, Fractured Powerstone, Ichor Elixir), which do nothing without a planar deck; the three that play a
-game within the game; and the Un-cards that open boosters, use stickers of other cards or come in several versions
-(Booster Tutor, Ersta, Friend to All, Clandestine Chameleon, Pin Collection, Everythingamajig, Garbage Elemental,
-Sly Spy, Vedalken Squirrel-Whacker). The reasons for most of them are below. Every other card is to be played.
+game within the game; and the Un-cards that open boosters or come in several versions (Booster Tutor, Ersta,
+Friend to All, Everythingamajig, Garbage Elemental, Sly Spy). The reasons for most of them are below. Every other
+card is to be played.
 
-- Pin Collection and Clandestine Chameleon have the abilities of stickers on other cards
-  (`GainsStickerAbilitiesOf`). From reading the source,
-  `GameAction.checkStaticAbilities` makes new `Trigger` objects for those each time
-  it runs, and `TriggerHandler.registerActiveTrigger` tells triggers apart by their id. So the same
-  ability is there several times, and triggers several times, until `resetActiveTriggers` starts over. How
-  often depends on how many of these calls happened in between. To play it as Java does means to copy each
-  place that calls either of them.
 - Enter the Dungeon, Shahrazad and The Countdown Is at One play a game within the game (`SubgameEffect`). It needs a
   second `Game` with libraries of the first one, all its players asked in it, and the cards back afterwards, and the
   recorder and the replayer know one game at a time. For three cards that is too much.

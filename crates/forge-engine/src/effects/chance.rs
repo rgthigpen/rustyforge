@@ -173,17 +173,35 @@ impl Game {
         &mut self,
         io: Io<'_, '_>,
         p: PlayerId,
-        (n, sides, modifier): (i32, i32, i32),
+        sizes: (i32, i32, i32),
         ignored: i32,
         highest_only: bool,
         visits: bool,
     ) -> Result<Vec<i32>, Stop> {
+        Ok(self.roll_dice(io, p, sizes, ignored, highest_only, visits)?.0)
+    }
+
+    /// Like [`Game::roll_for`], and also the results as an effect that rolls them sees them. Java gives its
+    /// `SubsForEach`, `NoteDoubles`, `ChosenSVar`, `UseDifferenceBetweenRolls` and `StoreResults` the list from before
+    /// results were traded with a Vedalken Squirrel-Whacker, and its total and the triggers the traded ones.
+    pub(crate) fn roll_dice(
+        &mut self,
+        io: Io<'_, '_>,
+        p: PlayerId,
+        (n, sides, modifier): (i32, i32, i32),
+        ignored: i32,
+        highest_only: bool,
+        visits: bool,
+    ) -> Result<(Vec<i32>, Vec<i32>), Stop> {
         if n == 0 {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), Vec::new()));
         }
-        let mut event = Attempt::about_player(p, What::Roll(Rolling { sides, dice: n, ignored, chosen: Vec::new() }));
+        let mut event = Attempt::about_player(
+            p,
+            What::Roll(Rolling { sides, dice: n, ignored, chosen: Vec::new(), swaps: Vec::new() }),
+        );
         self.replace(io, &mut event)?;
-        let What::Roll(rolling) = event.what else { return Ok(Vec::new()) };
+        let What::Roll(rolling) = event.what else { return Ok((Vec::new(), Vec::new())) };
         let mut rolls: Vec<i32> = (0..rolling.dice).map(|_| self.roll_die(io, p, sides)).collect();
         rolls.sort_unstable();
         self.note(Kind::Other, |s| s.player(p).verb("rolls").text(format!(" {}", said_rolls(&rolls))));
@@ -204,6 +222,8 @@ impl Game {
         self.roll_again(io, p, sides, &mut rolls)?;
         let naturals = rolls.clone();
         self.change_rolls(io, p, &mut rolls)?;
+        let listed = rolls.clone();
+        self.swap_rolls(io, p, rolling.swaps, &mut rolls)?;
         self.past_mut(p).rolls.extend(&rolls);
         // Java counts from how many there were to be at first
         let before = self.player(p).rolls + rolling.dice - n;
@@ -225,7 +245,7 @@ impl Game {
             let die = Die { sides, highest: highest + modifier, ..Die::default() };
             happen(TriggerType::RolledDieOnce, rolls.iter().map(|r| r + modifier).sum(), die);
         }
-        Ok(rolls)
+        Ok((rolls, listed))
     }
 
     /// Pays to roll some of the dice again. Java: the reroll phase of `RollDiceEffect.rollDiceForPlayer`.
@@ -303,6 +323,48 @@ impl Game {
         }
     }
 
+    /// Exchanges results with the base power or toughness of cards. Java: the "Vedalken Exchange" of
+    /// `RollDiceEffect.rollDiceForPlayer`.
+    fn swap_rolls(
+        &mut self,
+        io: Io<'_, '_>,
+        p: PlayerId,
+        mut cards: Vec<CardId>,
+        rolls: &mut [i32],
+    ) -> Result<(), Stop> {
+        while !cards.is_empty() {
+            let choices = rolls.iter().copied().map(Choice::Number).collect();
+            let Some(&die) = self.ask(io, p, Question::Choose(Wanted::Number), None, choices, 0, 1)?.first() else {
+                break;
+            };
+            let choices = cards.iter().map(|id| Choice::Card(*id)).collect();
+            let picked = self.ask(io, p, Question::Choose(Wanted::Objects), None, choices, 1, 1)?;
+            let Some(&at) = picked.first() else { break };
+            let id = cards[at];
+            let (power, toughness) = self.card(id).now.own_size;
+            let choices = vec![Choice::Text("power".to_owned()), Choice::Text("toughness".to_owned())];
+            let Some(&side) = self.ask(io, p, Question::Choose(Wanted::Either), None, choices, 0, 1)?.first() else {
+                continue;
+            };
+            let result = rolls[die];
+            let size = if side == 0 {
+                rolls[die] = power;
+                (Some(result), Some(toughness))
+            } else {
+                rolls[die] = toughness;
+                (Some(power), Some(result))
+            };
+            let o = self.obj(id);
+            self.alter(vec![o], vec![crate::layers::What::SetSize(size.0, size.1)], Vec::new());
+            self.refresh();
+            self.note(Kind::Other, |s| {
+                s.card(id).t(": ").text(format!("{result} is exchanged with its base {}", ["power", "toughness"][side]))
+            });
+            cards.remove(at);
+        }
+        Ok(())
+    }
+
     /// Whether `p` wins a flip, or gets heads if nobody calls it. Java: `FlipCoinEffect.flipCoin`.
     pub(crate) fn flips(&mut self, io: Io<'_, '_>, p: PlayerId, by: CardId, no_call: bool) -> Result<bool, Stop> {
         let fixed = self.is_odd(Quirk::WinsFlips, None, Some(p));
@@ -360,11 +422,11 @@ impl Act for Roll {
             }
             let modifier = g.amount(&self.modifier, ctx, steps);
             let ignored = g.amount(&self.ignored, ctx, steps);
-            let rolls = g.roll_for(io, p, (n, sides, modifier), ignored, self.highest_only, self.visits)?;
-            let modified: Vec<i32> = rolls.iter().map(|r| r + modifier).collect();
+            let (finals, rolls) = g.roll_dice(io, p, (n, sides, modifier), ignored, self.highest_only, self.visits)?;
+            let modified: Vec<i32> = finals.iter().map(|r| r + modifier).collect();
             if self.stores && g.is_current(ctx.source.obj) {
                 let stored = &mut g.card_mut(ctx.source.obj.id).marks.rolls;
-                stored.extend(&modified);
+                stored.extend(rolls.iter().map(|r| r + modifier));
                 stored.sort_unstable();
             }
             let count = |odd: bool| modified.iter().filter(|r| (*r % 2 != 0) == odd).count() as i32;
@@ -376,8 +438,7 @@ impl Act for Roll {
                 ctx.set("MaxRolls", rolls.iter().filter(|r| **r == sides).count() as i32);
             }
             if self.different {
-                let mut different = modified.clone();
-                different.dedup();
+                let different: std::collections::BTreeSet<_> = modified.iter().collect();
                 ctx.set("DifferentResults", different.len() as i32);
             }
             let mut total: i32 = modified.iter().sum();

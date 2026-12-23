@@ -2351,7 +2351,12 @@ impl Follower {
         let parts = || text.split(',').filter(|t| !t.is_empty());
         match wanted {
             Wanted::Objects => parts().map(object).collect(),
-            Wanted::Number => Some(vec![find(&|c| *c == Choice::Number(text.parse().unwrap_or(i32::MIN)))?]),
+            Wanted::Number => {
+                let wanted = Choice::Number(text.parse().unwrap_or(i32::MIN));
+                // equal results are told apart by their place in the list, which only some lines say
+                let place = r.get(5).parse::<usize>().ok().filter(|i| d.choices.get(*i) == Some(&wanted));
+                Some(vec![place.or_else(|| find(&|c| *c == wanted))?])
+            }
             Wanted::Type | Wanted::Counter => {
                 Some(vec![find(&|c| matches!(c, Choice::Text(t) if t.eq_ignore_ascii_case(text)))?])
             }
