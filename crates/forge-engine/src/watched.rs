@@ -253,6 +253,9 @@ pub enum Flag {
     Fizzled,
     /// It is tapped because it attacks.
     Attacks,
+    /// Chaos ensued because an effect ran the chaos abilities of cards, which asks who ran it about each when it
+    /// resolves. Java: `RunChaosEffect`.
+    Asked,
 }
 
 /// What a trigger can ask about a die.

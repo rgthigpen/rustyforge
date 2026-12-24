@@ -29,6 +29,12 @@ impl Game {
                 // the planes are looked after even then, as Java's `onPlayerLost` does before it goes on
                 if !self.alive().is_empty() {
                     self.planes_after_loss(io, p, controlled, &leaving)?;
+                    // what the plane that is turned up now does at once does not wait for a game that is over:
+                    // Agyrem's effect for chaos ends (seed 97200, game 130)
+                    let over = self.winner.take();
+                    let done = self.run_static_waiting(io);
+                    self.winner = over;
+                    done?;
                 }
                 if !self.alive().is_empty() {
                     self.replace_lost_monarch();

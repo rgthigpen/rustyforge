@@ -12,7 +12,7 @@ use forge_cards::TriggerType;
 
 use crate::effects::Io;
 use crate::events::Happened;
-use crate::rules::{CardRules, Event, Trigger, Zone};
+use crate::rules::{CardRules, Defined, Event, Trigger, Zone};
 use crate::state::{
     AbilityKind, AbilityRef, CardId, Cause, Ctx, Game, MovedTogether, Obj, PendingTrigger, PlayerId, Root, Snap,
 };
@@ -237,6 +237,8 @@ impl Game {
     }
 
     /// What triggers without using the stack.
+    /// Java: `TriggerHandler.runSingleTriggerInternal` does nothing for a player who has lost, so the effect that a
+    /// player who lost has made does not see the planeswalk that ends it (rec-p6200, games 26 and 57).
     fn run_static(&mut self, io: Io<'_, '_>, w: &Waiting) -> Result<bool, Stop> {
         // those for mana did not wait
         if matches!(w.event, Happened::TappedForMana { .. } | Happened::ManaAdded { .. }) {
@@ -244,6 +246,9 @@ impl Game {
         }
         let mut changed = false;
         for t in self.find_triggers(w, true) {
+            if self.player(t.ctx.you).lost {
+                continue;
+            }
             if self.use_trigger(&t) {
                 let (once, host) = (self.is_over(&t), t.ctx.source.obj.id);
                 self.trigger_now(io, &t.trigger, t.ctx)?;
@@ -254,6 +259,15 @@ impl Game {
             }
         }
         Ok(changed)
+    }
+
+    /// What triggers at once on what has happened, and nothing else. For a game that is over, where nothing is put on
+    /// the stack any more but Java has played those already as it went (`TriggerHandler.runSingleTriggerInternal`).
+    pub(crate) fn run_static_waiting(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
+        for w in std::mem::take(&mut self.waiting) {
+            self.run_static(io, &w)?;
+        }
+        Ok(())
     }
 
     /// Puts what triggered in line for the stack. True if anything might have to be checked again.
@@ -523,9 +537,15 @@ impl Game {
                         });
                     }
                 }
+                // Java: `RunChaosEffect` wraps each chaos ability with its activator as the one who decides
+                let trigger = if w.cause.flags.contains(&Flag::Asked) && trigger.optional.is_none() {
+                    Arc::new(Trigger { optional: Some(Defined::You), ..Trigger::clone(trigger) })
+                } else {
+                    Arc::clone(trigger)
+                };
                 for _ in 0..times {
                     out.push(PendingTrigger {
-                        trigger: Arc::clone(trigger),
+                        trigger: Arc::clone(&trigger),
                         ctx: ctx.clone(),
                         ability: Some(ability),
                         ask_first: false,

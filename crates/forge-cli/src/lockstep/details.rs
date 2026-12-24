@@ -128,8 +128,17 @@ impl Follower {
         let said = |kind: &'static str| self.records[start..end].iter().filter(move |r| r.kind() == kind);
         for (java, id) in ids {
             let c = g.card(id);
-            // Java writes nothing about these zones
-            let nowhere = matches!(c.zone, Zone::Nowhere | Zone::Library | Zone::Sideboard);
+            // Java writes nothing about these zones (`Record.ELSEWHERE`): a plane that Painter's Servant coloured while
+            // it was face up has the colour in the last line, and no line says it has none in the planar deck
+            let nowhere = matches!(
+                c.zone,
+                Zone::Nowhere
+                    | Zone::Library
+                    | Zone::Sideboard
+                    | Zone::PlanarDeck
+                    | Zone::AttractionDeck
+                    | Zone::ContraptionDeck
+            );
             // Java: the Initiative and the like are immutable (`Card.isImmutable`), and nothing is written about those
             let immutable =
                 c.zone == Zone::Command && c.rules.types.core.is_empty() && c.rules.types.subtypes.is_empty();

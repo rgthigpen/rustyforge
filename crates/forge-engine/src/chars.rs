@@ -632,6 +632,18 @@ impl Game {
     }
 
     fn count_of(&self, c: &Count, ctx: &Ctx, steps: &[Step]) -> i32 {
+        /// Java counts what is on the plane in the planar deck, which is a new card without counters, when a plane's
+        /// ability that says "when you planeswalk away from" resolves: Mount Keralia deals no damage (recordings
+        /// `seed-97000`, games 157, 165 and 183)
+        fn planar_now(g: &Game, source: Arc<Snap>) -> Arc<Snap> {
+            // a plane that walked to itself again keeps what its ability saw (Pompeii, seed 97400, game 136)
+            let back = g.card(source.obj.id).zone == Zone::PlanarDeck;
+            if source.zone == Zone::Command && source.rules.is_planar() && !g.is_current(source.obj) && back {
+                g.snap(source.obj.id)
+            } else {
+                source
+            }
+        }
         let source = || self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
         let players = |d: &Defined| self.defined_players(d, ctx, steps);
         let recalled = || -> Vec<Arc<Snap>> {
@@ -648,9 +660,9 @@ impl Game {
             Count::CardsInHand(d) => players(d).iter().map(|p| len(&self.player(*p).hand)).sum(),
             Count::SourcePower => source().now.power,
             Count::SourceToughness => source().now.toughness,
-            Count::SourceCounters(kind) => source().counters(kind),
+            Count::SourceCounters(kind) => planar_now(self, source()).counters(kind),
             Count::Stickers(what) => what.count(&source().stickers, source().chosen.types.as_deref()),
-            Count::AllSourceCounters => source().counters.iter().map(|(_, n)| n).sum(),
+            Count::AllSourceCounters => planar_now(self, source()).counters.iter().map(|(_, n)| n).sum(),
             Count::TriggerCardPower => ctx
                 .cause
                 .as_ref()

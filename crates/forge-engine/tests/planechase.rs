@@ -316,3 +316,103 @@ fn chaos_at_two_streams_facility_has_everybody_choose_the_other() {
     );
     assert_eq!((p.game.player(ME).land_plays, p.game.player(YOU).land_plays), (Some(2), Some(1)), "{}", p.log());
 }
+
+/// Java: `DigUntilEffect` moves each plane that it finds to the top, and `ChangeZoneEffect.changeHiddenOriginResolve`
+/// lets whoever met the phenomenon pick one of them (seed 97000, game 112). The others stay on top in the opposite
+/// order, as `moveTo(destination, card, 0, ...)` puts them there; it does not take them to the bottom.
+#[test]
+fn interplanar_tunnel_lets_its_controller_pick_a_plane_and_leaves_the_others_on_top() {
+    let names = ["Plain Plane", "Interplanar Tunnel", "Akoum", "Plain Plane", "Plain Plane", "Plain Plane"];
+    let (mut p, mine, _) =
+        table(&[names[0], names[1], names[2], names[3], names[4], names[5], "Plain Plane", "Plain Plane"], &[]);
+    planar_rolls(&[0]);
+    p.moves(ME, &["main1", "use Planar Dice", "then Akoum"]);
+    p.run(1);
+    assert_eq!(p.game.active_planes(), [mine[2]], "{}", p.log());
+    // the five that were found went to the top one after the other, and what was met goes to the bottom
+    assert_eq!(p.game.player(ME).planar_deck, [mine[6], mine[5], mine[4], mine[3], mine[7], mine[0], mine[1]]);
+}
+
+/// Java: `Player.planeswalkTo` keeps the planes in a `CardCollection`, which holds a card once. Norn's Seedcore never
+/// forgets what it found, and so it walks to that plane again the next time (seed 97200, games 147 and 256).
+#[test]
+fn norns_seedcore_walks_to_a_plane_that_it_found_before_without_having_it_twice() {
+    let (mut p, mine, _) = table(&["Norn's Seedcore", "Plain Plane", "Plain Plane", "Plain Plane"], &[]);
+    p.field(ME, &["Mountain"]);
+    planar_rolls(&[1, 1]);
+    p.moves(ME, &["main1", "use Planar Dice", "use Planar Dice"]);
+    p.run(1);
+    assert_eq!(p.game.active_planes(), [mine[0], mine[1], mine[2]], "{}", p.log());
+}
+
+/// Java: the abilities that `RunChaosEffect` makes are `WrappedAbility`s whose decider is whoever ran them, who is
+/// asked when each resolves (seed 97000, game 56).
+#[test]
+fn pools_of_becoming_asks_about_each_chaos_ability_that_it_runs() {
+    let (mut p, _, _) = table(&["Pools of Becoming", "Plain Plane", "Plain Plane", "Plain Plane", "Plain Plane"], &[]);
+    planar_rolls(&[1]);
+    p.moves(ME, &["main1", "use Planar Dice", "then yes", "then no", "then yes"]);
+    p.run(1);
+    // 3 life from two of the three planes
+    assert_eq!(p.life(ME), 26, "{}", p.log());
+}
+
+/// Java: `PlayEffect` asks whether to play the only card before it looks at what can be cast (seed 97400, game 154).
+#[test]
+fn quicksilver_sea_asks_whether_to_play_a_land_that_cannot_be_played() {
+    let (mut p, _, _) = table(&["Quicksilver Sea", "Plain Plane"], &[]);
+    p.hand(ME, &["Forest"]);
+    planar_rolls(&[1]);
+    p.moves(ME, &["main1", "play Forest", "use Planar Dice", "then no"]);
+    p.run(1);
+}
+
+/// Java: the planar deck is a new object without counters when what the trigger counts is looked at, and so Mount
+/// Keralia deals no damage (seed 97000, games 157, 165 and 183).
+#[test]
+fn mount_keralia_deals_no_damage_when_it_is_left() {
+    let (mut p, _, _) = table(&["Mount Keralia", "Plain Plane"], &["Plain Plane"]);
+    let elves = p.field(YOU, &["Llanowar Elves"])[0];
+    planar_rolls(&[0]);
+    p.moves(YOU, &["main1", "use Planar Dice"]);
+    p.run(2);
+    assert_eq!(p.zone(elves), Zone::Battlefield, "{}", p.log());
+}
+
+/// Java: `MayPlay$ You` is as good as `MayPlay$ True` (seed 97000, games 10 and 46).
+#[test]
+fn windriddle_palaces_lets_players_cast_the_top_card_of_a_library() {
+    let (mut p, _, _) = table(&["Windriddle Palaces", "Plain Plane"], &[]);
+    p.field(ME, &["Forest"; 2]);
+    let bears = p.put(YOU, Zone::Library, &["Grizzly Bears"])[0];
+    let library = &mut p.game.player_mut(YOU).library;
+    library.retain(|id| *id != bears);
+    library.insert(0, bears);
+    p.moves(ME, &["main1", "cast Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.zone(bears), Zone::Battlefield, "{}", p.log());
+}
+
+/// Java: `Count$OptionalGenericCostPaid` of `CastSA>` is 0 for a card that was not cast (rec-p6100, game 91).
+#[test]
+fn katara_that_was_not_cast_draws_and_does_not_discard() {
+    let mut p = Position::new();
+    p.field(ME, &["Katara, Seeking Revenge", "Plains"]);
+    p.hand(ME, &["Cloudshift"]);
+    p.moves(ME, &["main1", "cast Cloudshift"]);
+    p.run(1);
+    assert_eq!(p.game.player(ME).graveyard.len(), 1, "{}", p.log());
+}
+
+/// Java: `TargetOnly` and `ExchangeControl` with `ParentTarget` in the filter (rec-p6200, games 3, 34, 57 and 96).
+#[test]
+fn glen_elendra_exchanges_control_at_the_end_of_combat() {
+    let (mut p, _, _) = table(&["Glen Elendra", "Plain Plane"], &["Plain Plane"]);
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    let giant = p.field(YOU, &["Hill Giant"])[0];
+    p.moves(ME, &["main1", "attack Grizzly Bears", "then yes"]);
+    p.moves(YOU, &["stay back"]);
+    p.run(1);
+    assert_eq!(p.game.card(bears).controller, YOU, "{}", p.log());
+    assert_eq!(p.game.card(giant).controller, ME, "{}", p.log());
+}

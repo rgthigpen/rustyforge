@@ -410,6 +410,12 @@ impl Play {
             let mut ways = self.ways(g, ctx, p, id);
             ways.retain(|way| most.is_none_or(|most| value(g, id, way) <= most));
             if ways.is_empty() {
+                // Java: `PlayEffect` asks whether to play the only card before it looks at what can be cast of it
+                // (Quicksilver Sea with a land and no land play left; Feast of Blood without two Vampires)
+                let text = format!("play {}", g.name(id));
+                if single && !g.ask_yes(io, p, Question::May(text), source)? {
+                    continue;
+                }
                 // Java: `PlayEffect` turns a card up to look at what can be cast, and only turns it down again if
                 // it is declined or nothing is picked. If there is nothing to cast it stays face up
                 if g.card(id).face.is_down() && g.show_face(id, Face::Original) {

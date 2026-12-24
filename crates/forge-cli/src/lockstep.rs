@@ -1868,7 +1868,18 @@ impl Follower {
                 }
                 number(share)
             }
-            Question::May(_) => {
+            Question::May(text) => {
+                // `PlayEffect` first asks which card to play, and Forge's AI can choose none of them. Then nothing asks
+                // whether to play it (Quicksilver Sea, seed 97000, game 25)
+                if text.starts_with("play ") {
+                    let refused = |r: &Record| {
+                        r.get(3) == "refused" && player(r.get(1)) == Some(d.player) && Some(r.id(2)) == source
+                    };
+                    if let Some(i) = self.find("picks", refused) {
+                        self.done(i);
+                        return yes_no(false);
+                    }
+                }
                 let r = self.next("confirm", |r| !r.get(2).starts_with("unless"))?;
                 let (wanted, trigger) = (r.get(3) == "yes", r.get(2).starts_with("trigger"));
                 // it can be wanted and then not be paid for, with or without a line that says so

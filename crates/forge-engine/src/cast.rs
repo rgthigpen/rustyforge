@@ -1921,18 +1921,30 @@ fn depends_on_targets(spec: &TargetSpec) -> bool {
             _ => false,
         }
     }
-    let related = |l: &TargetLimit| matches!(l, TargetLimit::PowerUpTo | TargetLimit::ManaValueUpTo);
-    spec.limits.iter().any(|l| related(l) || matches!(l, TargetLimit::ControllerIn(d) if refers(d)))
-        || spec.filter.0.iter().flat_map(|a| &a.props).any(|(_, p)| match p {
-            Prop::ControlledBy(Whose::Defined(d)) | Prop::OwnedBy(Whose::Defined(d)) | Prop::In(d) => refers(d),
+    fn whose(w: &Whose) -> bool {
+        match w {
+            Whose::Defined(d) => refers(d),
+            // a player who has to be one that something targeted before has dealt combat damage to, for one
+            Whose::Matching(f) => filter(f),
+        }
+    }
+    fn filter(f: &Filter) -> bool {
+        f.0.iter().flat_map(|a| &a.props).any(|(_, p)| match p {
+            Prop::ControlledBy(w) | Prop::OwnedBy(w) => whose(w),
+            Prop::In(d) => refers(d),
             Prop::Shares(_, Some(d)) => refers(d),
-            Prop::AttachedTo(w) => matches!(&**w, Whose::Defined(d) if refers(d)),
+            Prop::AttachedTo(w) => whose(w),
             Prop::Look(look) => look.about().is_some_and(refers),
             Prop::Fact(Fact::Blocking(d) | Fact::SameController(d) | Fact::AttachedBy(d) | Fact::Attacking(d)) => {
                 refers(d)
             }
+            Prop::Fact(Fact::HitThisCombatBy(d)) => refers(d),
             _ => false,
         })
+    }
+    let related = |l: &TargetLimit| matches!(l, TargetLimit::PowerUpTo | TargetLimit::ManaValueUpTo);
+    spec.limits.iter().any(|l| related(l) || matches!(l, TargetLimit::ControllerIn(d) if refers(d)))
+        || filter(&spec.filter)
 }
 
 /// A rough name for what a filter wants.

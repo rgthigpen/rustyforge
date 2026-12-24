@@ -174,8 +174,18 @@ impl Game {
             self.note(Kind::Other, |s| s.player(p).verb("planeswalks").t(" to ").real(*id));
             // each is face up where its owner keeps its cards
             self.arrive(io, &[*id], Zone::Command, Arrival::default())?;
-            self.player_mut(p).planes.push(*id);
-            self.player_mut(p).planeswalked_to.push(*id);
+            // a plane that was there already is a new card in Java, whose owner controls it until the turn changes
+            // (The Bean, seed 97400, game 234)
+            let card = self.card_mut(*id);
+            (card.controller, card.own_controller) = (card.owner, card.owner);
+            // both are collections that hold a card once (`CardCollection`): Norn's Seedcore never forgets what it found,
+            // so the next planeswalk goes to that plane again, and it is there once
+            let player = self.player_mut(p);
+            for list in [&mut player.planes, &mut player.planeswalked_to] {
+                if !list.contains(id) {
+                    list.push(*id);
+                }
+            }
         }
         self.planes_of = p;
         let cards: Vec<_> = destinations.iter().map(|id| Thing::Card(self.snap(*id))).collect();
@@ -322,7 +332,15 @@ impl Game {
 
     /// Java: `ChaosEnsuesEffect`. For the abilities of one plane, if `only` says which.
     pub(crate) fn chaos_ensues(&mut self, p: PlayerId, only: Option<Vec<Arc<Snap>>>) {
-        let mut cause = Cause { player: Some(p), ..Cause::default() }.with(Key::Player, [Thing::Player(p)]);
+        self.chaos_ensues_asking(p, only, false);
+    }
+
+    /// As [`Game::chaos_ensues`]. With `asked`, the player is asked whether each ability is to do anything as it
+    /// resolves, like the wrapper that `RunChaosEffect` makes (`WrappedAbility` with the activator as the decider).
+    pub(crate) fn chaos_ensues_asking(&mut self, p: PlayerId, only: Option<Vec<Arc<Snap>>>, asked: bool) {
+        let mut cause = Cause { player: Some(p), ..Cause::default() }
+            .with(Key::Player, [Thing::Player(p)])
+            .flag(crate::watched::Flag::Asked, asked);
         if let Some(only) = only {
             let cards = only.into_iter().map(Thing::Card);
             cause = cause.with(Key::Affected, cards);

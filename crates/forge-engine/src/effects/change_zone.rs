@@ -744,9 +744,23 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         ApiType::ChangeZone => {
             aim.mark();
             let from = r.get("Origin");
-            // Java: `SpellAbility.isHidden`
+            // Java: `SpellAbility.isHidden`, with the decks of Planechase, Attractions and Contraptions, which hold hidden
+            // information too (`ZoneType.isHidden`)
             let hidden = r.flag("Hidden")?
-                || from.is_some_and(|z| z == "All" || ["Library", "Hand", "Sideboard"].iter().any(|h| z.contains(h)));
+                || from.is_some_and(|z| {
+                    z == "All"
+                        || [
+                            "Library",
+                            "Hand",
+                            "Sideboard",
+                            "PlanarDeck",
+                            "SchemeDeck",
+                            "AttractionDeck",
+                            "ContraptionDeck",
+                        ]
+                        .iter()
+                        .any(|h| z.contains(h))
+                });
             // only matters to what people are asked or shown
             // Java only looks at `ETB$` in effects about how something enters
             for key in ["ETB", "SelectPrompt", "AlreadyRevealed", "NoLooking", "SkipCancelPrompt", "LockInText"] {
@@ -1236,7 +1250,13 @@ impl Search {
             g.look_at(decider, &ids);
         }
         let ids = if self.shuffled { g.in_random_order(io, decider, ids) } else { ids };
-        let place = self.landing.place(g, io, ctx, steps, decider)?;
+        let mut place = self.landing.place(g, io, ctx, steps, decider)?;
+        // Java puts what it finds in a hidden zone anywhere but a library, the battlefield and exile on top, whatever
+        // `LibraryPosition$` says (`changeHiddenOriginResolve` ends in `moveTo(destination, card, 0, ...)`): the rest of
+        // Interplanar Tunnel does not go to the bottom
+        if matches!(place.0, Zone::PlanarDeck | Zone::AttractionDeck | Zone::ContraptionDeck) {
+            place.1 = 0;
+        }
         // shuffled before anything goes on top
         let search = self.what.is_none()
             && from.contains(&Zone::Library)

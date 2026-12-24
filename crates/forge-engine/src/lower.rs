@@ -832,9 +832,13 @@ impl<'a> Lower<'a> {
         {
             return amount;
         }
-        // whether the spell that it was is asked about that, or the card, is the same here
+        // whether the spell that it was is asked about that, or the card, is the same here. A card that was not cast,
+        // such as a Katara that came back from exile, has no such spell: `AbilityUtils.adjustTriggerContext` leaves
+        // the words as they are and Java counts 0 (recording rec-p6100, game 91, where she draws and discards nothing)
         if e.scope.as_deref() == Some("CastSA") && e.body.starts_with("OptionalGenericCostPaid.") {
-            return self.expr(&Expr { scope: None, ..e.clone() });
+            let cast = self.filter("Card.wasCast")?;
+            let inner = self.expr(&Expr { scope: None, ..e.clone() })?;
+            return Ok(Amount::Count(Box::new(Count::SourceIs(cast, inner, Amount::Fixed(0)))));
         }
         if e.scope.is_some() || e.operators.len() > 1 {
             return Err(missing());
@@ -3802,7 +3806,8 @@ impl<'a> Lower<'a> {
         }
         let [mode] = s.modes[..] else { return Err("static with several modes".to_owned()) };
         let out = match mode {
-            StaticMode::Continuous if r.get("MayPlay").is_some_and(|v| v == "True") => {
+            // Java only asks whether `MayPlay$` is there, whatever it says (Windriddle Palaces has `MayPlay$ You`)
+            StaticMode::Continuous if r.get("MayPlay").is_some() => {
                 // it can also give the card something
                 if r.peek("AddKeyword").is_some() {
                     let mut params = s.params.clone();

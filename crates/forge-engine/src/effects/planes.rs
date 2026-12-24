@@ -146,7 +146,7 @@ impl Act for RunChaos {
                 .any(|t| t.event == crate::rules::Event::Watched(forge_cards::TriggerType::ChaosEnsues));
             if chaotic {
                 let snap = g.snap(o.id);
-                g.chaos_ensues(ctx.you, Some(vec![snap]));
+                g.chaos_ensues_asking(ctx.you, Some(vec![snap]), true);
             }
         }
         Ok(())
