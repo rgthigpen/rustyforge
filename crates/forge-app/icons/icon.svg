@@ -1,0 +1,160 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="256" height="256" viewBox="0 0 256 256"><defs>
+<linearGradient id="steel" x1="0" y1="0" x2="0.35" y2="1">
+<stop offset="0" stop-color="#4a5059"/>
+<stop offset="0.55" stop-color="#2b2f36"/>
+<stop offset="1" stop-color="#17191d"/>
+</linearGradient>
+<radialGradient id="sheen" cx="0.3" cy="0.2" r="0.8">
+<stop offset="0" stop-color="#ffffff" stop-opacity="0.16"/>
+<stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+</radialGradient>
+<filter id="grain" x="0" y="0" width="1" height="1">
+<feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="4" result="n"/>
+<feColorMatrix in="n" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.10 0" result="g"/>
+<feComposite in="g" in2="SourceGraphic" operator="in"/>
+</filter>
+<filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+<feGaussianBlur stdDeviation="6"/>
+</filter>
+<filter id="glowS" x="-50%" y="-50%" width="200%" height="200%">
+<feGaussianBlur stdDeviation="2.2"/>
+</filter>
+<linearGradient id="molten" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#fff1b8"/>
+<stop offset="0.35" stop-color="#ffb347"/>
+<stop offset="0.75" stop-color="#ff6a1a"/>
+<stop offset="1" stop-color="#b8300a"/>
+</linearGradient>
+<radialGradient id="hotcard" cx="0.5" cy="0.45" r="0.7">
+<stop offset="0" stop-color="#fff0b0"/>
+<stop offset="0.35" stop-color="#ffb347"/>
+<stop offset="0.75" stop-color="#ff5a14"/>
+<stop offset="1" stop-color="#8f2206"/>
+</radialGradient>
+<linearGradient id="iron" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#2a2d33"/>
+<stop offset="1" stop-color="#08090b"/>
+</linearGradient>
+<clipPath id="squircle"><rect x="0" y="0" width="256" height="256" rx="57"/></clipPath>
+
+<symbol id="bg" viewBox="0 0 256 256">
+<g clip-path="url(#squircle)">
+<rect width="256" height="256" fill="url(#steel)"/>
+<rect width="256" height="256" fill="url(#sheen)"/>
+<rect width="256" height="256" fill="#fff" filter="url(#grain)"/>
+</g>
+<rect x="1" y="1" width="254" height="254" rx="56" fill="none" stroke="#000" stroke-opacity="0.5" stroke-width="2"/>
+</symbol>
+
+<!-- A: anvil with a molten crack -->
+<symbol id="iconA" viewBox="0 0 256 256">
+<use href="#bg"/>
+<g clip-path="url(#squircle)">
+<path d="M40 100 C66 92 88 90 100 90 L208 90 L208 114 L184 114 C172 116 164 124 162 138 L162 150 C168 160 182 166 200 170 L200 182 L56 182 L56 170 C74 166 88 160 94 150 L94 138 C92 126 84 119 72 117 C60 113 48 107 40 100 Z" fill="url(#iron)" stroke="#000" stroke-width="2"/>
+<path d="M100 92 L208 92" stroke="#6b717b" stroke-width="2" stroke-opacity="0.8"/>
+<path d="M134 90 L141 101 L136 110 L145 121 L141 134 L149 148 L144 162 L151 182" fill="none" stroke="#ff6a1a" stroke-width="12" filter="url(#glow)"/>
+<path d="M134 90 L141 101 L136 110 L145 121 L141 134 L149 148 L144 162 L151 182" fill="none" stroke="#ffb347" stroke-width="5" filter="url(#glowS)"/>
+<path d="M134 90 L141 101 L136 110 L145 121 L141 134 L149 148 L144 162 L151 182" fill="none" stroke="#fff1b8" stroke-width="2.2" stroke-linejoin="round"/>
+<circle cx="150" cy="70" r="2.5" fill="#ffd27a"/><circle cx="164" cy="58" r="1.8" fill="#ffb347"/><circle cx="128" cy="62" r="1.5" fill="#ffb347"/>
+</g>
+</symbol>
+
+<!-- B: a card glowing on the anvil -->
+<symbol id="iconB" viewBox="0 0 256 256">
+<use href="#bg"/>
+<g clip-path="url(#squircle)">
+<path d="M30 196 C52 190 70 188 82 188 L226 188 L226 210 L200 210 C190 212 184 220 182 232 L182 256 L104 256 L104 232 C102 222 96 214 86 212 C70 208 46 204 30 196 Z" fill="url(#iron)" stroke="#000" stroke-width="2"/>
+<path d="M82 190 L226 190" stroke="#6b717b" stroke-width="2" stroke-opacity="0.8"/>
+<g transform="rotate(-10 140 118)">
+<rect x="96" y="46" width="92" height="132" rx="7" fill="#ff6a1a" filter="url(#glow)" opacity="0.9"/>
+<rect x="96" y="46" width="92" height="132" rx="7" fill="url(#hotcard)" stroke="#5a1404" stroke-width="2"/>
+<rect x="104" y="54" width="76" height="116" rx="4" fill="none" stroke="#a8360c" stroke-width="2" stroke-opacity="0.7"/>
+<rect x="110" y="62" width="64" height="44" rx="2" fill="#ffe08a" fill-opacity="0.55"/>
+</g>
+<circle cx="70" cy="150" r="2.5" fill="#ffd27a"/><circle cx="58" cy="132" r="1.8" fill="#ffb347"/><circle cx="210" cy="140" r="2" fill="#ffd27a"/><circle cx="222" cy="120" r="1.5" fill="#ffb347"/>
+</g>
+</symbol>
+
+<!-- C: the slab and its turn line -->
+<symbol id="iconC" viewBox="0 0 256 256">
+<use href="#bg"/>
+<g clip-path="url(#squircle)">
+<path d="M0 166 L28 158 L50 164 L76 146 L100 152 L126 130 L150 136 L174 116 L198 122 L224 100 L256 104 L256 256 L0 256 Z" fill="#000" fill-opacity="0.28"/>
+<path d="M0 166 L28 158 L50 164 L76 146 L100 152 L126 130 L150 136 L174 116 L198 122 L224 100 L256 104" fill="none" stroke="#ff5a14" stroke-width="16" filter="url(#glow)"/>
+<path d="M0 166 L28 158 L50 164 L76 146 L100 152 L126 130 L150 136 L174 116 L198 122 L224 100 L256 104" fill="none" stroke="#ffb347" stroke-width="6" filter="url(#glowS)"/>
+<path d="M0 166 L28 158 L50 164 L76 146 L100 152 L126 130 L150 136 L174 116 L198 122 L224 100 L256 104" fill="none" stroke="#fff1b8" stroke-width="2.5" stroke-linejoin="round"/>
+<circle cx="132" cy="108" r="2.5" fill="#ffd27a"/><circle cx="146" cy="96" r="1.8" fill="#ffb347"/><circle cx="118" cy="98" r="1.6" fill="#ffb347"/><circle cx="182" cy="92" r="1.6" fill="#ffd27a"/>
+</g>
+</symbol>
+
+<!-- D: a branded letter R -->
+<symbol id="iconD" viewBox="0 0 256 256">
+<use href="#bg"/>
+<g clip-path="url(#squircle)">
+<text x="128" y="196" text-anchor="middle" font-family="'Grenze Gotisch', serif" font-weight="700" font-size="196" fill="#ff5a14" filter="url(#glow)">R</text>
+<text x="128" y="196" text-anchor="middle" font-family="'Grenze Gotisch', serif" font-weight="700" font-size="196" fill="url(#molten)" stroke="#5a1404" stroke-width="2">R</text>
+</g>
+</symbol>
+
+<linearGradient id="steelDeep" x1="0" y1="0" x2="0.35" y2="1">
+<stop offset="0" stop-color="#2a2e35"/>
+<stop offset="0.6" stop-color="#16181c"/>
+<stop offset="1" stop-color="#0b0c0e"/>
+</linearGradient>
+<linearGradient id="bright" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#9aa1ab"/>
+<stop offset="0.12" stop-color="#6c727c"/>
+<stop offset="0.5" stop-color="#3b3f46"/>
+<stop offset="1" stop-color="#1c1e22"/>
+</linearGradient>
+<linearGradient id="lit" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#b8703f"/>
+<stop offset="0.1" stop-color="#7a4a30"/>
+<stop offset="0.45" stop-color="#3c302b"/>
+<stop offset="1" stop-color="#16161a"/>
+</linearGradient>
+<radialGradient id="pool" cx="0.5" cy="0.5" r="0.5">
+<stop offset="0" stop-color="#ff8a2a" stop-opacity="0.85"/>
+<stop offset="1" stop-color="#ff5a14" stop-opacity="0"/>
+</radialGradient>
+<symbol id="bgDeep" viewBox="0 0 256 256">
+<g clip-path="url(#squircle)">
+<rect width="256" height="256" fill="url(#steelDeep)"/>
+<rect width="256" height="256" fill="url(#sheen)" opacity="0.6"/>
+<rect width="256" height="256" fill="#fff" filter="url(#grain)"/>
+</g>
+<rect x="1" y="1" width="254" height="254" rx="56" fill="none" stroke="#000" stroke-opacity="0.6" stroke-width="2"/>
+</symbol>
+<symbol id="iconB2" viewBox="0 0 256 256">
+<use href="#bgDeep"/>
+<g clip-path="url(#squircle)">
+<path d="M30 196 C52 190 70 188 82 188 L226 188 L226 210 L200 210 C190 212 184 220 182 232 L182 256 L104 256 L104 232 C102 222 96 214 86 212 C70 208 46 204 30 196 Z" fill="url(#bright)" stroke="#050506" stroke-width="3"/>
+<path d="M36 196 C56 191 72 190 82 190 L224 190" fill="none" stroke="#d6dbe2" stroke-width="2.5" stroke-linecap="round"/>
+<path d="M226 190 L226 210" stroke="#d6dbe2" stroke-opacity="0.5" stroke-width="1.5"/>
+<g transform="rotate(-10 140 118)">
+<rect x="96" y="46" width="92" height="132" rx="7" fill="#ff6a1a" filter="url(#glow)" opacity="0.9"/>
+<rect x="96" y="46" width="92" height="132" rx="7" fill="url(#hotcard)" stroke="#5a1404" stroke-width="2"/>
+<rect x="104" y="54" width="76" height="116" rx="4" fill="none" stroke="#a8360c" stroke-width="2" stroke-opacity="0.7"/>
+<rect x="110" y="62" width="64" height="44" rx="2" fill="#ffe08a" fill-opacity="0.55"/>
+</g>
+<circle cx="70" cy="150" r="2.5" fill="#ffd27a"/><circle cx="58" cy="132" r="1.8" fill="#ffb347"/><circle cx="210" cy="140" r="2" fill="#ffd27a"/><circle cx="222" cy="120" r="1.5" fill="#ffb347"/>
+</g>
+</symbol>
+<symbol id="iconB3" viewBox="0 0 256 256">
+<use href="#bgDeep"/>
+<g clip-path="url(#squircle)">
+<path d="M30 196 C52 190 70 188 82 188 L226 188 L226 210 L200 210 C190 212 184 220 182 232 L182 256 L104 256 L104 232 C102 222 96 214 86 212 C70 208 46 204 30 196 Z" fill="url(#lit)" stroke="#050506" stroke-width="3"/>
+<ellipse cx="140" cy="192" rx="84" ry="16" fill="url(#pool)" filter="url(#glowS)"/>
+<path d="M36 196 C56 191 72 190 82 190 L224 190" fill="none" stroke="#ff9a3c" stroke-width="5" stroke-linecap="round" filter="url(#glowS)"/>
+<path d="M36 196 C56 191 72 190 82 190 L224 190" fill="none" stroke="#ffd9a0" stroke-width="2.2" stroke-linecap="round"/>
+<path d="M226 190 L226 210 M182 232 L182 256 M104 232 L104 256" stroke="#ff8a2a" stroke-opacity="0.45" stroke-width="1.5"/>
+<g transform="rotate(-10 140 118)">
+<rect x="96" y="46" width="92" height="132" rx="7" fill="#ff6a1a" filter="url(#glow)" opacity="0.9"/>
+<rect x="96" y="46" width="92" height="132" rx="7" fill="url(#hotcard)" stroke="#5a1404" stroke-width="2"/>
+<rect x="104" y="54" width="76" height="116" rx="4" fill="none" stroke="#a8360c" stroke-width="2" stroke-opacity="0.7"/>
+<rect x="110" y="62" width="64" height="44" rx="2" fill="#ffe08a" fill-opacity="0.55"/>
+</g>
+<circle cx="70" cy="150" r="2.5" fill="#ffd27a"/><circle cx="58" cy="132" r="1.8" fill="#ffb347"/><circle cx="210" cy="140" r="2" fill="#ffd27a"/><circle cx="222" cy="120" r="1.5" fill="#ffb347"/>
+</g>
+</symbol>
+</defs><use href="#iconB2" width="256" height="256"/></svg>
