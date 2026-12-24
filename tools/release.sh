@@ -7,6 +7,8 @@
 #   tools/release.sh latest DIR TAG [BASE_URL]
 #       write DIR/latest.json for the updater from the signed files in DIR; the files are expected at
 #       BASE_URL/TAG/ (default: the releases of rustyforge on GitHub)
+#   tools/release.sh notes OUT
+#       write OUT, the release's description: what changed since the last release, one line a commit
 set -euo pipefail
 
 case "${1:-}" in
@@ -42,6 +44,18 @@ case "${1:-}" in
     jq -n --arg version "${tag#v}" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson platforms "$platforms" \
       '{version: $version, pub_date: $date, platforms: $platforms}' >"$dir/latest.json"
     cat "$dir/latest.json"
+    ;;
+  notes)
+    out="$2"
+    since="$(git describe --tags --abbrev=0 HEAD 2>/dev/null || true)"
+    range="${since:+$since..}HEAD"
+    {
+      echo "${since:+What changed since $since:}"
+      echo
+      # the version commits, the README and the release machinery say nothing new about the game
+      git log --no-merges --format='- %s' "$range" | grep -vE '^- (Version [0-9]|README|Release:|Releases?:|wip|throwaway)' || true
+    } >"$out"
+    cat "$out"
     ;;
   *)
     sed -n '2,/^set /p' "$0" | sed '$d' >&2

@@ -187,6 +187,9 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          # the whole history and its tags, for what changed since the last release
+          fetch-depth: 0
 
       - uses: actions/download-artifact@v4
         with:
@@ -199,9 +202,12 @@ jobs:
         env:
           VERSION: ${{ needs.cards.outputs.version }}
 
+      - name: What changed
+        run: tools/release.sh notes notes.md
+
       # a draft: nobody gets it, and no installed app is offered it, until the owner publishes it
       - name: Draft release
-        run: gh release create "v$VERSION" dist/* --draft --target "$GITHUB_SHA" --title "RustyForge $VERSION" --notes "The cards are from Forge commit $(cat crates/forge-app/FORGE_COMMIT)."
+        run: gh release create "v$VERSION" dist/* --draft --target "$GITHUB_SHA" --title "RustyForge $VERSION" --notes-file notes.md
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.cards.outputs.version }}

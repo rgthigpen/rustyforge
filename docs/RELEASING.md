@@ -40,7 +40,8 @@ cargo tauri signer generate -w ~/rustyforge-updater.key
    commit. The workflow takes the cards from that commit.
 3. Push, then run the workflow: `gh workflow run release.yml` (or Actions, Release, Run workflow). It checks the
    code and tests (the engine, the app and online play), packs the cards, builds the installers on macOS (Apple silicon and Intel), Windows and Linux, and
-   makes the draft release `vX.Y.Z` with the installers and `latest.json`.
+   makes the draft release `vX.Y.Z` with the installers and `latest.json`. Its description lists what changed since
+   the last release, one line for each commit (`tools/release.sh notes`); edit it in the draft if you want.
 4. Download the installers from the draft and try them on a computer you have. Check that the main menu shows the
    version, that cards load, that a game starts, and that two computers can play online (one opens a table, the
    other joins with the code; on two different networks if you can, such as one on a phone's hotspot). To test an update, install the previous release first, then
