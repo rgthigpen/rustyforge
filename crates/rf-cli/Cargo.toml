@@ -1,0 +1,19 @@
+[package]
+name = "rf-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "rf"
+path = "src/main.rs"
+
+[dependencies]
+rf-cards = { path = "../rf-cards" }
+rf-ai = { path = "../rf-ai" }
+rf-ai-base = { path = "../rf-ai-base" }
+rf-engine = { path = "../rf-engine" }
+
+[lints]
+workspace = true

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Regenerate crates/forge-cards/src/generated.rs from a Forge (Java) checkout.
+"""Regenerate crates/rf-cards/src/generated.rs from a Forge (Java) checkout.
 
-Usage: tools/gen_enums.py ../forge > crates/forge-cards/src/generated.rs
+Usage: tools/gen_enums.py ../forge > crates/rf-cards/src/generated.rs
 """
 import re
 import sys

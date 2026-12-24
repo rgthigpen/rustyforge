@@ -1,0 +1,18 @@
+[package]
+name = "rf-ai"
+description = "Computer player for the Magic rules engine: plays ahead on copies of the game"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rf-cards = { path = "../rf-cards" }
+rf-engine = { path = "../rf-engine" }
+
+[dev-dependencies]
+# the accepted version, to see that a faster way of deciding decides the same
+rf-ai-base = { path = "../rf-ai-base" }
+
+[lints]
+workspace = true

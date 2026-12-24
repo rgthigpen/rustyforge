@@ -17,7 +17,7 @@ jdk=${JAVA_HOME:+$JAVA_HOME/bin/}
 mkdir -p "$out/home" "$out/classes"
 "${jdk}javac" -nowarn -proc:none -d "$out/classes" -cp "$classes:$jar" tools/lockstep/Combats.java
 cargo build --release --quiet
-target/release/forge --res "$forge/forge-gui/res" playable --names > "$out/names.txt"
+target/release/rf --res "$forge/forge-gui/res" playable --names > "$out/names.txt"
 rm -f "$out"/boards-*.txt
 part=0
 # Forge keeps what its AI played in memory, so each process gets only so many
@@ -29,4 +29,4 @@ while [ "$boards" -gt 0 ]; do
         { tail -n 20 "$out/java.log" >&2; exit 1; }
     boards=$((boards - n)) part=$((part + 1))
 done
-target/release/forge --res "$forge/forge-gui/res" combats "$out"/boards-*.txt
+target/release/rf --res "$forge/forge-gui/res" combats "$out"/boards-*.txt

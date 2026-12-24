@@ -27,7 +27,7 @@ import forge.gamemodes.limited.LimitedPoolType;
  * Prints what Forge's own classes make of boosters, drafts and sealed pools, for the Rust port to be compared with.
  *
  * <p>Usage: Limited packs SET N SEED | draft SET SEED | sealed SET SEED. Run with user.home set to a scratch folder.
- * Cards are written as {@code Name|SET|number|foil}; the output is what `forge limited` prints in the same form.
+ * Cards are written as {@code Name|SET|number|foil}; the output is what `rf limited` prints in the same form.
  */
 public final class Limited {
     public static void main(String[] args) throws Exception {

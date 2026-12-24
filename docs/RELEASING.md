@@ -20,7 +20,7 @@ cargo install tauri-cli --locked --version "^2"
 cargo tauri signer generate -w ~/rustyforge-updater.key
 ```
 
-- Put the **public** key (`~/rustyforge-updater.key.pub`, one line) in `crates/forge-app/tauri.ship.json` in place of
+- Put the **public** key (`~/rustyforge-updater.key.pub`, one line) in `crates/rf-app/tauri.ship.json` in place of
   `REPLACE-WITH-PUBLIC-KEY: see docs/RELEASING.md`, and commit that.
 - Store the **private** key and its password as secrets of the repository:
 
@@ -35,8 +35,8 @@ cargo tauri signer generate -w ~/rustyforge-updater.key
 
 1. Raise `version` in `[workspace.package]` of `Cargo.toml` (the app, its installers and `latest.json` all take it
    from there), and commit. An app only updates to a version that is higher than its own.
-2. For new cards: put the new Forge commit in `crates/forge-app/FORGE_COMMIT`, in a checkout of Forge at that commit
-   run `forge playable` here to see what the engine plays now (and `cargo test` with `FORGE_RES` pointing to it), and
+2. For new cards: put the new Forge commit in `crates/rf-app/FORGE_COMMIT`, in a checkout of Forge at that commit
+   run `rf playable` here to see what the engine plays now (and `cargo test` with `FORGE_RES` pointing to it), and
    commit. The workflow takes the cards from that commit.
 3. Push, then run the workflow: `gh workflow run release.yml` (or Actions, Release, Run workflow). It checks the
    code and tests (the engine, the app and online play), packs the cards, builds the installers on macOS (Apple silicon and Intel), Windows and Linux, and

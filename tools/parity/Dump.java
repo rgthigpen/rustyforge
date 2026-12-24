@@ -34,7 +34,7 @@ import forge.util.FileUtil;
 import forge.util.Lang;
 import org.apache.commons.lang3.tuple.Pair;
 
-/** Writes what Forge's own parser makes of every card script. See crates/forge-cli/src/dump.rs. */
+/** Writes what Forge's own parser makes of every card script. See crates/rf-cli/src/dump.rs. */
 public final class Dump {
     private static PrintWriter out;
     private static Method keywordDetails;

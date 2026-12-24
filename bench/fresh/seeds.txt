@@ -1,2 +1,2 @@
-# base seed of `forge bench --dir bench/fresh` (tab separated)
+# base seed of `rf bench --dir bench/fresh` (tab separated)
 A	7000000

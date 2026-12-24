@@ -1284,79 +1284,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
-name = "forge-ai"
-version = "0.1.5"
-dependencies = [
- "forge-ai-base",
- "forge-cards",
- "forge-engine",
-]
-
-[[package]]
-name = "forge-ai-base"
-version = "0.1.5"
-dependencies = [
- "forge-cards",
- "forge-engine",
-]
-
-[[package]]
-name = "forge-app"
-version = "0.1.5"
-dependencies = [
- "arboard",
- "forge-ai",
- "forge-cards",
- "forge-engine",
- "forge-net",
- "getrandom 0.4.4",
- "regex",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-updater",
- "trash",
- "ureq",
-]
-
-[[package]]
-name = "forge-cards"
-version = "0.1.5"
-
-[[package]]
-name = "forge-cli"
-version = "0.1.5"
-dependencies = [
- "forge-ai",
- "forge-ai-base",
- "forge-cards",
- "forge-engine",
-]
-
-[[package]]
-name = "forge-engine"
-version = "0.1.5"
-dependencies = [
- "chacha20",
- "forge-cards",
- "rand_core 0.10.1",
-]
-
-[[package]]
-name = "forge-net"
-version = "0.1.5"
-dependencies = [
- "argon2",
- "getrandom 0.4.4",
- "iroh",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
 name = "form_urlencoded"
 version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4003,6 +3930,79 @@ dependencies = [
  "wasm-bindgen-futures",
  "wasm-streams",
  "web-sys",
+]
+
+[[package]]
+name = "rf-ai"
+version = "0.1.5"
+dependencies = [
+ "rf-ai-base",
+ "rf-cards",
+ "rf-engine",
+]
+
+[[package]]
+name = "rf-ai-base"
+version = "0.1.5"
+dependencies = [
+ "rf-cards",
+ "rf-engine",
+]
+
+[[package]]
+name = "rf-app"
+version = "0.1.5"
+dependencies = [
+ "arboard",
+ "getrandom 0.4.4",
+ "regex",
+ "rf-ai",
+ "rf-cards",
+ "rf-engine",
+ "rf-net",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-updater",
+ "trash",
+ "ureq",
+]
+
+[[package]]
+name = "rf-cards"
+version = "0.1.5"
+
+[[package]]
+name = "rf-cli"
+version = "0.1.5"
+dependencies = [
+ "rf-ai",
+ "rf-ai-base",
+ "rf-cards",
+ "rf-engine",
+]
+
+[[package]]
+name = "rf-engine"
+version = "0.1.5"
+dependencies = [
+ "chacha20",
+ "rand_core 0.10.1",
+ "rf-cards",
+]
+
+[[package]]
+name = "rf-net"
+version = "0.1.5"
+dependencies = [
+ "argon2",
+ "getrandom 0.4.4",
+ "iroh",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

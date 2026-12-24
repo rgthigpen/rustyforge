@@ -18,7 +18,7 @@ Where to look, under `forge-game/src/main/java/forge/game`:
 | filters (`Creature.YouCtrl`) | `card/CardProperty.java`, `ForgeScript.java` |
 | triggers, replacements, statics | `trigger/`, `replacement/`, `staticability/` |
 | keywords | `keyword/`, `card/CardFactoryUtil.java` (most become ordinary triggers and abilities) |
-| costs and mana | `cost/`, `mana/`, `spellability/`; what Forge's AI does in `forge-ai`, `ComputerUtilMana.java` and `AiCostDecision.java` |
+| costs and mana | `cost/`, `mana/`, `spellability/`; what Forge's AI does in `rf-ai`, `ComputerUtilMana.java` and `AiCostDecision.java` |
 | moving cards, state-based actions | `GameAction.java` |
 | turns, combat | `phase/PhaseHandler.java`, `combat/` |
 
@@ -32,7 +32,7 @@ else reads them.
 
 ## Where code goes
 
-- A new effect gets its own file in `crates/forge-engine/src/effects/`, with its data, how it is read
+- A new effect gets its own file in `crates/rf-engine/src/effects/`, with its data, how it is read
   and what it does. `fight.rs` is the model. Related effects share a file. Add one line to
   `FAMILIES` in `effects/mod.rs`.
 - Triggers are `Event` in `rules.rs`, read in `lower.rs` and matched in `events.rs`.
@@ -99,10 +99,10 @@ Set these once. `FORGE` is the checkout, which nobody may change.
 
 ```
 export FORGE_RES=$FORGE/forge-gui/res
-target/release/forge playable --names > target/known.txt     # before you start
+target/release/rf playable --names > target/known.txt     # before you start
 ```
 
-1. `forge playable -v` counts what is missing. `forge playable --for 'effect Surveil'` lists the cards
+1. `rf playable -v` counts what is missing. `rf playable --for 'effect Surveil'` lists the cards
    that wait for it and what else they need. Take what unlocks the most first.
 2. Read the Java, look at how real scripts use it (`grep` in `$FORGE_RES/cardsfolder`), then port it.
 3. Record new games in which half of each deck is your new cards, with a seed nobody used before:
@@ -114,7 +114,7 @@ target/release/forge playable --names > target/known.txt     # before you start
    cards are in those decks.
 4. Each difference is a bug here until the Java source shows otherwise. Find the reason in Java; do
    not adjust until it fits. If the replay needs to know something, `tools/lockstep/Record.java` can
-   write it down and `crates/forge-cli/src/lockstep.rs` read it. `AI_ODDITY` is only for Forge's AI
+   write it down and `crates/rf-cli/src/lockstep.rs` read it. `AI_ODDITY` is only for Forge's AI
    breaking Forge's own rules, shown in the Java source. Never use it to hide a difference.
    Every one needs a line in [AI_BUGS.md](AI_BUGS.md) in the same commit: our own AI will be written
    from that list. Other mistakes of Forge's AI that you notice go there too. `RECORDER_FAULT` is for what only our
@@ -126,26 +126,26 @@ target/release/forge playable --names > target/known.txt     # before you start
    side one kind of player. Nothing such a player does is an excuse for a difference. Unlike Forge's AI, the random
    player also uses abilities of effects in the command zone, such as the copies that Discord, Lord of Disharmony lets
    its controller cast. `OFFERS=true` compares what could have been done as well, see below.
-   For what still never comes up, write a test in `crates/forge-engine/tests`, with the outcome taken
+   For what still never comes up, write a test in `crates/rf-engine/tests`, with the outcome taken
    from the Java code.
-6. `forge exercised RECORDINGS...` counts the playable cards that were used in a matching game: by a
+6. `rf exercised RECORDINGS...` counts the playable cards that were used in a matching game: by a
    random player, only by Forge's AI, or by nobody. Only the first have been compared in more than one
    way. With `--random`, `--only-ai`, `--used` or `--unused` it lists them. `--random` and `--used` make
    a list that can stand in for `target/known.txt`, so that the next decks are full of the other cards.
 
 Something can be read and then make no difference, and the card still counts as playable. Two commands
-find that: `forge idle` lists the parts of scripts that can be left out without changing what is made of
-them, and `forge proven DIR...` replays recorded games and lists the building blocks, such as a property in
+find that: `rf idle` lists the parts of scripts that can be left out without changing what is made of
+them, and `rf proven DIR...` replays recorded games and lists the building blocks, such as a property in
 a filter, that were never seen to do anything. Most of what they list is harmless. Look at what is yours.
 
 A card can also count as playable and never be offered, as Animate Dead was: its target was looked for in the
-wrong zone. `forge offered` puts every playable card, or those in a file of names, among permanents and cards of
+wrong zone. `rf offered` puts every playable card, or those in a file of names, among permanents and cards of
 all kinds and lists the cards and activated abilities that nobody is ever allowed to use. What is left on that
 list should need something that is not there, such as seven Officers.
 
 Equal states and equal choices do not show what could have been chosen. With `OFFERS=true` in front of
 `tools/lockstep.sh` the recorder also writes down everything that a person could play, activate, attack with or
-block with in Java, and `forge lockstep` compares that both ways. "only Java can" is something that nobody can
+block with in Java, and `rf lockstep` compares that both ways. "only Java can" is something that nobody can
 do here, "only here one can" something illegal that is allowed here. Both are bugs until the Java source shows
 otherwise, although they do not count as a difference of the game. `HAND=25` gives players more cards at once,
 so that each state compares more of them. What attackers or blockers have to meet together is compared as well:
@@ -211,7 +211,7 @@ Monitor Monitor, which rolls dice again, has neither problem, but Forge's AI and
 
 ## Booster draft and sealed
 
-`forge_app::limited` opens the same packs as Forge for the same seed (all 201 sets, `tools/limited/compare.sh`).
+`rf_app::limited` opens the same packs as Forge for the same seed (all 201 sets, `tools/limited/compare.sh`).
 Rulings that are worth knowing:
 
 | Forge does | Here |

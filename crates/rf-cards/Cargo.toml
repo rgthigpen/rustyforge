@@ -1,0 +1,10 @@
+[package]
+name = "rf-cards"
+description = "Typed loader for Forge card scripts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

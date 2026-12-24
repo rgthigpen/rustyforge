@@ -1,4 +1,4 @@
-# base seeds of `forge bench` (tab separated); game number i of a set uses seed BASE + i
+# base seeds of `rf bench` (tab separated); game number i of a set uses seed BASE + i
 A	1000000
 B	2000000
 D	3000000

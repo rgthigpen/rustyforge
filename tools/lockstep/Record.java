@@ -105,7 +105,7 @@ import org.apache.commons.lang3.tuple.ImmutablePair;
  * offers it also writes down what each player could have done, and hand is how many cards they start with.
  *
  * <p>Lines are tab-separated. Cards are written as their Forge id, players as p0 and p1.
- * The reader is crates/forge-cli/src/lockstep.rs.
+ * The reader is crates/rf-cli/src/lockstep.rs.
  */
 public final class Record {
     private static final int MAX_TURNS = 20;

@@ -14,11 +14,11 @@ cargo clippy --all-targets --quiet -- -D warnings
 cargo test --quiet 2>&1 | grep -E '^test result: FAILED|panicked|^failures' && exit 1
 cargo build --release --quiet
 cargo build --profile checked --quiet
-target/checked/forge stress 20000 "$(date +%s)" > target/stress.txt || { tail -n 20 target/stress.txt; exit 1; }
+target/checked/rf stress 20000 "$(date +%s)" > target/stress.txt || { tail -n 20 target/stress.txt; exit 1; }
 tail -n 1 target/stress.txt
 grep -q ' 0 broke' target/stress.txt
 case ${2:-} in '' | full) ;; *) echo "the second argument can only be full" >&2 && exit 2 ;; esac
-[ -z "${1:-}" ] || target/release/forge lockstep "$1"
+[ -z "${1:-}" ] || target/release/rf lockstep "$1"
 if [ "${2:-}" = full ]; then
     bad=0 packs=0 games=
     trap '[ -z "$games" ] || rm -r "$games"' EXIT
@@ -30,7 +30,7 @@ if [ "${2:-}" = full ]; then
         [ "$(ls "$games" | wc -l | tr -d ' ')" = "$(basename "$pack" .tar.zst | sed 's/.*-//')" ] ||
             { echo "$pack is not complete" >&2; exit 1; }
         echo "$(basename "$pack"):"
-        target/release/forge lockstep "$games" || bad=$((bad + 1))
+        target/release/rf lockstep "$games" || bad=$((bad + 1))
         rm -r "$games"
         games= packs=$((packs + 1))
     done
@@ -54,5 +54,5 @@ if [ -e "$classes/compiled" ] && [ -n "${FORGE_JAR:-}" ]; then
 else
     echo "the recorder was not compiled: set FORGE_CLASSES and FORGE_JAR as tools/lockstep.sh has them"
 fi
-target/release/forge playable | sed -n 1p
+target/release/rf playable | sed -n 1p
 echo "all checks passed"

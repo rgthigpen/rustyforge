@@ -29,7 +29,7 @@ jobs:
 
       - name: The commit of Forge that the cards come from
         id: forge
-        run: echo "commit=$(tr -d '[:space:]' < crates/forge-app/FORGE_COMMIT)" >> "$GITHUB_OUTPUT"
+        run: echo "commit=$(tr -d '[:space:]' < crates/rf-app/FORGE_COMMIT)" >> "$GITHUB_OUTPUT"
 
       # the scripts must arrive as they are, line endings and all
       - name: No line ending conversion
@@ -65,10 +65,10 @@ jobs:
 
       # the app and online play, which the default members leave out: without the window, which needs a web view
       - name: Clippy of the app
-        run: cargo clippy -p forge-app -p forge-net --no-default-features --all-targets -- -D warnings
+        run: cargo clippy -p rf-app -p rf-net --no-default-features --all-targets -- -D warnings
 
       - name: Tests of the app
-        run: cargo test -p forge-app -p forge-net --no-default-features
+        run: cargo test -p rf-app -p rf-net --no-default-features
         env:
           FORGE_RES: ${{ github.workspace }}/forge/forge-gui/res
 
@@ -79,7 +79,7 @@ jobs:
 
       - name: The version
         id: version
-        run: echo "version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "forge-app") | .version')" >> "$GITHUB_OUTPUT"
+        run: echo "version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "rf-app") | .version')" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -116,7 +116,7 @@ jobs:
         if: ${{ !inputs.trial }}
         shell: bash
         run: |
-          if grep -q 'REPLACE-WITH-PUBLIC-KEY' crates/forge-app/tauri.ship.json; then
+          if grep -q 'REPLACE-WITH-PUBLIC-KEY' crates/rf-app/tauri.ship.json; then
             echo "tauri.ship.json still has the placeholder for the public key (docs/RELEASING.md)" >&2
             exit 1
           fi
@@ -146,7 +146,7 @@ jobs:
 
       - name: Build
         shell: bash
-        working-directory: crates/forge-app
+        working-directory: crates/rf-app
         run: |
           # a trial leaves the updater out (a merge patch: null takes it out), as `tools/ship.sh --local-trial` does
           extra=()

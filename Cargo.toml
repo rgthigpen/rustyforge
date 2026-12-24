@@ -1,8 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/forge-cards", "crates/forge-engine", "crates/forge-ai", "crates/forge-ai-base", "crates/forge-cli", "crates/forge-app", "crates/forge-net"]
+members = ["crates/rf-cards", "crates/rf-engine", "crates/rf-ai", "crates/rf-ai-base", "crates/rf-cli", "crates/rf-app", "crates/rf-net"]
 # the app needs a system web view to build; checks and tests run without it
-default-members = ["crates/forge-cards", "crates/forge-engine", "crates/forge-ai", "crates/forge-ai-base", "crates/forge-cli"]
+default-members = ["crates/rf-cards", "crates/rf-engine", "crates/rf-ai", "crates/rf-ai-base", "crates/rf-cli"]
 
 [workspace.package]
 version = "0.1.5"
@@ -27,7 +27,7 @@ inherits = "release"
 debug = false
 strip = "symbols"
 
-# the key derivation of forge-net is slow without optimisation, which would slow every test
+# the key derivation of rf-net is slow without optimisation, which would slow every test
 [profile.dev.package.argon2]
 opt-level = 3
 [profile.dev.package.blake2]

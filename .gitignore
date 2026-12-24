@@ -2,6 +2,6 @@
 /parity-out/
 .DS_Store
 /.claude/
-/crates/forge-app/gen/
+/crates/rf-app/gen/
 # the cards packed for the installers (tools/ship.sh)
 /ship/

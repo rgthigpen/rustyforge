@@ -1,5 +1,5 @@
-# 20 fixed decks for set A of `forge bench`: file, archetype, where it came from, and the numbers the archetype was judged by.
-# Every card of every deck is playable by the engine (`forge playable --names`), and every deck is legal in Legacy:
+# 20 fixed decks for set A of `rf bench`: file, archetype, where it came from, and the numbers the archetype was judged by.
+# Every card of every deck is playable by the engine (`rf playable --names`), and every deck is legal in Legacy:
 # 60 cards, at most 4 of any card that is not a basic land, no card on Legacy's banned list (res/formats/Sanctioned/Legacy.txt).
 # How the archetype was judged (from the main deck: N = non-land cards, cmc = average mana value of those):
 #   aggro:    creatures >= 20, average cmc <= 2.2, at least 14 creatures of cmc <= 2  (a deck that wants to win by turn 6)

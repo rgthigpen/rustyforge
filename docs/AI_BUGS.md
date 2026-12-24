@@ -1,12 +1,12 @@
 # What Forge's AI does wrong
 
 A list for when the AI is rewritten in Rust. It has every case found so far where Forge's AI (the
-Java one, in `forge-ai`) breaks the rules of its own game, gives up halfway, or plays badly. The
+Java one, in `rf-ai`) breaks the rules of its own game, gives up halfway, or plays badly. The
 Rust AI must not copy these.
 
 They were found by replaying games that Forge's AI played against itself. Where the AI does one of
 these things the replay stops with `Forge's AI broke the rules: ...` (`AI_ODDITY` in
-`crates/forge-cli/src/lockstep.rs`), because no legal game goes on from there.
+`crates/rf-cli/src/lockstep.rs`), because no legal game goes on from there.
 
 This is about the AI's decisions only. What Java's *rules* do is the specification, even where it
 looks odd (see [PORTING.md](PORTING.md)).
@@ -193,7 +193,7 @@ head. It works against a time limit (`Game.getAITimeout`), so on a full board it
 Our rules engine had the same weakness, and worse: it made a copy of each permanent with a static ability before it
 looked at what that ability was about. In a game with about 150 Troubling Tribbles (which can't block, so each has one)
 a turn took seconds. Of the time, 62% went into "what may this player do now", and 41% into those copies. The game is
-`forge stress 1 1797209854` at 94250d5. A game with 50 and more tokens is normal in Commander.
+`rf stress 1 1797209854` at 94250d5. A game with 50 and more tokens is normal in Commander.
 
 For the AI this means:
 
@@ -216,7 +216,7 @@ yes and then changes their mind has shown a hidden card for nothing.
 
 Our rules engine asks this as one question (`PlayAs`): cast it in one of these ways, or not at all. So it cannot do
 what Forge's AI does there, and the replayer only excuses that difference
-(`crates/forge-cli/src/lockstep/details.rs`) instead of playing it.
+(`crates/rf-cli/src/lockstep/details.rs`) instead of playing it.
 
 For the AI this means:
 
@@ -273,7 +273,7 @@ futures is the best one (Monte Carlo search over sampled hidden information; For
 
 ### The life scoring (the default measure of a position; `--eval forge` is the ported one)
 
-`crates/forge-ai/src/life.rs` values everything in life points: life (double below 10), cards in hand by mana value,
+`crates/rf-ai/src/life.rs` values everything in life points: life (double below 10), cards in hand by mana value,
 creatures by the damage they would deal and soak up, mana, other permanents; the one-ply look, its margin (0.5) and the
 chance to win where play-outs stop (a logistic of the value, scale 14) all use the same unit. Nothing is scored for a
 card by name. Two known mistakes showed what the units hide:
@@ -310,9 +310,9 @@ The candidate and the accepted version play with the same play-outs (the AI's de
 `--cap`, `--options`, `--alloc` or `--no-playouts` say). The limit on a whole game (60 s, to catch games that never
 end) grows with the budget: 60 s times budget/50 ms, so 6 minutes at 300 ms.
 
-How it is run: `forge bench [--set A|B|C|D|all] [--games N] [--seed S] [--sprt]`, in the repository's folder, on the PC
+How it is run: `rf bench [--set A|B|C|D|all] [--games N] [--seed S] [--sprt]`, in the repository's folder, on the PC
 (`pc forge COMMIT bench --set all`). The decks, seeds and the list of known-mistake tests are in `bench/`; the accepted
-version is the crate `forge-ai-base`, which `tools/accept-ai.sh` re-copies from `forge-ai` when a change is accepted.
+version is the crate `rf-ai-base`, which `tools/accept-ai.sh` re-copies from `rf-ai` when a change is accepted.
 The decks were judged by the numbers at the top of `bench/decks-two.txt`. `--sprt` stops A early (H0 50%, H1 53%,
 errors 5%). Planning is off in the benchmark unless `--planning on|wait` is given.
 
@@ -338,7 +338,7 @@ errors 5%). Planning is off in the benchmark unless `--planning on|wait` is give
 
 ## Deck building for draft and sealed
 
-Read in Java (`LimitedDeckBuilder`, `CardRulesPredicates`); `forge_app::limited::build` does what Forge meant:
+Read in Java (`LimitedDeckBuilder`, `CardRulesPredicates`); `rf_app::limited::build` does what Forge meant:
 
 - `CardRulesPredicates.IS_NON_LAND` is `coreType(Land)`, the test for a land. So the step "one more card when the deck is
   cheap" takes a land (and counts it as a spell), and the third colour only ever looks at lands, which never has an
@@ -351,7 +351,7 @@ Read in Java (`LimitedDeckBuilder`, `CardRulesPredicates`); `forge_app::limited:
 
 ## Deck building for Commander draft
 
-Read in Java (`CommanderDraftDeckBuilder`, `CommanderLimitedPlayerAI`); `forge_app::limited::commander` does what Forge
+Read in Java (`CommanderDraftDeckBuilder`, `CommanderLimitedPlayerAI`); `rf_app::limited::commander` does what Forge
 meant:
 
 - `fixCommanderDeckSize` fills a deck that is short with cards at random from everything the drafter took, whatever

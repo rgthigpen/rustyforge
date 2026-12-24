@@ -18,7 +18,7 @@ find "$forge/forge-core/src/main/java" "$forge/forge-game/src/main/java" -name '
 
 "${jdk}java" -cp "$out/classes:$jar" Dump "$forge/forge-gui/res" | LC_ALL=C sort > "$out/java.tsv"
 cargo build --release --quiet
-target/release/forge --res "$forge/forge-gui/res" dump | LC_ALL=C sort > "$out/rust.tsv"
+target/release/rf --res "$forge/forge-gui/res" dump | LC_ALL=C sort > "$out/rust.tsv"
 
 echo "$(wc -l < "$out/java.tsv") values from Java, $(wc -l < "$out/rust.tsv") from Rust"
 if diff "$out/java.tsv" "$out/rust.tsv" > "$out/diff"; then

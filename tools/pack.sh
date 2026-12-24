@@ -3,7 +3,7 @@
 #
 # Usage: tools/pack.sh RECORDINGS KEEP
 #
-# KEEP is a list of games that stay as they are, as from `forge fewest`. All others are put into
+# KEEP is a list of games that stay as they are, as from `rf fewest`. All others are put into
 # RECORDINGS/packed, 1000 in each file, whose name ends in how many it has. tools/check.sh RECORDINGS
 # full unpacks them. A game is only taken out of RECORDINGS once it was read back from its pack and is
 # still the same.

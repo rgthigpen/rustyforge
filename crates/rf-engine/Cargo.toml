@@ -1,0 +1,16 @@
+[package]
+name = "rf-engine"
+description = "Magic rules engine that runs Forge card scripts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rf-cards = { path = "../rf-cards" }
+# secure random numbers for games over the internet
+chacha20 = { version = "0.10", default-features = false, features = ["rng"] }
+rand_core = "0.10"
+
+[lints]
+workspace = true

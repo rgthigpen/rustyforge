@@ -1,5 +1,5 @@
 # 20 decks that no tuning has seen, the second opinion on a change tuned on ../decks-two.txt:
-#   forge bench --set A --dir bench/fresh
+#   rf bench --set A --dir bench/fresh
 # Drawn at random (seed 20261218) from Forge's collections by the same rules as decks-two.txt, with at most 40% of the
 # cards in common with any other deck of either list. "Combo" goes by the deck's name only.
 # columns (tab separated): file, archetype, source in Forge's res folder, lands/creatures/instants+sorceries/avg cmc

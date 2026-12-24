@@ -42,8 +42,8 @@ import forge.model.FModel;
  * Asks Forge which attacks and blocks a person could declare, on small random boards full of cards that force, forbid,
  * limit or tax them. No game is played.
  *
- * <p>Usage: Combats NAMES POSITIONS SEED OUT. NAMES is a list of playable cards, from {@code forge playable --names}.
- * tools/combats.sh runs it. The reader is crates/forge-cli/src/combats.rs.
+ * <p>Usage: Combats NAMES POSITIONS SEED OUT. NAMES is a list of playable cards, from {@code rf playable --names}.
+ * tools/combats.sh runs it. The reader is crates/rf-cli/src/combats.rs.
  */
 public final class Combats {
     /** How many declarations to try in a position, each for attacks and blocks. All of them, if there are fewer. */

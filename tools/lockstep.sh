@@ -13,7 +13,7 @@
 # With OFFERS=true the recordings also have what each player could have done whenever they had priority,
 # which is compared with what is possible here. HAND says how many cards they start with and can keep.
 #
-# KNOWN is a list from an earlier `forge playable --names`; half of each deck is then cards that have
+# KNOWN is a list from an earlier `rf playable --names`; half of each deck is then cards that have
 # become playable since. FORGE_JAR only supplies libraries; Forge itself is compiled from the checkout
 # into target/, or into $FORGE_CLASSES, which several worktrees can share. Forge runs with a scratch
 # home folder, so neither the checkout nor a real Forge profile is touched. Only one recording runs at
@@ -47,7 +47,7 @@ fi
 
 cargo build --release --quiet
 rm -rf "$out/decks" "$out/games"
-target/release/forge --res "$forge/forge-gui/res" decks "$out/decks" "$games" "$seed" ${known:+"$known"} \
+target/release/rf --res "$forge/forge-gui/res" decks "$out/decks" "$games" "$seed" ${known:+"$known"} \
     --players "${PLAYERS:-2}" ${COMMANDER:+--commander} ${PLANECHASE:+--planechase}
 parts=6
 [ "$games" -lt 60 ] && parts=2
@@ -74,4 +74,4 @@ if [ "$(ls "$out/games" | wc -l)" -ne "$games" ]; then
     tail -n 20 "$out"/record-*.log >&2
     exit 1
 fi
-target/release/forge --res "$forge/forge-gui/res" lockstep "$out/games" ${known:+"$known"}
+target/release/rf --res "$forge/forge-gui/res" lockstep "$out/games" ${known:+"$known"}

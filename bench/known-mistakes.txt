@@ -1,5 +1,5 @@
-# Tests of crates/forge-ai/tests that guard what docs/AI_BUGS.md lists (the ones in that file's rules), by name.
-# `forge bench` set C runs every test of forge-ai; these must be among them, and all must pass.
+# Tests of crates/rf-ai/tests that guard what docs/AI_BUGS.md lists (the ones in that file's rules), by name.
+# `rf bench` set C runs every test of rf-ai; these must be among them, and all must pass.
 # columns (tab separated): test, what it guards
 does_not_swap_lightning_greaves_back_and_forth	section 7: repeats a free action (equipment) only because it is free
 the_copy_shows_nothing_that_the_player_may_not_know	no peeking: the copy hides hands and libraries

@@ -1,4 +1,4 @@
-# 4 Commander precons for set B of `forge bench`, from res/quest/commanderprecons; every card is playable by the engine.
+# 4 Commander precons for set B of `rf bench`, from res/quest/commanderprecons; every card is playable by the engine.
 # columns (tab separated): file, commander, source
 decks/vampiric-bloodlust.dck	Edgar Markov	quest/commanderprecons/Vampiric Bloodlust [C17] [2017].dck
 decks/draconic-domination.dck	The Ur-Dragon	quest/commanderprecons/Draconic Domination [C17] [2017].dck
