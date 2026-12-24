@@ -783,6 +783,19 @@ fn the_game_begins_again() {
 }
 
 #[test]
+fn the_sideboard_stays_when_the_game_begins_again() {
+    let mut p = with("Forest", 4, &["Karn Liberated"]);
+    p.game.add_sideboard(ME, vec![common::rules("Grizzly Bears")]);
+    let karn = find(&p, "Karn Liberated");
+    p.game.card_mut(karn).counters = vec![(CounterKind::Loyalty, 17)];
+    p.moves(ME, &["use Karn Liberated #2"]);
+    p.run(1);
+    assert!(p.log().contains("The game begins again"), "{}", p.log());
+    assert_eq!(p.game.player(ME).sideboard.len(), 1, "{}", p.log());
+    assert_eq!(p.game.check(), Ok(()));
+}
+
+#[test]
 fn blitz_that_was_given_for_good_draws_once() {
     let mut p = with("Forest", 4, &["Swamp", "Mountain"]);
     p.hand(ME, &["Riveteers Provocateur", "Grizzly Bears"]);

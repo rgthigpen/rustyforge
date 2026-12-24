@@ -114,6 +114,8 @@ impl Game {
                 planar_deck: player.planar_deck,
                 sheets: player.sheets,
                 junkyard: player.junkyard,
+                // Java: `RestartGameEffect` does not touch the sideboard
+                sideboard: player.sideboard,
                 commanders: player.commanders,
                 standing,
                 ..Player::default()
