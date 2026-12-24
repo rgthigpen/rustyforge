@@ -151,8 +151,14 @@ fn numbered(g: &Game, p: PlayerId, board: &Value) -> Result<Vec<(u32, CardId)>, 
         )?;
         take(&pv["graveyard"], player.graveyard.clone(), "graveyard", Some(Zone::Graveyard))?;
         take(&pv["exile"], player.exile.clone(), "exile", Some(Zone::Exile))?;
-        let command: Vec<CardId> =
-            player.command.iter().copied().filter(|id| g.card(*id).rules.name != "Commander Effect").collect();
+        let command: Vec<CardId> = player
+            .command
+            .iter()
+            .copied()
+            .filter(|id| g.card(*id).rules.name != "Commander Effect")
+            // the planes lie on everybody's table and the planar die is a button: neither is in this list
+            .filter(|id| !g.card(*id).rules.is_planar() && g.card(*id).rules.name != "Planar Dice")
+            .collect();
         take(&pv["command"], command, "command", Some(Zone::Command))?;
         if q == p {
             take(
