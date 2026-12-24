@@ -317,11 +317,11 @@ fn chaos_at_two_streams_facility_has_everybody_choose_the_other() {
     assert_eq!((p.game.player(ME).land_plays, p.game.player(YOU).land_plays), (Some(2), Some(1)), "{}", p.log());
 }
 
-/// Java: `DigUntilEffect` moves each plane that it finds to the top, and `ChangeZoneEffect.changeHiddenOriginResolve`
-/// lets whoever met the phenomenon pick one of them (seed 97000, game 112). The others stay on top in the opposite
-/// order, as `moveTo(destination, card, 0, ...)` puts them there; it does not take them to the bottom.
+/// "Put a plane card from among them on top of your planar deck, then put the rest of the revealed cards on the bottom in
+/// a random order": the card says so. Java's `ChangeZoneEffect.changeHiddenOriginResolve` ends in `moveTo(destination,
+/// card, 0, ...)` and leaves the four others on top, in the opposite order (seed 97000, game 112).
 #[test]
-fn interplanar_tunnel_lets_its_controller_pick_a_plane_and_leaves_the_others_on_top() {
+fn interplanar_tunnel_lets_its_controller_pick_a_plane_and_puts_the_others_on_the_bottom() {
     let names = ["Plain Plane", "Interplanar Tunnel", "Akoum", "Plain Plane", "Plain Plane", "Plain Plane"];
     let (mut p, mine, _) =
         table(&[names[0], names[1], names[2], names[3], names[4], names[5], "Plain Plane", "Plain Plane"], &[]);
@@ -329,20 +329,27 @@ fn interplanar_tunnel_lets_its_controller_pick_a_plane_and_leaves_the_others_on_
     p.moves(ME, &["main1", "use Planar Dice", "then Akoum"]);
     p.run(1);
     assert_eq!(p.game.active_planes(), [mine[2]], "{}", p.log());
-    // the five that were found went to the top one after the other, and what was met goes to the bottom
-    assert_eq!(p.game.player(ME).planar_deck, [mine[6], mine[5], mine[4], mine[3], mine[7], mine[0], mine[1]]);
+    // what was not found is on top, then what the plane was met before and the four, then what was met goes to the bottom
+    let deck = &p.game.player(ME).planar_deck;
+    let mut middle = deck[2..deck.len() - 1].to_vec();
+    middle.sort();
+    assert_eq!((deck[0], deck[1], deck[deck.len() - 1]), (mine[7], mine[0], mine[1]), "{}", p.log());
+    assert_eq!(middle, [mine[3], mine[4], mine[5], mine[6]], "{}", p.log());
+    assert!(p.game.java_bug.get().is_some_and(|w| w.contains("not chosen")), "{}", p.log());
 }
 
-/// Java: `Player.planeswalkTo` keeps the planes in a `CardCollection`, which holds a card once. Norn's Seedcore never
-/// forgets what it found, and so it walks to that plane again the next time (seed 97200, games 147 and 256).
+/// "Planeswalk to it": the plane that it found this time. Java's script never forgets what it found, so that it walks to
+/// the planes of the chaos before as well, and they are new cards each time (seed 97200, games 147 and 256).
 #[test]
-fn norns_seedcore_walks_to_a_plane_that_it_found_before_without_having_it_twice() {
+fn norns_seedcore_walks_only_to_the_plane_that_it_found() {
     let (mut p, mine, _) = table(&["Norn's Seedcore", "Plain Plane", "Plain Plane", "Plain Plane"], &[]);
     p.field(ME, &["Mountain"]);
     planar_rolls(&[1, 1]);
     p.moves(ME, &["main1", "use Planar Dice", "use Planar Dice"]);
     p.run(1);
     assert_eq!(p.game.active_planes(), [mine[0], mine[1], mine[2]], "{}", p.log());
+    assert_eq!(p.log().matches("planeswalks to").count(), 2, "{}", p.log());
+    assert!(p.game.java_bug.get().is_some_and(|w| w.contains("walked to again")), "{}", p.log());
 }
 
 /// Java: the abilities that `RunChaosEffect` makes are `WrappedAbility`s whose decider is whoever ran them, who is
@@ -357,6 +364,21 @@ fn pools_of_becoming_asks_about_each_chaos_ability_that_it_runs() {
     assert_eq!(p.life(ME), 26, "{}", p.log());
 }
 
+/// "Then put the revealed cards on the bottom of your planar deck in any order." Java puts them on top.
+#[test]
+fn pools_of_becoming_puts_the_planes_that_it_revealed_on_the_bottom() {
+    let (mut p, mine, _) =
+        table(&["Pools of Becoming", "Plain Plane", "Plain Plane", "Plain Plane", "Plain Plane"], &[]);
+    planar_rolls(&[1]);
+    p.moves(ME, &["main1", "use Planar Dice", "then yes", "then yes", "then yes"]);
+    p.run(1);
+    let deck = &p.game.player(ME).planar_deck;
+    let mut revealed = deck[1..].to_vec();
+    revealed.sort();
+    assert_eq!((deck[0], revealed), (mine[4], vec![mine[1], mine[2], mine[3]]), "{}", p.log());
+    assert!(p.game.java_bug.get().is_some_and(|w| w.contains("bottom of the planar deck")), "{}", p.log());
+}
+
 /// Java: `PlayEffect` asks whether to play the only card before it looks at what can be cast (seed 97400, game 154).
 #[test]
 fn quicksilver_sea_asks_whether_to_play_a_land_that_cannot_be_played() {
@@ -367,16 +389,17 @@ fn quicksilver_sea_asks_whether_to_play_a_land_that_cannot_be_played() {
     p.run(1);
 }
 
-/// Java: the planar deck is a new object without counters when what the trigger counts is looked at, and so Mount
-/// Keralia deals no damage (seed 97000, games 157, 165 and 183).
+/// It deals damage for the counters that it had. Java's planar deck is a new object without counters when what the trigger
+/// counts is looked at, and so Mount Keralia deals no damage (seed 97000, games 157, 165 and 183).
 #[test]
-fn mount_keralia_deals_no_damage_when_it_is_left() {
+fn mount_keralia_deals_damage_for_its_counters_when_it_is_left() {
     let (mut p, _, _) = table(&["Mount Keralia", "Plain Plane"], &["Plain Plane"]);
     let elves = p.field(YOU, &["Llanowar Elves"])[0];
     planar_rolls(&[0]);
     p.moves(YOU, &["main1", "use Planar Dice"]);
     p.run(2);
-    assert_eq!(p.zone(elves), Zone::Battlefield, "{}", p.log());
+    assert_eq!(p.zone(elves), Zone::Graveyard, "{}", p.log());
+    assert!(p.game.java_bug.get().is_some_and(|w| w.contains("no counters left")), "{}", p.log());
 }
 
 /// Java: `MayPlay$ You` is as good as `MayPlay$ True` (seed 97000, games 10 and 46).

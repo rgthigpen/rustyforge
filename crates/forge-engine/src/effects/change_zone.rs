@@ -704,6 +704,8 @@ struct Search {
     named_like: Option<Defined>,
     /// They go there in a random order.
     shuffled: bool,
+    /// The same, as the script asks for it with `RandomOrder$`, which Java leaves out of this kind of effect.
+    random_order: bool,
     /// Remembers the player whose library was searched.
     remember_searcher: bool,
     /// Whether going through a library is called searching it.
@@ -868,8 +870,6 @@ fn search(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<Op> {
     if !landing.counters.is_empty() && !matches!(landing.to, Zone::Battlefield | Zone::Exile) {
         return Err("param ChangeZone WithCountersType".to_owned());
     }
-    // Java does not look at that here
-    r.get("RandomOrder");
     // only asked about if a search is not possible, and nothing stops searching
     let shuffles_anyway = r.get("ShuffleNonMandatory").is_none();
     Ok(Op::Act(Arc::new(Search {
@@ -903,6 +903,7 @@ fn search(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<Op> {
         total_types: r.get("WithTotalCardTypes").map(|n| l.amount(n)).transpose()?,
         named_like: r.get("SameNameAsEach").map(|d| l.defined(d)).transpose()?,
         shuffled: r.flag("ShuffleChangedPile")?,
+        random_order: r.flag("RandomOrder")?,
         remember_searcher: r.flag("RememberSearcher")?,
         looks: r.get("NoLooking").is_none(),
         shuffles_anyway,
@@ -1005,9 +1006,16 @@ impl Act for Known {
             if matches!(g.card(o.id).zone, Zone::Nowhere | Zone::PhasedOut) {
                 continue;
             }
-            // Java: `ChangeZoneEffect.removeFromStack` asks nobody, not even for a spell that "may" be exiled
-            let asks = self.optional && g.card(o.id).zone != Zone::Stack;
-            if asks && !g.ask_yes(io, chooser, Question::May(format!("move {}", g.name(o.id))), Some(o.id))? {
+            // "May" is asked of a spell on the stack too (Brazen Bluff). Java's `ChangeZoneEffect.removeFromStack`
+            // asks nobody and always moves it
+            let question = Question::May(format!("move {}", g.name(o.id)));
+            let asked = if self.optional && g.card(o.id).zone == Zone::Stack {
+                let what = "a spell that its controller may exile is exiled without asking";
+                g.ask_yes_java_skips(io, chooser, question, Some(o.id), what)?
+            } else {
+                !self.optional || g.ask_yes(io, chooser, question, Some(o.id))?
+            };
+            if !asked {
                 continue;
             }
             if self.from.is_empty() || self.from.contains(&g.card(o.id).zone) {
@@ -1254,12 +1262,19 @@ impl Search {
             g.look_at(decider, &ids);
         }
         let ids = if self.shuffled { g.in_random_order(io, decider, ids) } else { ids };
-        let mut place = self.landing.place(g, io, ctx, steps, decider)?;
-        // Java puts what it finds in a hidden zone anywhere but a library, the battlefield and exile on top, whatever
-        // `LibraryPosition$` says (`changeHiddenOriginResolve` ends in `moveTo(destination, card, 0, ...)`): the rest of
-        // Interplanar Tunnel does not go to the bottom
-        if matches!(place.0, Zone::PlanarDeck | Zone::AttractionDeck | Zone::ContraptionDeck) {
-            place.1 = 0;
+        // "in a random order" is what Interplanar Tunnel says. Java does not look at `RandomOrder$` here
+        let ids = if self.random_order && ids.len() > 1 {
+            g.java_mistake("the rest of what was found is put in order, not in a random one");
+            g.in_random_order(io, decider, ids)
+        } else {
+            ids
+        };
+        let place = self.landing.place(g, io, ctx, steps, decider)?;
+        // The card says where in the deck the rest goes: Interplanar Tunnel puts the rest on the bottom, and so does Pools of
+        // Becoming. Java puts what it finds in a hidden zone anywhere but a library, the battlefield and exile on top,
+        // whatever `LibraryPosition$` says (`changeHiddenOriginResolve` ends in `moveTo(destination, card, 0, ...)`)
+        if matches!(place.0, Zone::PlanarDeck | Zone::AttractionDeck | Zone::ContraptionDeck) && place.1 != 0 {
+            g.java_mistake("what is put on the bottom of the planar deck goes on top");
         }
         // shuffled before anything goes on top
         let search = self.what.is_none()

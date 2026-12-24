@@ -632,17 +632,18 @@ impl Game {
     }
 
     fn count_of(&self, c: &Count, ctx: &Ctx, steps: &[Step]) -> i32 {
-        /// Java counts what is on the plane in the planar deck, which is a new card without counters, when a plane's
-        /// ability that says "when you planeswalk away from" resolves: Mount Keralia deals no damage (recordings
-        /// `seed-97000`, games 157, 165 and 183)
+        /// Mount Keralia deals damage equal to the number of pressure counters that it had as it was walked away from (CR
+        /// 603.10a: leaves-the-zone abilities look back in time). Java counts what is on the plane in the planar deck,
+        /// which is a new card without counters, when a plane's ability that says "when you planeswalk away from"
+        /// resolves, and so it deals no damage (recordings `seed-97000`, games 157, 165 and 183)
         fn planar_now(g: &Game, source: Arc<Snap>) -> Arc<Snap> {
             // a plane that walked to itself again keeps what its ability saw (Pompeii, seed 97400, game 136)
             let back = g.card(source.obj.id).zone == Zone::PlanarDeck;
-            if source.zone == Zone::Command && source.rules.is_planar() && !g.is_current(source.obj) && back {
-                g.snap(source.obj.id)
-            } else {
-                source
+            let left = source.zone == Zone::Command && source.rules.is_planar() && !g.is_current(source.obj);
+            if left && back && g.snap(source.obj.id).counters != source.counters {
+                g.java_mistake("a plane that is walked away from has no counters left to count");
             }
+            source
         }
         let source = || self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
         let players = |d: &Defined| self.defined_players(d, ctx, steps);
@@ -689,17 +690,29 @@ impl Game {
             Count::ForAffected(a) => self.amount(a, ctx, steps),
             Count::TimesMutated => self.card(ctx.source.obj.id).times_mutated,
             Count::Var(name, otherwise) => {
-                // Java: the abilities of a copy keep the `CardState` of what was copied, and look there for what was
-                // stored, while the copy stores it on itself
-                let stored = match self.card(ctx.source.obj.id).copy_of {
-                    None => &self.chosen(ctx).vars[..],
-                    Some(Some(o)) if self.is_current(o) => &self.card(o.id).chosen.vars,
-                    Some(_) => &[],
-                };
-                match ctx.vars.iter().chain(stored).find(|(k, _)| k == name) {
-                    Some((_, n)) => *n,
+                // What a token stores on itself is what it finds there. The abilities of a token that is a copy keep the
+                // `CardState` of what was copied in Java, and look there for what was stored (a copy of Bell Borca,
+                // Spectral Sergeant gets the number of the card that was copied) while the copy stores it on itself
+                let find =
+                    |stored: &[(String, i32)]| ctx.vars.iter().chain(stored).find(|(k, _)| k == name).map(|(_, n)| *n);
+                let right = find(&self.chosen(ctx).vars[..]);
+                if let Some(copied) = self.card(ctx.source.obj.id).copy_of {
+                    let stored = match copied {
+                        Some(o) if self.is_current(o) => &self.card(o.id).chosen.vars[..],
+                        _ => &[],
+                    };
+                    if find(stored) != right {
+                        self.java_mistake("a token that is a copy never finds what it has stored on itself");
+                    }
+                }
+                match right {
+                    Some(n) => n,
                     None => otherwise.as_ref().map_or(0, |a| self.amount(a, ctx, steps)),
                 }
+            }
+            Count::Marked(what, amount) => {
+                self.java_mistake(what);
+                self.amount(amount, ctx, steps)
             }
             Count::Compare { a, cmp, b, yes, no } => {
                 let holds = cmp.test(self.amount(a, ctx, steps), self.amount(b, ctx, steps));
@@ -1321,14 +1334,18 @@ impl Game {
             }
             Defined::ExiledWith => {
                 let with = |id: &CardId| self.card(*id).exiled_with == Some(ctx.source.obj);
-                // Java still counts those of a player who has lost: `Game.onPlayerLost` leaves `exiledCards` alone
+                // CR 800.4a: what a player who has lost owns has left the game, so it is not counted. Java still counts
+                // it: `Game.onPlayerLost` leaves `Card.exiledCards` alone
                 let gone = |id: &CardId| {
                     let c = self.card(*id);
                     let exiled = c.last.as_ref().is_some_and(|last| last.zone == Zone::Exile);
                     c.zone == Zone::Nowhere && !c.token && exiled && self.player(c.owner).gone
                 };
                 let all = (0..self.cards.len()).map(|i| CardId(i as u32));
-                let cards = self.cards_in(Zone::Exile).into_iter().chain(all.filter(gone)).filter(with);
+                if all.filter(gone).any(|id| with(&id)) {
+                    self.java_mistake("what was exiled with a card still counts after its owner has lost");
+                }
+                let cards = self.cards_in(Zone::Exile).into_iter().filter(with);
                 cards.map(|id| Target::Card(self.obj(id))).collect()
             }
             Defined::TopOfLibrary(n) => {

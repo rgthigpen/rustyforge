@@ -403,9 +403,10 @@ pub trait Agent {
         false
     }
 
-    /// Whether what triggers while a static triggered ability of this player resolves does so before the next one
-    /// resolves. Java does that for people (`PlaySpellAbility.playAbility` ends with `unfreezeStack`), and only
-    /// its AI leaves it for later (`ComputerUtil.playNoStack`).
+    /// Whether Java lets what triggers while a static triggered ability of this player resolves be put on the stack
+    /// before the next one resolves. It does that for people (`PlaySpellAbility.playAbility` ends with `unfreezeStack`),
+    /// and only its AI leaves it for later (`ComputerUtil.playNoStack`). The engine does it for everybody, as the
+    /// rules have it; this is for a replay of Forge's AI to say that the game is not the same from there.
     fn settles_triggers(&self, _game: &Game, _p: PlayerId) -> bool {
         true
     }

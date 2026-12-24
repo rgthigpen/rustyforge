@@ -782,12 +782,18 @@ impl Act for Remove {
                         let kinds: Vec<_> = has.iter().map(|(k, _)| k.clone()).collect();
                         let Some(kind) = g.choose_counter(io, ctx.you, ctx, &kinds)? else { break };
                         let most = has.iter().find(|(k, _)| *k == kind).map_or(0, |(_, n)| left.min(*n));
-                        // Java: `tgtCounters.remove(chosenType)` takes one away and not all of a kind, so the
-                        // kind can be chosen again, and whatever is chosen then counts as removed
-                        has.iter_mut().filter(|(k, _)| *k == kind).for_each(|(_, n)| *n -= 1);
-                        has.retain(|(_, n)| *n > 0);
+                        // Rule 122.1 and the card text: a counter is removed once. Java's `tgtCounters.remove(chosenType)`
+                        // only takes one of the kind away from what can be chosen, so that the kind can be chosen again
+                        // and whatever is chosen then counts as removed, although there were no more of them
+                        let of_kind = has.iter().find(|(k, _)| *k == kind).map_or(0, |(_, n)| *n);
+                        has.retain(|(k, _)| *k != kind);
                         let others: i32 = has.iter().map(|(_, n)| n).sum();
                         let least = if self.up_to { 0 } else { (most - others).max(1) };
+                        // Java counts the rest of the kind as other counters that can still be chosen
+                        let javas_least = if self.up_to { 0 } else { (most - others - (of_kind - 1)).max(1) };
+                        if of_kind >= 2 && javas_least != least {
+                            g.java_mistake("a kind of counter that was chosen is offered again and counts again");
+                        }
                         let n = g.choose_number(io, ctx.you, source, (least..=most).collect())?;
                         if n == 0 && self.up_to {
                             break;
@@ -795,6 +801,10 @@ impl Act for Remove {
                         take(g, &kind, n);
                         taken += n;
                         left -= n;
+                        // Java asks again for the kind (and for how many) and counts what is said as removed
+                        if of_kind >= 2 && left > 0 {
+                            g.java_mistake("a kind of counter that was chosen is offered again and counts again");
+                        }
                     }
                 }
             }

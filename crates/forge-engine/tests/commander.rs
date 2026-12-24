@@ -587,7 +587,7 @@ fn a_commander_still_has_what_leaves_together_with_it() {
 }
 
 #[test]
-fn what_would_happen_to_a_creature_does_not_happen_to_the_back_of_a_saga() {
+fn what_would_happen_to_a_creature_happens_to_the_back_of_a_saga() {
     let mut p = Position::new();
     let saga = p.field(ME, &["The Dragon-Kami Reborn"])[0];
     let wurm = p.field(ME, &["Craw Wurm"])[0];
@@ -598,14 +598,16 @@ fn what_would_happen_to_a_creature_does_not_happen_to_the_back_of_a_saga() {
     p.hand(YOU, &["Murder", "Murder"]);
     p.moves(YOU, &["cast Murder", "Dragon-Kami's Egg", "cast Murder", "Craw Wurm"]);
     p.run(1);
-    // it is its front again when the Crystal looks at it, and that is no creature
-    assert_eq!((p.zone(saga), p.zone(wurm)), (Zone::Graveyard, Zone::Exile), "{}", p.log());
+    // the Egg is a creature when the Crystal looks at it (Java turns it to its front first, which is no creature)
+    assert_eq!((p.zone(saga), p.zone(wurm)), (Zone::Exile, Zone::Exile), "{}", p.log());
+    assert!(p.game.java_bug.get().is_some_and(|w| w.contains("turned to its front")), "{}", p.log());
 }
 
 #[test]
-fn what_is_discovered_and_must_not_be_cast_is_offered_anyway() {
-    // Java asks whether to cast it, and then cannot; here that is asking which way to cast it, and picking one
-    for (answer, zone) in [("then cast Grizzly Bears", Zone::Exile), ("nothing", Zone::Hand)] {
+fn what_is_discovered_and_must_not_be_cast_is_offered_anyway_and_goes_into_the_hand() {
+    // Java asks whether to cast it, and then cannot; here that is asking which way to cast it, and picking one. What was
+    // not cast goes into the hand, where Java leaves it in exile
+    for (answer, zone) in [("then cast Grizzly Bears", Zone::Hand), ("nothing", Zone::Hand)] {
         let mut p = Position::new();
         p.field(ME, &["Forest", "Forest", "Forest", "Forest", "Forest"]);
         // I can only cast spells from my hand
@@ -615,6 +617,7 @@ fn what_is_discovered_and_must_not_be_cast_is_offered_anyway() {
         p.moves(ME, &["cast Walk with the Ancestors", answer]);
         p.run(1);
         assert_eq!(p.zone(found), zone, "{answer}: {}", p.log());
+        assert_eq!(p.game.java_bug.get().is_some(), answer != "nothing", "{answer}: {}", p.log());
     }
 }
 

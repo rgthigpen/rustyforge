@@ -226,6 +226,11 @@ impl Game {
         Ok(())
     }
 
+    /// Whether something that phased in waits for triggers to be looked at.
+    pub(crate) fn phased_in_waits(&self) -> bool {
+        self.waiting.iter().any(|w| matches!(w.event, Happened::PhasedIn { .. }))
+    }
+
     /// What triggers because something phased in, before anything else goes on.
     pub(crate) fn run_phased_in(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
         let came = |w: &Waiting| matches!(w.event, Happened::PhasedIn { .. });

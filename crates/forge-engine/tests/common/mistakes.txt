@@ -1,0 +1,105 @@
+Name:Eventide's Shadow
+ManaCost:4 B
+Types:Sorcery
+A:SP$ RemoveCounter | Choices$ Permanent | ChoiceOptional$ True | CounterType$ Any | CounterNum$ Any | RememberAmount$ True | SubAbility$ DBDraw | StackDescription$ Remove any number of counters from among permanents. | SpellDescription$ Remove any number of counters from among permanents on the battlefield. You draw cards and lose life equal to the number of counters removed this way.
+SVar:DBDraw:DB$ Draw | Defined$ You | NumCards$ X | SubAbility$ DBLoseLife
+SVar:DBLoseLife:DB$ LoseLife | Defined$ You | LifeAmount$ X | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+SVar:X:Count$RememberedNumber
+Oracle:Remove any number of counters from among permanents on the battlefield. You draw cards and lose life equal to the number of counters removed this way.
+
+
+
+
+Name:Vren, the Relentless
+ManaCost:2 U B
+Types:Legendary Creature Rat Rogue
+PT:3/4
+K:Ward:2
+R:Event$ Moved | ActiveZones$ Battlefield | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Creature.OppCtrl | ReplaceWith$ DBExile | Description$ If a creature an opponent controls would die, exile it instead.
+SVar:DBExile:DB$ ChangeZone | Hidden$ True | Origin$ All | Destination$ Exile | Defined$ ReplacedCard
+T:Mode$ Phase | Phase$ End of Turn | TriggerZones$ Battlefield | Execute$ TrigToken | TriggerDescription$ At the beginning of each end step, create X 1/1 black Rat creature tokens with "This token gets +1/+1 for each other Rat you control," where X is the number of creatures your opponents controlled that were exiled this turn.
+SVar:TrigToken:DB$ Token | TokenAmount$ X | TokenScript$ b_1_1_rat_relentless | TokenOwner$ You
+SVar:X:Count$ThisTurnEntered_Exile_from_Battlefield_Creature.OppCtrl
+Oracle:Ward {2}\nIf a creature an opponent controls would die, exile it instead.\nAt the beginning of each end step, create X 1/1 black Rat creature tokens with "This token gets +1/+1 for each other Rat you control," where X is the number of creatures your opponents controlled that were exiled this turn.
+
+
+Name:Bell Borca, Spectral Sergeant
+ManaCost:2 R W
+Types:Legendary Creature Spirit Soldier
+PT:*/5
+Text:Note the mana value of each card as it's put into exile.
+T:Mode$ ChangesZone | Destination$ Exile | ValidCard$ Card.!token | TriggerZones$ Battlefield | Execute$ TrigNoteNum | Static$ True
+SVar:TrigNoteNum:DB$ StoreSVar | SVar$ ExiledCMC | Type$ Triggered | Expression$ CardManaCost | ConditionCheckSVar$ X | ConditionSVarCompare$ GTExiledCMC
+SVar:ExiledCMC:Number$0
+SVar:X:TriggeredCard$CardManaCost
+T:Mode$ TurnBegin | Execute$ TrigReset | Static$ True
+SVar:TrigReset:DB$ StoreSVar | SVar$ ExiledCMC | Type$ Number | Expression$ 0
+S:Mode$ Continuous | EffectZone$ Battlefield | CharacteristicDefining$ True | SetPower$ ExiledCMC | Description$ CARDNAME's power is equal to the greatest number noted for it this turn.
+T:Mode$ Phase | Phase$ Upkeep | TriggerZones$ Battlefield | ValidPlayer$ You | Execute$ PseudoDraw | TriggerDescription$ At the beginning of your upkeep, exile the top card of your library. You may play that card this turn.
+SVar:PseudoDraw:DB$ Dig | Defined$ You | DigNum$ 1 | ChangeNum$ All | DestinationZone$ Exile | RememberChanged$ True | SubAbility$ DBEffect
+SVar:DBEffect:DB$ Effect | RememberObjects$ RememberedCard | StaticAbilities$ MayPlay | SubAbility$ DBCleanup | ExileOnMoved$ Exile
+SVar:MayPlay:Mode$ Continuous | MayPlay$ True | Affected$ Card.IsRemembered | AffectedZone$ Exile | Description$ You may play the exiled card this turn.
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+Oracle:Note the mana value of each card as it's put into exile.\nBell Borca, Spectral Sergeant's power is equal to the greatest number noted for it this turn.\nAt the beginning of your upkeep, exile the top card of your library. You may play that card this turn.
+
+Name:Cackling Counterpart
+ManaCost:1 U U
+Types:Instant
+K:Flashback:5 U U
+A:SP$ CopyPermanent | ValidTgts$ Creature.YouCtrl | TgtPrompt$ Select target creature you control | SpellDescription$ Create a token that's a copy of target creature you control.
+Oracle:Create a token that's a copy of target creature you control.\nFlashback {5}{U}{U} (You may cast this card from your graveyard for its flashback cost. Then exile it.)
+
+
+Name:Wingnut, Bat on the Belfry
+ManaCost:1 R
+Types:Legendary Creature Bat Mutant
+PT:1/2
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Creature.Other+YouCtrl | TriggerZones$ Battlefield | Execute$ TrigPump | TriggerDescription$ Alliance — Whenever another creature you control enters, NICKNAME gains your choice of flying, menace, or haste until end of turn.
+SVar:TrigPump:DB$ Pump | Defined$ Self | KWChoice$ Flying,Menace,Haste
+T:Mode$ Attacks | ValidCard$ Card.Self | TriggerZones$ Battlefield | Execute$ TrigPumpAll | TriggerDescription$ Whenever CARDNAME attacks, each other attacking creature gets +1/+0 until end of turn.
+SVar:TrigPumpAll:DB$ PumpAll | ValidCards$ Creature.attacking+Other | NumAtt$ +1
+SVar:BuffedBy:Creature
+SVar:HasAttackEffect:TRUE
+Oracle:Alliance — Whenever another creature you control enters, Wingnut gains your choice of flying, menace, or haste until end of turn.\nWhenever Wingnut attacks, each other attacking creature gets +1/+0 until end of turn.
+
+
+Name:Disruption Protocol
+ManaCost:U U
+Types:Instant
+K:AlternateAdditionalCost:tapXType<1/Artifact>:1
+A:SP$ Counter | TargetType$ Spell | TgtPrompt$ Select target spell | ValidTgts$ Card | SpellDescription$ Counter target spell.
+DeckHints:Type$Artifact
+Oracle:As an additional cost to cast this spell, tap an untapped artifact you control or pay {1}.\nCounter target spell.
+
+
+Name:Surtland Elementalist
+ManaCost:5 U U
+Types:Creature Giant Wizard
+PT:8/8
+K:AlternateAdditionalCost:Reveal<1/Giant/Giant>:2
+T:Mode$ Attacks | ValidCard$ Card.Self | Execute$ TrigPlay | TriggerDescription$ Whenever CARDNAME attacks, you may cast an instant or sorcery spell from your hand without paying its mana cost.
+SVar:TrigPlay:DB$ Play | ValidZone$ Hand | Valid$ Card | ValidSA$ Instant.YouOwn,Sorcery.YouOwn | Controller$ You | WithoutManaCost$ True | Optional$ True
+SVar:HasAttackEffect:TRUE
+DeckHints:Type$Instant|Sorcery|Giant
+Oracle:As an additional cost to cast this spell, reveal a Giant card from your hand or pay {2}.\nWhenever Surtland Elementalist attacks, you may cast an instant or sorcery spell from your hand without paying its mana cost.
+
+
+Name:Masterwork of Ingenuity
+ManaCost:1
+Types:Artifact Equipment
+K:ETBReplacement:Copy:DBCopy:Optional
+SVar:DBCopy:DB$ Clone | Choices$ Equipment.Other | SpellDescription$ You may have CARDNAME enter as a copy of any Equipment on the battlefield.
+Oracle:You may have Masterwork of Ingenuity enter as a copy of any Equipment on the battlefield.
+
+Name:Shuriken
+ManaCost:1
+Types:Artifact Equipment
+K:Equip:2
+S:Mode$ Continuous | AffectedDefined$ Equipped | Affected$ Creature | AddAbility$ ShurikenDamage | AddSVar$ ShurikenGainCtrl & ShurikenForget | Description$ Equipped creature has "{T}, Unattach CARDNAME: CARDNAME deals 2 damage to target creature. That creature's controller gains control of CARDNAME unless it was unattached from a Ninja."
+SVar:ShurikenDamage:AB$ DealDamage | Cost$ T Unattach<OriginalHost/Shuriken> | NumDmg$ 2 | DamageSource$ OriginalHost | ValidTgts$ Creature | SubAbility$ ShurikenGainCtrl | SpellDescription$ ORIGINALHOST deals 2 damage to target creature. That creature's controller gains control of ORIGINALHOST unless it was unattached from a Ninja.
+SVar:ShurikenGainCtrl:DB$ GainControl | NewController$ TargetedController | Defined$ OriginalHost | ConditionDefined$ Self | ConditionPresent$ Ninja | ConditionCompare$ EQ0
+SVar:NonStackingAttachEffect:True
+AI:RemoveDeck:Random
+DeckHints:Type$Ninja
+Oracle:Equipped creature has "{T}, Unattach Shuriken: Shuriken deals 2 damage to target creature. That creature's controller gains control of Shuriken unless it was unattached from a Ninja."\nEquip {2} ({2}: Attach to target creature you control. Equip only as a sorcery.)

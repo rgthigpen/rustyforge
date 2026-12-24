@@ -59,6 +59,9 @@ const AI_ODDITY: &str = "Forge's AI broke the rules: ";
 /// Starts the description of why a game cannot be followed any further, although nothing is wrong so far: Java can
 /// make any card that there is.
 const NOT_HERE: &str = "Java made a card that cannot be played here yet: ";
+/// Starts the description of the first place where the engine followed the rules and Java's code does not
+/// (`Game::java_bug`) in a game that then differs from Java's. Nothing is wrong: it is not compared any further.
+const JAVA_MISTAKE: &str = "Forge's known mistake: ";
 const RANDOM_ODDITY: &str = "a random player broke the rules: ";
 /// The recorder made Java do something that neither its rules nor its AI would do. The game cannot be followed from
 /// there, and the recording has to be made again with a better recorder.
@@ -184,6 +187,8 @@ struct Follower {
     /// What somebody did not really pay for, in which turn, and whether that was a random player.
     wrong_payment: Option<(&'static str, u32, bool)>,
     suspect: Option<String>,
+    /// The first mistake of Java's that the engine avoided in this game, see [`Follower::notice`].
+    bug: Option<&'static str>,
 }
 
 fn player(text: &str) -> Option<PlayerId> {
@@ -250,6 +255,14 @@ impl Follower {
         self.problem.get_or_insert(problem);
     }
 
+    /// Notes the first place where the engine did what the rules say and Java's code does not, unless the game was
+    /// not the same before that. A game that goes on to differ after it is not compared further: see [`Replayed`].
+    fn notice(&mut self, g: &Game) {
+        if self.problem.is_none() && self.bug.is_none() {
+            self.bug = g.java_bug.get();
+        }
+    }
+
     fn is_random(&self, p: PlayerId) -> bool {
         self.records.iter().take(500).any(|r| r.kind() == "random" && player(r.get(1)) == Some(p))
     }
@@ -294,6 +307,7 @@ impl Follower {
     // --- comparing ---
 
     fn compare(&mut self, g: &Game, priority: PlayerId) {
+        self.notice(g);
         if self.problem.is_some() {
             return;
         }
@@ -4086,6 +4100,7 @@ impl Agent for Seat {
     /// person. `AiBlockController.makeRequiredBlocks` puts a creature that has to block alone in front of something
     /// that takes two, `removeIllegalBlocks` takes it away again, and another one is never sent along.
     fn refused(&mut self, g: &Game, why: &Refusal) -> Then {
+        self.0.borrow_mut().notice(g);
         let Refusal::MustBlock { blocker, attacker } = *why else { return Then::Change };
         let mut f = self.0.borrow_mut();
         let p = g.card(blocker).controller;
@@ -4120,6 +4135,11 @@ impl Agent for Seat {
     }
 
     fn decide(&mut self, g: &Game, d: &Decision) -> Vec<usize> {
+        // Java does not ask this, and acts as if the answer was the first
+        if g.java_skips.get() {
+            return vec![0];
+        }
+        self.0.borrow_mut().notice(g);
         let mut f = self.0.borrow_mut();
         if f.problem.is_none() {
             let follower = &mut *f;
@@ -4158,6 +4178,7 @@ impl Agent for Seat {
     }
 
     fn has_priority(&mut self, g: &Game, p: PlayerId, choices: &[Choice]) -> bool {
+        self.0.borrow_mut().notice(g);
         let mut f = self.0.borrow_mut();
         if std::mem::take(&mut f.floating) {
             return false;
@@ -4193,6 +4214,7 @@ impl Agent for Seat {
 
     /// Java may well have asked, so that choice is done with.
     fn settled(&mut self, g: &Game, d: &Decision, answer: &[usize]) {
+        self.0.borrow_mut().notice(g);
         let mut f = self.0.borrow_mut();
         f.acting = Some(PlayerId(u8::try_from(g.who_decides(d.player)).unwrap_or(d.player.0)));
         if let (Question::Enlist(_), Some(source)) = (&d.question, d.source) {
@@ -4291,6 +4313,7 @@ impl Agent for Seat {
 
     /// Forge's AI drops triggers it sees no use for.
     fn leaves_out(&mut self, g: &Game, p: PlayerId, card: CardId, text: &str) -> bool {
+        self.0.borrow_mut().notice(g);
         let mut f = self.0.borrow_mut();
         if f.problem.is_some() {
             return false;
@@ -4333,6 +4356,7 @@ impl Agent for Seat {
     }
 
     fn zone_order(&mut self, g: &Game, p: PlayerId, cards: &[CardId], to: Zone) -> Option<Vec<CardId>> {
+        self.0.borrow_mut().notice(g);
         let mut f = self.0.borrow_mut();
         // what cannot be destroyed, for example, may be part of what they put in order
         let asked = |f: &Follower, r: &Record| -> Option<Vec<CardId>> {
@@ -4374,6 +4398,7 @@ impl Agent for Seat {
     }
 
     fn stacked(&mut self, g: &Game, p: PlayerId) -> Option<i32> {
+        self.0.borrow_mut().notice(g);
         let mut f = self.0.borrow_mut();
         // the source can be an effect that has just been made
         f.match_new_tokens(g);
@@ -4420,6 +4445,7 @@ impl Agent for Seat {
     }
 
     fn payment(&mut self, g: &Game, p: PlayerId, source: CardId) -> Option<Payment> {
+        self.0.borrow_mut().notice(g);
         let mut f = self.0.borrow_mut();
         f.acting = Some(p);
         Some(f.payment(g, p, source).unwrap_or_else(|| f.payment_from_taps(g, p, source)))
@@ -4445,6 +4471,7 @@ impl Agent for Seat {
     }
 
     fn random_cards(&mut self, g: &Game, _: PlayerId, from: &[CardId], n: usize) -> Option<Vec<CardId>> {
+        self.0.borrow_mut().notice(g);
         let mut f = self.0.borrow_mut();
         if n < from.len() {
             let choices = from.iter().copied().map(Choice::Card).collect();
@@ -4479,6 +4506,7 @@ impl Agent for Seat {
     }
 
     fn random_name(&mut self, g: &Game, _: PlayerId, names: &[&str], before: usize) -> Option<usize> {
+        self.0.borrow_mut().notice(g);
         let mut f = self.0.borrow_mut();
         let made = f.records[f.at..f.until].iter().filter(|r| r.kind() == "move" && r.get(2) == "-");
         // a token that is a copy of any card is on the battlefield at once
@@ -4881,6 +4909,7 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
         other_x: None,
         wrong_payment: None,
         suspect: None,
+        bug: None,
     };
     let follower = Rc::new(RefCell::new(follower));
     let mut agents: Vec<Box<dyn Agent>> = (0..players).map(|_| Box::new(Seat(Rc::clone(&follower))) as _).collect();
@@ -4892,6 +4921,7 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
     }
     let end = opened.and_then(|()| game.resume(&mut agents, 1000));
 
+    follower.borrow_mut().notice(&game);
     if matches!(end, Ok(Outcome::Finished(_))) {
         follower.borrow_mut().compare_end(&game);
     }
@@ -4919,6 +4949,11 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
             || stopped && asked.iter().any(|s| p.starts_with(s))
     };
     let problem = problem.filter(|p| !(left == 0 && unfinished(p)));
+    // Java's mistake was avoided here and the game differs from there on: that is what differs
+    let problem = problem.map(|p| match f.bug {
+        Some(what) => format!("{JAVA_MISTAKE}{what}\n  it would have said: {p}"),
+        None => p,
+    });
     let problem = problem.map(|p| {
         let log = game.log.as_deref().unwrap_or_default();
         let recent: Vec<_> = log
@@ -5159,6 +5194,7 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
     let mut kinds: BTreeMap<String, (usize, String)> = BTreeMap::new();
     let mut offers = offers::Total::default();
     let mut oddities: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut mistakes: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let games = replay_all(res, &[folder])?;
     let all = games.len();
     let cut_short = games.iter().filter(|g| g.cut_short && g.problem.is_none()).count();
@@ -5180,6 +5216,10 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
             Some(p) if p.starts_with(RECORDER_FAULT) => {
                 let what = p.lines().next().unwrap_or_default().trim_start_matches(RECORDER_FAULT);
                 faulty.entry(what.to_owned()).or_default().push(name);
+            }
+            Some(p) if p.starts_with(JAVA_MISTAKE) => {
+                let what = p.lines().next().unwrap_or_default().trim_start_matches(JAVA_MISTAKE);
+                mistakes.entry(what.to_owned()).or_default().push(name);
             }
             Some(p) if p.starts_with(NOT_HERE) => not_here.push((name, p.trim_start_matches(NOT_HERE).to_owned())),
             Some(p) => {
@@ -5215,6 +5255,12 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
             println!("  {}: {what}, as in game {}", games.len(), games[0]);
         }
     }
+    // always in full: each game that is not compared to the end is named, so that it can be looked at
+    let mistaken = mistakes.values().map(Vec::len).sum::<usize>();
+    println!("{mistaken} more match until Forge's known mistake, where the engine follows the rules instead");
+    for (what, games) in &mistakes {
+        println!("  {}: {what}, game {}", games.len(), games.join(", "));
+    }
     // always in full, because these games prove less than they seem to
     for (what, games) in &faulty {
         println!("{} recordings are at fault, {what}: game {}", games.len(), games.join(", "));
@@ -5234,5 +5280,5 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
             unused.iter().for_each(|n| println!("  never used: {n}"));
         }
     }
-    Ok(if same + odd + not_here.len() == all { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+    Ok(if same + odd + mistaken + not_here.len() == all { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }

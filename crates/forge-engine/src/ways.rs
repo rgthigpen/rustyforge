@@ -1255,6 +1255,13 @@ impl Game {
                     self.make_plotted(id);
                 }
                 if kind == Special::Foretell {
+                    // "the number of turns you've begun since it was foretold" (Lupine Harbingers) is noted for the card
+                    // as it is foretold. Java's note is made after the card is face down, which `Card.getName` has no name
+                    // for, so that it is never found again
+                    let (name, turns) = (self.card(id).whole.name.clone(), self.player(p).turns);
+                    let noted = &mut self.player_mut(p).noted_numbers;
+                    noted.retain(|(have, _)| *have != name);
+                    noted.push((name, turns));
                     self.player_mut(p).foretold += 1;
                     // nothing that counts cards in exile knows what it is
                     self.show_face(id, Face::FaceDown);

@@ -1,6 +1,6 @@
 //! Sets up positions from card scripts and plays them from a list of moves.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -16,11 +16,11 @@ use forge_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
 
 const TYPES: &str = "[BasicTypes]\nForest\nMountain\nIsland\nPlains\nSwamp\n[LandTypes]\nGate\nUrza's\nMine\nPower-Plant\nTower\n\
     [EnchantmentTypes]\nAura\nRoom\nSaga\nRole\nCurse\n[SpellTypes]\nArcane\nLesson\nAdventure\nOmen\n[ArtifactTypes]\nAttraction\nContraption\nEquipment\nBook\nFood\nTreasure\nPowerstone\nIncubator\nCommunicator\nVehicle\nSpacecraft\n\
-    [CreatureTypes]\nCleric\nRigger\nRogue\nWarrior\nFrog\nHorror\nPhyrexian\nDemon\nWerewolf\nGoblin\nElf\nZombie\nBear\nBeast\nDinosaur\nWall\nBird\nTreefolk\nScarecrow\nGiant\nFaerie\nWizard\nHuman\nKnight\nDragon\nCat\nSamurai\nElemental\n\
+    [CreatureTypes]\nBat\nCleric\nRigger\nRogue\nWarrior\nFrog\nHorror\nPhyrexian\nDemon\nWerewolf\nGoblin\nElf\nZombie\nBear\nBeast\nDinosaur\nWall\nBird\nTreefolk\nScarecrow\nGiant\nFaerie\nWizard\nHuman\nKnight\nDragon\nCat\nSamurai\nElemental\n\
     Skeleton\nTroll\nShaman\nDetective\nOtter\nAlly\nKithkin\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nImp\nSiren\nMerfolk\nSalamander\nSliver\nArtificer\nFlagbearer\nCyclops\nEfreet\nVampire\nMinotaur\nInsect\nMutant\nWolf\nAvatar\nDog\nEldrazi\nFungus\nGargoyle\nAdvisor\nNoble\nDauthi\nKraken\nLeviathan\nOctopus\nSerpent\nGamma\nNightmare\nScientist\nHalfling\nMinion\nPegasus\nCitizen\nConstruct\nApe\nHomunculus\nTime\nVarmint\nBoar\nDevil\nMoonfolk\nWarlock\nBorg\nSpecter\nEye\nOgre\nSpider\nKavu\nOyster\nRebel\nHorse\nIllusion\nBerserker\nCentaur\nAssassin\nHydra\nMonger\nOctopus\nOrc\nPirate\nSymbiote\nUnicorn\nVillain\nDryad\nGoat\nKraken\nMercenary\nPhoenix\nSnake\nNinja\nOoze\nThopter\nTurtle\nRobot\nSphinx\nGolem\nBarbarian\nIncarnation\nMyr\nDruid\nAssembly-Worker\nCockatrice\nMouse\nShapeshifter\nSpike\nLhurgoyf\nDjinn\nElder\nBeholder\nWurm\nMonk\nScout\nGod\nHippogriff\nProcessor\nSorcerer\nSerpent\nTime Lord\nDoctor\nArcher\nCyberman\nGenasi\nDrake\nCrocodile\nRat\nScorpion\nTiefling\nTrilobite\nSurvivor\nNephilim\nElephant\nVedalken\nClown\nStarfish\nMite\nGlimmer\nLeech\nOx\nPlant\nRhino\nSquid\nFractal\nGuest\nElk\nHero\nOuphe\nArchon\nPerformer\nHellion\nHippo\nGamer\nBeeble\nEmployee\nSquirrel\nAlien\nChimera\nOrgg\nAstartes\nDemigod\n[PlanarTypes]\nDominaria\nZendikar\nWildfire\nAlara\nKandoka\nCapenna\nApalapucia\n[WalkerTypes]\nNissa\nBolas\nJace\nKaito\n[BattleTypes]\nSiege\n";
 
 /// Every card the tests use, as Forge scripts them.
-const CARDS: [&str; 25] = [
+const CARDS: [&str; 26] = [
     include_str!("given.txt"),
     include_str!("last.txt"),
     include_str!("cards.txt"),
@@ -46,6 +46,7 @@ const CARDS: [&str; 25] = [
     include_str!("helpers.txt"),
     include_str!("planes.txt"),
     include_str!("recorded.txt"),
+    include_str!("mistakes.txt"),
 ];
 
 pub const ME: PlayerId = PlayerId(0);
@@ -241,6 +242,10 @@ impl Agent for Scripted {
         self.1.borrow().front().is_some_and(|m| m.starts_with("mana "))
     }
 
+    fn settles_triggers(&self, _: &Game, _: PlayerId) -> bool {
+        !JAVA_AI.with(Cell::get)
+    }
+
     fn planar_die(&mut self, _: &Game, _: PlayerId) -> Option<usize> {
         PLANAR.with(|q| q.borrow_mut().pop_front())
     }
@@ -298,6 +303,17 @@ impl Agent for Scripted {
         }
         picked
     }
+}
+
+thread_local! {
+    /// Whether the players are told that they are Forge's AI, which Java's code does some things differently for.
+    static JAVA_AI: Cell<bool> = const { Cell::new(false) };
+}
+
+/// From now on the players in this test act as Forge's AI does where Java's code makes a difference.
+#[allow(dead_code)]
+pub fn like_forge_ai() {
+    JAVA_AI.with(|a| a.set(true));
 }
 
 thread_local! {

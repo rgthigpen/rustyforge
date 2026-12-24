@@ -909,6 +909,35 @@ impl Game {
         ctx
     }
 
+    /// Whether the card in an event that moves it fits a filter. A permanent that leaves the battlefield is what it was
+    /// there (CR 700.4: a creature that is put into a graveyard from the battlefield dies), so "if a creature would
+    /// die" applies to a Dragon-Kami's Egg, which is the back of a Saga and a creature. Java's
+    /// `GameAction.changeZone` turns it to its front before it asks, which makes it a Saga.
+    fn leaving_card_matches(
+        &self,
+        f: &Option<Filter>,
+        event: &Attempt,
+        was: &Arc<Snap>,
+        from: Zone,
+        ctx: &Ctx,
+        java: &dyn Fn(&Option<Filter>) -> bool,
+    ) -> bool {
+        let (Some(filter), Some(card)) = (f, &event.card) else { return java(f) };
+        let Target::Card(o) = event.affected else { return java(f) };
+        let turned = !matches!(self.card(o.id).face, crate::rules::Face::Original | crate::rules::Face::PreparedSpell);
+        if from != Zone::Battlefield || !turned {
+            return java(f);
+        }
+        let there = Snap { rules: Arc::clone(&was.rules), now: was.now, ..Snap::clone(card) };
+        let right = self.matches(filter, &there, ctx);
+        if right != java(f) {
+            self.java_mistake(
+                "a permanent that leaves the battlefield is turned to its front before replacement effects look at it",
+            );
+        }
+        right
+    }
+
     fn applies(&self, r: &Replacement, event: &Attempt, ctx: &Ctx) -> bool {
         let card = |f: &Option<Filter>| match (f, &event.card) {
             (None, _) => true,
@@ -931,7 +960,7 @@ impl Game {
                 has(from, here)
                     && has(to, there)
                     && not_to.as_ref().is_none_or(|l| !l.contains(there))
-                    && card(f)
+                    && self.leaving_card_matches(f, event, was, *here, ctx, &card)
                     && w.as_ref().is_none_or(|f| self.matches(f, was, ctx))
                     && fizzled.is_none_or(|f| how.fizzled == Some(f))
                     && cycled.is_none_or(|c| self.paying.last().is_some_and(|p| p.cycles) == c)

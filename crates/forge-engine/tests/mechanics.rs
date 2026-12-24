@@ -1278,12 +1278,12 @@ fn what_was_sacrificed_is_lost_once_it_has_moved_again() {
 }
 
 #[test]
-fn battle_cry_with_a_capital_letter_does_nothing_as_in_java() {
+fn battle_cry_with_a_capital_letter_triggers() {
     let mut p = Position::new();
     p.field(ME, &["Syr Joshua and Syr Saxon"; 2]);
     p.moves(ME, &["attack Syr Joshua and Syr Saxon"]);
     p.run(1);
-    assert!(!p.log().contains("triggers: Battle"), "{}", p.log());
+    assert!(p.log().contains("triggers: Battle"), "{}", p.log());
 }
 
 #[test]
@@ -1310,7 +1310,7 @@ fn a_curse_can_be_attached_to_another_player() {
 }
 
 #[test]
-fn brazen_bluff_exiles_without_asking_as_in_java() {
+fn brazen_bluff_exiles_if_its_target_says_yes() {
     let mut p = Position::new();
     p.field(ME, &["Mountain"; 3]);
     p.field(YOU, &["Mountain"; 2]);

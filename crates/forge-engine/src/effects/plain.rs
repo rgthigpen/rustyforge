@@ -11,7 +11,7 @@ use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::quirks::Quirk;
 use crate::rules::{Defined, Filter, Op, Zone};
-use crate::state::{Ctx, Game, Root, Step};
+use crate::state::{Ctx, Game, Root, Step, Target};
 use crate::turn::Stop;
 
 #[derive(Debug)]
@@ -118,8 +118,16 @@ impl Act for Plain {
                 }
             }
             Self::Vanish(d) => {
-                for o in g.defined_cards(d, ctx, steps) {
+                let cards = g.defined(d, ctx, steps).into_iter();
+                for o in cards.filter_map(|t| if let Target::Card(o) = t { Some(o) } else { None }) {
+                    // AWOL: "exile it, then remove it from the game" is about the card that was just exiled. Java's
+                    // `RemoveFromGameEffect` is given the target as it was on the battlefield, which is not the card
+                    // that `GameAction.changeZone` made for exile, and so removes nothing
+                    let just_exiled = g.card(o.id).zone == Zone::Exile && g.really_in(o) == Zone::Exile;
                     if g.is_current(o) {
+                        g.vanish(o.id);
+                    } else if just_exiled {
+                        g.java_mistake("a card that is exiled and then removed from the game stays in exile");
                         g.vanish(o.id);
                     }
                 }

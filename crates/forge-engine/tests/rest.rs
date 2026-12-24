@@ -523,15 +523,17 @@ fn modes_that_are_worth_something() {
 }
 
 #[test]
-fn it_is_only_exiled() {
+fn it_is_removed_from_the_game_after_it_is_exiled() {
     let mut p = with("Plains", 3, &[]);
     let giant = p.field(YOU, &["Hill Giant"])[0];
     p.hand(ME, &["AWOL"]);
     p.moves(YOU, &["attack Hill Giant"]);
     p.moves(ME, &["cast AWOL", "Hill Giant"]);
     p.run(2);
-    // Java: `RemoveFromGameEffect` removes what was the target, which is another object by now
-    assert_eq!(p.zone(giant), Zone::Exile, "{}", p.log());
+    // "Exile target attacking creature. Then remove it from the game." Java's `RemoveFromGameEffect` removes what was
+    // the target, which is another object by now, and leaves it in exile
+    assert_eq!(p.zone(giant), Zone::Nowhere, "{}", p.log());
+    assert!(p.game.java_bug.get().is_some_and(|w| w.contains("removed from the game")), "{}", p.log());
 }
 
 #[test]

@@ -177,6 +177,15 @@ impl Shelf {
         result
     }
 
+    /// Whether changing these words in the script of this card is not what Java makes of it ([`Words::script_as_java`]).
+    pub(crate) fn rewording_differs(&self, now: &Arc<CardRules>, words: &Words) -> bool {
+        let entry = match &now.script {
+            Some(script) => self.tokens.get(&**script),
+            None => self.cards.get(&now.name),
+        };
+        entry.is_some_and(|entry| words.script(&entry.raw) != words.script_as_java(&entry.raw))
+    }
+
     /// What this says once some of its words are others: its script is changed and translated again.
     pub(crate) fn reworded(&self, now: &Arc<CardRules>, words: &Words) -> Result<Arc<CardRules>, Missing> {
         let (entry, plain) = match &now.script {

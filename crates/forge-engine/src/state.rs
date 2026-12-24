@@ -1006,6 +1006,13 @@ pub struct Game {
     /// Whether a turn that looks as if it would never end is ended: [`crate::Outcome::EndlessTurn`]. For games that
     /// nobody watches. The rules know no such limit, and a person may want to go on.
     pub guarded: bool,
+    /// The first time that the rules were followed where Forge's code breaks them, and which mistake of Java's that was
+    /// (see "Java bugs we fixed" in `docs/PORTING.md`). Only set when the result is not what Java would have done. A
+    /// replay of a recorded game stops comparing there ([`Game::java_mistake`]).
+    pub java_bug: std::cell::Cell<Option<&'static str>>,
+    /// True while the engine asks a question that the rules have and Java's code does not ask. A replay of a recorded
+    /// game answers it as Java acts, which is the first answer, and does not look for it in the recording.
+    pub java_skips: std::cell::Cell<bool>,
     /// After how many resolutions in one turn that is, if it is [`Game::guarded`]. Less for a copy that an AI plays on.
     pub longest_turn: u32,
     /// Which commander game this is. Set it right after [`Game::new`], before [`Game::add_commanders`].
@@ -1239,6 +1246,14 @@ pub struct Game {
 }
 
 impl Game {
+    /// Says that the rules were followed here and Java's code does something else, with the result that differs. Call it
+    /// only if it does: a game where the mistake changes nothing is still a game that matches.
+    pub(crate) fn java_mistake(&self, what: &'static str) {
+        if self.java_bug.get().is_none() {
+            self.java_bug.set(Some(what));
+        }
+    }
+
     /// A game about to start. Each deck is a name and its cards.
     pub fn new(
         library: crate::library::Library,
@@ -1249,6 +1264,8 @@ impl Game {
         let mut game = Self {
             library,
             guarded: false,
+            java_bug: std::cell::Cell::new(None),
+            java_skips: std::cell::Cell::new(false),
             longest_turn: crate::turn::LONGEST_TURN,
             variant: crate::commander::Variant::default(),
             mulligan: crate::mulligan::Mulligan::default(),

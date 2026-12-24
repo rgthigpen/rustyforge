@@ -255,9 +255,11 @@ impl Game {
             let c = c.with_face(face);
             Arc::new(Snap { base: Arc::clone(c.base()), rules: c.rules, now: c.now, ..Snap::clone(&snap) })
         };
-        // Java: `GameActionUtil.getAdditionalCostSpell` asks the card while it is still face down, which has no keywords
+        // CR 601.2b: a card that is cast is on the stack, face up, when it is asked for its additional costs. Java's
+        // `GameActionUtil.getAdditionalCostSpell` asks it while it is still face down in exile, which has no keywords, so
+        // that Disruption Protocol is cast without the tapped artifact or the {1}
         if c.face == Face::FaceDown && snap.zone == Zone::Exile && !snap.rules.one_of.is_empty() {
-            Arc::make_mut(&mut Arc::make_mut(&mut snap).rules).one_of.clear();
+            self.java_mistake("a face-down card in exile is cast without the additional costs it asks for");
         }
         // what can be paid to cast it, which is nothing to a token that is being made
         if !matches!(snap.zone, Zone::Battlefield | Zone::Stack | Zone::Nowhere) {
@@ -810,11 +812,16 @@ impl Game {
         let flash = by_effect || self.has_flash(p, &listed, &source, way);
         let hurry = if flash || self.sorcery_time(p) { None } else { self.flash_if(p, &source) };
         let must = if let Some(FlashIf::Paid(extra)) = &hurry { Some(*extra) } else { None };
-        // Java: `GameActionUtil.getAdditionalCostSpell` asks the card as it is in the hand, also when an effect casts it
-        // face down without a way of its own to do so (Illusionary Mask, seed 99200, game 53)
-        let up = (way.alt.is_none() && way.face.is_down() && !self.card(id).face.is_down())
-            .then(|| Arc::clone(&self.as_face(id, Face::Original).rules));
-        let asked: (&CardRules, &CardRules) = up.as_deref().map_or((&listed, &rules), |up| (up, up));
+        // CR 708.2: a face-down spell has no characteristics but those that the rules give it, so it has no additional costs
+        // to ask for. Java's `GameActionUtil.getAdditionalCostSpell` asks the card as it is in the hand, also when an
+        // effect casts it face down without a way of its own to do so (Illusionary Mask, seed 99200, game 53)
+        if way.alt.is_none() && way.face.is_down() && !self.card(id).face.is_down() {
+            let up = self.as_face(id, Face::Original);
+            if up.rules.one_of.len() != listed.one_of.len() || up.rules.optional.len() != listed.optional.len() {
+                self.java_mistake("a creature that is cast face down still asks for its additional costs");
+            }
+        }
+        let asked: (&CardRules, &CardRules) = (&listed, &rules);
         let Some(mut cost) = self.choose_costs(io, p, asked, way, terms, (must, &mut ctx))? else {
             return Ok(false);
         };
@@ -1518,9 +1525,17 @@ impl Game {
             // Java: `SpellAbility.canTargetSpellAbility`
             Target::Ability(a) => {
                 let item = self.stack.iter().find(|i| i.spell.is_none() && i.ctx.item == a.item);
-                // Java: `canTargetSpellAbility` keeps an ability from targeting itself, but compares what is in the
-                // wrapper of a triggered ability on the stack with the wrapper, which is never the same
-                let itself = a.item == ctx.item && ctx.kind != AbilityKind::Triggered;
+                // CR 115.5: a spell or ability on the stack is an illegal target for itself. Java's
+                // `canTargetSpellAbility` compares what is in the wrapper of a triggered ability on the stack with the
+                // wrapper, which is never the same, so Grip of Chaos can make a triggered ability its own target
+                let itself = a.item == ctx.item;
+                if itself
+                    && ctx.kind == AbilityKind::Triggered
+                    && (spec.spells.is_some() || spec.any_ability)
+                    && item.is_some_and(|item| self.is_wanted(item, spec, ctx))
+                {
+                    self.java_mistake("a triggered ability can be its own target");
+                }
                 let open = !itself && (spec.spells.is_some() || spec.any_ability);
                 let Some(item) = item.filter(|_| open) else { return false };
                 if !self.is_wanted(item, spec, ctx) {

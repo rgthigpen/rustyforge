@@ -1378,6 +1378,25 @@ impl Game {
         Ok(self.ask(io, player, question, source, choices, min, max)?.into_iter().map(|i| cards[i]).collect())
     }
 
+    /// Asks a question that the rules have and Java does not, as if Java answered yes. If the answer is no, the game
+    /// is not the same as in Java from there on, which `what` says (see [`Game::java_bug`]).
+    pub(crate) fn ask_yes_java_skips(
+        &self,
+        io: Io<'_, '_>,
+        player: PlayerId,
+        question: Question,
+        source: Option<CardId>,
+        what: &'static str,
+    ) -> Result<bool, Stop> {
+        self.java_skips.set(true);
+        let yes = self.ask_yes(io, player, question, source);
+        self.java_skips.set(false);
+        if !yes.as_ref().is_ok_and(|yes| *yes) {
+            self.java_mistake(what);
+        }
+        yes
+    }
+
     pub(crate) fn ask_yes(
         &self,
         io: Io<'_, '_>,

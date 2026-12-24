@@ -671,7 +671,7 @@ fn types_that_java_does_not_know_are_forgotten() {
 }
 
 #[test]
-fn cards_of_a_player_who_has_lost_still_count_as_exiled() {
+fn cards_of_a_player_who_has_lost_do_not_count_as_exiled() {
     let mut p = Position::with_players(3);
     p.field(ME, &["River Song's Diary", "Mountain", "Mountain"]);
     p.field(YOU, &["Mountain", "Mountain"]);
@@ -683,7 +683,9 @@ fn cards_of_a_player_who_has_lost_still_count_as_exiled() {
     p.game.player_mut(YOU).life = 0;
     p.run(2);
     assert!(p.game.player(YOU).lost, "{}", p.log());
-    assert!(p.log().contains("if there are four or more cards exiled"), "{}", p.log());
+    // CR 800.4a: they have left the game, and two are not four
+    assert!(!p.log().contains("if there are four or more cards exiled"), "{}", p.log());
+    assert!(p.game.java_bug.get().is_some_and(|w| w.contains("after its owner has lost")), "{}", p.log());
 }
 
 #[test]
@@ -891,9 +893,11 @@ fn nobody_sacrifices_creatures_or_pays_life_as_a_cost() {
     let cleric = "CARDNAME becomes a Human Cleric. It gets +1/+1 and gains lifelink.";
     p.moves(ME, &["use Subversive Acolyte", cleric]);
     p.run(1);
-    // Java looks for one type with the name `Human Cleric`, and so it has none
+    // it becomes a Human Cleric. Java looks for one type with the name `Human Cleric`, and so it has none
     let card = p.game.card(acolyte);
-    assert_eq!((card.now.power, card.rules.types.subtypes.len()), (card.rules.power + 1, 0), "{}", p.log());
+    assert_eq!(card.now.power, card.rules.power + 1, "{}", p.log());
+    assert_eq!(card.rules.types.subtypes, ["Human", "Cleric"], "{}", p.log());
+    assert!(p.game.java_bug.get().is_some_and(|w| w.contains("Subversive Acolyte")), "{}", p.log());
 }
 
 #[test]

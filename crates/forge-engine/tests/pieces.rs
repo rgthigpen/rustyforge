@@ -1417,7 +1417,7 @@ fn only_a_mode_decides_what_follows() {
 }
 
 #[test]
-fn what_is_discovered_but_cannot_be_cast_stays_in_exile() {
+fn what_is_discovered_but_cannot_be_cast_goes_into_the_hand() {
     for cast in [true, false] {
         let mut p = Position::new();
         p.field(ME, &["Ellie and Alan, Paleontologists"]);
@@ -1426,7 +1426,9 @@ fn what_is_discovered_but_cannot_be_cast_stays_in_exile() {
         let moves = ["main1", "use Ellie and Alan, Paleontologists", "then cast A-Cobbled Lancer"];
         p.moves(ME, &moves[..if cast { 3 } else { 2 }]);
         p.run(1);
-        assert_eq!(p.zone(lancer), if cast { Zone::Exile } else { Zone::Hand }, "{}", p.log());
+        // what was not cast is put into the hand, where Java leaves it in exile if a cast was wanted
+        assert_eq!(p.zone(lancer), Zone::Hand, "{}", p.log());
+        assert_eq!(p.game.java_bug.get().is_some(), cast, "{}", p.log());
     }
 }
 
@@ -1683,9 +1685,11 @@ fn turns_since_it_was_foretold_are_counted() {
     p.run(4);
     p.moves(ME, &["cast Lupine Harbingers with Foretold"]);
     p.run(1);
-    // Java notes the number for a card without a name, as it is face down by then, and never finds it again. So these
-    // are all turns that I have begun, in recorded games as well
-    assert_eq!((p.zone(wolf), size(&p, wolf)), (Zone::Battlefield, (7, 7)), "{}", p.log());
+    // "the number of turns you've begun since it was foretold": the first turn was begun before. Java notes the number
+    // for a card without a name, as it is face down by then, and never finds it again: all turns count there (7/7)
+    let noted = &p.game.player(ME).noted_numbers;
+    assert_eq!((p.zone(wolf), size(&p, wolf)), (Zone::Battlefield, (6, 6)), "{noted:?} {}", p.log());
+    assert!(p.game.java_bug.get().is_some_and(|w| w.contains("exiled face down")), "{}", p.log());
 }
 
 #[test]
@@ -1852,8 +1856,10 @@ fn what_is_gone_still_gives_away_a_counter() {
 }
 
 #[test]
-fn nobody_copies_it_if_the_offer_is_declined() {
-    for (answer, copies) in [("then yes", 3), ("then no", 0)] {
+fn you_copy_it_once_if_the_offer_is_declined() {
+    // "You copy that spell once plus an additional time for each opponent who copied the spell this way." Java's
+    // `playerXCount` is nothing at all if no opponent copied it, and the "once" goes with it
+    for (answer, copies) in [("then yes", 3), ("then no", 1)] {
         let mut p = Position::new();
         p.field(ME, &["Mountain"; 4]);
         p.hand(ME, &["Shock", "Tempt with Mayhem"]);
@@ -1861,6 +1867,7 @@ fn nobody_copies_it_if_the_offer_is_declined() {
         p.moves(YOU, &[answer]);
         p.run(1);
         assert_eq!(p.log().matches("copies Shock").count(), copies, "{}", p.log());
+        assert_eq!(p.game.java_bug.get().is_some(), answer == "then no", "{}", p.log());
     }
 }
 

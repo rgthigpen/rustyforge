@@ -1073,7 +1073,8 @@ fn any_number_of_counters_can_be_removed() {
     let kinds = [(CounterKind::P1P1, 3), (CounterKind::Named("OIL".into()), 2)];
     p.game.card_mut(bears).counters = kinds.to_vec();
     p.hand(ME, &["Counter Shadow"]);
-    p.moves(ME, &["cast Counter Shadow", "P1P1", "2", "OIL", "1", "P1P1", "0"]);
+    // a kind that was chosen is not offered again, so the oil is the only one that is left to choose
+    p.moves(ME, &["cast Counter Shadow", "P1P1", "2", "1"]);
     p.run(1);
     let left = |kind: &CounterKind| p.game.snap(bears).counters(kind);
     assert_eq!((left(&kinds[0].0), left(&kinds[1].0)), (1, 1), "{}", p.log());
@@ -1143,18 +1144,20 @@ fn a_copy_without_the_target_it_needs_does_nothing() {
     assert!(p.log().contains("has no legal target left"), "{}", p.log());
 }
 
-/// Java: `CountersRemoveEffect.removeAnyType`, where `Multiset.remove` takes one away and not all of a kind.
+/// Each counter is removed once. Java's `CountersRemoveEffect.removeAnyType` takes one away from what can be chosen and not
+/// all of a kind (`Multiset.remove`), so that the kind is offered again and what is said counts again.
 #[test]
-fn a_kind_of_counter_can_be_chosen_again() {
+fn a_kind_of_counter_cannot_be_chosen_again() {
     let mut p = with_lands();
     let bears = p.field(ME, &["Grizzly Bears"])[0];
     p.game.card_mut(bears).counters = vec![(CounterKind::P1P1, 3)];
     p.hand(ME, &["Counter Shadow"]);
-    // three, then two and one that are not there any more
+    // three, and not two and one that are not there any more
     p.moves(ME, &["cast Counter Shadow", "3", "2", "1"]);
     p.run(1);
     assert_eq!(p.game.snap(bears).counters(&CounterKind::P1P1), 0, "{}", p.log());
-    assert_eq!(p.life(ME), 26, "{}", p.log());
+    assert_eq!(p.life(ME), 23, "{}", p.log());
+    assert!(p.game.java_bug.get().is_some_and(|w| w.contains("offered again")), "{}", p.log());
 }
 
 /// Java: `MakeCardEffect` does not sort the players that `getDefinedPlayers` gives it.
@@ -1213,11 +1216,11 @@ fn players_are_chosen_at_random_in_the_order_of_the_game() {
     }
 }
 
-/// Java: `SpellAbility.canTargetSpellAbility`, which does not recognize a triggered ability in its wrapper. Every
-/// candidate comes up for some random number: the ability that changes the target, the triggered ability itself,
-/// and what it targets now.
+/// CR 115.5: no ability is its own target. Java's `SpellAbility.canTargetSpellAbility` does not recognize a triggered
+/// ability in its wrapper, so that every candidate comes up for some random number there: the ability that changes the
+/// target, the triggered ability itself, and what it targets now. Here the triggered ability itself does not.
 #[test]
-fn a_triggered_ability_can_become_its_own_target_by_chance() {
+fn a_triggered_ability_cannot_become_its_own_target_by_chance() {
     let mut seen = std::collections::BTreeSet::new();
     for seed in 0..40 {
         let mut p = with_lands();
@@ -1232,7 +1235,7 @@ fn a_triggered_ability_can_become_its_own_target_by_chance() {
             seen.insert(line.to_owned());
         }
     }
-    assert!(seen.iter().any(|l| l.ends_with("an ability of Restless Skite")), "{seen:?}");
+    assert!(!seen.is_empty() && !seen.iter().any(|l| l.ends_with("an ability of Restless Skite")), "{seen:?}");
 }
 
 /// Java: `SetChosenMode$` in `ChooseGenericEffect`, and `ChosenMode` in `CardProperty`.

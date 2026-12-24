@@ -146,6 +146,14 @@ impl Words {
         face
     }
 
+    /// What Java's pattern would make of the script, for finding out whether that differs from [`Words::script`].
+    pub(crate) fn script_as_java(&self, raw: &RawCard) -> RawCard {
+        AS_JAVA.set(true);
+        let script = self.script(raw);
+        AS_JAVA.set(false);
+        script
+    }
+
     pub(crate) fn script(&self, raw: &RawCard) -> RawCard {
         let mut raw = raw.clone();
         for slot in raw.faces.iter_mut().flatten() {
@@ -195,9 +203,23 @@ fn change_types(words: &[(String, String)], types: &mut Vec<String>) -> bool {
     changed
 }
 
-/// Java: `getReplacedText`, with `(?<!named.{0,100})\b(non)?` before the word.
+thread_local! {
+    /// Whether words are found as Java finds them, also in front of more letters ([`Words::script_as_java`]).
+    static AS_JAVA: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Java: `getReplacedText`, with `(?<!named.{0,100})\b(non)?` before the word. The word has to end there as well, which
+/// Java's own comment says ("use word boundaries") and its pattern does not ask: replacing the creature type Bat makes
+/// "Battlefield" in a script "Elftlefield". A plural stands for the word.
 fn replace(text: &str, old: &str, new: &str) -> String {
     let word = |c: char| c.is_alphanumeric() || c == '_';
+    // it is the start of a keyword as well: Forestwalk, Plainscycling (CR 702.14, 702.29)
+    let ends = |i: usize| {
+        let rest = &text[i..];
+        let rest = rest.strip_prefix('s').unwrap_or(rest);
+        let keyword = ["walk", "cycling"].iter().any(|k| rest.starts_with(k));
+        AS_JAVA.get() || keyword || !rest.chars().next().is_some_and(word)
+    };
     let (mut out, mut at) = (String::with_capacity(text.len()), 0);
     while let Some(found) = text[at..].find(old).map(|i| i + at) {
         let start = if text[at..found].ends_with("non") { found - 3 } else { found };
@@ -206,7 +228,8 @@ fn replace(text: &str, old: &str, new: &str) -> String {
         // a name is none of the words
         let before = text[..start].rfind("named").map(|i| start - (i + "named".len()));
         out.push_str(&text[at..found]);
-        out.push_str(if begins(start) && before.is_none_or(|n| n > 100) { new } else { old });
+        let fits = begins(start) && before.is_none_or(|n| n > 100) && ends(found + old.len());
+        out.push_str(if fits { new } else { old });
         at = found + old.len();
     }
     out.push_str(&text[at..]);
@@ -261,6 +284,9 @@ impl Game {
         let known = self.card(id).reworded.as_ref().is_some_and(|(from, w, _)| Arc::ptr_eq(from, &now) && *w == words);
         if known {
             return;
+        }
+        if self.library.rewording_differs(&now, &words) {
+            self.java_mistake("replacing a word also changes what it is only the start of, as Battlefield for Bat");
         }
         let new = match self.library.reworded(&now, &words) {
             Ok(new) => new,

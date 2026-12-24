@@ -1104,11 +1104,14 @@ impl<'a> Lower<'a> {
         };
         match e.operators.first() {
             None => Ok(value),
-            // Java: `AbilityUtils.playerXCount`, which is nothing at all without any players, whatever is added to it
+            // Java's `AbilityUtils.playerXCount` is nothing at all without any players, whatever is added to it. Tempt with
+            // Mayhem says that you copy the spell once more, which is also so if no opponent did
             Some(op) if e.source.starts_with("PlayerCountRemembered") => {
                 let players = self.expr(&Expr { body: "Amount".to_owned(), operators: Vec::new(), ..e.clone() })?;
                 let yes = Amount::Math(Box::new(value), vec![self.math(op)?]);
-                let (no, b) = (Amount::Fixed(0), Amount::Fixed(1));
+                let what = "what is added to the number of remembered players is nothing without any";
+                let no = Amount::Count(Box::new(Count::Marked(what, yes.clone())));
+                let b = Amount::Fixed(1);
                 Ok(Amount::Count(Box::new(Count::Compare { a: players, cmp: Cmp::Ge, b, yes, no })))
             }
             Some(op) => Ok(Amount::Math(Box::new(value), vec![self.math(op)?])),
@@ -3697,6 +3700,7 @@ impl<'a> Lower<'a> {
             immediate,
             mixed_up: None,
             giver: None,
+            java_fix: None,
             finds_aura: mode == T::ChangesZone
                 && r.get("Origin") == Some("Battlefield")
                 && r.get("ValidCard").is_some_and(|c| c.starts_with("Card.EnchantedBy")),

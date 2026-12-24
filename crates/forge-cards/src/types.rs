@@ -156,6 +156,8 @@ pub struct TypeChange {
     pub add: TypeLine,
     pub every_creature: bool,
     pub lists: TypeLists,
+    /// A script that names several types as one, with a space instead of a comma, which Java forgets. Here each is added.
+    pub joined: bool,
 }
 
 impl TypeChange {
@@ -166,6 +168,7 @@ impl TypeChange {
             add: TypeLine::default(),
             every_creature: false,
             lists: lists.clone(),
+            joined: false,
         }
     }
 

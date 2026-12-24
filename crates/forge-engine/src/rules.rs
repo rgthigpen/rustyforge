@@ -597,6 +597,8 @@ pub enum Count {
         yes: Amount,
         no: Amount,
     },
+    /// This amount, where the engine does as the rules say and Java's code does not (see `Game::java_bug`).
+    Marked(&'static str, Amount),
     /// How often this ability has resolved this turn.
     Resolved,
     /// The numbers among what is remembered.
@@ -2379,6 +2381,9 @@ pub struct Trigger {
     pub giver: Option<Obj>,
     /// The keyword that it belongs to.
     pub tag: Tag,
+    /// Set if Java's code has no such trigger and this one is here as the rules have it: which mistake of Java's that is.
+    /// See [`crate::state::Game::java_bug`].
+    pub java_fix: Option<&'static str>,
 }
 
 impl Trigger {
@@ -2422,6 +2427,7 @@ impl Trigger {
             mixed_up: None,
             finds_aura: false,
             giver: None,
+            java_fix: None,
         }
     }
 

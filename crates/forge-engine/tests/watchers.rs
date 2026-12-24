@@ -1317,17 +1317,21 @@ fn an_endless_chain_of_triggers_is_a_draw() {
     assert_eq!(play("Optional Life", &[&wants[..], &["then no"]].concat()).1, 81);
 }
 
-/// Java: `CardTraitBase.getSVar` for the abilities of a token that is a copy. Seed 6106700, game 140.
+/// A token that is a copy notes on itself and finds it there. Java's `CardTraitBase.getSVar` looks at the original for
+/// what the abilities of a token that is a copy stored. Seed 6106700, game 140.
 #[test]
-fn a_copy_has_the_number_that_the_original_noted() {
+fn a_copy_has_the_number_that_it_noted() {
     let make = ["cast Two Giants", "Exile Noter", "main2", "use Exile Noter"];
     // the original sees the Giant go, and does not see itself go
-    for (target, seen) in [("Hill Giant", vec![4, 4, 4]), ("Exile Noter", vec![0, 0])] {
+    for (target, seen) in [("Hill Giant", vec![4, 4, 4]), ("Exile Noter", vec![1, 1])] {
         let mut p =
             watched("Fights", &["Exile Noter", "Hill Giant"], &["Two Giants"], &[&make[..], &[target]].concat());
         p.run(1);
         let all = p.game.battlefield.iter().filter(|id| p.game.name(**id) == "Exile Noter");
         let power: Vec<_> = all.map(|id| p.game.card(*id).now.power).collect();
         assert_eq!(power, seen, "{}", p.log());
+        if target == "Exile Noter" {
+            assert!(p.game.java_bug.get().is_some(), "{}", p.log());
+        }
     }
 }

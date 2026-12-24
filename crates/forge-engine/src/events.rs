@@ -1434,19 +1434,20 @@ impl Game {
         Ok(())
     }
 
-    /// Java: `CardCopyService.copyCard` gives tokens that are made together the same list of `getLeavesPlayCommands`.
-    /// So what lasts until one of them leaves is over as soon as any of them does.
+    /// Each token is an object of its own (CR 111.1, 400.7): what lasts until one of them leaves does not end because
+    /// another one that was made with it has left. Java's `CardCopyService.copyCard` gives tokens that are made together
+    /// the same list of `getLeavesPlayCommands`, so there it does. This only says where that would have happened.
     fn twins_left(&mut self, id: CardId) {
         let Some(batch) = self.card(id).batch else { return };
         let same = |c: &CardId| *c != id && self.card(*c).batch == Some(batch);
         let twins: Vec<_> = self.battlefield.iter().copied().filter(same).map(|c| self.obj(c)).collect();
-        if !twins.is_empty() {
-            self.end(|u| matches!(u, crate::lasting::Until::Leaves(o) if twins.contains(o)));
-            for o in twins {
-                self.host_left(o);
-                self.unprepare(o.id);
-                self.card_mut(o.id).marks.ring_bearer = false;
-            }
+        let waits = |u: &crate::lasting::Until| matches!(u, crate::lasting::Until::Leaves(o) if twins.contains(o));
+        let lasts = self.cards_in(Zone::Command).into_iter().any(|e| self.card(e).until.iter().any(waits))
+            || self.lasting.iter().any(|l| l.until.iter().any(waits));
+        let holds = self.until_left.iter().any(|u| twins.contains(&u.host));
+        let bound = twins.iter().any(|o| self.card(o.id).prepared.is_some() || self.card(o.id).marks.ring_bearer);
+        if lasts || holds || bound {
+            self.java_mistake("tokens that are made together end each other's effects");
         }
     }
 
@@ -2196,6 +2197,9 @@ impl Game {
     /// for a copy of the game that is played ahead from the question about their order, with [`Game::ordering`].
     pub fn stack_ordered(&mut self, io: Io<'_, '_>, p: PlayerId, mine: Vec<PendingTrigger>) -> Result<bool, Stop> {
         for mut t in mine {
+            if let Some(what) = t.trigger.java_fix {
+                self.java_mistake(what);
+            }
             self.adjust_aura(&mut t);
             if let Some(steps) = self.choose_steps(io, p, &t.trigger.effect, &t.ctx)? {
                 // a card that triggers from a hand or library (a miracle, say) is not named until it is shown

@@ -561,6 +561,12 @@ impl DigUntil {
             return Ok(());
         }
         let (mut found, mut revealed, mut left) = (Vec::new(), Vec::new(), total);
+        // Norn's Seedcore planeswalks "to it", the plane that it reveals now. Its script never forgets what an earlier
+        // chaos found, so Java planeswalks to each of them again (they are new cards there, turned face up once more)
+        if self.remember_found && self.from == Zone::PlanarDeck && !g.memory(ctx).is_empty() {
+            g.java_mistake("a plane that was found before is walked to again");
+            g.change_memory(ctx, |remembered, _| remembered.clear());
+        }
         for id in g.deck_of(p, self.from).into_iter().take(most) {
             revealed.push(id);
             if let Some(left) = &mut left {
@@ -586,6 +592,13 @@ impl DigUntil {
             }
         }
         g.reveal_cards(&revealed);
+        // Interplanar Tunnel puts "the rest of the revealed cards" on the bottom, and its script remembers them as the
+        // revealed cards. Java leaves out the planes that were found (`DigUntilEffect`: `revealed.removeAll(found)`), so the
+        // four that are not chosen stay on top of the deck
+        if self.imprint_found && self.remember_rest && self.from == Zone::PlanarDeck && !found.is_empty() {
+            g.java_mistake("the planes that are revealed and not chosen are not put on the bottom");
+            g.remember(ctx, cards(g, &found));
+        }
         let shuffle = self.shuffle && (!self.shuffle_if_none || found.is_empty());
         let same_place = self.rest_to.map(|(z, _)| z) == self.found_to.map(|(z, _)| z);
         // Forge moves everything one by one if it all ends up in the same zone

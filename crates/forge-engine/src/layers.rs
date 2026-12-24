@@ -1784,9 +1784,11 @@ impl Game {
 
     /// What `giver` gives, with itself in it where that matters. The same each time.
     fn given_by(&mut self, change: &Arc<AbilityChange>, giver: Obj) -> Arc<AbilityChange> {
-        // what it gives says "ORIGINALHOST" about the card it copied, if it is a copy (Masterwork of Ingenuity as a
-        // Shuriken: recordings `rec-unused2`, game 238)
-        let host = self.trait_host(giver);
+        // What it gives says "ORIGINALHOST" about the card that gives it. A Masterwork of Ingenuity that copied Shuriken
+        // gives "unattach Masterwork of Ingenuity" and not another Shuriken (CR 707.2: it has the copiable values of what
+        // it copied, but it is still the permanent that has the ability). Java's `getOriginalHost` is the card that was
+        // copied (recordings `rec-unused2`, game 238)
+        let host = giver;
         let known = |(c, o, h, _): &&(Arc<AbilityChange>, Obj, Obj, Arc<AbilityChange>)| {
             Arc::ptr_eq(c, change) && *o == giver && *h == host
         };
@@ -1794,6 +1796,9 @@ impl Game {
             return Arc::clone(own);
         }
         let Some(gain) = change.gain.given_by(host, giver.id) else { return Arc::clone(change) };
+        if self.trait_host(giver) != giver {
+            self.java_mistake("what a copy gives says \"original host\" about the card that it copied");
+        }
         let own = Arc::new(AbilityChange { gain, ..AbilityChange::clone(change) });
         self.given.push((Arc::clone(change), giver, host, Arc::clone(&own)));
         own

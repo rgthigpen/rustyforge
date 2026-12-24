@@ -96,8 +96,15 @@ impl Act for Phases {
                 g.remember(ctx, [Target::Card(*o)]);
             }
         }
-        if self.both_ways && io[usize::from(ctx.you.0)].settles_triggers(g, ctx.you) {
-            // what watches this does so before another effect of the same kind goes on
+        if self.both_ways {
+            // Rule 603.8 and 608.2: a triggered ability waits for the next time that a player would receive priority,
+            // and what watches this does not wait for another effect of the same kind to end. Forge's AI leaves it
+            // for later, so that the second effect of The Moment sends back again what the first one has given back
+            if !io[usize::from(ctx.you.0)].settles_triggers(g, ctx.you) && g.phased_in_waits() {
+                g.java_mistake(
+                    "The Moment ends two effects at once and the second sends back what the first gave back",
+                );
+            }
             g.run_phased_in(io)?;
         }
         if self.remember_all {

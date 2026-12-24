@@ -334,8 +334,12 @@ impl<'a> Lower<'a> {
                 }
                 "AllNonBasicLandType" => self.types.special_lands().into_iter().for_each(|t| change.add.add(t)),
                 name if self.type_or_color(name).is_some() && Colors::from_name(name).is_none() => change.add.add(name),
-                // Java takes `Human Cleric` for one type, and forgets it as no list has that (`CardType.addAll`)
-                name if name.contains(' ') && name.split(' ').all(|t| self.types.contains(t)) => {}
+                // Subversive Acolyte's script has `Human Cleric` where a comma belongs. Java takes that for one type and
+                // forgets it, as no list has it (`CardType.addAll`). The card says "becomes a Human Cleric"
+                name if name.contains(' ') && name.split(' ').all(|t| self.types.contains(t)) => {
+                    name.split(' ').for_each(|t| change.add.add(t));
+                    change.joined = true;
+                }
                 name => return Err(r.bad(add, name)),
             }
         }

@@ -172,6 +172,10 @@ impl Game {
             Rare::NotedNumber => {
                 let name = &ctx.source.rules.name;
                 let noted = self.player(ctx.you).noted_numbers.iter().find(|(n, _)| n == name);
+                // Java finds none of what it noted for a card that is face down in exile
+                if noted.is_some_and(|(_, n)| *n != 0) {
+                    self.java_mistake("a number that is noted for a card that is exiled face down is lost");
+                }
                 noted.map_or(0, |(_, n)| *n)
             }
             Rare::Piles => self.piles_this_turn,

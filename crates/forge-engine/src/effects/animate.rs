@@ -202,6 +202,11 @@ impl Act for Animate {
         what.extend(self.mana.clone().map(|(mana, more)| What::Mana(mana, more)));
         if let Some(change) = &self.types {
             let mut change = Arc::clone(change);
+            if change.joined {
+                g.java_mistake(
+                    "an Animate with two types written as one gives none, Subversive Acolyte has no type left",
+                );
+            }
             if self.chosen_type.is_some() {
                 Arc::make_mut(&mut change).add = TypeLine::default();
                 change = g.with_chosen_type(&change, self.chosen_type, ctx);
