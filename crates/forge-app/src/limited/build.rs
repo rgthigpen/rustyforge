@@ -34,6 +34,9 @@ pub struct Built {
     pub colors: String,
     pub main: Vec<Card>,
     pub sideboard: Vec<Card>,
+    /// The commander or two of a Commander draft deck; they are not in `main`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commanders: Vec<Card>,
 }
 
 /// What the colours a drafter has chosen so far are, at most two. Java: `DeckColors`.
@@ -97,8 +100,30 @@ fn remove_one(list: &mut Vec<Card>, item: &Card) {
     }
 }
 
+/// How big a deck is, and what it is made of: 40 cards of 22 spells for a draft or sealed deck, 59 or 58 and the
+/// commander(s) for a Commander draft deck. Java: the numbers of `LimitedDeckBuilder` and `CommanderDraftDeckBuilder`.
+#[derive(Clone, Copy)]
+struct Shape {
+    size: usize,
+    spells: i64,
+    lands: i32,
+    /// The creatures that the mana curve has room for, from mana value 1 to 6 and more.
+    curve: [i64; 6],
+}
+
+impl Shape {
+    const STANDARD: Self = Self { size: 40, spells: 22, lands: 18, curve: [2, 6, 7, 4, 3, 2] };
+
+    /// `CommanderDraftDeckBuilder`: 24 lands and the rest spells, for one commander 59 cards and for two 58.
+    fn commander(commanders: usize) -> Self {
+        let size = if commanders > 1 { 58 } else { 59 };
+        Self { size, spells: size as i64 - 24, lands: 24, curve: [3, 9, 10, 6, 4, 3] }
+    }
+}
+
 struct Builder<'a> {
     l: &'a Limited,
+    shape: Shape,
     plan: &'a Plan<'a>,
     rng: &'a JavaRandom,
     colors: Colors,
@@ -108,6 +133,8 @@ struct Builder<'a> {
     deck: Vec<Card>,
     ranked: Vec<Card>,
     conspiracies: Vec<Card>,
+    /// A Commander draft deck: nothing outside the commanders' colour identity.
+    commander: bool,
     lands_needed: i32,
     sets_with_basics: Vec<String>,
 }
@@ -134,13 +161,91 @@ impl Limited {
     }
 }
 
+impl Limited {
+    /// `IS_KEPT_IN_AI_LIMITED_DECKS`: whether a card may be in a deck that a computer builds (and, if the plan says so,
+    /// can be played by the engine).
+    pub(crate) fn kept(&self, c: &Card, plan: &Plan<'_>) -> bool {
+        self.rule(c).is_some_and(|r| !r.no_ai && !r.only_commander)
+            && (!plan.only_playable || self.world.can_play(&c.name))
+    }
+
+    /// `CommanderDraftDeckBuilder.buildDeck` for commanders that are chosen: the pool without them, built to their
+    /// colour identity, 59 cards (58 with two commanders) of 24 lands and the rest spells.
+    pub fn build_commander(
+        &self,
+        pool: &[Card],
+        commanders: &[Card],
+        plan: &Plan<'_>,
+        rng: &JavaRandom,
+    ) -> Result<Built, String> {
+        let mut b = Builder::new(self, pool, Colors::NONE, plan, rng);
+        b.build_commander(commanders)
+    }
+}
+
 impl<'a> Builder<'a> {
+    /// The colour identity of a card as the deck rules take it (`DeckFormat`), which is what a commander deck keeps.
+    fn identity(&self, c: &Card) -> Colors {
+        self.l.world.cards.get(&c.name).map_or_else(|| self.rule(c).identity, |card| card.identity)
+    }
+
+    /// Whether the card's identity is within the colours of the deck.
+    fn fits(&self, c: &Card) -> bool {
+        self.identity(c).0 & !self.colors.0 == 0
+    }
+
+    /// `CommanderDraftDeckBuilder.buildDeck`, after the commanders are chosen.
+    fn build_commander(&mut self, commanders: &[Card]) -> Result<Built, String> {
+        self.commander = true;
+        self.shape = Shape::commander(commanders.len());
+        self.lands_needed = self.shape.lands;
+        self.colors = Colors(commanders.iter().fold(0, |m, c| m | self.identity(c).0));
+        for c in commanders {
+            remove_one(&mut self.ai, c);
+            remove_one(&mut self.available, c);
+        }
+        let spells = self.shape.spells;
+        let color_list: Vec<Card> =
+            self.ai.iter().filter(|c| self.on_color(c, self.colors) && self.fits(c)).cloned().collect();
+        self.ranked = self.l.rank_in_deck(&color_list, self.plan.custom).into_iter().cloned().collect();
+        let walkers: Vec<Card> =
+            color_list.iter().filter(|c| self.rule(c).is(CoreType::Planeswalker)).cloned().collect();
+        self.deck.extend(walkers.iter().cloned());
+        remove_all(&mut self.ai, &walkers);
+        remove_all(&mut self.ranked, &walkers);
+        // creatures along the curve, about 60 of 100 spells, then other spells, then more creatures
+        let creatures = self.on_color_creatures();
+        self.add_curve_creatures(&creatures, (spells as f64 * 0.6).round() as i64);
+        let others = self.on_color_non_creatures();
+        self.add_non_creatures(&others, spells - self.deck.len() as i64);
+        let creatures = self.on_color_creatures();
+        self.add_creatures(&creatures, spells - self.deck.len() as i64);
+        // one more if the deck is cheap
+        if self.deck.len() as i64 == spells && self.average_cmc() < 4.0 {
+            let pick = self.ranked.iter().find(|c| !self.is_land(c)).cloned();
+            if let Some(card) = pick {
+                self.deck.push(card.clone());
+                remove_one(&mut self.ai, &card);
+                remove_one(&mut self.ranked, &card);
+                self.lands_needed -= 1;
+            }
+        }
+        self.add_nonbasic_lands();
+        self.check_removed_from_random();
+        let counts = self.land_needs();
+        if self.lands_needed > 0 {
+            self.add_lands(&counts);
+        }
+        self.fix_deck_size(&counts)?;
+        let mut sideboard = self.ai.clone();
+        sideboard.extend(self.available.iter().cloned());
+        sideboard.extend(self.conspiracies.iter().cloned());
+        Ok(Built { colors: letters(self.colors), main: self.deck.clone(), sideboard, commanders: commanders.to_vec() })
+    }
+
     fn new(l: &'a Limited, pool: &[Card], colors: Colors, plan: &'a Plan<'a>, rng: &'a JavaRandom) -> Self {
         let mut available = pool.to_vec();
-        let kept = |c: &Card| {
-            l.rule(c).is_some_and(|r| !r.no_ai && !r.only_commander)
-                && (!plan.only_playable || l.world.can_play(&c.name))
-        };
+        let kept = |c: &Card| l.kept(c, plan);
         let mut ai: Vec<Card> = pool.iter().filter(|c| kept(c)).cloned().collect();
         available.retain(|c| !ai.contains(c));
         let conspiracies: Vec<Card> = ai.iter().filter(|c| l.rule(c).is_some_and(|r| r.conspiracy)).cloned().collect();
@@ -159,6 +264,7 @@ impl<'a> Builder<'a> {
         }
         Self {
             l,
+            shape: Shape::STANDARD,
             plan,
             rng,
             colors,
@@ -167,7 +273,8 @@ impl<'a> Builder<'a> {
             deck: Vec::new(),
             ranked: Vec::new(),
             conspiracies,
-            lands_needed: 18,
+            commander: false,
+            lands_needed: Shape::STANDARD.lands,
             sets_with_basics,
         }
     }
@@ -278,7 +385,7 @@ impl<'a> Builder<'a> {
         let mut sideboard = self.ai.clone();
         sideboard.extend(self.available.iter().cloned());
         sideboard.extend(self.conspiracies.iter().cloned());
-        Ok(Built { colors: letters(self.colors), main: self.deck.clone(), sideboard })
+        Ok(Built { colors: letters(self.colors), main: self.deck.clone(), sideboard, commanders: Vec::new() })
     }
 
     fn on_color_creatures(&self) -> Vec<Card> {
@@ -318,7 +425,7 @@ impl<'a> Builder<'a> {
 
     /// `addManaCurveCreatures`: not more of a mana value than the curve has room for.
     fn add_curve_creatures(&mut self, from: &[Card], mut num: i64) {
-        const TARGET: [i64; 6] = [2, 6, 7, 4, 3, 2];
+        let target = self.shape.curve;
         let slot = |c: &Card| (self.rule(c).cmc.clamp(1, 6) - 1) as usize;
         let mut costs = [0i64; 6];
         for c in self.deck.iter().filter(|c| self.is_creature(c)) {
@@ -327,7 +434,7 @@ impl<'a> Builder<'a> {
         let mut add = Vec::new();
         for card in from {
             let k = slot(card);
-            if costs[k] < TARGET[k] {
+            if costs[k] < target[k] {
                 add.push(card.clone());
                 num -= 1;
                 costs[k] += 1;
@@ -376,7 +483,11 @@ impl<'a> Builder<'a> {
         let mut add = Vec::new();
         for card in &self.ai {
             let r = self.rule(card);
-            if r.nonbasic_land() && self.lands_needed > 0 && r.deckbuilding.0 & !self.colors.0 == 0 {
+            if r.nonbasic_land()
+                && self.lands_needed > 0
+                && r.deckbuilding.0 & !self.colors.0 == 0
+                && (!self.commander || self.fits(card))
+            {
                 add.push(card.clone());
                 self.lands_needed -= 1;
             }
@@ -482,7 +593,7 @@ impl<'a> Builder<'a> {
             }
         }
         for i in 0..5 {
-            let remaining = 40 - self.deck.len() as i32;
+            let remaining = self.shape.size as i32 - self.deck.len() as i32;
             if counts[i] > 0 {
                 let p = counts[i] as f32 / total as f32;
                 // `Math.round`
@@ -506,9 +617,11 @@ impl<'a> Builder<'a> {
         remove_all(&mut self.ai, &snow);
     }
 
-    /// `fixDeckSize`: if the deck is not 40 cards, at random.
+    /// `fixDeckSize`: if the deck is not 40 cards, at random. A commander deck is made up of the best cards that its
+    /// commanders allow, where Forge's takes any at random (docs/AI_BUGS.md).
     fn fix_deck_size(&mut self, counts: &[i64; 5]) -> Result<(), String> {
-        while self.deck.len() > 40 {
+        let size = self.shape.size;
+        while self.deck.len() > size {
             // basic lands go first
             let basics: Vec<usize> = (0..self.deck.len()).filter(|i| self.rule(&self.deck[*i]).basic).collect();
             let at = if basics.is_empty() {
@@ -520,8 +633,20 @@ impl<'a> Builder<'a> {
             remove_one(&mut self.deck, &card);
             self.ai.push(card);
         }
-        while self.deck.len() < 40 {
-            if self.ai.len() > 1 {
+        while self.deck.len() < size {
+            if self.commander && !self.ranked.is_empty() {
+                let card = self.ranked.remove(0);
+                self.deck.push(card.clone());
+                remove_one(&mut self.ai, &card);
+            } else if self.commander {
+                let i = counts
+                    .iter()
+                    .position(|n| *n > 0)
+                    .or_else(|| WUBRG.iter().position(|b| self.colors.0 & b != 0))
+                    .unwrap_or(0);
+                let land = self.basic_land(i);
+                self.deck.push(land);
+            } else if self.ai.len() > 1 {
                 let card = self.ai[self.rng.below(self.ai.len() - 1)].clone();
                 self.deck.push(card.clone());
                 remove_one(&mut self.ai, &card);

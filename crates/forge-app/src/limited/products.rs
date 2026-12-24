@@ -106,6 +106,16 @@ pub struct Product {
     #[serde(default = "eight")]
     pub max_sealed: usize,
     pub double_pick: DoublePick,
+    /// A draft of Commander sets, where each drafter picks the commander of a deck (`DraftType=Commander`).
+    #[serde(default)]
+    pub commander: bool,
+    /// How many play a game after a draft: 4 for Commander drafts (`MaxMatchPlayers`).
+    #[serde(default = "two")]
+    pub match_players: usize,
+}
+
+fn two() -> usize {
+    2
 }
 
 impl Product {
@@ -417,6 +427,8 @@ impl Limited {
                     max_pod: c.players.min(draft.max(2)),
                     max_sealed: sealed.max(2),
                     double_pick: DoublePick::Never,
+                    commander: false,
+                    match_players: 2,
                 }
             })
             .collect()
@@ -434,9 +446,7 @@ impl Limited {
                 .filter(|b| b.sets.contains(&e.code))
                 .min_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
             let (draft_packs, sealed_packs) = own.map_or((3, 6), |b| (b.draft_packs, b.sealed_packs));
-            // a draft where the drafter picks a commander is left out
-            let draft_packs =
-                if e.meta("DraftType").is_some_and(|t| t.eq_ignore_ascii_case("Commander")) { 0 } else { draft_packs };
+            let options = self.commander_options(&e.code);
             let land_set = own
                 .or(any)
                 .and_then(|b| b.land_set.clone())
@@ -456,6 +466,8 @@ impl Limited {
                 max_pod: max,
                 max_sealed: 8,
                 double_pick: double,
+                commander: options.is_some(),
+                match_players: options.map_or(2, |o| o.match_players),
             });
         }
         out.extend(blocks.into_iter().filter(|b| b.sets.len() > 1));
@@ -479,6 +491,8 @@ impl Limited {
                 max_pod: 8,
                 max_sealed: 8,
                 double_pick: DoublePick::Never,
+                commander: false,
+                match_players: 2,
             });
         }
         out
@@ -535,6 +549,8 @@ impl Limited {
             max_pod: chosen.iter().map(|p| p.max_pod).min().unwrap_or(8),
             max_sealed: 8,
             double_pick: DoublePick::Never,
+            commander: false,
+            match_players: 2,
         };
         Ok((product, plan))
     }
@@ -562,6 +578,10 @@ impl Limited {
             {
                 continue;
             }
+            let options = match codes.as_slice() {
+                [one] => self.commander_options(one),
+                _ => None,
+            };
             let (rec, max, double) = match codes.as_slice() {
                 [one] => self
                     .data
@@ -583,6 +603,8 @@ impl Limited {
                 max_pod: max,
                 max_sealed: 8,
                 double_pick: double,
+                commander: options.is_some(),
+                match_players: options.map_or(2, |o| o.match_players),
             });
         }
         out

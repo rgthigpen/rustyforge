@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::Limited;
 use super::build::{Built, DeckColors, Plan};
+use super::commander::Lead;
 use super::java::Chm;
 use super::packs::Card;
 use super::products::{DoublePick, PackSource, Product, Supply};
@@ -32,6 +33,9 @@ struct Seat {
     picks: Vec<Card>,
     drafted_this_round: usize,
     colors: DeckColors,
+    /// A Commander draft: the commander or two that the computer has taken.
+    #[serde(default)]
+    lead: Lead,
 }
 
 /// A draft in progress or over.
@@ -45,6 +49,10 @@ pub struct Draft {
     /// The pick rule at this table size, which a person picks twice from a pack by.
     pub double_pick: DoublePick,
     pub land_set: Option<String>,
+    /// A Commander draft (`DeckFormat.isCommanderDraft` of the packs): the drafters choose commanders, and the decks
+    /// they build are 59 cards or fewer and the commander or two.
+    #[serde(default)]
+    pub commander: bool,
     /// The rankings of a cube's own, a file of `res/draft`.
     pub custom_rankings: Option<String>,
     /// Rounds that were started, as Forge counts them (`nextBoosterGroup`).
@@ -83,6 +91,11 @@ impl Limited {
                 packs.push(Pack { id: packs.len(), cards });
             }
         }
+        // Forge asks the cards: those of Mystery Booster Commander Edition are mostly printings of The List and of Mystery
+        // Booster 2, so that it would never be one. A draft of nothing but Commander sets is one all the same.
+        let sets = |s: &PackSource| matches!(s, PackSource::Set(code) if self.commander_options(code).is_some());
+        let all: Vec<Card> = packs.iter().flat_map(|p| p.cards.iter().cloned()).collect();
+        let commander = plan.iter().all(sets) || self.is_commander_draft(&all);
         let mut seats: Vec<Seat> = (0..pod)
             .map(|_| Seat {
                 queue: VecDeque::new(),
@@ -90,6 +103,7 @@ impl Limited {
                 picks: Vec::new(),
                 drafted_this_round: 0,
                 colors: DeckColors::default(),
+                lead: Lead::default(),
             })
             .collect();
         for (i, pack) in packs.into_iter().enumerate() {
@@ -103,6 +117,7 @@ impl Limited {
             seed,
             double_pick: double_pick.unwrap_or(product.double_pick).resolve(pod),
             land_set,
+            commander,
             custom_rankings,
             round: 0,
             ready_for_computer: false,
@@ -178,6 +193,16 @@ impl Draft {
         &self.seats[0].picks
     }
 
+    /// Whether it is a Commander draft.
+    pub fn is_commander(&self) -> bool {
+        self.commander
+    }
+
+    /// The commander or two that a seat has taken so far (a computer's; the person's if `auto_pick` picked).
+    pub fn lead(&self, seat: usize) -> Option<&Lead> {
+        self.seats.get(seat).map(|s| &s.lead)
+    }
+
     pub fn is_over(&self) -> bool {
         self.over
     }
@@ -246,6 +271,14 @@ impl Draft {
         let pack = &s.queue.front()?.cards;
         if pack.is_empty() {
             return None;
+        }
+        if self.commander {
+            let mut lead = s.lead.clone();
+            let best = l.commander_pick(pack, &s.picks, &mut lead, custom.as_deref());
+            let seat = &mut self.seats[seat];
+            seat.colors.mask = l.lead_colors(&lead).0;
+            seat.lead = lead;
+            return best;
         }
         let can_add = s.colors.can_add_more();
         let ranked = l.rank_in_pack(pack, &s.picks, s.colors.chosen(), can_add, custom.as_deref());
@@ -346,7 +379,12 @@ impl Draft {
         let mut out = Vec::new();
         let order: Vec<usize> = (1..self.pod).chain(with_seat_0.then_some(0)).collect();
         for seat in order {
-            out.push(l.build_drafted(&self.pool_order(seat), self.seats[seat].colors, &plan, &rng)?);
+            let pool = self.pool_order(seat);
+            out.push(if self.commander {
+                l.build_commander_ai(&pool, &self.seats[seat].lead, &plan, &rng)?
+            } else {
+                l.build_drafted(&pool, self.seats[seat].colors, &plan, &rng)?
+            });
         }
         Ok(out)
     }
@@ -355,6 +393,9 @@ impl Draft {
     pub fn suggest_deck(&self, l: &Limited, only_playable: bool) -> Result<Built, String> {
         let custom = l.custom(self.custom_rankings.as_deref());
         let plan = Plan { land_set: self.land_set.as_deref(), only_playable, custom: custom.as_deref() };
+        if self.commander {
+            return l.suggest_commander_deck(&self.pool_order(0), &plan, &JavaRandom::new(self.seed));
+        }
         l.build_sealed(&self.pool_order(0), &plan, &JavaRandom::new(self.seed))
     }
 }

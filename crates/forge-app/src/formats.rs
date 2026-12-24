@@ -374,7 +374,7 @@ impl Kind {
             Self::TinyLeaders => ((49, 49), Some((0, 10)), 1, None),
             Self::DuelCommander => ((99, 99), Some((0, 1)), 1, Some("Duel Commander")),
         };
-        DeckRules { kind: self, main, side, copies, format }
+        DeckRules { kind: self, main, side, copies, format, implied: false, draft: false }
     }
 }
 
@@ -388,6 +388,11 @@ pub struct DeckRules {
     /// The format whose cards it allows, as a paper-card filter. Java: `StaticData.getCommanderPredicate` and the
     /// like; `DeckFormat.getDeckConformanceProblem` never looks at it, the deck lists and generators do.
     pub format: Option<&'static str>,
+    /// Commander Masters' implied partnership: any two commanders that are not Backgrounds and have Partner or one
+    /// colour at most may lead the deck together. Java: `DeckFormat.canPartner`.
+    pub implied: bool,
+    /// Java: `DeckFormat.CommanderDraft`.
+    pub draft: bool,
 }
 
 /// Tiny Leaders' own banned list. Java: `DeckFormat.TinyLeaders`.
@@ -448,6 +453,21 @@ const TINY_BANNED_COMMANDERS: [&str; 3] =
     ["Derevi, Empyrial Tactician", "Erayo, Soratami Ascendant", "Rofellos, Llanowar Emissary"];
 
 impl DeckRules {
+    /// Java: `DeckFormat.CommanderDraft`: 59 to 99 cards and the commander(s), any number of copies, and the colour
+    /// identity of the commanders counts for the main deck only. `implied` if the drafted sets imply partnership
+    /// (`DeckFormat.hasImpliedPartnership`).
+    pub fn commander_draft(implied: bool) -> Self {
+        Self {
+            main: (59, 99),
+            side: None,
+            copies: usize::MAX,
+            format: None,
+            implied,
+            draft: true,
+            ..Kind::Commander.rules()
+        }
+    }
+
     /// Java: the `cardPoolFilter` of `DeckFormat`, which only Tiny Leaders has.
     fn pool_filter(&self, card: &Card) -> bool {
         self.kind != Kind::TinyLeaders
@@ -598,7 +618,7 @@ impl DeckRules {
                 identity = identity.union(c.identity);
                 wild += usize::from(c.adds_wild_color());
             }
-            if found.len() == 2 && !found[0].can_partner(found[1]) {
+            if found.len() == 2 && !found[0].can_partner_implied(found[1], self.implied) {
                 return Some("has an illegal commander partnership".into());
             }
         }
@@ -623,7 +643,8 @@ impl DeckRules {
                 }
             }
         }
-        for l in &deck.sideboard {
+        // a commander draft's sideboard holds the rest of the drafted pool
+        for l in deck.sideboard.iter().filter(|_| !self.draft) {
             if cards.get(&l.name).is_some_and(|c| c.identity.0 & !identity.0 != 0) {
                 wrong.push(l.name.as_str());
             }

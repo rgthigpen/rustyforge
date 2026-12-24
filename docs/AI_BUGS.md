@@ -349,6 +349,21 @@ Read in Java (`LimitedDeckBuilder`, `CardRulesPredicates`); `forge_app::limited:
   is asked for. That shifts every number drawn after it, so the same seed does not give the same decks twice in one
   Forge session. Not copied; the tokens are followed as cards that make them, without the draw.
 
+## Deck building for Commander draft
+
+Read in Java (`CommanderDraftDeckBuilder`, `CommanderLimitedPlayerAI`); `forge_app::limited::commander` does what Forge
+meant:
+
+- `fixCommanderDeckSize` fills a deck that is short with cards at random from everything the drafter took, whatever
+  their colours, so a deck can break the colour identity of its own commanders. Here it takes the best cards that the
+  commanders allow, and basic lands when there are none.
+- `selectCommanders` says that Backgrounds come last, but it sorts with `reversed()` over the whole comparator, so they
+  come first. Here they come last. (Forge only gets there when it builds a deck for a person.)
+- A drafter that drafted no commander gets a free commander (The Prismatic Piper, Faceless One), whose colour identity
+  is empty, and the builder then fills the deck with cards of any colour. Here the deck keeps to the identity.
+- Its partner pick while drafting asks for real partners only; its deck builder also asks for the implied partnership
+  of Commander Masters. Both are kept, since both are what Forge does.
+
 ## Adding to this list
 
 Whoever adds an `AI_ODDITY` to the replayer adds a line here in the same commit: what the AI does, with

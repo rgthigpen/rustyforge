@@ -7,6 +7,7 @@
 //! order Java draws them and the cards of a sheet are put in the order Java's hash maps have them.
 
 pub mod build;
+pub mod commander;
 pub mod data;
 pub mod draft;
 pub mod events;

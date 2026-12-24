@@ -166,13 +166,40 @@ impl Card {
 
     /// Java: `CardRules.canBePartnerCommanders`, without Commander Draft's implied partners.
     pub fn can_partner(&self, b: &Self) -> bool {
-        (self.has_keyword("Partner") && b.has_keyword("Partner"))
-            || (b.partner_with() == Some(self.name.as_str()) && self.partner_with() == Some(b.name.as_str()))
-            || self.partner_type().is_some_and(|t| b.partner_type() == Some(t))
-            || (self.has_keyword("Choose a Background") && b.can_be_background())
+        self.partnership(b, false).is_some()
+    }
+
+    /// Java: `CardRules.canBePartnerCommanders(b, impliedPartnership)`.
+    pub fn can_partner_implied(&self, b: &Self, implied: bool) -> bool {
+        self.partnership(b, implied).is_some()
+    }
+
+    /// How two cards may lead a deck together, if they may: `partner`, `partner with`, `friends` (the same
+    /// `Partner:` type), `background`, `doctor`, or with `implied` (Commander Masters: every commander that is not a
+    /// Background and has Partner or at most one colour in its identity) `implied`.
+    pub fn partnership(&self, b: &Self, implied: bool) -> Option<&'static str> {
+        let implies = |c: &Self| {
+            c.can_be_commander() && !c.can_be_background() && (c.has_keyword("Partner") || c.identity.count() <= 1)
+        };
+        if self.has_keyword("Partner") && b.has_keyword("Partner") {
+            Some("partner")
+        } else if b.partner_with() == Some(self.name.as_str()) && self.partner_with() == Some(b.name.as_str()) {
+            Some("partner with")
+        } else if self.partner_type().is_some_and(|t| b.partner_type() == Some(t)) {
+            Some("friends")
+        } else if (self.has_keyword("Choose a Background") && b.can_be_background())
             || (b.has_keyword("Choose a Background") && self.can_be_background())
-            || (self.doctor() && b.has_keyword("Doctor's companion"))
+        {
+            Some("background")
+        } else if (self.doctor() && b.has_keyword("Doctor's companion"))
             || (self.has_keyword("Doctor's companion") && b.doctor())
+        {
+            Some("doctor")
+        } else if implied && implies(self) && implies(b) {
+            Some("implied")
+        } else {
+            None
+        }
     }
 
     /// Java: `CardRules.canBePartnerCommander`.

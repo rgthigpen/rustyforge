@@ -101,7 +101,13 @@ fn lines(cards: &[Card]) -> Vec<Line> {
 
 /// A deck for the engine from what was built.
 pub fn deck_of(name: &str, built: &Built) -> Deck {
-    Deck { name: name.to_owned(), main: lines(&built.main), sideboard: lines(&built.sideboard), ..Deck::default() }
+    Deck {
+        name: name.to_owned(),
+        main: lines(&built.main),
+        sideboard: lines(&built.sideboard),
+        commander: lines(&built.commanders),
+        ..Deck::default()
+    }
 }
 
 fn same_printing(c: &Card, l: &Line) -> bool {
@@ -157,7 +163,9 @@ impl Hub {
         };
         json!({
             "id": p.id, "kind": kind_name(p.kind), "name": p.name, "code": p.code, "date": p.date,
-            "draft": p.draft_packs > 0, "sealed": p.sealed_packs > 0,
+            // a Commander draft has its engine (`commander.rs`) but no screens yet
+            "draft": p.draft_packs > 0 && !p.commander, "sealed": p.sealed_packs > 0,
+            "commander": p.commander, "matchPlayers": p.match_players,
             "draftPacks": p.draft_packs, "sealedPacks": p.sealed_packs,
             "pod": p.recommended_pod.clamp(2, 8), "maxPod": p.max_pod.clamp(2, 8), "maxSealed": p.max_sealed.clamp(2, 8), "art": art,
             "own": p.id.starts_with(&format!("cube:{}", super::own::PREFIX)),
@@ -277,6 +285,9 @@ impl Hub {
             })?;
             (product, plan)
         };
+        if draft && product.commander {
+            return Err(format!("{} is a Commander draft, which has no screens yet", product.name));
+        }
         let pod = pod.clamp(2, if draft { product.max_pod } else { product.max_sealed }.clamp(2, 8));
         let event = if draft {
             let d = self.limited.start_draft(&product, &plan, pod, None, seed)?;
@@ -463,7 +474,7 @@ impl Hub {
         }
         let colors = self.colors_of(&main);
         if let Some(you) = ev.seats.first_mut() {
-            you.deck = Built { colors, main, sideboard: rest };
+            you.deck = Built { colors, main, sideboard: rest, commanders: Vec::new() };
         }
         ev.deck_name = draft.name.trim().to_owned();
     }
