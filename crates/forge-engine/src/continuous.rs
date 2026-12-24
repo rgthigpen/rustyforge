@@ -598,7 +598,9 @@ pub(crate) fn fits_player(a: &AbilityChange) -> bool {
         .with(Kw::Shroud)
         .with(Kw::Flying)
         .with(Kw::AssignsDamageOfAttackers)
-        .with(Kw::PaysLifeForBlack);
+        .with(Kw::PaysLifeForBlack)
+        .with(Kw::Piracy)
+        .with(Kw::ShamansTrance);
     let safe =
         AbilityChange { gain: Gained { named: a.gain.named.clone(), ..Gained::default() }, ..Default::default() };
     a.gain.kws.without(known) == KwSet::EMPTY

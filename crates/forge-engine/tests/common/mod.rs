@@ -20,7 +20,7 @@ const TYPES: &str = "[BasicTypes]\nForest\nMountain\nIsland\nPlains\nSwamp\n[Lan
     Skeleton\nTroll\nShaman\nDetective\nOtter\nAlly\nKithkin\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nImp\nSiren\nMerfolk\nSalamander\nSliver\nArtificer\nFlagbearer\nCyclops\nEfreet\nVampire\nMinotaur\nInsect\nMutant\nWolf\nAvatar\nDog\nEldrazi\nFungus\nGargoyle\nAdvisor\nNoble\nDauthi\nKraken\nLeviathan\nOctopus\nSerpent\nGamma\nNightmare\nScientist\nHalfling\nMinion\nPegasus\nCitizen\nConstruct\nApe\nHomunculus\nTime\nVarmint\nBoar\nDevil\nMoonfolk\nWarlock\nBorg\nSpecter\nEye\nOgre\nSpider\nKavu\nOyster\nRebel\nHorse\nIllusion\nBerserker\nCentaur\nAssassin\nHydra\nMonger\nOctopus\nOrc\nPirate\nSymbiote\nUnicorn\nVillain\nDryad\nGoat\nKraken\nMercenary\nPhoenix\nSnake\nNinja\nOoze\nThopter\nTurtle\nRobot\nSphinx\nGolem\nBarbarian\nIncarnation\nMyr\nDruid\nAssembly-Worker\nCockatrice\nMouse\nShapeshifter\nSpike\nLhurgoyf\nDjinn\nElder\nBeholder\nWurm\nMonk\nScout\nGod\nHippogriff\nProcessor\nSorcerer\nSerpent\nTime Lord\nDoctor\nArcher\nCyberman\nGenasi\nDrake\nCrocodile\nRat\nScorpion\nTiefling\nTrilobite\nSurvivor\nNephilim\nElephant\nVedalken\nClown\nStarfish\nMite\nGlimmer\nLeech\nOx\nPlant\nRhino\nSquid\nFractal\nGuest\nElk\nHero\nOuphe\nArchon\nPerformer\nHellion\nHippo\nGamer\nBeeble\nEmployee\nSquirrel\nAlien\nChimera\nOrgg\nAstartes\nDemigod\n[PlanarTypes]\nDominaria\nZendikar\nWildfire\nAlara\nKandoka\nCapenna\nApalapucia\n[WalkerTypes]\nNissa\nBolas\nJace\nKaito\n[BattleTypes]\nSiege\n";
 
 /// Every card the tests use, as Forge scripts them.
-const CARDS: [&str; 26] = [
+const CARDS: [&str; 27] = [
     include_str!("given.txt"),
     include_str!("last.txt"),
     include_str!("cards.txt"),
@@ -47,6 +47,7 @@ const CARDS: [&str; 26] = [
     include_str!("planes.txt"),
     include_str!("recorded.txt"),
     include_str!("mistakes.txt"),
+    include_str!("five.txt"),
 ];
 
 pub const ME: PlayerId = PlayerId(0);

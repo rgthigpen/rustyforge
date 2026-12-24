@@ -547,7 +547,10 @@ impl Lower<'_> {
             | T::Specializes => {
                 any(&mut tests, "ValidCard", Key::Card)?;
                 if let Some(from) = r.get("Origin").filter(|from| mode == T::LandPlayed && *from != "Any") {
-                    tests.push(Test::CameFrom(from.split(',').map(zone).collect::<Lowered<_>>()?));
+                    // nothing comes from the ante in the games this plays
+                    tests.push(Test::CameFrom(
+                        from.split(',').filter(|z| *z != "Ante").map(zone).collect::<Lowered<_>>()?,
+                    ));
                 }
                 if mode == T::Cycled {
                     any(&mut tests, "ValidPlayer", Key::Player)?;

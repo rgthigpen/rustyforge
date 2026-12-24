@@ -685,6 +685,8 @@ struct Piles {
     chosen: Option<Arc<Effect>>,
     other: Option<Arc<Effect>>,
     keep: bool,
+    /// The separator names the left pile and the rest is the right one; nobody chooses between them.
+    left_right: bool,
 }
 
 #[derive(Debug)]
@@ -768,6 +770,7 @@ pub(super) fn lower_more(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'
                 chosen: nested("ChosenPile")?,
                 other: nested("UnchosenPile")?,
                 keep: r.flag("KeepRemembered")?,
+                left_right: r.flag("LeftRightPile")?,
             })
         }
         ApiType::Vote => {
@@ -993,7 +996,8 @@ impl Act for Piles {
                 if pool.is_empty() {
                     return Ok(());
                 }
-                let one = g.choose_objects(io, separator, source, &pool, (0, pool.len()))?;
+                let about = self.left_right.then_some("Choose the left pile");
+                let one = g.choose_objects_about(io, separator, source, &pool, (0, pool.len()), about)?;
                 pool.retain(|t| !one.contains(t));
                 (one, pool)
             };
@@ -1001,9 +1005,12 @@ impl Act for Piles {
                 let names = pile.iter().map(|t| g.target_name(*t));
                 Choice::Text(format!("[{}]", names.collect::<Vec<_>>().join(", ")))
             };
-            let choices = vec![text(g, &one), text(g, &two)];
-            let picked = g.ask(io, chooser, Question::Choose(Wanted::Either), Some(source), choices, 1, 1)?;
-            let (chosen, other) = if picked == [0] { (one, two) } else { (two, one) };
+            // Java: the left pile is the one that counts as chosen
+            let first = self.left_right || {
+                let choices = vec![text(g, &one), text(g, &two)];
+                g.ask(io, chooser, Question::Choose(Wanted::Either), Some(source), choices, 1, 1)? == [0]
+            };
+            let (chosen, other) = if first { (one, two) } else { (two, one) };
             if self.remember {
                 g.remember(ctx, chosen.clone());
             }

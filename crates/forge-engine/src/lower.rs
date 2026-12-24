@@ -4556,6 +4556,10 @@ pub(crate) fn special_flags(text: &str) -> Option<KwSet> {
             &[Kw::ReturnsAsItUntaps]
         }
         "Damage that would be dealt to CARDNAME can't be redirected." => &[Kw::NotRedirected],
+        "Piracy" => &[Kw::Piracy],
+        "Shaman's Trance" => &[Kw::ShamansTrance],
+        "\"Left\" pile" => &[Kw::LeftPile],
+        "\"Right\" pile" => &[Kw::RightPile],
         _ => return None,
     };
     Some(flags.iter().fold(KwSet::EMPTY, |all, k| all.with(*k)))

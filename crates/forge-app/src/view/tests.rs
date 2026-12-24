@@ -447,6 +447,24 @@ fn piles_are_named_card_by_card() {
     assert_eq!(asked["choices"][1]["pile"], serde_json::json!([]));
 }
 
+/// The creatures that go into the left pile of Raging River are asked for as such.
+#[test]
+fn the_left_pile_is_asked_for_by_name() {
+    let game = game();
+    let d = Decision {
+        player: ME,
+        question: Question::Choose(forge_engine::decide::Wanted::Objects),
+        source: None,
+        choices: vec![Choice::Player(ME)],
+        min: 0,
+        max: 1,
+        about: Some("Choose the left pile".into()),
+    };
+    assert_eq!(ask(&game, &d, None)["question"], serde_json::json!("Choose the left pile"));
+    let plain = Decision { about: None, ..d };
+    assert_eq!(ask(&game, &plain, None)["question"], serde_json::json!("Choose"));
+}
+
 /// A card in the log has its name and its picture, and no number of the engine.
 #[test]
 fn the_log_names_a_card_with_its_picture_and_no_number() {

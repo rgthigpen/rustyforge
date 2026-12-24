@@ -11,8 +11,8 @@ use crate::cost::{Bill, Of, Owed};
 use crate::decide::{Agent, Choice, Question};
 use crate::events::Happened;
 use crate::rules::{
-    ANY_COLOR, Activated, Alt, Amount, COLORLESS_MANA, Cost, Defined, Effect, Event, Extras, Kinds, Like, ManaSpec, Op,
-    Part, Pay, Produced, Static, Valid, What, Zone,
+    ANY_COLOR, Activated, Alt, Amount, COLORLESS_MANA, Cost, Defined, Effect, Event, Extras, Kinds, Kw, Like, ManaSpec,
+    Op, Part, Pay, Produced, SaFilter, Static, Valid, What, Zone,
 };
 use crate::state::{AbilityKind, AbilityRef, CardId, Ctx, Game, Mana, PlayerId, Root, Snap, Step};
 use crate::statics::{Law, Rule};
@@ -183,6 +183,15 @@ impl Mana {
 }
 
 impl Game {
+    /// Whether `p` may tap this land, which somebody else controls, for mana. Java: `GameActionUtil.getAlternativeCosts`.
+    pub(crate) fn tappable_with_piracy(&self, p: PlayerId, id: CardId) -> bool {
+        let c = self.card(id);
+        c.zone == Zone::Battlefield
+            && c.controller != p
+            && self.player(p).kws.has(Kw::Piracy)
+            && c.rules.is(CoreType::Land)
+    }
+
     /// Whether this mana may be spent on that (Java: `meetsManaRestrictions`).
     pub(crate) fn may_spend(&self, mana: &Mana, bill: &Bill<'_>) -> bool {
         mana.spec.as_ref().is_none_or(|spec| self.spec_allows(spec, &mana.source, bill))
@@ -381,7 +390,8 @@ impl Game {
         ] {
             for &id in cards {
                 let c = self.card(id);
-                if c.controller == p && c.rules.activated.iter().any(|a| a.is_mana && a.zone == zone) {
+                let mine = c.controller == p || zone == Zone::Battlefield && self.tappable_with_piracy(p, id);
+                if mine && c.rules.activated.iter().any(|a| a.is_mana && a.zone == zone) {
                     self.card_sources(id, zone, bill, avoid, &mut out);
                 }
             }
@@ -427,6 +437,10 @@ impl Game {
             }
             let taps = a.cost.has(&Pay::Tap);
             let uses_up = a.cost.uses_up_source();
+            // only what taps the land works for somebody else
+            if c.controller != bill.payer && !taps {
+                continue;
+            }
             // paying with itself, or with what the cost needs for something else
             let own = matches!(bill.of, Of::Ability(b) if bill.source() == id && std::ptr::eq(b, &raw const **a));
             if own
@@ -546,6 +560,11 @@ impl Game {
             let made: Vec<_> = made.collect();
             let (mut different, mut flags) = (false, if is_snow(self, id) { SNOW } else { 0 });
             let mut usable = self.takes_mana_from(&ctx.source, bill);
+            // the mana of a land that somebody else controls is for spells only. Java: `GameActionUtil.getAlternativeCosts`
+            if self.card(id).controller != bill.payer {
+                usable &= bill.is_spell();
+                flags |= LAST_ONLY;
+            }
             for m in &made {
                 if let Some(spec) = &m.spec {
                     usable &= self.spec_allows(spec, &ctx.source, bill);
@@ -902,8 +921,13 @@ impl Game {
         }
         let source = self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
         let snow = source.types().supertypes.contains(&Supertype::Snow);
-        let one =
-            |kind: &usize| Mana { kind: *kind, snow, source: Arc::clone(&source), spec: made.spec.clone(), by: p };
+        // the mana of a land that somebody else controls is for spells only
+        let borrowed = ctx.tapped_for_mana && source.controller != p && self.tappable_with_piracy(p, source.obj.id);
+        let spec = match &made.spec {
+            None if borrowed => Some(Arc::new(ManaSpec { only: vec![SaFilter::spell()], ..ManaSpec::default() })),
+            spec => spec.clone(),
+        };
+        let one = |kind: &usize| Mana { kind: *kind, snow, source: Arc::clone(&source), spec: spec.clone(), by: p };
         let mana = kinds.iter().map(one);
         ctx.mana_made += i32::try_from(mana.len()).unwrap_or(0);
         self.player_mut(p).pool.extend(mana);

@@ -807,7 +807,8 @@ fn interchangeable(eyes: &Eyes, choices: &[Choice]) -> bool {
 fn words_of(game: &Game, d: &Decision) -> String {
     let Question::Choose(wanted) = &d.question else { return question(game, d) };
     let what = match wanted {
-        Wanted::Objects => "Choose",
+        // words for what the choice is for, such as the left pile of Raging River
+        Wanted::Objects => d.about.as_deref().unwrap_or("Choose"),
         Wanted::Number => "Choose a number",
         Wanted::Type => "Choose a type",
         Wanted::Counter => "Choose a kind of counter",

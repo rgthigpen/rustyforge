@@ -273,6 +273,8 @@ pub enum Rule {
         card: Option<Filter>,
         abilities: Vec<SaFilter>,
         how: SpendAs,
+        /// The player is asked when they cast a spell, and it only counts if they agree.
+        optional: bool,
     },
     CantPreventDamage {
         source: Option<Filter>,
@@ -734,6 +736,7 @@ impl Lower<'_> {
                         let how = r.need("ManaConversion")?;
                         SpendAs::read(how).ok_or_else(|| r.bad("ManaConversion", how))?
                     },
+                    optional: r.get("Optional").is_some(),
                 }],
                 M::CantRegenerate => vec![Rule::CantRegenerate(filter("ValidCard")?)],
                 M::CantPreventDamage => vec![Rule::CantPreventDamage {

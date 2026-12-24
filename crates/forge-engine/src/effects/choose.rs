@@ -525,7 +525,20 @@ impl Game {
         p: PlayerId,
         source: CardId,
         from: &[Target],
+        count: (usize, usize),
+    ) -> Result<Vec<Target>, Stop> {
+        self.choose_objects_about(io, p, source, from, count, None)
+    }
+
+    /// The same, with words about what the choice is for.
+    pub(crate) fn choose_objects_about(
+        &self,
+        io: Io<'_, '_>,
+        p: PlayerId,
+        source: CardId,
+        from: &[Target],
         (min, max): (usize, usize),
+        about: Option<&str>,
     ) -> Result<Vec<Target>, Stop> {
         let choices = from.iter().map(|t| match t {
             Target::Card(o) => Choice::Card(o.id),
@@ -534,7 +547,8 @@ impl Game {
         });
         let max = max.min(from.len());
         let question = Question::Choose(Wanted::Objects);
-        let picked = self.ask(io, p, question, Some(source), choices.collect(), min.min(max), max)?;
+        let (choices, min) = (choices.collect(), min.min(max));
+        let picked = self.ask_about(io, p, question, Some(source), choices, min, max, about.map(str::to_owned))?;
         Ok(picked.into_iter().map(|i| from[i]).collect())
     }
 

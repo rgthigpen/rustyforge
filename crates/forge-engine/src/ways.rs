@@ -583,6 +583,7 @@ pub(crate) fn cost_for_others(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Cond
         exile: false,
         look: None,
         instead_of_mana: true,
+        itself: false,
     })))
 }
 
@@ -638,6 +639,7 @@ pub(crate) fn flash_for_a_sacrifice(l: Lower<'_>) -> Lowered<Static> {
         exile: false,
         look: None,
         instead_of_mana: false,
+        itself: false,
     })))
 }
 
@@ -735,6 +737,7 @@ pub(crate) fn may_play(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>)
         exile,
         look,
         instead_of_mana: false,
+        itself: r.peek("Affected") == Some("Card.Self"),
     })))
 }
 
@@ -1014,13 +1017,16 @@ impl Game {
             let s = self.card(source);
             for (i, static_) in s.rules.statics.iter().enumerate() {
                 let Static::MayPlay(m) = &**static_ else { continue };
-                let whom = match m.who {
-                    Permitted::You => s.controller == p,
-                    Permitted::Anyone => true,
-                    Permitted::Owner => card.owner == p,
-                    Permitted::Active => self.active == p,
-                    Permitted::Exiler => self.card(card.obj.id).exiled_by == Some(p),
-                };
+                // Java: `StaticAbilityContinuous`, which gives a card that lets its owner play it to somebody else
+                let borrowed = m.itself && source == card.obj.id && self.trance(p) && card.zone == Zone::Graveyard;
+                let whom = borrowed
+                    || match m.who {
+                        Permitted::You => s.controller == p,
+                        Permitted::Anyone => true,
+                        Permitted::Owner => card.owner == p,
+                        Permitted::Active => self.active == p,
+                        Permitted::Exiler => self.card(card.obj.id).exiled_by == Some(p),
+                    };
                 if !whom {
                     continue;
                 }
@@ -1030,7 +1036,8 @@ impl Game {
                     && m.zones.contains(&card.zone)
                     && m.limit.is_none_or(|n| self.uses(source, AbilityRef::fixed(&s.rules, i)) < n)
                     && self.all_hold(&m.conditions, &ctx)
-                    && self.matches(&m.affected, card, &ctx)
+                    && (self.matches(&m.affected, card, &ctx)
+                        || self.matches_in_any_graveyard(m, s.controller, card, &ctx))
                 {
                     out.push((Permit::Static(source, i), m.elsewhere));
                 }
@@ -1040,6 +1047,21 @@ impl Game {
         let allowed =
             allowed || card.zone == Zone::Hand && card.owner == p || out.iter().any(|(_, elsewhere)| *elsewhere);
         out.into_iter().filter(|(_, elsewhere)| *elsewhere || allowed).map(|(permit, _)| permit).collect()
+    }
+
+    /// Whether `p` plays lands and casts spells from every graveyard as though it were their own.
+    pub(crate) fn trance(&self, p: PlayerId) -> bool {
+        self.player(p).kws.has(Kw::ShamansTrance)
+    }
+
+    /// Whether what a permission says about cards of its controller, such as `Land.YouOwn`, is true of a card in the
+    /// graveyard of somebody else, for a controller with Shaman's Trance. Java: `StaticAbilityContinuous.getAffectedCards`
+    /// leaves out `YouOwn` and `YouCtrl` there.
+    fn matches_in_any_graveyard(&self, m: &MayPlay, you: PlayerId, card: &Arc<Snap>, ctx: &Ctx) -> bool {
+        card.zone == Zone::Graveyard
+            && card.owner != you
+            && self.trance(you)
+            && self.matches(&m.affected, card, &Ctx { you: card.owner, ..ctx.clone() })
     }
 
     /// Uses up a permission that has a limit.
@@ -1058,7 +1080,8 @@ impl Game {
         let c = self.card(id);
         let later = c.entered_turn < self.turn;
         c.zone == alt.from
-            && c.owner == p
+            // Java: `SpellAbilityRestriction.checkZoneRestrictions`
+            && (c.owner == p || c.zone == Zone::Graveyard && self.trance(p))
             && match alt.alt {
                 Alt::Foretold => c.foretold && later,
                 Alt::Plotted => c.plotted && later,

@@ -112,7 +112,11 @@ impl Game {
             for &id in own.iter().chain(others) {
                 // some abilities are for anyone to use
                 let own = self.card(id).controller == p;
-                let usable = |a: &&Arc<Activated>| own || a.activator.is_some();
+                // a land of somebody else that can be tapped for mana
+                let borrowed = zone == Zone::Battlefield && self.tappable_with_piracy(p, id);
+                let usable = |a: &&Arc<Activated>| {
+                    own || a.activator.is_some() || borrowed && a.is_mana && a.cost.has(&crate::rules::Pay::Tap)
+                };
                 for (i, a) in self.card(id).rules.activated.iter().enumerate().filter(|(_, a)| usable(a)) {
                     let mana = a.is_mana;
                     // these are normally used while paying. Split second leaves out neither those nor what does not use
@@ -176,7 +180,8 @@ impl Game {
             let way = Way { face, alt: None, permit: None };
             let home = if rules.aftermath { Zone::Graveyard } else { Zone::Hand };
             // every way to cast a spell is open to a commander. Java: `Player.createCommanderEffect`
-            if (c.zone == home && c.owner == p || waits) && !halves {
+            let yours = c.owner == p || home == Zone::Graveyard && self.trance(p);
+            if (c.zone == home && yours || waits) && !halves {
                 out.push(way);
             }
             let usual = (!halves && (!rules.aftermath || c.zone == Zone::Graveyard)).then_some(None);
@@ -919,6 +924,9 @@ impl Game {
         // what something gives to spells can change the cost
         self.refresh();
         ctx.source = self.snap(id);
+        if let Some(agreed) = self.agree_to_spend_as(io, p, id, &ctx)? {
+            cost.spend_as = Some(cost.spend_as.unwrap_or_default().and(agreed));
+        }
 
         if let Some(choose) = &rules.chooses {
             self.run_now(io, choose, ctx.clone())?;

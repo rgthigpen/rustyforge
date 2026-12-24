@@ -101,6 +101,13 @@ evergreen! {
     // these are for players
     AssignsDamageOfAttackers = "assigns the combat damage of creatures attacking them",
     PaysLifeForBlack = "may pay 2 life instead of {B}",
+    // Java: `GameActionUtil.getAlternativeCosts`
+    Piracy = "may tap lands they don't control for mana, to cast spells",
+    // Java: `SpellAbilityRestriction.checkZoneRestrictions`
+    ShamansTrance = "may play lands and cast spells from all graveyards",
+    // only to be seen: Raging River's piles
+    LeftPile = "\"Left\" pile",
+    RightPile = "\"Right\" pile",
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1457,6 +1464,11 @@ pub enum SaProp {
 }
 
 impl SaFilter {
+    /// Only spells.
+    pub(crate) fn spell() -> Self {
+        Self { negated: false, base: SaBase::Spell, props: Vec::new() }
+    }
+
     pub(crate) fn asks_targets(&self) -> bool {
         self.props.iter().any(|(_, p)| matches!(p, SaProp::Targeting(_)))
     }
@@ -2791,6 +2803,8 @@ pub struct MayPlay {
     pub look: Option<Viewer>,
     /// Java: not `MayPlay$` but `Mode$ AlternativeCost` for spells of other cards.
     pub instead_of_mana: bool,
+    /// It says `Affected$ Card.Self`, which a player with Shaman's Trance may use for it in any graveyard.
+    pub itself: bool,
 }
 
 /// Who gets to see hidden cards.

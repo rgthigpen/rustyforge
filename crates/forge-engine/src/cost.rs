@@ -8,12 +8,15 @@ use forge_cards::CoreType;
 use forge_cards::mana::{ManaCost, ManaSymbol};
 
 use crate::amounts::{self, Measured};
+use crate::decide::Question;
+use crate::effects::Io;
 use crate::rules::{
     Activated, Amount, Change, Cost, Count, Defined, Extra, Face, Filter, Group, More, Op, Pay, Pip, PriceChange, Prop,
     SaBase, SaFilter, SaProp, Special, SpecialFor, SpendAs, Static, Tag, Times, Zone,
 };
 use crate::state::{CardId, Ctx, Game, PlayerId, Root, Snap, Step, Target};
 use crate::statics::Rule;
+use crate::turn::Stop;
 
 /// What is being paid for.
 #[derive(Clone, Copy, Debug)]
@@ -370,13 +373,11 @@ impl Game {
             }
         }
         let mut apply = |rule: &Rule, ctx: &Ctx| {
-            let Rule::SpendAs { player, card, abilities, how } = rule else { return };
-            let matches = player.as_ref().is_none_or(|f| self.player_matches(f, bill.payer, ctx))
-                && card.as_ref().is_none_or(|f| self.matches(f, &self.card_of(bill), ctx))
-                && (abilities.is_empty()
-                    || !matches!(bill.of, Of::Effect) && abilities.iter().any(|f| self.sa_matches(f, bill, ctx)));
-            if matches {
-                out = out.and(*how);
+            // what a player may agree to is only there once they have, which `cost.spend_as` says
+            if let Some((how, optional)) = self.spend_rule(rule, bill, ctx)
+                && !(optional && bill.steps.is_some())
+            {
+                out = out.and(how);
             }
         };
         self.each_law(|rule| matches!(rule, Rule::SpendAs { .. }), |rule, ctx| apply(rule, ctx));
@@ -392,6 +393,48 @@ impl Game {
             }
         }
         out
+    }
+
+    /// What a rule says that mana can be spent as, and whether it is up to the player, if it is about this payment.
+    fn spend_rule(&self, rule: &Rule, bill: &Bill<'_>, ctx: &Ctx) -> Option<(SpendAs, bool)> {
+        let Rule::SpendAs { player, card, abilities, how, optional } = rule else { return None };
+        let matches = player.as_ref().is_none_or(|f| self.player_matches(f, bill.payer, ctx))
+            && card.as_ref().is_none_or(|f| self.matches(f, &self.card_of(bill), ctx))
+            && (abilities.is_empty()
+                || !matches!(bill.of, Of::Effect) && abilities.iter().any(|f| self.sa_matches(f, bill, ctx)));
+        matches.then_some((*how, *optional))
+    }
+
+    /// Asks about each rule that lets a player spend mana as other mana if they want to, for a spell that has just been
+    /// cast, and what each of them remembers is that spell. Java: `StaticAbilityManaConvert.checkManaConvert`.
+    pub(crate) fn agree_to_spend_as(
+        &mut self,
+        io: Io<'_, '_>,
+        p: PlayerId,
+        spell: CardId,
+        ctx: &Ctx,
+    ) -> Result<Option<SpendAs>, Stop> {
+        let bill = Bill { ctx, payer: p, of: Of::Spell, steps: None };
+        let mut hosts: Vec<(CardId, SpendAs)> = Vec::new();
+        self.each_law(
+            |rule| matches!(rule, Rule::SpendAs { optional: true, .. }),
+            |rule, host| {
+                if let Some((how, _)) = self.spend_rule(rule, &bill, host) {
+                    hosts.push((host.source.obj.id, how));
+                }
+            },
+        );
+        let mut agreed: Option<SpendAs> = None;
+        for (host, how) in hosts {
+            self.card_mut(host).remembered.clear();
+            if !self.ask_yes(io, p, Question::May("spend mana as any type".to_owned()), Some(spell))? {
+                continue;
+            }
+            let obj = self.obj(spell);
+            self.card_mut(host).remembered.push(Target::Card(obj));
+            agreed = Some(agreed.unwrap_or_default().and(how));
+        }
+        Ok(agreed)
     }
 
     fn times(&self, id: CardId, times: &Times, cost: &Cost, bill: &Bill<'_>) -> i32 {
