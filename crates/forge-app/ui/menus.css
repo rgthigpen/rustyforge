@@ -68,6 +68,12 @@
 .tab-n { margin-left: 8px; font-size: 21px; }
 .pick-find { display: flex; align-items: center; gap: 12px; }
 .pick-find .find { width: 340px; height: 56px; font-size: 38px; }
+.plane-counts { display: flex; align-items: baseline; gap: 14px; font-size: 30px; white-space: nowrap; }
+.plane-sep { font-size: 26px; }
+.plane-tick { position: absolute; width: 26px; height: 26px; pointer-events: none; }
+.plane-seat { display: flex; flex-direction: column; align-items: flex-start; gap: 0; white-space: nowrap; }
+.plane-seat-n { font-size: 22px; line-height: 1.1; }
+.walk-mark { display: inline-block; vertical-align: -2px; margin-left: 6px; }
 .pick-box { overflow-y: auto; overflow-x: hidden; }
 .pick-inner { position: relative; width: 1440px; }
 .pick-inner > * { position: absolute; }

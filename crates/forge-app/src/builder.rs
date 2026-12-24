@@ -39,6 +39,9 @@ pub struct Draft {
     pub meta: Vec<(String, String)>,
     #[serde(default)]
     pub extra: Vec<Line>,
+    /// The `[Planes]` of the file, kept as they were.
+    #[serde(default)]
+    pub planes: Vec<Line>,
     /// A deck built from a draft or sealed pool: `side` is the pool, any number of a card may be played, and 40
     /// cards are enough.
     #[serde(default)]
@@ -106,6 +109,7 @@ impl Draft {
             commander: deck.commander,
             meta,
             extra: deck.extra,
+            planes: deck.planes,
             limited: false,
             cube: false,
         }
@@ -120,6 +124,7 @@ impl Draft {
             sideboard: self.side.clone(),
             commander: if kind.commander() { self.commander.clone() } else { Vec::new() },
             extra: self.extra.clone(),
+            planes: self.planes.clone(),
             meta: self.meta.clone(),
         };
         if self.cube {

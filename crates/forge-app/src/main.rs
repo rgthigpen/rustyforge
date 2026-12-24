@@ -112,7 +112,7 @@ struct Joined {
 struct Match {
     kind: Kind,
     /// A game of Planechase.
-    planechase: bool,
+    planechase: setup::Planechase,
     players: Vec<(String, Deck)>,
     /// Which computer player sits in each seat after the window's, `Default` or `Simple`.
     ais: Vec<String>,
@@ -306,7 +306,8 @@ fn start(app: AppHandle, table: State<'_, Table>, setup: Setup, seed: Option<i64
     let mut players = Vec::new();
     let ais: Vec<String> = seats.iter().skip(1).map(|(_, seat, _)| seat.ai.clone()).collect();
     for (name, seat, ai) in seats {
-        let deck = world.deck(&setup, seat, ai, &rng).map_err(|e| format!("{name}: {e}"))?;
+        let mut deck = world.deck(&setup, seat, ai, &rng).map_err(|e| format!("{name}: {e}"))?;
+        seat.planes.apply(&mut deck);
         // a deck made at random is made to fit; only one that was chosen is checked
         if !seat.deck.starts_with("random:")
             && let Some((short, long)) = world.problem(kind, world.format(&setup.format), &deck)
@@ -316,11 +317,15 @@ fn start(app: AppHandle, table: State<'_, Table>, setup: Setup, seed: Option<i64
         let name = if name.trim().is_empty() { "You".to_owned() } else { name };
         players.push((name, deck));
     }
+    let planechase = setup::Planechase::new(setup.planechase, setup.communal);
+    if planechase.on() {
+        setup::check_planes(&world.library, &players, planechase)?;
+    }
     let games = u32::from(setup.games.clamp(1, 5)) | 1;
     let wins = vec![0; players.len()];
     let shown: Vec<Value> = players.iter().map(|(n, d)| json!({ "name": n, "deck": d.name })).collect();
     *table.matchup.lock().map_err(error)? =
-        Some(Match { kind, planechase: setup.planechase, players, ais, games, played: 0, wins, seed, link: None });
+        Some(Match { kind, planechase, players, ais, games, played: 0, wins, seed, link: None });
     play_next(&app, &table, &world)?;
     Ok(json!({ "players": shown }))
 }
@@ -687,10 +692,13 @@ fn name_of(settings: &Settings) -> String {
 }
 
 /// The text of a deck of the page's setup (a deck of the catalog, or one made at random now).
-fn text_of(world: &World, kind: &str, format: &str, id: &str) -> Result<String, String> {
+fn text_of(world: &World, kind: &str, format: &str, id: &str, planes: setup::Planes) -> Result<String, String> {
     let setup = Setup { kind: kind.to_owned(), format: format.to_owned(), ..Setup::default() };
     let seat = setup::Seat { deck: id.to_owned(), ..setup::Seat::default() };
-    Ok(world.deck(&setup, &seat, false, &JavaRandom::new(chance::seed()))?.text())
+    let mut deck = world.deck(&setup, &seat, false, &JavaRandom::new(chance::seed()))?;
+    // the planes the person picked go with the deck, which is how the host gets to know them
+    planes.apply(&mut deck);
+    Ok(deck.text())
 }
 
 /// Starts reading a room's messages for the page, as the client of a link.
@@ -780,6 +788,7 @@ fn online_host(
     format: String,
     games: u32,
     planechase: bool,
+    communal: Option<bool>,
 ) -> Result<String, String> {
     leave(table.clone());
     let world = world(&table)?;
@@ -791,7 +800,7 @@ fn online_host(
         kind,
         format,
         games: games.clamp(1, 5) | 1,
-        planechase,
+        planechase: setup::Planechase::new(planechase, communal.unwrap_or(false)),
         people: seats,
         computers: Vec::new(),
         settings: settings.clone(),
@@ -811,11 +820,17 @@ fn online_host(
 
 /// The deck of this window's player for the room, from the page's setup: the room judges it and says so (`verdict`).
 #[tauri::command(async)]
-fn online_deck(table: State<'_, Table>, kind: String, format: String, deck: String) -> Result<(), String> {
+fn online_deck(
+    table: State<'_, Table>,
+    kind: String,
+    format: String,
+    deck: String,
+    planes: Option<setup::Planes>,
+) -> Result<(), String> {
     let world = world(&table)?;
     let settings: Settings = setup::load(&setup::settings_file());
     world.apply(&settings);
-    let text = text_of(&world, &kind, &format, &deck)?;
+    let text = text_of(&world, &kind, &format, &deck, planes.unwrap_or_default())?;
     note_deck(&table.pics, &text);
     let joined = table.joined.lock().map_err(error)?;
     let j = joined.as_ref().ok_or("You are not in a room.")?;
@@ -865,6 +880,11 @@ fn room_planechase(table: State<'_, Table>, on: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn room_communal(table: State<'_, Table>, on: bool) -> Result<(), String> {
+    hosting(&table, |r| r.set_communal(on))
+}
+
+#[tauri::command]
 fn room_games(table: State<'_, Table>, games: u32) -> Result<(), String> {
     hosting(&table, |r| r.set_games(games))
 }
@@ -882,7 +902,9 @@ fn room_seat(
     format: String,
 ) -> Result<(), String> {
     let text = match deck.as_deref() {
-        Some(id) if !id.starts_with("random:") => Some(text_of(&*world(&table)?, &kind, &format, id)?),
+        Some(id) if !id.starts_with("random:") => {
+            Some(text_of(&*world(&table)?, &kind, &format, id, setup::Planes::default())?)
+        }
         _ => None,
     };
     hosting(&table, |r| match what.as_str() {
@@ -1065,7 +1087,7 @@ fn limited_play(app: AppHandle, table: State<'_, Table>, id: String) -> Result<(
     let link = Link { event: id, round: setup.round, pairing: setup.pairing };
     *table.matchup.lock().map_err(error)? = Some(Match {
         kind: Kind::Duel,
-        planechase: false,
+        planechase: false.into(),
         players: vec![setup.you, setup.foe],
         ais: vec!["Default".to_owned()],
         games: 3,
@@ -1435,6 +1457,7 @@ fn main() {
             room_kind,
             room_format,
             room_planechase,
+            room_communal,
             room_games,
             room_seat,
             room_remove,

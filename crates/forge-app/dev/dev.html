@@ -42,6 +42,18 @@ async function catalogNow() {
   c.decks = [...own, ...c.decks].filter((d) => !goneDecks.has(d.id));
   // the skin that is loaded is the one that is saved
   c.settings.skin = window.Skins.id;
+  // the planes the engine can play (the app answers with all of them), and the setup table of Planechase:
+  // ?planechase (&communal) turns it on, ?walks gives the first deck of yours cards that planeswalk, ?deckplanes a
+  // [Planes] section, ?picks=N picks N planes for you
+  const planeNames = ["Academy at Tolaria West", "Agyrem", "Akoum", "Aretopolis", "Bant", "Bloodhill Bastion", "Cliffside Market", "Edge of Malacol", "Eloren Wilds", "Feeding Grounds", "Fields of Summer", "Furnace Layer", "Gavony", "Glen Elendra", "Goldmeadow", "Grixis", "Grove of the Dreampods", "Horizon Boughs", "Immersturm", "Isle of Vesuva", "Jund", "Kessig", "Kharasha Foothills", "Kilnspire District", "Krosa", "Lair of the Ashen Idol", "Llanowar", "Lethe Lake", "Mount Keralia", "Naar Isle", "Naya", "Norn's Dominion", "Orochi Colony", "Otaria", "Panopticon", "Pools of Becoming", "Prahv", "Quicksilver Sea", "Raven's Run", "Sanctum of Serra", "Selesnya Loft Gardens", "Sokenzan", "Stairs to Infinity", "Stensia", "Takenuma", "Talon Gates", "Tazeem", "The Eon Fog", "The Great Forest", "The Hippodrome", "Trail of the Mage-Rings", "Turri Island", "Undercity Reaches", "Velis Vel", "Windriddle Palaces", "Zhalfir"];
+  const phenomenaNames = ["Chaotic Aether", "Interplanar Tunnel", "Morphic Tide", "Mutual Epiphany", "Planewide Disaster", "Reality Shaping", "Spatial Merging", "Time Distortion"];
+  c.planes = [...planeNames.map((name) => ({ name, kind: "plane", img: `c|${name}|` })), ...phenomenaNames.map((name) => ({ name, kind: "phenomenon", img: `c|${name}|` }))]
+    .sort((a, b) => a.name.localeCompare(b.name));
+  if (params.has("planechase")) { c.setup.planechase = true; c.setup.communal = params.has("communal"); }
+  if (params.has("walks")) c.decks[0].walks = true;
+  if (params.has("deckplanes")) { c.decks[0].plane_names = planeNames.slice(3, 17); c.decks[0].planes = 14; }
+  if (params.get("picks")) c.setup.you.planes = { from: "picked", picked: planeNames.slice(0, +params.get("picks")) };
+  if (params.has("walks") || params.has("deckplanes")) c.setup.you.deck = c.decks[0].id;
   if (params.get("avatar")) c.settings.avatar = params.get("avatar");
   return c;
 }
@@ -49,7 +61,7 @@ window.__TAURI__ = {
   core: {
     // ?avatars: the art of a card is stood in for by a drawing whose colours come from its name
     convertFileSrc: (key, protocol) => {
-      if (key.startsWith("a|") && params.has("avatars")) {
+      if ((key.startsWith("a|") && params.has("avatars")) || (key.startsWith("c|") && params.has("art"))) {
         let h = 0;
         for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) % 360;
         const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="150"><rect width="200" height="150" fill="hsl(${h},55%,45%)"/><circle cx="${60 + (h % 80)}" cy="70" r="46" fill="hsl(${(h + 120) % 360},70%,65%)"/><path d="M0 150L70 60 130 110 200 40V150Z" fill="hsl(${(h + 200) % 360},40%,25%)"/></svg>`;
@@ -134,6 +146,7 @@ window.__TAURI__ = {
 <script src="../ui/settings.js"></script>
 <script src="../ui/update.js"></script>
 <script src="../ui/online.js"></script>
+<script src="../ui/planes.js"></script>
 <script src="../ui/menus.js"></script>
 <script src="../ui/query.js"></script>
 <script src="../ui/stats.js"></script>

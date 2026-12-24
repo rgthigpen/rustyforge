@@ -162,6 +162,9 @@ pub struct RoomView {
     /// A game of Planechase.
     #[serde(default)]
     pub planechase: bool,
+    /// With Planechase: one planar deck for the table.
+    #[serde(default)]
+    pub communal: bool,
     /// Games in the match, and how many are played; wins by seat.
     pub games: u32,
     pub played: u32,

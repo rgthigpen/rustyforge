@@ -213,3 +213,123 @@ SVar:DBPlay:DB$ Play | Defined$ Remembered | Controller$ You | WithoutManaCost$ 
 SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
 SVar:AIRollPlanarDieParams:Mode$ Always
 Oracle:When you planeswalk to Quicksilver Sea or at the beginning of your upkeep, scry 4. (Look at the top four cards of your library, then put any number of them on the bottom and the rest on top in any order.)\nWhenever chaos ensues, reveal the top card of your library. You may play it without paying its mana cost.
+
+Name:Test Plane 01
+ManaCost:no cost
+Types:Plane Dominaria
+
+Name:Test Plane 02
+ManaCost:no cost
+Types:Plane Dominaria
+
+Name:Test Plane 03
+ManaCost:no cost
+Types:Plane Dominaria
+
+Name:Test Plane 04
+ManaCost:no cost
+Types:Plane Dominaria
+
+Name:Test Plane 05
+ManaCost:no cost
+Types:Plane Dominaria
+
+Name:Test Plane 06
+ManaCost:no cost
+Types:Plane Dominaria
+
+Name:Test Plane 07
+ManaCost:no cost
+Types:Plane Dominaria
+
+Name:Test Plane 08
+ManaCost:no cost
+Types:Plane Dominaria
+
+Name:Test Plane 09
+ManaCost:no cost
+Types:Plane Dominaria
+
+Name:Test Plane 10
+ManaCost:no cost
+Types:Plane Dominaria
+
+Name:Test Plane 11
+ManaCost:no cost
+Types:Plane Dominaria
+
+Name:Test Plane 12
+ManaCost:no cost
+Types:Plane Dominaria
+
+Name:Test Plane 13
+ManaCost:no cost
+Types:Plane Dominaria
+
+Name:Test Plane 14
+ManaCost:no cost
+Types:Plane Dominaria
+
+Name:Test Plane 15
+ManaCost:no cost
+Types:Plane Dominaria
+
+Name:Test Plane 16
+ManaCost:no cost
+Types:Plane Dominaria
+
+Name:Test Plane 17
+ManaCost:no cost
+Types:Plane Dominaria
+
+Name:Test Plane 18
+ManaCost:no cost
+Types:Plane Dominaria
+
+Name:Test Plane 19
+ManaCost:no cost
+Types:Plane Dominaria
+
+Name:Test Plane 20
+ManaCost:no cost
+Types:Plane Dominaria
+
+Name:Test Plane 21
+ManaCost:no cost
+Types:Plane Dominaria
+
+Name:Test Plane 22
+ManaCost:no cost
+Types:Plane Dominaria
+
+Name:Test Plane 23
+ManaCost:no cost
+Types:Plane Dominaria
+
+Name:Test Plane 24
+ManaCost:no cost
+Types:Plane Dominaria
+
+Name:Test Phenomenon 1
+ManaCost:no cost
+Types:Phenomenon
+
+Name:Test Phenomenon 2
+ManaCost:no cost
+Types:Phenomenon
+
+Name:Test Phenomenon 3
+ManaCost:no cost
+Types:Phenomenon
+
+Name:Test Phenomenon 4
+ManaCost:no cost
+Types:Phenomenon
+
+Name:Test Phenomenon 5
+ManaCost:no cost
+Types:Phenomenon
+
+Name:Test Phenomenon 6
+ManaCost:no cost
+Types:Phenomenon

@@ -37,8 +37,8 @@ pub struct Config {
     pub format: String,
     /// One, three or five games.
     pub games: u32,
-    /// A game of Planechase: everybody has a planar deck.
-    pub planechase: bool,
+    /// A game of Planechase: everybody has a planar deck, or the table has one.
+    pub planechase: crate::setup::Planechase,
     /// Seats of people, and the computers that fill the other seats, by AI name.
     pub people: usize,
     pub computers: Vec<String>,
@@ -370,7 +370,8 @@ impl Room {
         RoomView {
             kind: self.cfg.kind.key().to_owned(),
             format: self.cfg.format.clone(),
-            planechase: self.cfg.planechase,
+            planechase: self.cfg.planechase.on(),
+            communal: self.cfg.planechase == crate::setup::Planechase::Communal,
             games: self.cfg.games,
             played: self.played,
             wins: self.wins.clone(),
@@ -705,6 +706,15 @@ impl Room {
 
     /// What the room's kind and format say about a deck.
     fn judge(&self, deck: &Deck) -> Result<(), (String, String)> {
+        // a planar deck that a person brings must be one that CR 901.3 allows, if everybody has one of their own
+        if self.cfg.planechase == crate::setup::Planechase::Own && !deck.planes.is_empty() {
+            let names: Vec<String> = deck.planes.iter().map(|l| l.name.clone()).collect();
+            if let Err(e) =
+                forge_engine::planechase::check_planar_deck(&self.world.library, &names, self.cfg.people, false)
+            {
+                return Err((e.clone(), format!("Planar deck: {e}")));
+            }
+        }
         let format = self.world.format(&self.cfg.format);
         match self.world.problem(self.cfg.kind, format, deck) {
             Some(problem) => Err(problem),
@@ -907,7 +917,19 @@ impl Room {
     /// Whether the game is one of Planechase.
     pub fn set_planechase(&mut self, on: bool) -> Result<(), String> {
         self.in_lobby()?;
-        self.cfg.planechase = on;
+        let communal = self.cfg.planechase == crate::setup::Planechase::Communal;
+        self.cfg.planechase = crate::setup::Planechase::new(on, communal);
+        self.judged_again();
+        self.broadcast();
+        Ok(())
+    }
+
+    /// Whether the table plays with one planar deck (CR 901.15), when it plays Planechase.
+    pub fn set_communal(&mut self, communal: bool) -> Result<(), String> {
+        self.in_lobby()?;
+        let on = self.cfg.planechase.on();
+        self.cfg.planechase = crate::setup::Planechase::new(on, communal);
+        self.judged_again();
         self.broadcast();
         Ok(())
     }
@@ -1118,6 +1140,10 @@ impl Room {
                 _ => return Err("A seat is open.".into()),
             };
             entries.push(entry);
+        }
+        if self.cfg.planechase.on() {
+            let decks: Vec<(String, Deck)> = entries.iter().map(|e| (e.name.clone(), e.deck.clone())).collect();
+            crate::setup::check_planes(&self.world.library, &decks, self.cfg.planechase)?;
         }
         self.game_names = order.iter().map(|i| names[*i].clone()).collect();
         self.playing = order;

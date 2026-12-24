@@ -1022,6 +1022,9 @@ pub struct Game {
     /// Whether this is a game of Planechase, which is when Java's `Game.getActivePlanes` is not null. Set it before the
     /// game begins, see [`Game::start_planechase`].
     pub planechase: bool,
+    /// Whether the table plays with one planar deck, kept in the first player's list (CR 901.15). Its cards belong to
+    /// whoever is the planar controller (CR 901.15b), see `Game::communal_owner_is`.
+    pub communal_planar: bool,
     /// Whose planes `Game.activePlanes` is: the list of the player who walked there last.
     pub planes_of: PlayerId,
     /// A player who has lost and is still counted as a player while the planes are looked after. Java: `Game.onPlayerLost`
@@ -1270,6 +1273,7 @@ impl Game {
             variant: crate::commander::Variant::default(),
             mulligan: crate::mulligan::Mulligan::default(),
             planechase: false,
+            communal_planar: false,
             planes_of: PlayerId(0),
             leaving: None,
             planar_rolls: 0,
@@ -1828,7 +1832,10 @@ impl Game {
             Zone::Command => &mut self.player_mut(owner).command,
             Zone::AttractionDeck => &mut self.player_mut(owner).attraction_deck,
             Zone::ContraptionDeck => &mut self.player_mut(owner).contraption_deck,
-            Zone::PlanarDeck => &mut self.player_mut(owner).planar_deck,
+            Zone::PlanarDeck => {
+                let holder = self.planar_holder(owner);
+                &mut self.player_mut(holder).planar_deck
+            }
             Zone::StickerSheets => &mut self.player_mut(owner).sheets,
             Zone::Junkyard => &mut self.player_mut(owner).junkyard,
             Zone::Sideboard => &mut self.player_mut(owner).sideboard,

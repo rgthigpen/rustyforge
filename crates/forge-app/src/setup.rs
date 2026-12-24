@@ -21,6 +21,59 @@ pub const AIS: [&str; 2] = ["Default", "Simple"];
 /// The decks that are made when the game starts: `random:colors`, `random:commander` and `random:cardbased`.
 pub const RANDOM: [&str; 3] = ["random:colors", "random:commander", "random:cardbased"];
 
+/// How a game of Planechase is played.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Planechase {
+    /// An ordinary game: nothing planeswalks (CR 701.31a).
+    #[default]
+    Off,
+    /// Everybody has a planar deck of their own (CR 901.3).
+    Own,
+    /// One planar deck for the table (CR 901.15).
+    Communal,
+}
+
+impl From<bool> for Planechase {
+    fn from(on: bool) -> Self {
+        if on { Self::Own } else { Self::Off }
+    }
+}
+
+impl Planechase {
+    pub fn new(on: bool, communal: bool) -> Self {
+        match (on, communal) {
+            (false, _) => Self::Off,
+            (true, false) => Self::Own,
+            (true, true) => Self::Communal,
+        }
+    }
+
+    pub fn on(self) -> bool {
+        self != Self::Off
+    }
+}
+
+/// Which planes a seat plays Planechase with.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Planes {
+    /// `random` (or nothing), `deck` (what its file has under `[Planes]`) or `picked` (the names in `picked`).
+    pub from: String,
+    pub picked: Vec<String>,
+}
+
+impl Planes {
+    /// Puts the planar deck this seat chose into the deck, where the game takes it from: nothing there means one made at
+    /// random. A deck that has planes in its file keeps them only if the seat says so.
+    pub fn apply(&self, deck: &mut Deck) {
+        match self.from.as_str() {
+            "deck" => {}
+            "picked" if !self.picked.is_empty() => deck.planes = self.picked.iter().map(|n| Line::new(1, n)).collect(),
+            _ => deck.planes.clear(),
+        }
+    }
+}
+
 /// One seat at the table.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
@@ -35,6 +88,8 @@ pub struct Seat {
     pub bracket: u8,
     /// The card whose art is a computer's picture; chosen when it first sits down.
     pub avatar: String,
+    /// The planes of its planar deck, in a game of Planechase.
+    pub planes: Planes,
 }
 
 impl Default for Seat {
@@ -46,6 +101,7 @@ impl Default for Seat {
             deck: String::new(),
             bracket: 5,
             avatar: String::new(),
+            planes: Planes::default(),
         }
     }
 }
@@ -61,6 +117,8 @@ pub struct Setup {
     pub games: u8,
     /// A game of Planechase: everybody has a planar deck.
     pub planechase: bool,
+    /// With Planechase: one planar deck for the whole table.
+    pub communal: bool,
     pub you: Seat,
     /// The opponents' seats, across the table: one, or three for the games with more players.
     pub seats: Vec<Seat>,
@@ -76,6 +134,7 @@ impl Default for Setup {
             format: "Any".into(),
             games: 1,
             planechase: false,
+            communal: false,
             you: seat("", "random:colors"),
             seats: NAMES.iter().map(|n| seat(n, "random:colors")).collect(),
         }
@@ -284,6 +343,23 @@ pub fn engine_cards(library: &Library, deck: &Deck, cards: &Cards) -> Result<(Ru
     Ok((rules_of(library, &main)?, rules_of(library, &deck.sideboard)?, rules_of(library, &leaders)?))
 }
 
+/// Refuses a planar deck that CR 901.3 (or, for the table's one, 901.15a) does not allow, in a few words. What a deck
+/// has for `planes` is looked at; a deck with none gets one made at random, which is always fit.
+pub fn check_planes(library: &Library, players: &[(String, Deck)], planechase: Planechase) -> Result<(), String> {
+    use forge_engine::planechase::check_planar_deck;
+    let names = |d: &Deck| d.planes.iter().map(|l| l.name.clone()).collect::<Vec<_>>();
+    if planechase == Planechase::Communal {
+        let mut all: Vec<String> = players.iter().flat_map(|(_, d)| names(d)).collect();
+        let mut seen = std::collections::HashSet::new();
+        all.retain(|n| seen.insert(n.to_lowercase()));
+        return if all.is_empty() { Ok(()) } else { check_planar_deck(library, &all, players.len(), true).map(|_| ()) };
+    }
+    for (name, deck) in players.iter().filter(|(_, d)| !d.planes.is_empty()) {
+        check_planar_deck(library, &names(deck), players.len(), false).map_err(|e| format!("{name}: {e}"))?;
+    }
+    Ok(())
+}
+
 /// Makes a game of these players and decks, the window's player first.
 pub fn game(
     library: &Library,
@@ -292,9 +368,9 @@ pub fn game(
     cards: &Cards,
     seed: i64,
     log: bool,
-    planechase: bool,
+    planechase: impl Into<Planechase>,
 ) -> Result<Game, String> {
-    make(library, kind, players, cards, seed, log, planechase, None)
+    make(library, kind, players, cards, seed, log, planechase.into(), None)
 }
 
 /// The same for a game over the internet: the chance of the whole game is secure and new, and the cards of each deck
@@ -306,7 +382,7 @@ pub fn secure_game(
     players: Vec<(String, Deck)>,
     cards: &Cards,
     log: bool,
-    planechase: bool,
+    planechase: impl Into<Planechase>,
 ) -> Result<Game, String> {
     make(
         library,
@@ -315,7 +391,7 @@ pub fn secure_game(
         cards,
         crate::online::chance::seed(),
         log,
-        planechase,
+        planechase.into(),
         Some(crate::online::chance::key()),
     )
 }
@@ -327,10 +403,10 @@ pub fn keyed_game(
     players: Vec<(String, Deck)>,
     cards: &Cards,
     log: bool,
-    planechase: bool,
+    planechase: impl Into<Planechase>,
     key: [u8; 32],
 ) -> Result<Game, String> {
-    make(library, kind, players, cards, 0, log, planechase, Some(key))
+    make(library, kind, players, cards, 0, log, planechase.into(), Some(key))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -341,7 +417,7 @@ fn make(
     cards: &Cards,
     seed: i64,
     log: bool,
-    planechase: bool,
+    planechase: Planechase,
     key: Option<[u8; 32]>,
 ) -> Result<Game, String> {
     let secure = key.is_some();
@@ -379,8 +455,13 @@ fn make(
     if let Some(v) = variant(kind) {
         game.variant = v;
     }
-    if planechase {
-        game.add_random_planar_decks();
+    if planechase.on() {
+        // what each deck has for its planar deck: nothing means one made at random
+        let picks: Vec<Option<Vec<String>>> = players
+            .iter()
+            .map(|(_, d)| (!d.planes.is_empty()).then(|| d.planes.iter().map(|l| l.name.clone()).collect()))
+            .collect();
+        game.add_planar_decks(&picks, planechase == Planechase::Communal)?;
     }
     let ids: Vec<_> = game.player_ids().collect();
     for (p, (_, _, side, leaders)) in ids.into_iter().zip(built) {
@@ -401,6 +482,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("folder");
         dir
+    }
+
+    #[test]
+    fn the_planes_of_a_seat_go_into_its_deck() {
+        let file = Line::new(1, "Akoum");
+        let deck = || Deck { planes: vec![file.clone()], ..Deck::default() };
+        let (mut a, mut b, mut c) = (deck(), deck(), deck());
+        Planes::default().apply(&mut a);
+        assert!(a.planes.is_empty(), "random ignores what the file has");
+        Planes { from: "deck".into(), picked: Vec::new() }.apply(&mut b);
+        assert_eq!(b.planes, [file]);
+        Planes { from: "picked".into(), picked: vec!["Jund".into(), "Otaria".into()] }.apply(&mut c);
+        assert_eq!(c.planes.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Jund", "Otaria"]);
+        assert_eq!(Planechase::new(true, true), Planechase::Communal);
+        assert_eq!(Planechase::new(false, true), Planechase::Off);
     }
 
     #[test]

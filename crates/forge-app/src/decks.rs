@@ -50,6 +50,9 @@ pub struct Deck {
     pub commander: Vec<Line>,
     /// What else the file has under `[Attractions]`, `[Contraptions]` and the like, which go with the main deck.
     pub extra: Vec<Line>,
+    /// What the file has under `[Planes]`: the planar deck that goes with the deck, or the one that was chosen for it
+    /// for a game of Planechase. Nothing of it is played unless the game is one.
+    pub planes: Vec<Line>,
     /// The rest of `[metadata]`, kept as it was: `Deck Type`, `Comment`, `Format` and the like.
     pub meta: Vec<(String, String)>,
 }
@@ -72,12 +75,13 @@ impl Deck {
                         deck.meta.push((k.trim().to_owned(), v.trim().to_owned()));
                     }
                 }
-                "main" | "sideboard" | "commander" | "attractions" | "contraptions" | "stickers" => {
+                "main" | "sideboard" | "commander" | "planes" | "attractions" | "contraptions" | "stickers" => {
                     let Some(l) = card_line(line) else { continue };
                     match section.as_str() {
                         "main" => deck.main.push(l),
                         "sideboard" => deck.sideboard.push(l),
                         "commander" => deck.commander.push(l),
+                        "planes" => deck.planes.push(l),
                         _ => deck.extra.push(l),
                     }
                 }
@@ -108,6 +112,7 @@ impl Deck {
         part("Commander", &self.commander);
         part("Main", &self.main);
         part("Sideboard", &self.sideboard);
+        part("Planes", &self.planes);
         out
     }
 
@@ -362,6 +367,9 @@ pub fn summary(source: Source, path: &str, deck: &Deck, cards: &Cards) -> Value 
         "commanders": deck.commander.iter().map(|l| l.name.clone()).collect::<Vec<_>>(),
         "top": top,
         "colors": letters(colors),
+        "planes": deck.planes.len(),
+        "plane_names": deck.planes.iter().map(|l| l.name.clone()).collect::<Vec<_>>(),
+        "walks": deck.all().chain(&deck.extra).any(|l| cards.get(&l.name).is_some_and(|c| c.walks)),
         "size": deck.main_count() + deck.commander.iter().map(|l| l.count).sum::<usize>(),
     })
 }
@@ -373,6 +381,15 @@ pub fn letters(c: Colors) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_planes_section_is_kept() {
+        let text = "[metadata]\nName=Planar\n[Main]\n2 Plains\n[Planes]\n1 Akoum\n1 Chaotic Aether\n";
+        let deck = Deck::parse(text, "file");
+        assert_eq!(deck.planes.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Akoum", "Chaotic Aether"]);
+        assert_eq!(deck.main_count(), 2);
+        assert_eq!(Deck::parse(&deck.text(), "other"), deck);
+    }
 
     #[test]
     fn reads_and_writes_a_deck() {

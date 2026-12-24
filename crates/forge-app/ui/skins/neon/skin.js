@@ -161,6 +161,12 @@ ${rain.join("")}
       + `<circle cx="${from[0]}" cy="${from[1]}" r="${width * 0.95}" fill="${tones[0]}" opacity="0.28"></circle><circle cx="${from[0]}" cy="${from[1]}" r="${width * 0.42}" fill="${tones[2]}"></circle></g>`;
   }
 
+  // a plane, on its side with a swirl of its own, `size` wide: for the planes of a planar deck
+  const planeIcon = (size) => `<svg class="plane-icon" width="${size}" height="${Math.round(size * 0.72)}" viewBox="0 0 64 46" aria-hidden="true"><rect x="2" y="2" width="60" height="42" rx="5" fill="none" stroke-width="3"></rect><path d="M32 12c9 0 14 7 11 13s-12 6-14 1 3-9 8-7" fill="none" stroke-width="3" stroke-linecap="round"></path></svg>`;
+
+  // the tick that says a plane is in the deck, `size` square
+  const tick = (size) => `<svg class="plane-tick-mark" width="${size}" height="${size}" viewBox="0 0 26 26" aria-hidden="true"><circle cx="13" cy="13" r="12"></circle><path d="M7 13.5l4 4 8-9" fill="none" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"></path></svg>`;
+
   // the slab of the menus: the same glass, with its tube and plates and the light in it, from what the layout says:
   // `crack` (the line), `forks` (more tubes), `plates` ({pts, shade}), `warm`, `hot` and `white` (the parts of the
   // tube that are lit, ever brighter), `glows` ({pts, w, o}: light under the glass), `sparks` ([x, y, r, hot]); without
@@ -259,5 +265,5 @@ ${rain.join("")}
   // the planar die, a cube showing one of its sides on the right face: the walk, the chaos spiral, or blank
   const die = (side) => `<svg viewBox="0 0 56 56" aria-hidden="true"><path d="M28 5L51 17 28 29 5 17Z" fill="#241a45" stroke="#7df9ff" stroke-width="2.5" stroke-linejoin="round"></path><path d="M5 17L28 29V53L5 41Z" fill="#120d24" stroke="#7df9ff" stroke-width="2.5" stroke-linejoin="round"></path><path d="M51 17L28 29V53L51 41Z" fill="#120d24" stroke="#7df9ff" stroke-width="2.5" stroke-linejoin="round"></path>${side === "Chaos" ? '<path d="M39 36c-2-4-7-3-7 1s6 5 8 1" fill="none" stroke="#ff4fd8" stroke-width="2.4" stroke-linecap="round"></path>' : side === "Planeswalk" ? '<path d="M39 28L43 36 39 44 35 36Z" fill="none" stroke="#7df9ff" stroke-width="2.2" stroke-linejoin="round"></path>' : '<circle cx="39.5" cy="36" r="2.4" fill="#7df9ff"></circle>'}<circle cx="16" cy="32" r="2" fill="#7df9ff"></circle><circle cx="28" cy="16.5" r="2" fill="#7df9ff"></circle></svg>`;
 
-  return { name: "neon", lines, table, slab, arrow, billet, fit, eye, handle, hourglass, die, glass: lens, ember, next, shape, foil, pack, avatar };
+  return { name: "neon", lines, table, slab, arrow, billet, fit, eye, handle, hourglass, planeIcon, tick, die, glass: lens, ember, next, shape, foil, pack, avatar };
 })();

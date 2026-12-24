@@ -330,7 +330,24 @@ window.Menus = (() => {
       if (!control) b.disabled = true;
       else if (R) b.onclick = () => roomDo("room_planechase", { on: !s.planechase });
       else b.onclick = () => { s.planechase = !s.planechase; save(); refresh(); host.draw(); };
+      // a deck with cards that planeswalk or roll the planar die does nothing of it without Planechase
+      if (!s.planechase && needsPlanechase()) {
+        const mark = el("span", "walk-mark");
+        mark.title = "Cards that planeswalk need Planechase";
+        mark.insertAdjacentHTML("beforeend", window.Skin.planeIcon(22));
+        b.append(mark);
+      }
       layer.append(b);
+      // one planar deck for the whole table (CR 901.15), or one for each player
+      if (s.planechase) {
+        const c = el("button", "kind variant" + (s.communal ? " armed" : ""), { position: "absolute", left: "1210px", top: px(Math.round(crackY(1210) + 98)) }, "One deck");
+        c.setAttribute("aria-pressed", !!s.communal);
+        c.setAttribute("aria-label", "One planar deck for the whole table");
+        if (!control) c.disabled = true;
+        else if (R) c.onclick = () => roomDo("room_communal", { on: !s.communal });
+        else c.onclick = () => { s.communal = !s.communal; save(); host.draw(); };
+        layer.append(c);
+      }
     }
     const occupied = (seat) => seat && (seat.who === "person" || seat.who === "computer");
     const seated = (k) => (R ? occupied(across[k]?.seat) : s.seats[k].seated);
@@ -394,6 +411,7 @@ window.Menus = (() => {
     const me = R ? view.seats[view.you] : null;
     deckPile(layer, d, 330, 528, 180, -2, { label: "Your deck", onclick: () => openPicker(-1) });
     if (me?.ready) layer.append(el("div", "edge", { left: "330px", top: "528px", width: "180px", height: "252px", transform: "rotate(-2deg)" }));
+    if (s.planechase && (!R || !me?.ready || (R.host && !between))) planeButton(layer, -1, 336, 792);
     if (between) studs(layer, 150, 708, 24, 36, view, view.you);
     const name = d ? d.name : randomName(mine);
     // in a room the code lies beside it: a long name is written smaller
@@ -471,6 +489,8 @@ window.Menus = (() => {
     }
     const d = deckById(seat.deck);
     deckPile(layer, d, cx, cy, size, lean, { label: `${seat.name}'s deck`, onclick: o.pick });
+    // the planes of its planar deck, for a seat of this window's table
+    if (m.setup.planechase && !m.setup.communal && o.planes !== false && !m.room) planeButton(layer, m.setup.seats.indexOf(seat), cx, cy + Math.round(size * 1.4) + 12);
     layer.append(word(d ? d.name : randomName(seat.deck), tx, ty, "deck-name" + (one ? " one" : ""), { maxWidth: px(Math.min(one ? 600 : 290, 1430 - tx)) }));
     if (d) {
       layer.append(word(d.yours ? "Your deck" : "Forge's deck", tx + 2, ty + (one ? 50 : 38), "from"));
@@ -478,6 +498,74 @@ window.Menus = (() => {
     } else if (kindOf().commander) bracket(layer, seat, tx + 2, ty + (one ? 46 : 34));
     const fault = problemOf(seat.deck);
     if (fault) layer.append(word(fault[0], tx + 2, ty + (one ? 126 : 104), "ember", { title: fault[1] }));
+  }
+
+  // ---- the planes of the planar decks -------------------------------------------------------------------------
+
+  // whether a deck at this table has cards that planeswalk or roll the planar die
+  function needsPlanechase() {
+    const s = m.setup;
+    const seats = m.room ? [s.you] : [s.you, ...s.seats.slice(0, many() ? 3 : 1).filter((x) => x.seated)];
+    return seats.some((x) => deckById(x.deck)?.walks);
+  }
+
+  // the planes of a seat, struck small beside its deck: what it plays Planechase with
+  function planeButton(layer, who, x, y) {
+    const seat = seatOf(who);
+    const d = deckById(seat.deck);
+    const b = el("button", "plane-seat", { left: px(x), top: px(y) });
+    b.insertAdjacentHTML("beforeend", window.Skin.planeIcon(64));
+    b.append(el("span", "plane-seat-n", null, window.Planes.label(seat.planes, d?.planes ?? 0)));
+    b.setAttribute("aria-label", who === -1 && m.setup.communal ? "Planes of the table" : "Planes of its planar deck");
+    b.onclick = () => openPlanes(who);
+    layer.append(b);
+  }
+
+  // how many play: the number that the rules for a planar deck of the table count
+  function playersAtTable() {
+    if (m.room) return Math.max(2, m.room.view.seats.filter((x) => x.who === "person" || x.who === "computer").length);
+    return 1 + (many() ? m.setup.seats.slice(0, 3) : m.setup.seats.slice(0, 1)).filter((x) => x.seated).length;
+  }
+
+  function openPlanes(who) {
+    const seat = seatOf(who);
+    const d = deckById(seat.deck);
+    const p = seat.planes ?? {};
+    m.planes = {
+      who, from: p.from || "random", picked: [...(p.picked ?? [])], deck: d?.plane_names ?? [], kind: "all", scroll: 0,
+      players: playersAtTable(), communal: !!m.setup.communal,
+      title: m.setup.communal && who === -1 ? "The table" : who === -1 ? "You" : seat.name,
+    };
+    m.screen = "planes";
+    host.draw();
+  }
+
+  function choosePlanes() {
+    const p = m.planes;
+    const kinds = new Map(m.catalog.planes.map((x) => [x.name, x.kind]));
+    const names = p.from === "deck" ? p.deck : p.from === "picked" ? p.picked : [];
+    if (p.from !== "random" && window.Planes.fault(names, kinds, p.players, p.communal)) return;
+    const seat = seatOf(p.who);
+    seat.planes = { from: p.from === "picked" && !p.picked.length ? "random" : p.from, picked: p.picked };
+    m.planes = null;
+    m.screen = "setup";
+    m.status = "";
+    save();
+    if (m.room && p.who === -1) sendDeck();
+    host.draw();
+  }
+
+  function closePlanes() {
+    m.planes = null;
+    m.screen = "setup";
+    host.draw();
+  }
+
+  function planesScreen(layer, stage) {
+    window.Planes.draw(layer, stage, {
+      catalog: m.catalog.planes ?? [], state: m.planes, picture: host.picture, widgets: { word, button, billet },
+      choose: choosePlanes, close: closePlanes, redraw: () => host.draw(),
+    });
   }
 
   // the picture before a seat's name: where the name then starts
@@ -685,7 +773,7 @@ window.Menus = (() => {
   }
 
   const join = () => goTo("online_join", { code: m.online.code }, false);
-  const hostIt = () => goTo("online_host", { kind: m.setup.kind, format: m.setup.format, games: m.setup.games, planechase: !!m.setup.planechase }, true);
+  const hostIt = () => goTo("online_host", { kind: m.setup.kind, format: m.setup.format, games: m.setup.games, planechase: !!m.setup.planechase, communal: !!m.setup.communal }, true);
   const goBack = () => goTo("online_rejoin", {}, false);
 
   const [LEVEL_ON, SLOPE_ON] = lines.crack(520, 0.05, 1440);
@@ -758,7 +846,7 @@ window.Menus = (() => {
   function sendDeck() {
     if (!m.room) return;
     m.room.verdict = null;
-    host.invoke("online_deck", { kind: m.setup.kind, format: m.setup.format, deck: m.setup.you.deck }).catch((e) => { m.status = String(e); host.draw(); });
+    host.invoke("online_deck", { kind: m.setup.kind, format: m.setup.format, deck: m.setup.you.deck, planes: m.setup.you.planes ?? null }).catch((e) => { m.status = String(e); host.draw(); });
   }
 
   // the host's computers: each has its AI and a deck that fits the game
@@ -785,6 +873,7 @@ window.Menus = (() => {
     m.setup.format = view.format;
     m.setup.games = view.games;
     m.setup.planechase = !!view.planechase;
+    m.setup.communal = !!view.communal;
     syncComputers();
     const before = m.setup.you.deck;
     fitDecks();
@@ -846,6 +935,12 @@ window.Menus = (() => {
       host.draw();
       return;
     }
+    const planes = planesFault();
+    if (planes) {
+      m.status = planes;
+      host.draw();
+      return;
+    }
     leaveFirst("Leave the game in progress?", () => {
       // who has which picture at this table
       const faces = { [m.settings?.name?.trim() || "You"]: m.settings?.avatar ?? "" };
@@ -855,6 +950,26 @@ window.Menus = (() => {
       host.draw();
       host.start(s).then(() => { m.status = ""; }).catch((e) => { m.status = String(e); host.draw(); });
     });
+  }
+
+  // what is wrong with the planar decks that were picked for this game, if anything: the same words the app has
+  function planesFault() {
+    const s = m.setup;
+    if (!s.planechase) return null;
+    const kinds = new Map((m.catalog.planes ?? []).map((x) => [x.name, x.kind]));
+    const players = playersAtTable();
+    const seats = [["You", s.you], ...s.seats.slice(0, many() ? 3 : 1).filter((x) => x.seated).map((x) => [x.name, x])];
+    const picks = (x, d) => (x.planes?.from === "picked" ? x.planes.picked : x.planes?.from === "deck" ? d?.plane_names ?? [] : []);
+    if (s.communal) {
+      const all = [...new Set(seats.flatMap(([, x]) => picks(x, deckById(x.deck))))];
+      return all.length ? window.Planes.fault(all, kinds, players, true) : null;
+    }
+    for (const [name, x] of seats) {
+      const names = picks(x, deckById(x.deck));
+      const bad = names.length ? window.Planes.fault(names, kinds, players, false) : null;
+      if (bad) return `${name}: ${bad}`;
+    }
+    return null;
   }
 
   // ---- the deck picker ----------------------------------------------------------------------------------------
@@ -1153,6 +1268,7 @@ window.Menus = (() => {
     if (m.screen === "online") onlineScreen(layer, stage);
     else if (m.screen === "setup" && m.setup) setupTable(layer, stage);
     else if (m.screen === "picker" && m.pick) picker(layer, stage);
+    else if (m.screen === "planes" && m.planes) planesScreen(layer, stage);
     else if (m.screen.startsWith("settings") && m.settings) window.Settings.draw(layer, stage, api);
     else if (m.screen === "credits") credits(layer, stage);
     else { m.screen = "main"; mainMenu(layer, stage); }
@@ -1179,6 +1295,7 @@ window.Menus = (() => {
       if (m.more) m.more = false;
       else if (m.screen === "settings-playing" || m.screen === "settings-table") m.screen = "settings";
       else if (m.screen === "picker") { closePicker(); return true; }
+      else if (m.screen === "planes") { closePlanes(); return true; }
       else if (m.screen === "main") { if (inGame()) { host.back(); return true; } }
       else m.screen = "main";
       host.draw();
@@ -1192,6 +1309,7 @@ window.Menus = (() => {
       } else if (m.screen === "setup" && m.room) roomEnter();
       else if (m.screen === "setup") start();
       else if (m.screen === "picker") choose();
+      else if (m.screen === "planes") choosePlanes();
       else if (m.screen === "main") { if (inGame()) host.back(); else leaveFirst("", openSetup); }
       return true;
     }

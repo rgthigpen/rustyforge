@@ -40,6 +40,15 @@ pub struct Card {
     pub no_ai: bool,
     pub no_random: bool,
     pub only_commander: bool,
+    /// Whether it planeswalks or rolls the planar die, which only a game of Planechase lets it do (CR 701.31a).
+    pub walks: bool,
+}
+
+/// Whether the text of a card has a player planeswalk, or roll the planar die, or has chaos ensue.
+pub fn walks(oracle: &str) -> bool {
+    let text = oracle.to_ascii_lowercase();
+    let planeswalks = text.match_indices("planeswalk").any(|(i, w)| !text[i + w.len()..].starts_with("er"));
+    planeswalks || text.contains("planar die") || text.contains("chaos ensues")
 }
 
 impl Card {
@@ -78,6 +87,7 @@ impl Card {
             no_ai: ai.no_ai_decks,
             no_random: ai.no_random_decks,
             only_commander: ai.no_non_commander_decks,
+            walks: walks(&front.oracle),
         })
     }
 
@@ -369,5 +379,19 @@ mod tests {
         assert_eq!(card_line("12a R Everythingamajig @X ${\"variant\": \"A\"}"), Some(('R', "Everythingamajig")));
         assert_eq!(card_line("WS6 M Liliana, Dreadhorde General"), Some(('M', "Liliana, Dreadhorde General")));
         assert_eq!(card_line("262 L Plains @Rob Alexander"), Some(('L', "Plains")));
+    }
+}
+
+#[cfg(test)]
+mod walks_tests {
+    use super::walks;
+
+    #[test]
+    fn what_needs_planechase_is_found_in_the_text() {
+        assert!(walks("When you do, planeswalk."));
+        assert!(walks("Roll the planar die."));
+        assert!(walks("Whenever chaos ensues, draw a card."));
+        assert!(!walks("Loyalty abilities of each planeswalker you control cost less."));
+        assert!(!walks("Draw a card."));
     }
 }

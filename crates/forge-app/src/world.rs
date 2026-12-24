@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 
+use forge_cards::CoreType;
 use forge_engine::Library;
 use forge_engine::rng::JavaRandom;
 use serde_json::{Map, Value, json};
@@ -180,7 +181,25 @@ impl World {
                 v
             })
             .collect();
-        json!({ "kinds": kinds, "formats": { "main": main, "more": more }, "ais": AIS, "decks": list })
+        json!({ "kinds": kinds, "formats": { "main": main, "more": more }, "ais": AIS, "decks": list, "planes": self.planes() })
+    }
+
+    /// Every plane and phenomenon the engine can play, by name, for the picker of a planar deck.
+    pub fn planes(&self) -> Vec<Value> {
+        let mut all: Vec<(&str, bool)> = self
+            .cards
+            .all
+            .iter()
+            .filter(|c| c.is(CoreType::Plane) || c.is(CoreType::Phenomenon))
+            .filter(|c| self.library.find(&c.name).is_ok())
+            .map(|c| (c.name.as_str(), c.is(CoreType::Phenomenon)))
+            .collect();
+        all.sort_unstable();
+        all.into_iter()
+            .map(|(name, phenomenon)| {
+                json!({ "name": name, "kind": if phenomenon { "phenomenon" } else { "plane" }, "img": format!("c|{name}|") })
+            })
+            .collect()
     }
 
     /// What is wrong with each deck for this game, by id: a few words, and Forge's whole reason. Decks with cards the

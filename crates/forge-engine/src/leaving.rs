@@ -20,6 +20,11 @@ impl Game {
         for p in losers {
             let inside = self.player_ids().filter(|p| !self.player(*p).gone).count();
             self.player_mut(p).gone = true;
+            // CR 901.15b: the next one in turn order who stays is the planar controller of a communal deck, and owns it
+            if self.communal_planar && self.card_owner_of_communal() == Some(p) {
+                let to = if self.active == p { self.next_player(p) } else { self.active };
+                self.communal_owner_is(to);
+            }
             let planes = self.active_planes().to_vec();
             let controlled = planes.iter().any(|id| self.card(*id).controller == p);
             let owned: Vec<_> = planes.iter().copied().filter(|id| self.card(*id).owner == p).collect();

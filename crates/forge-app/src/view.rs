@@ -345,7 +345,8 @@ impl<'a> Eyes<'a> {
     fn planes(&self) -> Value {
         let game = self.game;
         let up: Vec<Value> = game.active_planes().iter().map(|id| self.any(*id)).collect();
-        let decks: Vec<usize> = game.player_ids().map(|p| game.player(p).planar_deck.len()).collect();
+        let decks: Vec<usize> =
+            game.player_ids().map(|p| game.player(game.planar_holder(p)).planar_deck.len()).collect();
         // the die that this player has, which is asked about as a card
         let die = game.player(self.me).command.iter().find(|id| game.card(**id).rules.name == "Planar Dice");
         let last = game.last_planar.map(|(who, result, n)| json!({ "who": who.0, "result": result.name(), "n": n }));

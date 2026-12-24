@@ -55,7 +55,7 @@ pub struct Plan {
     pub online: bool,
     pub planning: bool,
     /// A game of Planechase.
-    pub planechase: bool,
+    pub planechase: crate::setup::Planechase,
     /// The host's settings: the pace of the computers.
     pub live: Arc<Mutex<Settings>>,
     pub stop: Arc<AtomicBool>,

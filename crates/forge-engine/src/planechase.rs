@@ -12,7 +12,7 @@ use crate::effects::Io;
 use crate::events::Arrival;
 use crate::log::Kind;
 use crate::replace::{Attempt, Outcome, What};
-use crate::rules::Zone;
+use crate::rules::{CardRules, Zone};
 use crate::state::{CardId, Cause, Game, PlayerId, Snap};
 use crate::turn::Stop;
 use crate::watched::{Die, Key, Thing};
@@ -49,6 +49,44 @@ impl PlanarDie {
     }
 }
 
+/// The fewest cards a planar deck has and the most phenomena in it: CR 901.3 for a player's own, and for the one that
+/// the whole table plays with, CR 901.15a (forty cards or ten for each player, whichever is fewer; twice as many
+/// phenomena as there are players).
+pub fn planar_limits(players: usize, communal: bool) -> (usize, usize) {
+    if communal { (40.min(10 * players), 2 * players) } else { (10, 2) }
+}
+
+/// Reads the names of a planar deck and refuses one that CR 901.3 (or 901.15a for a communal one) does not allow, with
+/// a few words saying why.
+pub fn check_planar_deck(
+    library: &crate::Library,
+    names: &[String],
+    players: usize,
+    communal: bool,
+) -> Result<Vec<Arc<CardRules>>, String> {
+    let (least, most) = planar_limits(players, communal);
+    let mut seen = std::collections::HashSet::new();
+    let (mut deck, mut phenomena) = (Vec::new(), 0);
+    for name in names {
+        let rules = library.find(name).map_err(|_| format!("Unknown card {name}"))?;
+        if !rules.is(CoreType::Plane) && !rules.is(CoreType::Phenomenon) {
+            return Err(format!("{name} is not a plane"));
+        }
+        if !seen.insert(rules.name.clone()) {
+            return Err(format!("{name} twice"));
+        }
+        phenomena += usize::from(rules.is(CoreType::Phenomenon));
+        deck.push(rules);
+    }
+    if deck.len() < least {
+        return Err(format!("Too few planes: {} of {least}", deck.len()));
+    }
+    if phenomena > most {
+        return Err(format!("Too many phenomena: {phenomena} of {most}"));
+    }
+    Ok(deck)
+}
+
 /// What the script of the effect that every player has says. Java: `Player.createPlanechaseEffects`.
 pub const PLANAR_DICE: &str = "Name:Planar Dice
 ManaCost:no cost
@@ -68,32 +106,98 @@ impl Game {
     /// brings none. Java: `DeckgenUtil.generatePlanarPool`: between 10 and all the cards that there are, never more than
     /// two phenomena, and each card once. Call it before the game begins.
     pub fn add_random_planar_decks(&mut self) {
-        let wanted = |f: &forge_cards::compile::Face| {
-            f.types.core.contains(&CoreType::Plane) || f.types.core.contains(&CoreType::Phenomenon)
-        };
-        let mut names: Vec<String> = self.library.fronts(wanted).into_iter().map(str::to_owned).collect();
-        names.sort_unstable();
-        self.planechase = true;
-        if names.len() <= 10 {
-            return;
-        }
-        for p in self.player_ids().collect::<Vec<_>>() {
-            let (mut all, mut deck, mut phenomena) = (names.clone(), Vec::new(), 0);
-            let size = self.rng.below(all.len() - 10) + 10;
-            while !all.is_empty() && deck.len() < size {
-                let name = all.remove(self.rng.below(all.len()));
-                let Ok(rules) = self.library.find(&name) else { continue };
-                if rules.is(CoreType::Phenomenon) && phenomena < 2 {
-                    phenomena += 1;
-                    deck.push(rules);
-                } else if rules.is(CoreType::Plane) {
-                    deck.push(rules);
-                }
+        let picks = vec![None; self.players.len()];
+        // a deck made at random is never refused
+        let _ = self.add_planar_decks(&picks, false);
+    }
+
+    /// Makes the game one of Planechase and gives every player the planar deck named for them, or one made at random
+    /// where there is `None`. With `communal` the table plays with one deck (CR 901.15): what everybody named, all in
+    /// one, or one made at random if nobody named any. Every deck is checked first, and nothing is done if one is not
+    /// fit; the error says which rule. Call it before the game begins.
+    pub fn add_planar_decks(&mut self, picks: &[Option<Vec<String>>], communal: bool) -> Result<(), String> {
+        let n = self.players.len();
+        let mut chosen: Vec<Option<Vec<Arc<CardRules>>>> = Vec::new();
+        if communal {
+            let mut all: Vec<String> = picks.iter().flatten().flatten().cloned().collect();
+            let mut seen = std::collections::HashSet::new();
+            all.retain(|name| seen.insert(name.to_lowercase()));
+            let all = (!all.is_empty()).then(|| check_planar_deck(&self.library, &all, n, true)).transpose()?;
+            chosen.push(all);
+        } else {
+            for (p, pick) in picks.iter().enumerate() {
+                let one = pick.as_ref().map(|names| check_planar_deck(&self.library, names, n, false));
+                chosen.push(one.transpose().map_err(|e| format!("{}: {e}", self.players[p].name))?);
             }
+        }
+        self.planechase = true;
+        self.communal_planar = communal;
+        let mut names = self.planar_names();
+        names.sort_unstable();
+        let holders: Vec<PlayerId> =
+            if communal { vec![PlayerId(0)] } else { self.player_ids().take(chosen.len()).collect() };
+        for (p, one) in holders.into_iter().zip(chosen) {
+            let deck = match one {
+                Some(deck) => deck,
+                None if names.len() <= 10 => continue,
+                None => self.random_planar_deck(&names, communal.then_some(n)),
+            };
             let mut ids: Vec<_> =
                 deck.into_iter().map(|rules| self.create(rules, p, Zone::PlanarDeck, false)).collect();
             self.rng.shuffle(&mut ids);
             self.player_mut(p).planar_deck = ids;
+        }
+        Ok(())
+    }
+
+    /// The names of every plane and phenomenon there is.
+    fn planar_names(&self) -> Vec<String> {
+        let wanted = |f: &forge_cards::compile::Face| {
+            f.types.core.contains(&CoreType::Plane) || f.types.core.contains(&CoreType::Phenomenon)
+        };
+        self.library.fronts(wanted).into_iter().map(str::to_owned).collect()
+    }
+
+    /// A deck made at random from these names: for a player, as Forge makes it; for the table (`communal` says how many
+    /// play), to the size that CR 901.15a asks for.
+    fn random_planar_deck(&mut self, names: &[String], communal: Option<usize>) -> Vec<Arc<CardRules>> {
+        let (least, most_phenomena) = planar_limits(communal.unwrap_or(0), communal.is_some());
+        let (mut all, mut deck, mut phenomena) = (names.to_vec(), Vec::new(), 0);
+        let least = if communal.is_some() { least.min(all.len()) } else { least };
+        let size = self.rng.below(all.len() - least + usize::from(communal.is_some())) + least;
+        while !all.is_empty() && deck.len() < size {
+            let name = all.remove(self.rng.below(all.len()));
+            let Ok(rules) = self.library.find(&name) else { continue };
+            if rules.is(CoreType::Phenomenon) && phenomena < most_phenomena {
+                phenomena += 1;
+                deck.push(rules);
+            } else if rules.is(CoreType::Plane) {
+                deck.push(rules);
+            }
+        }
+        deck
+    }
+
+    /// Whose list holds the planar deck of a player: the player's own, or with a communal deck the one list there is.
+    pub fn planar_holder(&self, p: PlayerId) -> PlayerId {
+        if self.communal_planar { PlayerId(0) } else { p }
+    }
+
+    /// Who owns the cards of the communal planar deck now.
+    pub(crate) fn card_owner_of_communal(&self) -> Option<PlayerId> {
+        let first = self.player(PlayerId(0)).planar_deck.first().or_else(|| self.active_planes().first())?;
+        Some(self.card(*first).owner)
+    }
+
+    /// CR 901.15b: with a communal planar deck, its planar controller is treated as the owner of its cards.
+    pub(crate) fn communal_owner_is(&mut self, who: PlayerId) {
+        if !self.communal_planar {
+            return;
+        }
+        let ids: Vec<_> = self.player(PlayerId(0)).planar_deck.clone();
+        let faces: Vec<_> = self.players.iter().flat_map(|p| p.planes.iter().copied()).collect();
+        for id in ids.into_iter().chain(faces) {
+            self.card_mut(id).owner = who;
         }
     }
 
@@ -106,7 +210,11 @@ impl Game {
 
     /// The cards of a player's library or planar deck, top first.
     pub(crate) fn deck_of(&self, p: PlayerId, zone: Zone) -> Vec<CardId> {
-        if zone == Zone::PlanarDeck { self.player(p).planar_deck.clone() } else { self.player(p).library.clone() }
+        if zone == Zone::PlanarDeck {
+            self.player(self.planar_holder(p)).planar_deck.clone()
+        } else {
+            self.player(p).library.clone()
+        }
     }
 
     /// The planes and phenomena that are face up, as `Game.getActivePlanes` has them.
@@ -136,12 +244,14 @@ impl Game {
             self.planes_of = first;
         }
         // phenomena that come first go to the bottom, one by one
-        let mut tries = if placed { 0 } else { self.player(first).planar_deck.len() };
-        while tries > 0 && !self.player(first).planar_deck.is_empty() {
+        let holder = self.planar_holder(first);
+        self.communal_owner_is(first);
+        let mut tries = if placed { 0 } else { self.player(holder).planar_deck.len() };
+        while tries > 0 && !self.player(holder).planar_deck.is_empty() {
             tries -= 1;
-            let top = self.player(first).planar_deck[0];
+            let top = self.player(holder).planar_deck[0];
             if self.is_phenomenon(top) {
-                let deck = &mut self.player_mut(first).planar_deck;
+                let deck = &mut self.player_mut(holder).planar_deck;
                 deck.remove(0);
                 deck.push(top);
             } else {
@@ -164,7 +274,7 @@ impl Game {
 
     /// Java: `Player.planeswalk`. The top plane of the deck, or nothing if there is none.
     pub(crate) fn planeswalk(&mut self, io: Io<'_, '_>, p: PlayerId) -> Result<(), Stop> {
-        let Some(top) = self.player(p).planar_deck.first().copied() else { return Ok(()) };
+        let Some(top) = self.player(self.planar_holder(p)).planar_deck.first().copied() else { return Ok(()) };
         self.planeswalk_to(io, p, &[top])
     }
 
@@ -253,6 +363,7 @@ impl Game {
         if !self.planechase {
             return;
         }
+        self.communal_owner_is(next);
         for id in self.active_planes().to_vec() {
             let card = self.card_mut(id);
             let was = card.controller;

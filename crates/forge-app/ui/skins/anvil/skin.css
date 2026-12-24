@@ -616,4 +616,16 @@ h2.lm-start { color: #c4bfb7; }
 button.kind.variant { font-size: 26px; opacity: 0.8; }
 button.kind.variant.armed { opacity: 1; color: #ffa63a; text-decoration: underline; }
 .plane-cost { color: #2b2f33; background: #ffe3a0; border-radius: 14px; }
+.plane-icon { stroke: currentColor; }
+.walk-mark { color: #ffa63a; }
+.plane-seat { color: #d9d2c6; font-family: var(--gothic); font-weight: 600; text-shadow: 0 2px 3px #000; }
+.plane-seat:hover { color: #ffa63a; }
+.plane-seat-n { color: inherit; }
+.plane-counts { color: var(--ink-soft); font-family: var(--gothic); font-weight: 600; text-shadow: var(--shadow); }
+.plane-counts .bad { color: var(--ember); }
+.plane-sep { color: var(--ink-dim); }
+.plane-tick-mark circle { fill: #ff7d1c; stroke: #2b2f33; stroke-width: 2; }
+.plane-tick-mark path { stroke: #2b2f33; }
+.plane-card:not(.ticked) { box-shadow: none; opacity: 0.5; }
+.plane-card.ticked { box-shadow: 0 0 12px #ff7d1c; }
 .plane-die.can svg path { stroke: #ff7d1c; }

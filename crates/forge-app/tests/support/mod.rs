@@ -68,7 +68,7 @@ pub fn config(kind: Kind, people: usize, computers: &[&str], games: u32, spy: Op
         kind,
         format: "Any".into(),
         games,
-        planechase: false,
+        planechase: false.into(),
         people,
         computers: computers.iter().map(|s| (*s).to_owned()).collect(),
         settings,

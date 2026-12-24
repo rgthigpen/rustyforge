@@ -463,3 +463,98 @@ fn what_a_player_who_lost_owned_is_forgotten_also_when_it_is_phased_out() {
     assert_eq!(kept.len(), 1, "{kept:?}\n{}", p.log());
     assert!(kept[0].contains(&format!("{:?}", giant)), "{kept:?}\n{}", p.log());
 }
+
+// ---- which planes make the planar decks (CR 901.3, 901.15) ------------------------------------------------------------
+
+fn planes(n: usize) -> Vec<String> {
+    (1..=n).map(|i| format!("Test Plane {i:02}")).collect()
+}
+
+fn phenomena(n: usize) -> Vec<String> {
+    (1..=n).map(|i| format!("Test Phenomenon {i}")).collect()
+}
+
+/// A game of `n` players that knows these planes and phenomena.
+fn known(n: usize, planes: usize, phenomena: usize) -> Position {
+    let mut p = Position::with_players(n);
+    let names: Vec<String> = self::planes(planes).into_iter().chain(self::phenomena(phenomena)).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    p.game.library = library(&names);
+    p
+}
+
+fn deck_names(p: &Position, who: forge_engine::PlayerId) -> Vec<String> {
+    let mut names: Vec<String> = p.game.player(who).planar_deck.iter().map(|id| p.game.name(*id).to_owned()).collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_chosen_planar_deck_is_the_one_the_player_has() {
+    let mut p = known(2, 24, 3);
+    let mine: Vec<String> = planes(12).into_iter().chain(phenomena(2)).collect();
+    p.game.add_planar_decks(&[Some(mine.clone()), None], false).expect("a legal deck");
+    assert!(p.game.planechase && !p.game.communal_planar);
+    let mut want = mine;
+    want.sort();
+    assert_eq!(deck_names(&p, ME), want);
+    // the other one is made at random, as it was before
+    let yours = p.game.player(YOU).planar_deck.len();
+    assert!((10..=27).contains(&yours), "{yours}");
+    assert!(p.game.player(YOU).planar_deck.iter().all(|id| p.game.card(*id).owner == YOU));
+}
+
+#[test]
+fn a_planar_deck_has_at_least_ten_cards_and_at_most_two_phenomena_each_once() {
+    let mut p = known(2, 24, 3);
+    let refused =
+        |p: &mut Position, deck: Vec<String>| p.game.add_planar_decks(&[Some(deck), None], false).unwrap_err();
+    assert!(refused(&mut p, planes(9)).contains("Too few planes: 9 of 10"));
+    let three: Vec<String> = planes(10).into_iter().chain(phenomena(3)).collect();
+    assert!(refused(&mut p, three).contains("Too many phenomena: 3 of 2"));
+    let twice: Vec<String> = planes(10).into_iter().chain(["Test Plane 01".to_owned()]).collect();
+    assert!(refused(&mut p, twice).contains("Test Plane 01 twice"));
+    assert!(refused(&mut p, vec!["Forest".to_owned()]).contains("Unknown card"));
+    // nothing was done by any of them
+    assert!(!p.game.planechase);
+    assert!(p.game.player(ME).planar_deck.is_empty());
+    // ten is enough, and so are two phenomena
+    let ten: Vec<String> = planes(8).into_iter().chain(phenomena(2)).collect();
+    assert!(p.game.add_planar_decks(&[Some(ten), None], false).is_ok());
+}
+
+#[test]
+fn a_communal_planar_deck_is_one_list_and_its_planar_controller_owns_it() {
+    let mut p = known(2, 24, 3);
+    // CR 901.15a: twenty cards for two players, and at most four phenomena
+    assert_eq!(forge_engine::planechase::planar_limits(2, true), (20, 4));
+    assert_eq!(forge_engine::planechase::planar_limits(5, true), (40, 10));
+    let short: Vec<String> = planes(19);
+    assert!(p.game.add_planar_decks(&[Some(short), None], true).unwrap_err().contains("Too few planes: 19 of 20"));
+    // what both name is one deck, with each card once
+    let both: Vec<String> = planes(14).into_iter().chain(phenomena(3)).collect();
+    let more: Vec<String> = planes(24).into_iter().take(24).skip(8).collect();
+    p.game.add_planar_decks(&[Some(both), Some(more)], true).expect("twenty-seven cards");
+    assert!(p.game.communal_planar);
+    assert_eq!(p.game.player(ME).planar_deck.len(), 27);
+    assert!(p.game.player(YOU).planar_deck.is_empty());
+    p.run(1);
+    // whoever has the turn is its planar controller and owns what is face up and what is in the deck; after the first
+    // turn that is the other one
+    let face_up = p.game.active_planes()[0];
+    assert_eq!(p.game.card(face_up).owner, YOU, "{}", p.log());
+    assert!(p.game.player(ME).planar_deck.iter().all(|id| p.game.card(*id).owner == YOU));
+    p.run(1);
+    assert!(p.game.player(ME).planar_deck.iter().all(|id| p.game.card(*id).owner == ME), "{}", p.log());
+    assert_eq!(p.game.card(face_up).owner, ME);
+}
+
+#[test]
+fn a_communal_deck_nobody_named_is_made_at_random_to_the_size_of_the_rule() {
+    let mut p = known(2, 24, 6);
+    p.game.add_planar_decks(&[None, None], true).expect("made at random");
+    let deck = p.game.player(ME).planar_deck.clone();
+    let phenomena = deck.iter().filter(|id| p.game.card(**id).rules.is(forge_cards::CoreType::Phenomenon)).count();
+    assert!(deck.len() >= 20 && phenomena <= 4, "{} cards, {phenomena} phenomena", deck.len());
+    assert!(p.game.player(YOU).planar_deck.is_empty());
+}
