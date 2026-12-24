@@ -604,7 +604,8 @@ fn what_would_happen_to_a_creature_does_not_happen_to_the_back_of_a_saga() {
 
 #[test]
 fn what_is_discovered_and_must_not_be_cast_is_offered_anyway() {
-    for (answer, zone) in [("then yes", Zone::Exile), ("then no", Zone::Hand)] {
+    // Java asks whether to cast it, and then cannot; here that is asking which way to cast it, and picking one
+    for (answer, zone) in [("then cast Grizzly Bears", Zone::Exile), ("nothing", Zone::Hand)] {
         let mut p = Position::new();
         p.field(ME, &["Forest", "Forest", "Forest", "Forest", "Forest"]);
         // I can only cast spells from my hand

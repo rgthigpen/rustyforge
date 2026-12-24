@@ -535,8 +535,9 @@ impl Play {
             }
         }
         // `PlayEffect` only filters by `ValidSA$`, so it asks whether to cast a copy of a named card that nothing lets be
-        // cast, and that only fails then (Discord, Lord of Disharmony after Calamity's Wake, seed 99300, game 3)
-        let asks = self.optional && self.spell.is_some() && matches!(self.cards, Cards::Named(_) | Cards::AnyNamed);
+        // cast, and that only fails then (Discord, Lord of Disharmony after Calamity's Wake, seed 99300, game 3). The
+        // same for a card in the library with Weathered Runestone there (Underdark Beholder, seed 97200, game 201)
+        let asks = self.optional && self.spell.is_some();
         out.retain(|way| {
             let spell = g.as_face(id, g.face_cast(id, *way));
             if asks { g.could_be_cast(p, &spell) } else { g.can_be_cast_now(p, &spell, false) }

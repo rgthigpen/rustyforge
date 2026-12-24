@@ -173,7 +173,33 @@ impl Game {
         for id in destinations {
             self.note(Kind::Other, |s| s.player(p).verb("planeswalks").t(" to ").real(*id));
             // each is face up where its owner keeps its cards
+            let (was, there) = (self.obj(*id), self.card(*id).zone == Zone::Command);
+            // it is in the command zone of whoever controls it, and the walker's is another one
+            let kept = self.card(*id).controller != p;
             self.arrive(io, &[*id], Zone::Command, Arrival::default())?;
+            // a move to another command zone is one that its own static abilities see: what Gardens of Tranquil Repose
+            // remembers is forgotten (`GameAction.changeZone` only suppresses it for the same zone; seed rec-p6200, game 95)
+            if there && kept {
+                let rules = Arc::clone(&self.card(*id).rules);
+                let leaves = |t: &&Arc<crate::rules::Trigger>| {
+                    t.immediate
+                        && matches!(&t.event, crate::rules::Event::ZoneChange { from: Some(f), .. } if f[..] == [Zone::Command])
+                };
+                for t in rules.triggers.iter().filter(leaves) {
+                    let ctx = self.ctx(*id);
+                    self.trigger_now(io, t, ctx)?;
+                }
+            }
+            // a plane that is face up already is a new card in Java, which keeps what was exiled with it
+            // (`CardCopyService.copyCard`, `GameAction.changeZone`: The Matrix of Time, seed 97400, game 261)
+            if there && self.obj(*id) != was {
+                let now = self.obj(*id);
+                for card in &mut self.cards {
+                    if card.exiled_with == Some(was) {
+                        card.exiled_with = Some(now);
+                    }
+                }
+            }
             // a plane that was there already is a new card in Java, whose owner controls it until the turn changes
             // (The Bean, seed 97400, game 234)
             let card = self.card_mut(*id);
@@ -229,7 +255,14 @@ impl Game {
         }
         for id in self.active_planes().to_vec() {
             let card = self.card_mut(id);
+            let was = card.controller;
             (card.controller, card.own_controller) = (next, next);
+            // `GameAction.controllerChangeZoneCorrection` moves it to the command zone of the new controller and runs
+            // `ChangesController`, so Zidane, Tantalus Thief makes a Treasure for a plane of its controller (seed 97200,
+            // game 59)
+            if was != next {
+                self.changed_sides_event(id, was);
+            }
         }
     }
 

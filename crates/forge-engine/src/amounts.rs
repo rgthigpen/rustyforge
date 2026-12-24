@@ -301,7 +301,7 @@ impl Lower<'_> {
                     "LifeYouGainedThisTurn" | "LifeYourTeamGainedThisTurn" => you(PlayerStat::LifeGained),
                     "LifeYouLostThisTurn" => you(PlayerStat::LifeLost),
                     "LifeOppsLostThisTurn" => {
-                        Ok(Some(Measured::Players(Defined::Opponents, Over::Sum, PlayerStat::LifeLost)))
+                        Ok(Some(Measured::Players(Defined::RegisteredOpponents, Over::Sum, PlayerStat::LifeLost)))
                     }
                     _ => Ok(None),
                 }
@@ -317,7 +317,8 @@ impl Lower<'_> {
             name if name.starts_with("PlayerCount") => {
                 let who = match &name[11..] {
                     "" | "Players" => Defined::Players,
-                    "Opponents" | "RegisteredOpponents" | "Other" => Defined::Opponents,
+                    "Opponents" | "Other" => Defined::Opponents,
+                    "RegisteredOpponents" => Defined::RegisteredOpponents,
                     "PropertyYou" => Defined::You,
                     "Remembered" => Defined::Remembered,
                     "RememberedPlayer" => Defined::Remembered,
@@ -611,6 +612,10 @@ impl Game {
                     }
                     _ => self.defined_players(who, ctx, steps),
                 };
+                // a player who has just lost is counted until the planeswalk that follows is over (Veiled Crocodile
+                // with that player's empty hand, rec-p6200, game 13)
+                let mut players: Vec<_> = players;
+                players.extend(self.leaving.filter(|_| matches!(who, Defined::Players)));
                 let each = players.into_iter().map(|p| self.player_value(p, stat, ctx));
                 match over {
                     Over::Sum => each.sum(),

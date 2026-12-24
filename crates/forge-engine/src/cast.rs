@@ -342,7 +342,10 @@ impl Game {
         if card.zone == Zone::Graveyard {
             let adds = card.rules.ways.iter().filter(|w| w.pays == Pays::Adds && w.from == Zone::Graveyard);
             for more in adds {
-                let others = card.rules.ways.iter().chain(&out.ways).filter(|w| w.is_spell() && w.pays != Pays::Adds);
+                // also what Java gives for the graveyard: flashback that an effect gives, with retrace on top of it
+                // (Flame Jab with Otaria, seed 97400, game 297)
+                let others = card.rules.ways.iter().chain(&out.ways);
+                let others = others.filter(|w| (w.is_spell() || w.from == Zone::Graveyard) && w.pays != Pays::Adds);
                 let both: Vec<_> = others
                     .map(|w| {
                         Arc::new(AltCast { cost: w.cost.and(&more.cost), from: Zone::Graveyard, ..AltCast::clone(w) })

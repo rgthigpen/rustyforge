@@ -1132,7 +1132,8 @@ impl<'a> Lower<'a> {
     fn counted_players(self, source: &str) -> Option<(Lowered<Defined>, bool)> {
         let several = match source {
             "PlayerCountPlayers" | "PlayerCount" => Ok(Defined::Players),
-            "PlayerCountOpponents" | "PlayerCountOther" | "PlayerCountRegisteredOpponents" => Ok(Defined::Opponents),
+            "PlayerCountOpponents" | "PlayerCountOther" => Ok(Defined::Opponents),
+            "PlayerCountRegisteredOpponents" => Ok(Defined::RegisteredOpponents),
             "PlayerCountPropertyYou" => Ok(Defined::You),
             "PlayerCountRemembered" => Ok(Defined::Remembered),
             "TargetedPlayer" => Ok(Defined::TargetedPlayers),

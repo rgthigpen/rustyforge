@@ -371,11 +371,13 @@ impl Game {
         let p = bill.payer;
         let mut out = Vec::new();
         let player = self.player(p);
+        // a plane is kept by its owner and controlled by whoever has the turn (The Food Court, rec-p6200, game 68)
+        let command: Vec<CardId> = self.players.iter().flat_map(|q| q.command.iter().copied()).collect();
         for (zone, cards) in [
             (Zone::Battlefield, &self.battlefield),
             (Zone::Hand, &player.hand),
             (Zone::Graveyard, &player.graveyard),
-            (Zone::Command, &player.command),
+            (Zone::Command, &command),
         ] {
             for &id in cards {
                 let c = self.card(id);

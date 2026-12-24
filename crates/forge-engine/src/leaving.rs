@@ -56,7 +56,15 @@ impl Game {
             }
             // what those had exiled until they leave is back at once. Java: `Card.runLeavesPlayCommands`
             self.return_cards(io)?;
-            self.planes_after_loss(io, p, controlled, &leaving)?;
+            self.leaving = Some(p);
+            let walked = self.planes_after_loss(io, p, controlled, &leaving);
+            // Java looks at what only depends on how things are as it moves the plane, with them still in the game
+            if walked.is_ok() && !leaving.is_empty() {
+                self.refresh();
+                self.state_triggers();
+            }
+            self.leaving = None;
+            walked?;
             // an effect that had come to them from somebody who lost before is not passed on again. Java:
             // `Game.onPlayerLost` only does that for their own, and nobody looks at their zones any more
             for id in self.player(p).command.clone() {
@@ -79,6 +87,9 @@ impl Game {
         // nothing is worked out again once the game is over
         if self.winner.is_none() {
             self.refresh();
+            // what an Aura of theirs made a creature is none any more, and stops attacking. Java:
+            // `Combat.removeAbsentCombatants` (Wind Zendikon, rec-p6200, game 8)
+            self.leave_combat();
         }
         Ok(())
     }

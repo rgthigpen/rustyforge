@@ -469,6 +469,10 @@ impl Landing {
             let gone = g.stack.iter().filter(|s| s.spell == Some(id)).cloned().map(Arc::new);
             let gone: Vec<_> = gone.collect();
             g.taken_off_stack.extend(gone);
+            // Java: `ChangeZoneEffect.removeFromStack` remembers the card that was on the stack, copy or not (Neera,
+            // Wild Mage with a copy of a card from Signature Spells, seed 91078)
+            let was = g.obj(id);
+            self.memory.note(g, ctx, was, was);
             g.end_spell_copy(id);
         }
         let ids = &able[..];

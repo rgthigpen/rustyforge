@@ -40,6 +40,7 @@ import forge.game.Game;
 import forge.game.GameActionUtil;
 import forge.game.GameEndReason;
 import forge.game.GameEntity;
+import forge.game.PlanarDice;
 import forge.game.GameObject;
 import forge.game.GameRules;
 import forge.game.GameType;
@@ -1052,6 +1053,12 @@ public final class Record {
                 out.line("choose", Recorder.who(player), target.getId(), "number", n);
             }
             return n;
+        }
+
+        /** With Ichor Elixir: which of the results of the planar die is left out. Its AI takes one at random. */
+        @Override
+        public PlanarDice choosePDRollToIgnore(List<PlanarDice> rolls) {
+            return chose(null, "name", new int[] { rolls.size(), 1, 1 }, () -> super.choosePDRollToIgnore(rolls), r -> r);
         }
 
         @Override

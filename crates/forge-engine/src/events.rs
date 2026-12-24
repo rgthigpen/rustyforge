@@ -915,7 +915,11 @@ impl Game {
                 .with(Key::Cards, tokens.into_iter().map(Thing::Card));
             self.happen_watched(TriggerType::TokenCreatedOnce, cause);
         }
-        if table.moves.is_empty() || !self.anything_triggers(|e| matches!(e, Event::Moves { .. })) {
+        // what left had its abilities as it was on the battlefield: Ratchet, Rescue Racer sees itself die
+        let was = |s: &Arc<Snap>| s.rules.triggers.iter().any(|t| matches!(t.event, Event::Moves { .. }));
+        if table.moves.is_empty()
+            || !(self.anything_triggers(|e| matches!(e, Event::Moves { .. })) || table.before.iter().any(was))
+        {
             return;
         }
         let now = |g: &Self, o: Obj| g.known(o).unwrap_or_else(|| g.snap(o.id));

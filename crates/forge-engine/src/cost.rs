@@ -450,7 +450,8 @@ impl Game {
             return false;
         }
         match (p.base, bill.of) {
-            (SaBase::Spell, Of::Spell) | (SaBase::Activated, Of::Ability(_)) | (SaBase::Any, _) => {}
+            (SaBase::Spell, Of::Spell) | (SaBase::Any, _) => {}
+            (SaBase::Activated, Of::Ability(a)) if !is_planar_roll(a) => {}
             (SaBase::Special, Of::Special(Special::Foretell)) => {}
             _ => return false,
         }
@@ -520,7 +521,7 @@ impl Game {
         let base = match f.base {
             SaBase::Any => true,
             SaBase::Spell => bill.is_spell(),
-            SaBase::Activated => matches!(bill.of, Of::Ability(_)),
+            SaBase::Activated => matches!(bill.of, Of::Ability(a) if !is_planar_roll(a)),
             // Forge looks at the spell even if it is resolving
             SaBase::NotSpell => {
                 let resolving = matches!(bill.of, Of::Effect) && bill.ctx.source.zone == Zone::Stack;
@@ -689,4 +690,10 @@ fn is_target(d: &Defined) -> bool {
 /// Props that say something about the source of the filter are fine for spells too.
 pub(crate) fn is_plain(p: &Prop) -> bool {
     !matches!(p, Prop::IsYou | Prop::IsOpponent)
+}
+
+/// Rolling the planar die is a special action: an `AbilityStatic` in Java, and `SpellAbility.isActivatedAbility` is
+/// false for it, so nothing that taxes activated abilities taxes this (Suppression Field, seed 97400, game 79).
+fn is_planar_roll(a: &Activated) -> bool {
+    a.immediate && matches!(&a.effect.op, Op::Act(act) if act.rolls_planar_die())
 }

@@ -1012,6 +1012,8 @@ pub enum Defined {
     Source,
     You,
     Opponents,
+    /// Also those who have lost. Java: `Game.getRegisteredPlayers`.
+    RegisteredOpponents,
     /// The player next to you, to the left if this is true.
     NextTo(bool),
     Players,

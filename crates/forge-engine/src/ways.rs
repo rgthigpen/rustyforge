@@ -821,19 +821,40 @@ pub(crate) fn mummy(card: &CardRules, cost: Cost, kind: Mummy) -> Activated {
         }
         let eternal = kind == Mummy::Eternalize;
         let (power, toughness) = if eternal { (4, 4) } else { (card.power, card.toughness) };
-        let token = CardRules {
+        let colors = if eternal { Colors::BLACK } else { Colors::WHITE };
+        let mut token = CardRules {
             mana_cost: None,
-            colors: if eternal { Colors::BLACK } else { Colors::WHITE },
+            colors,
             types: Arc::new(types),
             power,
             toughness,
             embalmed: kind == Mummy::Embalm,
             ..card.clone()
         };
+        // Java: `CopyPermanentEffect` adds the colour, the type and the size as changes of the token, which hold for
+        // whatever it turns into (Skyclave Aerialist with Naktamun, seed 97200, game 343)
+        for face in &mut token.faces {
+            let face = Arc::make_mut(face);
+            let mut types = (*face.types).clone();
+            if !types.has_subtype("Zombie") {
+                types.subtypes.push("Zombie".to_owned());
+            }
+            face.types = Arc::new(types);
+            face.colors = colors;
+            if eternal && face.types.is(CoreType::Creature) {
+                (face.power, face.toughness) = (power, toughness);
+            }
+        }
         crate::effects::tokens::one(token)
     };
+    // what Forge calls the cost of the ability: the mana cost that the keyword names, and then the exile
+    let mana = match (&card.mana_cost, cost.own_mana) {
+        (Some(own), true) => own.to_string(),
+        _ => cost.mana.to_string(),
+    };
+    let cost_text = format!("{mana} ExileFromGrave<1/CARDNAME>");
     let cost = cost.with(Pay::exile_source(Zone::Graveyard), 1);
-    let ability = activated(cost, simple(effect), format!("{kind:?}"));
+    let ability = Activated { cost_text, ..activated(cost, simple(effect), format!("{kind:?}")) };
     let tag = match kind {
         Mummy::Eternalize => Tag::Eternalize,
         Mummy::Embalm => Tag::Embalm,

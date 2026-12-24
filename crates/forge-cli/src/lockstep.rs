@@ -92,6 +92,8 @@ const REFUSED: &str = "it chose nothing although it was told that it had to";
 const LONGEST_GAME: usize = 20;
 
 const OTHER_X: &str = "it chose a target for another X than it paid";
+/// `PlayerControllerAi.chooseNewTargetsForCopy` asks `DamageDealAi.doTriggerNoCost`, which sets the X of the copy again.
+const COPY_X: &str = "it chose another X for the copy of its own spell";
 
 /// Mana is always paid by `ComputerUtilMana`, for a random player too.
 const MANA_GONE: &str = "it tapped something for mana that it had already sacrificed";
@@ -1377,6 +1379,12 @@ impl Follower {
             && !self.records[self.at..at].iter().any(taken);
         // the X of Dyfed, the Guiding Hand is something that was left over: no counter is removed for it
         let other_cost = nothing || r.get(1) == "ability" && r.get(4) == "0";
+        // a copy of a spell has the X of the spell, and only Forge's AI chooses it again for its own copy
+        let again = top.spell.is_some_and(|s| g.card(s).cast.is_some_and(|c| c.copied)) && !self.is_random(top.ctx.you);
+        if r.get(4) != top.ctx.x.to_string() && !other_cost && again {
+            self.fail(format!("{AI_ODDITY}{COPY_X}"));
+            return;
+        }
         if r.get(4) != top.ctx.x.to_string() && !other_cost {
             differences.push(format!("X of {name}: Java {}, here {}", r.get(4), top.ctx.x));
         }
@@ -2299,6 +2307,9 @@ impl Follower {
     /// The line does not say, but the mana follows.
     fn by_mana_paid(&self, g: &Game, d: &Decision, act: usize, extra: Option<&str>, card: CardId) -> Option<usize> {
         let r = &self.records[act];
+        let java = r.id(3);
+        let discarded =
+            self.find("costs", |l| l.id(1) == java).is_some_and(|i| self.records[i].get(2).contains("Discarded="));
         let fits = d.choices.iter().enumerate().filter_map(|(i, c)| {
             // the usual way to cast it is one of them
             let (id, way) = match c {
@@ -2313,7 +2324,17 @@ impl Follower {
             let instead = g.may_play(way.permit).filter(|m| m.instead_of_mana).and_then(|m| m.cost);
             let usual = || rules.mana_cost.as_ref().map(|m| m.mana_value());
             let cost = instead.map(|c| c.mana.mana_value());
-            Some((i, cost.or_else(|| way.alt.map(|a| rules.ways[a].cost.mana.mana_value())).or_else(usual)?))
+            // flashback from an effect, with or without retrace on top of it: only what was discarded says which
+            let discards = way.alt.is_some_and(|a| {
+                rules.ways[a].cost.parts.iter().any(|p| matches!(p.pay, forge_engine::rules::Pay::Discard(_)))
+            });
+            let cost = cost.or_else(|| way.alt.map(|a| rules.ways[a].cost.mana.mana_value())).or_else(usual)?;
+            // what is paid on top of the mana cost of the card
+            let more = way.alt.is_some_and(|a| {
+                matches!(rules.ways[a].pays, forge_engine::rules::Pays::Adds | forge_engine::rules::Pays::Same)
+            });
+            let cost = if more { cost + usual().unwrap_or(0) } else { cost };
+            Some((i, cost, discards != discarded))
         });
         let fits: Vec<_> = fits.collect();
         if fits.len() < 2 {
@@ -2322,8 +2343,8 @@ impl Follower {
         let after = self.records[act + 1..self.until].iter().take_while(|r| r.kind() != "stack");
         let paid = i32::try_from(after.filter(|r| r.kind() == "mana").count()).ok()?;
         // convoke and the like pay for a part of the usual cost, but not of one without any mana
-        let fits = fits.into_iter().filter(|(_, cost)| *cost > 0 || paid == 0);
-        fits.min_by_key(|(_, cost)| (cost - paid).abs()).map(|(i, _)| i)
+        let fits = fits.into_iter().filter(|(_, cost, _)| *cost > 0 || paid == 0);
+        fits.min_by_key(|(_, cost, other)| ((cost - paid).abs(), *other)).map(|(i, ..)| i)
     }
 
     fn chose(&self, r: &Record, wanted: Wanted, d: &Decision) -> bool {
@@ -2493,9 +2514,11 @@ impl Follower {
         // abilities from keywords have Forge's reminder text, which is not here
         let same_cost = || {
             let activated = &g.card(card).rules.activated;
+            // `4 {R} {R}` and `{4}{R}{R}` are the same cost
+            let plain = |text: &str| text.chars().filter(|c| !matches!(c, ' ' | '{' | '}')).collect::<String>();
             let fits = |c: &Choice| {
                 matches!(c, Choice::Activate(id, n) if r.get(2) == "use" && r.get(5) != "mana" && *id == card
-                    && !r.get(6).is_empty() && activated[*n].cost_text == r.get(6))
+                    && !r.get(6).is_empty() && plain(&activated[*n].cost_text) == plain(r.get(6)))
             };
             // a card can have several that cost the same, such as Swampcycling and Islandcycling
             let words = |text: &str| -> BTreeSet<String> {
@@ -4029,7 +4052,11 @@ fn same_text(g: &Game, card: CardId, here: &str, java: &str) -> bool {
         return true;
     }
     let explained = !here.is_empty() && java.strip_prefix(here).is_some_and(|rest| rest.starts_with(" ("));
-    here == java || explained || here.replace("CARDNAME", g.name(card)) == java.replace("CARDNAME", g.name(card))
+    // `NICKNAME` is what Forge calls a legend by, the part of its name before the comma
+    let name = g.name(card);
+    let nick = name.split(',').next().unwrap_or(name);
+    let plain = |text: &str| text.replace("CARDNAME", name).replace("NICKNAME", nick);
+    here == java || explained || plain(here) == plain(java)
 }
 
 /// Whether a permanent cannot be a target of this, whatever else is asked of targets.
@@ -4894,7 +4921,13 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
     let problem = problem.filter(|p| !(left == 0 && unfinished(p)));
     let problem = problem.map(|p| {
         let log = game.log.as_deref().unwrap_or_default();
-        let recent: Vec<_> = log.iter().rev().take(6).rev().map(|l| format!("    {}", l.line())).collect();
+        let recent: Vec<_> = log
+            .iter()
+            .rev()
+            .take(std::env::var("LOGLINES").ok().and_then(|v| v.parse().ok()).unwrap_or(6))
+            .rev()
+            .map(|l| format!("    {}", l.line()))
+            .collect();
         format!("{p}\n  in turn {} {:?}, after:\n{}", game.turn, game.phase, recent.join("\n"))
     });
     let (offers, other_x, notes) = (f.offers.clone(), f.other_x.clone(), f.notes.clone());

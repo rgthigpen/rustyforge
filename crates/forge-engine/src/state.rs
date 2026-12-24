@@ -1017,6 +1017,9 @@ pub struct Game {
     pub planechase: bool,
     /// Whose planes `Game.activePlanes` is: the list of the player who walked there last.
     pub planes_of: PlayerId,
+    /// A player who has lost and is still counted as a player while the planes are looked after. Java: `Game.onPlayerLost`
+    /// takes them out of `getPlayers` only after the planeswalk.
+    pub leaving: Option<PlayerId>,
     /// How often the planar die was rolled as a special action this turn. Java: `PhaseHandler`.
     pub planar_rolls: i32,
     /// Nobody is asked in the first upkeep of the game, because Java began the game in it: something took away the
@@ -1251,6 +1254,7 @@ impl Game {
             mulligan: crate::mulligan::Mulligan::default(),
             planechase: false,
             planes_of: PlayerId(0),
+            leaving: None,
             planar_rolls: 0,
             first_upkeep_unasked: false,
             upkeeps_begun: 0,

@@ -1715,10 +1715,11 @@ fn moved(cause: &mut Cause, from: &Option<Vec<Zone>>, to: &Option<Vec<Zone>>) ->
 pub(crate) fn zones_of(r: &Reader<'_>, key: &str) -> Lowered<Option<Vec<Zone>>> {
     match r.get(key) {
         None | Some("Any") => Ok(None),
-        // nothing goes to or comes from these two in the games this plays
+        // nothing goes to or comes from the ante in the games this plays, but planes come from and go to the command zone
+        // (Gardens of Tranquil Repose forgets what it exiled when it leaves)
         Some(z) => z
             .split(',')
-            .filter(|z| !matches!(*z, "Ante" | "Command"))
+            .filter(|z| !matches!(*z, "Ante"))
             .map(|z| if z == "Stack" { Ok(Zone::Stack) } else { zone(z) })
             .collect::<Lowered<_>>()
             .map(Some),

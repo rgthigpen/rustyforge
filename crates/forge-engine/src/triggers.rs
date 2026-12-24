@@ -452,7 +452,10 @@ impl Game {
             }
             let looks_back = trigger.event.looks_back();
             // what arrived during the event does not look back at it, and what left only does that
-            let arrived = now.zone == Zone::Battlefield
+            // what has left is not what arrived: Grand Nagus Zek, sacrificed by the first player of an effect, sees what
+            // the second one sacrifices (seed 97200, game 210)
+            let arrived = !gone
+                && now.zone == Zone::Battlefield
                 && then.is_none()
                 && (!w.before.is_empty() || w.newcomers.contains(&now.obj));
             // nor does something in a graveyard notice what died together with it, unless it is about all of that at

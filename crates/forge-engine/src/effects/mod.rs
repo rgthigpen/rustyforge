@@ -378,6 +378,12 @@ impl Game {
                 self.said_nothing(item);
                 return Ok(false);
             }
+            // what it paid, such as a creature sacrificed, is in the graveyard when its effect counts what is there
+            // (Industrial Advancement and Golgari Grave-Troll, seed 88657)
+            if self.graves_then.is_some() {
+                let graves = self.cards_in(Zone::Graveyard).into_iter().map(|id| self.obj(id)).collect();
+                self.graves_then = Some(Arc::new(graves));
+            }
         }
 
         let key = crate::log::item_key(self, item);

@@ -1241,6 +1241,7 @@ impl Game {
             }
             Defined::You => vec![Target::Player(ctx.you)],
             Defined::Opponents => players(self.opponents(ctx.you)),
+            Defined::RegisteredOpponents => players(self.player_ids().filter(|p| *p != ctx.you).collect()),
             Defined::NextTo(left) => players(vec![self.next_to(ctx.you, *left)]),
             Defined::Players => players(self.alive()),
             Defined::Targets => targeted(steps),
@@ -1686,8 +1687,9 @@ impl Game {
 
     /// Players as often as they are referred to. Drawing and gaining life count that.
     pub(crate) fn defined_players_each_time(&self, d: &Defined, ctx: &Ctx, steps: &[Step]) -> Vec<PlayerId> {
+        let registered = matches!(d, Defined::RegisteredOpponents);
         let players = self.defined(d, ctx, steps).into_iter().filter_map(|t| match t {
-            Target::Player(p) if !self.player(p).lost => Some(p),
+            Target::Player(p) if registered || !self.player(p).lost => Some(p),
             _ => None,
         });
         players.collect()
