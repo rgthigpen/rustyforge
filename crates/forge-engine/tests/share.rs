@@ -239,7 +239,7 @@ fn what_is_face_down_can_cost_more_or_less_to_turn_up() {
 }
 
 #[test]
-fn triggers_of_a_player_who_has_lost_wait_for_ever() {
+fn triggers_of_a_player_who_has_lost_are_not_put_on_the_stack() {
     let mut p = Position::with_players(3);
     let garruk = p.field(ME, &["Garruk, Curse Breaker"])[0];
     p.game.card_mut(garruk).counters = vec![(CounterKind::Loyalty, 5)];
@@ -247,7 +247,7 @@ fn triggers_of_a_player_who_has_lost_wait_for_ever() {
     p.moves(ME, &["use Garruk, Curse Breaker #2"]);
     p.run(1);
     assert_eq!(p.game.cards_in(Zone::Command).len(), 1, "{}", p.log());
-    // the effect goes on without me, but nobody puts its trigger on the stack
+    // the effect goes on without me, but its trigger isn't put on the stack (CR 800.4d)
     p.game.player_mut(ME).life = 0;
     p.moves(YOU, &["attack Grizzly Bears at third"]);
     p.run(1);

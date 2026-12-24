@@ -286,9 +286,13 @@ entry that came from reading alone turned out to be wrong. Mistakes of Forge's A
 Rulings that are copied as they are, because Java is the spec, but that look like mistakes in it and that are not fixed. Fixed
 ones are above.
 
-| What happens | Java | Seen | Why it is not fixed |
-|---|---|---|---|
-| Triggers of a player who has lost, from an effect that goes on without them, wait for ever | `MagicStack.chooseOrderOfSimultaneousStackEntry` | Shown by calling `addAllTriggeredAbilitiesToStack` in Java with three players, one of whom has lost | The rules do not say who puts the triggers of an effect on the stack when the player that made it has left (CR 800.4 moves nothing about it). The engine leaves them out, which is what waiting for ever amounts to; the user is to decide what they should do |
+None at the moment.
+
+Closed on 2026-12-24: triggers of an effect whose player has lost, such as Garruk, Curse Breaker's −4 after its
+controller loses. Java leaves them in `MagicStack`'s simultaneous list for ever
+(`chooseOrderOfSimultaneousStackEntry` skips a player who is out), so they never go on the stack. The engine drops them.
+The result is the same, and it is what the rules say: a triggered ability that would be controlled by a player who has left
+the game isn't put on the stack (CR 800.4d).
 
 ## Refused for a reason
 

@@ -2141,8 +2141,8 @@ impl Game {
 
     /// CR 603.3: the active player's triggers go on the stack first. False if there were none.
     pub(crate) fn stack_triggers(&mut self, io: Io<'_, '_>) -> Result<bool, Stop> {
-        // an effect of a player who has lost goes on, but Java: `MagicStack.chooseOrderOfSimultaneousStackEntry`
-        // has nobody put its triggers on the stack
+        // an effect of a player who has lost goes on (CR 800.4m), but a trigger that they would control isn't put on
+        // the stack (CR 800.4d). Java leaves it in its list for ever: `MagicStack.chooseOrderOfSimultaneousStackEntry`
         let alive = self.alive();
         self.pending.retain(|t| alive.contains(&t.ctx.you));
         if self.pending.is_empty() {
