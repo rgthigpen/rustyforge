@@ -498,7 +498,7 @@ public final class Record {
             return c.getCounters().entrySet().stream().map(k -> k.getElement() + "=" + k.getCount()).sorted().collect(Collectors.joining(","));
         }
 
-        private static final List<ZoneType> ELSEWHERE = List.of(ZoneType.Stack, ZoneType.Exile, ZoneType.Graveyard, ZoneType.Hand, ZoneType.Command);
+        private static final List<ZoneType> ELSEWHERE = List.of(ZoneType.Stack, ZoneType.Exile, ZoneType.Graveyard, ZoneType.Hand, ZoneType.Command, ZoneType.Junkyard);
 
         /** What version 2 says about cards in addition. */
         private void details() {
@@ -639,6 +639,7 @@ public final class Record {
                     line("planechase");
                 }
                 line("writes", "effects");
+                line("writes", "junkyard");
                 line("version", 2);
                 if (HAND > 0) {
                     line("hand", HAND);

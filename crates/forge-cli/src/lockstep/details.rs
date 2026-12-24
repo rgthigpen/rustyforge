@@ -126,6 +126,8 @@ impl Follower {
         let mut ids: Vec<_> = self.ids.iter().map(|(java, id)| (*java, *id)).collect();
         ids.sort_unstable();
         let said = |kind: &'static str| self.records[start..end].iter().filter(move |r| r.kind() == kind);
+        // recordings made since the recorder wrote the junkyard say so
+        let junkyard = self.records.iter().take(500).any(|r| r.kind() == "writes" && r.get(1) == "junkyard");
         for (java, id) in ids {
             let c = g.card(id);
             // Java writes nothing about these zones (`Record.ELSEWHERE`): a plane that Painter's Servant coloured while
@@ -138,9 +140,8 @@ impl Follower {
                     | Zone::PlanarDeck
                     | Zone::AttractionDeck
                     | Zone::ContraptionDeck
-                    | Zone::Junkyard
                     | Zone::StickerSheets
-            );
+            ) || (c.zone == Zone::Junkyard && !junkyard);
             // Java: the Initiative and the like are immutable (`Card.isImmutable`), and nothing is written about those
             let immutable =
                 c.zone == Zone::Command && c.rules.types.core.is_empty() && c.rules.types.subtypes.is_empty();
