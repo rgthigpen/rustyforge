@@ -439,3 +439,27 @@ fn glen_elendra_exchanges_control_at_the_end_of_combat() {
     assert_eq!(p.game.card(bears).controller, YOU, "{}", p.log());
     assert_eq!(p.game.card(giant).controller, ME, "{}", p.log());
 }
+
+/// What a player who has lost owned is forgotten by every card in the game, also what is phased out: the effect of The
+/// Doctor's Childhood Barn then remembers only what is left, and ends when that phases in. Java: `Game.onPlayerLost`,
+/// `Card.removeRemembered` (rec-p6200, game 22).
+#[test]
+fn what_a_player_who_lost_owned_is_forgotten_also_when_it_is_phased_out() {
+    let mut p = Position::with_players(3);
+    p.game.planechase = true;
+    p.put(ME, Zone::PlanarDeck, &["The Doctor's Childhood Barn", "Plain Plane"]);
+    p.put(YOU, Zone::PlanarDeck, &["Plain Plane"]);
+    p.put(THIRD, Zone::PlanarDeck, &["Plain Plane"]);
+    p.field(YOU, &["Grizzly Bears"]);
+    let giant = p.field(THIRD, &["Hill Giant"])[0];
+    planar_rolls(&[1]);
+    p.moves(ME, &["main1", "use Planar Dice", "then Grizzly Bears", "then Hill Giant"]);
+    p.concedes_when(YOU, |g| !g.phased.is_empty());
+    p.run(1);
+    assert!(p.game.player(YOU).lost, "{}", p.log());
+    let effect = p.game.player(ME).command.iter().copied().find(|id| p.game.name(*id).ends_with("Effect"));
+    let effect = effect.unwrap_or_else(|| panic!("{}", p.log()));
+    let kept: Vec<_> = p.game.card(effect).remembered.iter().map(|t| format!("{t:?}")).collect();
+    assert_eq!(kept.len(), 1, "{kept:?}\n{}", p.log());
+    assert!(kept[0].contains(&format!("{:?}", giant)), "{kept:?}\n{}", p.log());
+}

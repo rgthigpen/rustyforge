@@ -5219,6 +5219,10 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
             }
             Some(p) if p.starts_with(JAVA_MISTAKE) => {
                 let what = p.lines().next().unwrap_or_default().trim_start_matches(JAVA_MISTAKE);
+                // what differs after the mistake, so that nobody has to take it for the mistake's doing
+                if verbose {
+                    println!("game {name}: {p}\n");
+                }
                 mistakes.entry(what.to_owned()).or_default().push(name);
             }
             Some(p) if p.starts_with(NOT_HERE) => not_here.push((name, p.trim_start_matches(NOT_HERE).to_owned())),

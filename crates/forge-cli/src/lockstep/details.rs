@@ -138,6 +138,8 @@ impl Follower {
                     | Zone::PlanarDeck
                     | Zone::AttractionDeck
                     | Zone::ContraptionDeck
+                    | Zone::Junkyard
+                    | Zone::StickerSheets
             );
             // Java: the Initiative and the like are immutable (`Card.isImmutable`), and nothing is written about those
             let immutable =

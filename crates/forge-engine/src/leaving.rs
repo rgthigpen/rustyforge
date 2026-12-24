@@ -183,7 +183,15 @@ impl Game {
             return;
         }
         let old = self.take_out(id);
+        // nothing remembers it any more, wherever it was: what a phased-out card of theirs had been remembered for, such as
+        // by The Doctor's Childhood Barn, is forgotten without anything that ends the effect. Java: `Game.onPlayerLost`
+        // takes it out of `Card.removeRemembered` of every card in the game (rec-p6200, game 22)
         if old.zone != Zone::Battlefield {
+            for card in &mut self.cards {
+                let other = |t: &Target| !matches!(t, Target::Card(o) if o.id == id);
+                card.remembered.retain(other);
+                card.imprinted.retain(other);
+            }
             return;
         }
         self.host_left(old.obj);
