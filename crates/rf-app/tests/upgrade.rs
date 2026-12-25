@@ -43,11 +43,14 @@ fn deck(kind: &str, format: &str, main: &[&str], commander: &[&str]) -> Draft {
 #[test]
 fn the_sites_legality_is_not_ours() {
     let Some(w) = world() else { return };
-    // The site calls Command Tower legal in Modern. Forge's own data does too (it is in the Brawl decks of Throne of
-    // Eldraine, a set of Modern), so there the answer is Forge's, whatever it is: it must be what the format says
+    // Command Tower is legal in Modern and Pioneer, as the site says and as Scryfall's legality says: it was printed in
+    // the Brawl decks of Throne of Eldraine, which count as part of that set (checked against Scryfall for all
+    // cards of Standard, Pioneer and Modern: Forge's editions agree, the `precon product` printings included)
     let modern = deck("duel", "Modern", &["Monastery Swiftspear"], &[]);
-    let says = w.format("Modern").is_some_and(|f| f.allows(&w.cards, "Command Tower"));
-    assert_eq!(ours(&w, &modern)("Command Tower").is_some(), says);
+    for name in ["Modern", "Pioneer"] {
+        assert!(w.format(name).is_some_and(|f| f.allows(&w.cards, "Command Tower")), "{name}");
+    }
+    assert_eq!(ours(&w, &modern)("Command Tower").as_deref(), Some("Command Tower"));
     // but in Standard, which has no set that prints it, the site's answer is cut
     let standard = deck("duel", "Standard", &["Monastery Swiftspear"], &[]);
     assert_eq!(ours(&w, &standard)("Command Tower"), None);
