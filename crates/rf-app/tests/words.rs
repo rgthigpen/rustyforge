@@ -246,8 +246,11 @@ fn a_dungeon_and_a_planar_die() {
         assert_eq!(ask["verb"], "Enter");
 
         let mut t = Table::new(world);
-        t.field(ME, &["Ichor Elixir", "Fractured Powerstone"]);
-        let asked = t.run(&["Roll the planar die"]);
+        t.game.planechase = true;
+        t.put(ME, Zone::PlanarDeck, &["Akoum", "Agyrem"]);
+        t.put(YOU, Zone::PlanarDeck, &["Akoum"]);
+        t.field(ME, &["Ichor Elixir"]);
+        let asked = t.run(&["Planar Dice"]);
         let ask = asked.iter().find(|a| a["wanted"] == "Name").unwrap_or_else(|| panic!("{asked:#?}"));
         assert_eq!(ask["question"], "Ignore which planar die roll?");
         assert_eq!(ask["verb"], "Ignore");
@@ -276,7 +279,7 @@ fn choices_start_with_a_capital() {
 fn what_one_would_pay() {
     with_cards(|world| {
         let mut t = Table::new(world);
-        t.field(ME, &["Mountain", "Mountain", "Raging Goblin", "Raging Goblin"]);
+        t.field(ME, &["Mountain", "Mountain", "Mountain", "Mountain", "Raging Goblin", "Raging Goblin"]);
         t.hand(&["Burn Trail"]);
         let asked = t.run(&["Cast Burn Trail", "you"]);
         let cost = "tap 2 untapped creatures you control that share a color with it";
@@ -310,5 +313,13 @@ fn what_one_would_pay() {
         let question = ask["question"].as_str().unwrap_or_default();
         assert!(question.starts_with("Pay {3} to prevent this? "), "{question}");
         assert_eq!(ask["cost"], "Pay {3}");
+
+        // an X that was paid for the spell is that much
+        let mut t = Table::new(world);
+        t.field(ME, &["Mountain", "Island", "Island", "Forest", "Forest", "Forest"]);
+        t.hand(&["Lightning Bolt", "Broken Ambitions"]);
+        let asked = t.run(&["Cast Lightning Bolt", "you", "Cast Broken Ambitions", "2", "Lightning Bolt"]);
+        let ask = of(&asked, "PayUnless");
+        assert_eq!(ask["cost"], "Pay {2}");
     });
 }

@@ -121,12 +121,12 @@ pub fn cost_words(cost: &Cost, amount: &dyn Fn(&Amount) -> Option<i32>) -> Optio
     }
     let number = |a: &Amount| match a {
         Amount::Fixed(n) => Some(*n),
-        Amount::Count(c) if **c == Count::XPaid => None,
         other => amount(other),
     };
     let mut mana = cost.mana.clone();
-    // an X that the card works out is that much
-    if let Some(n) = cost.x.as_ref().and_then(&number) {
+    // an X that is known by now is that much: what the card works out, or else what was paid as X
+    let x = cost.x.clone().unwrap_or_else(|| Amount::Count(Box::new(Count::XPaid)));
+    if let Some(n) = number(&x) {
         let times = mana.symbols.iter().filter(|s| **s == ManaSymbol::X).count();
         mana.symbols.retain(|s| *s != ManaSymbol::X);
         for _ in 0..times {
