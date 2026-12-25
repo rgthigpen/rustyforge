@@ -163,7 +163,9 @@ fn an_answer_taken_back_comes_back_as_it_was() {
 fn in_a_room_the_others_are_asked_and_the_game_goes_on() {
     let Some(world) = world() else { return eprintln!("no cards here") };
     for allows in [true, false] {
-        let (reports, _server) = play_room(&world, allows);
+        let key = room_key();
+        eprintln!("allows {allows}: key {}", key.iter().map(|b| format!("{b:02x}")).collect::<String>());
+        let (reports, _server) = play_room(&world, allows, key);
         let (ann, bo) = (&reports[0], &reports[1]);
         eprintln!("allows {allows}: Ann took back {}, Bo was asked {}", ann.undos, bo.undo_asked);
         assert!(reports.iter().all(|r| r.ended == "the match is over"), "{reports:?}");
@@ -172,13 +174,20 @@ fn in_a_room_the_others_are_asked_and_the_game_goes_on() {
     }
 }
 
+/// The chance of the room's game: `UNDO_KEY` (64 hex digits) if set, to play a game again, otherwise a fresh one.
+fn room_key() -> [u8; 32] {
+    let Ok(hex) = std::env::var("UNDO_KEY") else { return rf_app::online::chance::key() };
+    std::array::from_fn(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).expect("hex"))
+}
+
 fn play_room(
     world: &Arc<rf_app::world::World>,
     allows: bool,
+    key: [u8; 32],
 ) -> (Vec<rf_app::online::bot::Report>, rf_app::online::room::Server) {
     support::play(
         world,
-        config(Kind::Duel, 2, &[], 1, None),
+        rf_app::online::room::Config { key: Some(key), ..config(Kind::Duel, 2, &[], 1, None) },
         &["Ann", "Bo"],
         31,
         |i, o| {

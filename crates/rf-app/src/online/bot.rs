@@ -105,6 +105,23 @@ fn more_log(client: &Client, have: usize, last: &mut Option<Instant>) {
     client.log(u32::try_from(have).unwrap_or(u32::MAX));
 }
 
+/// Whether the bot asks to take its last answer back instead of answering this question (`Options::undo_every`).
+/// `answered` counts the answers since it last did, of those that can be taken back: only to a question that offers
+/// taking back. A notice to click away, or the question as it stays while the others are asked, is no answer that the
+/// host keeps. Counted as one, the bot takes back the only answer it gave since the last time, again and again, and
+/// the game never goes on.
+fn takes_back(ask: &Value, every: Option<u64>, answered: &mut u64) -> bool {
+    if !matches!(ask["undo"].as_str(), Some("free" | "ask")) {
+        return false;
+    }
+    if every.is_some_and(|n| *answered >= n) {
+        *answered = 0;
+        return true;
+    }
+    *answered += 1;
+    false
+}
+
 /// Plays until the match is over, the bot is out of the room, or nothing comes for `patience`.
 pub fn run(link: Arc<dyn Link>, mut o: Options) -> Report {
     let (tx, rx) = mpsc::channel::<(Event, usize)>();
@@ -222,14 +239,11 @@ pub fn run(link: Arc<dyn Link>, mut o: Options) -> Report {
                     conceded = true;
                     client.concede();
                 }
-                let undo = ask["undo"].as_str();
-                if o.undo_every.is_some_and(|n| answered >= n) && matches!(undo, Some("free" | "ask")) {
+                if takes_back(&ask, o.undo_every, &mut answered) {
                     report.undos += 1;
-                    answered = 0;
                     client.answer(q, Reply::Undo);
                     continue;
                 }
-                answered += 1;
                 client.answer(q, brain.answer(&ask));
             }
             Event::Watch(_) => report.watches += 1,
@@ -275,5 +289,27 @@ fn describe(ev: &Event) -> String {
         Event::Away => json!({ "away": true }).to_string(),
         Event::Back => json!({ "back": true }).to_string(),
         Event::Closed(w) => json!({ "closed": w }).to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// As it went in a room: the bot took an answer back, answered the question that stays while the others are asked,
+    /// gave one real answer and clicked a notice away. The next question is where it was before, so it has to answer
+    /// it: taking back there undoes the one real answer, and the same four questions come for ever.
+    #[test]
+    fn what_cannot_be_taken_back_does_not_count_towards_the_next_time() {
+        let offers = |undo: &str| json!({ "undo": undo });
+        let mut answered = 3;
+        assert!(takes_back(&offers("ask"), Some(3), &mut answered));
+        assert!(!takes_back(&offers("asking"), Some(3), &mut answered));
+        assert!(!takes_back(&offers("ask"), Some(3), &mut answered));
+        assert!(!takes_back(&json!({ "notice": "Nothing found" }), Some(3), &mut answered));
+        assert!(!takes_back(&offers("ask"), Some(3), &mut answered));
+        // after three answers that can be taken back, it takes one back again
+        assert!(!takes_back(&offers("free"), Some(3), &mut answered));
+        assert!(takes_back(&offers("free"), Some(3), &mut answered));
     }
 }
