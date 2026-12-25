@@ -668,3 +668,11 @@ button.kind.variant.armed { opacity: 1; color: #ff4fd8; text-decoration: underli
 .plane-card:not(.ticked) { box-shadow: none; opacity: 0.5; }
 .plane-card.ticked { box-shadow: 0 0 12px #ff4fd8; }
 .plane-die.can svg path { stroke: #ff4fd8; }
+
+/* the better cards of strictly-better.com: small words in grey, what changes in light (better) or ember (worse) */
+.dk-up-mid { color: var(--ink-dim); font-weight: 600; text-shadow: var(--shadow); }
+.dk-up-mid.bad { color: var(--ember); }
+.dk-up-site, .dk-up-word, .dk-up-field { color: var(--ink-faint); font-weight: 600; text-shadow: var(--shadow); }
+.dk-up-text { font-weight: 600; text-shadow: var(--shadow); }
+.dk-up-text.up { color: var(--gold); }
+.dk-up-text.down { color: var(--ember); }

@@ -48,7 +48,12 @@ window.Decks = (() => {
     browse: false,
     // the stats plate pulled up over the piles; the sample hand is the deck shuffled by a seed, and what was drawn
     stats: { on: false, seed: 1, drawn: 0, rise: false },
+    // the better cards from strictly-better.com, in place of the piles: asked only when the person clicks Upgrade (upgrade.js)
+    up: null,
   };
+  // nothing asked yet; a question still on its way is forgotten (`n` goes on)
+  const freshUp = () => ({ on: false, state: "idle", answer: null, key: "", shape: "", base: null, pick: null, rows: {}, off: 0, n: (s.up?.n ?? 0) + 1 });
+  s.up = freshUp();
   let host = null;
   let nodes = {};
   // the grid of the results while they are pulled down (`paintGrid`)
@@ -95,6 +100,7 @@ window.Decks = (() => {
       s.by = "mv";
       s.browse = !!window.Menus.state.settings?.browse;
       s.stats.on = false;
+      s.up = freshUp();
       s.q = startQuery();
       s.busy = false;
       host.draw();
@@ -710,7 +716,7 @@ window.Decks = (() => {
     const set = window.Menus.state.settings;
     if (set) { set.browse = down; host.invoke("save_settings", { settings: set }).catch(() => {}); }
     // the deck waits as it is; what is only open over it is closed
-    if (down) { s.stats.on = false; s.types = false; }
+    if (down) { s.stats.on = false; s.up.on = false; s.types = false; }
     grid = null;
     // everything is at its new place at once; the crack, the handle, the results and the piles only look as if they
     // came from the old height (the steel that stays is not touched)
@@ -809,16 +815,26 @@ window.Decks = (() => {
     }
     const ways = el("div", "dk-ways", cmd ? { left: "930px", top: "216px" } : { left: "990px", top: "424px" });
     ways.setAttribute("role", "radiogroup");
-    for (const [k, w] of [["mv", "Mana value"], ["type", "Type"]]) {
-      const b = el("button", "dk-way" + (k === s.by ? " on" : ""), null, w);
+    // Upgrade is a way too, for a deck that has a format the site knows
+    const upAsk = window.Upgrade.asks(d), upOn = upAsk && s.up.on;
+    for (const [k, w] of [["mv", "Mana value"], ["type", "Type"], ...(upAsk ? [["up", "Upgrade"]] : [])]) {
+      const on = k === "up" ? upOn : k === s.by && !upOn;
+      const b = el("button", "dk-way" + (on ? " on" : ""), null, w);
       b.setAttribute("role", "radio");
-      b.setAttribute("aria-checked", k === s.by ? "true" : "false");
-      b.onclick = () => { s.by = k; s.stats.on = false; paintDeck(); };
+      b.setAttribute("aria-checked", on ? "true" : "false");
+      b.onclick = k === "up" ? openUpgrade : () => { s.by = k; s.stats.on = false; s.up.on = false; paintDeck(); };
       ways.append(b);
     }
     L.append(ways);
-    // the ways go right of the variants, however long they are
+    // the ways go right of the variants, however long they are; three of them end before the count
     if (cmd) { const row = L.querySelector(".dk-variants"); ways.style.left = px(Math.max(930, 376 + (row?.offsetWidth ?? 0) + 30)); }
+    else if (upAsk) {
+      // three words are tighter, and go right of the colours and left of the count
+      ways.classList.add("three");
+      const sh = L.querySelector(".dk-shards");
+      const from = sh ? sh.offsetLeft + sh.offsetWidth + 6 : 900;
+      ways.style.left = px(Math.max(from, Math.min(990, 1226 - ways.offsetWidth)));
+    }
     // how many of how many
     const count = v?.count ?? 0, target = v?.target ?? (cmd ? 100 : 60);
     const box = el("div", "dk-count" + (cmd ? " small" : ""), cmd ? { left: "1198px", top: "262px" } : { left: "1236px", top: "404px" });
@@ -837,7 +853,7 @@ window.Decks = (() => {
     if (s.wrote) L.append(el("div", "dk-wrote", { left: px(bx - 6), top: px(804), width: px(bw + 6) }, `Saved to ${s.wrote}`));
     L.append(button("Try it", bx - 6, 836, "underlined dk-try", tryIt, { width: px(bw + 6), textAlign: "center" }));
     if (cmd) commandZone(L);
-    piles(L);
+    if (upOn) upgradeView(L); else piles(L);
     if (s.stats.on) statsPlate(L);
     if (s.types) typeList(L, cmd);
     glide(L, was);
@@ -893,6 +909,7 @@ window.Decks = (() => {
     if (was) fadeAway(window.Motion.copy(was), 40);
     s.stats.on = !s.stats.on;
     s.stats.rise = s.stats.on;
+    if (s.stats.on) s.up.on = false;
     if (s.stats.on) { s.stats.seed = Math.floor(Math.random() * 1e9); s.stats.drawn = 0; s.stats.deal = "all"; }
     // the stats are over the piles: the results go up first
     if (s.browse) setBrowse(false);
@@ -1227,6 +1244,129 @@ window.Decks = (() => {
         }
       });
     });
+  }
+
+  // ---- the better cards: from strictly-better.com, in place of the piles ------------------------------------------------
+
+  // Upgrade is clicked: the site is asked, unless what it said for this very deck is still here (the deck is the same,
+  // and what the answer was is not a failure); then it is shown again as it was
+  function openUpgrade() {
+    const u = s.up;
+    s.stats.on = false;
+    s.types = false;
+    u.on = true;
+    const kept = ["ready", "none"].includes(u.state) && u.key === strip(s.draft);
+    if (!kept) { u.state = "asking"; u.key = strip(s.draft); }
+    if (s.browse) setBrowse(false); else paintDeck();
+    if (!kept) askUpgrades();
+  }
+
+  function askUpgrades() {
+    const u = s.up, n = ++u.n;
+    Object.assign(u, { state: "asking", key: strip(s.draft), shape: s.draft.kind + "|" + s.draft.format, answer: null, rows: {}, base: null, pick: null, off: 0 });
+    paintDeck();
+    host.invoke("deck_upgrades", { draft: s.draft }).then((answer) => {
+      if (n !== u.n) return;
+      u.answer = answer;
+      u.state = window.Upgrade.bases(answer, s.draft).length ? "ready" : "none";
+      paintDeck();
+    }).catch(() => {
+      if (n !== u.n) return;
+      u.state = "failed";
+      paintDeck();
+    });
+  }
+
+  // what each better card of a card changes: asked when the card is first chosen; a card without rows shows none
+  function askRows(base) {
+    const u = s.up, n = u.n;
+    u.rows[base.name] = "asking";
+    host.invoke("deck_upgrade_rows", { draft: s.draft, id: base.id })
+      .then((r) => { if (n === u.n) { u.rows[base.name] = r; paintDeck(); } })
+      .catch(() => { if (n === u.n) { u.rows[base.name] = {}; paintDeck(); } });
+  }
+
+  function upgradeView(L) {
+    const u = s.up, d = s.draft, U = window.Upgrade;
+    const cmd = commanderKind(), dy = cmd ? -126 : 0, y0 = 486 + dy;
+    const mid = (text, bad) => L.append(word(text, 384, 600 + dy, "dk-up-mid" + (bad ? " bad" : ""), { width: "788px", textAlign: "center" }));
+    // the deck became another game or format since: the answer is not about it
+    if (u.state !== "asking" && u.state !== "failed" && u.shape !== d.kind + "|" + d.format) {
+      u.state = "asking";
+      u.shape = d.kind + "|" + d.format;
+      setTimeout(askUpgrades, 0);
+    }
+    if (u.state === "asking") { mid("Asking strictly-better.com"); return; }
+    if (u.state === "failed") {
+      mid("strictly-better.com did not answer", true);
+      L.append(button("Try again", 718, 640 + dy, "underlined dk-up-link", askUpgrades));
+      return;
+    }
+    const bases = U.bases(u.answer, d);
+    if (!bases.length) { mid("No better cards for this deck"); return; }
+    const cur = bases.find((b) => b.name === u.base) ?? bases[0];
+    // strictly better first, as they are shown
+    const groups = U.groups(cur.ups);
+    const ordered = groups.flatMap((g) => g.ups);
+    const pick = ordered.find((x) => x.name === u.pick) ?? ordered[0];
+    const info = (name) => u.answer.cards?.[name] ?? { name };
+    // the deck's cards that have better ones, a strip each, the chosen one lit
+    const shown = U.listed(bases, u.off);
+    const step = Math.max(12, Math.min(30, Math.floor((892 - y0 - 165) / Math.max(1, shown.length - 1))));
+    const wheel = bases.length > U.LISTED ? (ev) => {
+      ev.preventDefault();
+      u.off = Math.max(0, Math.min(bases.length - U.LISTED, (u.off ?? 0) + Math.sign(ev.deltaY) * 3));
+      paintDeck();
+    } : null;
+    shown.forEach((b, j) => {
+      const y = y0 + j * step;
+      const ce = card(L, info(b.name), 118, 384, y, 0, {
+        look: b === cur ? "usable" : undefined,
+        title: b.name,
+        onclick: () => { u.base = b.name; u.pick = null; paintDeck(); },
+        look2: () => lookAt(b.name),
+      });
+      if (wheel) ce.onwheel = wheel;
+      badge(L, b.ups.length, 384 + 124, y + 1);
+    });
+    L.append(word("strictly-better.com", 384, y0 + (shown.length - 1) * step + 175, "dk-up-site"));
+    // the card, an arrow, and its better cards
+    card(L, info(cur.name), 100, 548, 500 + dy, 0, { onclick: () => lookAt(cur.name), look2: () => lookAt(cur.name) });
+    L.insertAdjacentHTML("beforeend", window.Skin.next(`left:${px(654)};top:${px(556 + dy)}`));
+    const right = cmd ? 1190 : 1420, count = ordered.length, gap = 16 * (groups.length - 1);
+    const stride = Math.min(104, Math.floor((right - 700 - gap - 96) / Math.max(1, count - 1)));
+    let x = 700;
+    for (const g of groups) {
+      L.append(word(g.word, x, 474 + dy, "dk-up-word"));
+      for (const up of g.ups) {
+        card(L, info(up.name), 96, x, 500 + dy, 0, {
+          look: up === pick ? "usable" : undefined,
+          title: `${up.name}, ${g.word} than ${cur.name}`,
+          onclick: () => { u.pick = up.name; paintDeck(); },
+          look2: () => lookAt(up.name),
+        });
+        x += stride;
+      }
+      x += 16 + (96 - stride);
+    }
+    // what changes, from the card's page on the site
+    if (u.rows[cur.name] === undefined) askRows(cur);
+    const mine = u.rows[cur.name]?.[pick.name];
+    U.rows(mine?.rows).forEach((r, i) => {
+      const y = 656 + dy + i * 28;
+      L.append(word(r.field, 548, y + 3, "dk-up-field", { width: "140px", textAlign: "right" }));
+      L.append(word(r.text, 704, y, "dk-up-text " + (r.up ? "up" : "down"), { width: "460px" }));
+    });
+    // put it in the deck (or the sideboard) in place of the old one
+    const swap = (k) => {
+      const moved = U.swap(d, cur.name, cur.zone, pick.name, k, info(pick.name), mostOf(info(pick.name)));
+      if (!moved) return;
+      u.pick = null;
+      u.key = strip(d);
+      changed();
+    };
+    L.append(button(cur.n > 1 ? `Swap all ${cur.n}` : "Swap", 548, 836 + dy, "underlined dk-up-link", () => swap(cur.n)));
+    if (cur.n > 1) L.append(button("Swap one", 690, 836 + dy, "underlined dk-up-link", () => swap(1)));
   }
 
   function setVariant(k) {
@@ -2289,6 +2429,7 @@ window.Decks = (() => {
       }
       if (typingIn) { e.target.blur(); return true; }
       if (s.stats.on) { toggleStats(); return true; }
+      if (s.up.on) { s.up.on = false; paintDeck(); return true; }
       if (s.browse) { setBrowse(false); return true; }
       leave();
       return true;

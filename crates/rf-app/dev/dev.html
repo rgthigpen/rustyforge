@@ -116,6 +116,14 @@ window.__TAURI__ = {
         const all = await fx("detail");
         return all[args.name] ?? window.__limitedDetail(args.name, { ...all["Lightning Bolt"], name: args.name });
       }
+      // ?upgrade=slow (no answer yet) | none | fail; else the better cards of Boros Burn (dev/decks/upgrades.json)
+      if (cmd === "deck_upgrades" || cmd === "deck_upgrade_rows") {
+        const mode = params.get("upgrade") ?? "answer", all = await fx("upgrades");
+        if (mode === "slow") return new Promise(() => {});
+        if (mode === "fail") throw "strictly-better.com answered 503";
+        if (cmd === "deck_upgrade_rows") return all.rows[all.answer.found[+args.id.replace("base-", "")].name];
+        return mode === "none" ? { found: [], cards: {} } : all.answer;
+      }
       if (cmd === "deck_open") { const all = await fx("open"); return structuredClone(args.id.includes("commander") ? all.commander : all.duel); }
       if (cmd === "deck_check") { const all = await fx("check"); return args.draft.kind === "duel" ? all.duel : all.commander; }
       if (cmd === "deck_import") return fx("import");
@@ -150,6 +158,7 @@ window.__TAURI__ = {
 <script src="../ui/menus.js"></script>
 <script src="../ui/query.js"></script>
 <script src="../ui/stats.js"></script>
+<script src="../ui/upgrade.js"></script>
 <script src="../ui/browse.js"></script>
 <script src="../ui/cube.js"></script>
 <script src="../ui/lead.js"></script>

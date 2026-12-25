@@ -1260,6 +1260,21 @@ fn deck_check(table: State<'_, Table>, draft: Draft) -> Result<Value, String> {
     Ok(builder::check(&world, world.index(), &draft))
 }
 
+/// The better cards that strictly-better.com knows for the cards of a deck, only when the person asks. An error is
+/// the site not answering.
+#[tauri::command(async)]
+fn deck_upgrades(table: State<'_, Table>, draft: Draft) -> Result<Value, String> {
+    let world = world(&table)?;
+    rf_app::upgrade::ask(&world, &draft, &rf_app::upgrade::Client::site())
+}
+
+/// What each better card of one card of the deck changes (`id` is the site's, as `deck_upgrades` gave it).
+#[tauri::command(async)]
+fn deck_upgrade_rows(table: State<'_, Table>, draft: Draft, id: String) -> Result<Value, String> {
+    let world = world(&table)?;
+    rf_app::upgrade::explain(&world, &draft, &id, &rf_app::upgrade::Client::site())
+}
+
 /// Saves the deck into RustyForge's folder; a deck from elsewhere becomes a copy there. Its id, and every deck.
 #[tauri::command(async)]
 fn deck_save(table: State<'_, Table>, draft: Draft) -> Result<Value, String> {
@@ -1523,6 +1538,8 @@ fn main() {
             card_detail,
             deck_open,
             deck_check,
+            deck_upgrades,
+            deck_upgrade_rows,
             deck_save,
             deck_delete,
             deck_import,

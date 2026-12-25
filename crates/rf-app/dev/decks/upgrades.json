@@ -1,0 +1,660 @@
+{
+ "answer": {
+  "found": [
+   {
+    "name": "Monastery Swiftspear",
+    "id": "base-0",
+    "ups": [
+     {
+      "name": "Rabbit Battery",
+      "tier": "s"
+     }
+    ]
+   },
+   {
+    "name": "Skewer the Critics",
+    "id": "base-1",
+    "ups": [
+     {
+      "name": "Reality Hemorrhage",
+      "tier": "s"
+     },
+     {
+      "name": "Sudden Shock",
+      "tier": "s"
+     },
+     {
+      "name": "Ghostfire Slice",
+      "tier": "s"
+     },
+     {
+      "name": "Puncture Blast",
+      "tier": "c"
+     }
+    ]
+   },
+   {
+    "name": "Inspiring Vantage",
+    "id": "base-2",
+    "ups": [
+     {
+      "name": "Abraded Bluffs",
+      "tier": "s"
+     },
+     {
+      "name": "Jungle Shrine",
+      "tier": "s"
+     },
+     {
+      "name": "Mystic Monastery",
+      "tier": "s"
+     },
+     {
+      "name": "Nomad Outpost",
+      "tier": "s"
+     },
+     {
+      "name": "Asgardian Citadel",
+      "tier": "s"
+     },
+     {
+      "name": "Pit of Offerings",
+      "tier": "s"
+     }
+    ]
+   },
+   {
+    "name": "Smash to Smithereens",
+    "id": "base-3",
+    "ups": [
+     {
+      "name": "Explosive Derailment",
+      "tier": "s"
+     }
+    ]
+   }
+  ],
+  "cards": {
+   "Monastery Swiftspear": {
+    "name": "Monastery Swiftspear",
+    "cost": "{R}",
+    "types": "Creature - Human Monk",
+    "colors": "R",
+    "identity": "R",
+    "mv": 1,
+    "pt": [
+     "1",
+     "2"
+    ],
+    "loyalty": null,
+    "kind": "creature",
+    "img": "c|Monastery Swiftspear|",
+    "set": "",
+    "number": "",
+    "playable": true,
+    "basic": false,
+    "most": null,
+    "legendary": false
+   },
+   "Rabbit Battery": {
+    "name": "Rabbit Battery",
+    "cost": "{R}",
+    "types": "Artifact Creature - Equipment Rabbit",
+    "colors": "R",
+    "identity": "R",
+    "mv": 1,
+    "pt": [
+     "1",
+     "1"
+    ],
+    "loyalty": null,
+    "kind": "creature",
+    "img": "c|Rabbit Battery|",
+    "set": "",
+    "number": "",
+    "playable": true,
+    "basic": false,
+    "most": null,
+    "legendary": false
+   },
+   "Skewer the Critics": {
+    "name": "Skewer the Critics",
+    "cost": "{2}{R}",
+    "types": "Sorcery",
+    "colors": "R",
+    "identity": "R",
+    "mv": 3,
+    "pt": null,
+    "loyalty": null,
+    "kind": "sorcery",
+    "img": "c|Skewer the Critics|",
+    "set": "",
+    "number": "",
+    "playable": true,
+    "basic": false,
+    "most": null,
+    "legendary": false
+   },
+   "Reality Hemorrhage": {
+    "name": "Reality Hemorrhage",
+    "cost": "{1}{R}",
+    "types": "Instant",
+    "colors": "R",
+    "identity": "R",
+    "mv": 2,
+    "pt": null,
+    "loyalty": null,
+    "kind": "instant",
+    "img": "c|Reality Hemorrhage|",
+    "set": "",
+    "number": "",
+    "playable": true,
+    "basic": false,
+    "most": null,
+    "legendary": false
+   },
+   "Sudden Shock": {
+    "name": "Sudden Shock",
+    "cost": "{1}{R}",
+    "types": "Instant",
+    "colors": "R",
+    "identity": "R",
+    "mv": 2,
+    "pt": null,
+    "loyalty": null,
+    "kind": "instant",
+    "img": "c|Sudden Shock|",
+    "set": "",
+    "number": "",
+    "playable": true,
+    "basic": false,
+    "most": null,
+    "legendary": false
+   },
+   "Ghostfire Slice": {
+    "name": "Ghostfire Slice",
+    "cost": "{2}{R}",
+    "types": "Instant",
+    "colors": "R",
+    "identity": "R",
+    "mv": 3,
+    "pt": null,
+    "loyalty": null,
+    "kind": "instant",
+    "img": "c|Ghostfire Slice|",
+    "set": "",
+    "number": "",
+    "playable": true,
+    "basic": false,
+    "most": null,
+    "legendary": false
+   },
+   "Puncture Blast": {
+    "name": "Puncture Blast",
+    "cost": "{2}{R}",
+    "types": "Instant",
+    "colors": "R",
+    "identity": "R",
+    "mv": 3,
+    "pt": null,
+    "loyalty": null,
+    "kind": "instant",
+    "img": "c|Puncture Blast|",
+    "set": "",
+    "number": "",
+    "playable": true,
+    "basic": false,
+    "most": null,
+    "legendary": false
+   },
+   "Inspiring Vantage": {
+    "name": "Inspiring Vantage",
+    "cost": null,
+    "types": "Land",
+    "colors": "L",
+    "identity": "L",
+    "mv": 0,
+    "pt": null,
+    "loyalty": null,
+    "kind": "land",
+    "img": "c|Inspiring Vantage|",
+    "set": "",
+    "number": "",
+    "playable": true,
+    "basic": false,
+    "most": null,
+    "legendary": false
+   },
+   "Abraded Bluffs": {
+    "name": "Abraded Bluffs",
+    "cost": null,
+    "types": "Land - Desert",
+    "colors": "L",
+    "identity": "L",
+    "mv": 0,
+    "pt": null,
+    "loyalty": null,
+    "kind": "land",
+    "img": "c|Abraded Bluffs|",
+    "set": "",
+    "number": "",
+    "playable": true,
+    "basic": false,
+    "most": null,
+    "legendary": false
+   },
+   "Jungle Shrine": {
+    "name": "Jungle Shrine",
+    "cost": null,
+    "types": "Land",
+    "colors": "L",
+    "identity": "L",
+    "mv": 0,
+    "pt": null,
+    "loyalty": null,
+    "kind": "land",
+    "img": "c|Jungle Shrine|",
+    "set": "",
+    "number": "",
+    "playable": true,
+    "basic": false,
+    "most": null,
+    "legendary": false
+   },
+   "Mystic Monastery": {
+    "name": "Mystic Monastery",
+    "cost": null,
+    "types": "Land",
+    "colors": "L",
+    "identity": "L",
+    "mv": 0,
+    "pt": null,
+    "loyalty": null,
+    "kind": "land",
+    "img": "c|Mystic Monastery|",
+    "set": "",
+    "number": "",
+    "playable": true,
+    "basic": false,
+    "most": null,
+    "legendary": false
+   },
+   "Nomad Outpost": {
+    "name": "Nomad Outpost",
+    "cost": null,
+    "types": "Land",
+    "colors": "L",
+    "identity": "L",
+    "mv": 0,
+    "pt": null,
+    "loyalty": null,
+    "kind": "land",
+    "img": "c|Nomad Outpost|",
+    "set": "",
+    "number": "",
+    "playable": true,
+    "basic": false,
+    "most": null,
+    "legendary": false
+   },
+   "Asgardian Citadel": {
+    "name": "Asgardian Citadel",
+    "cost": null,
+    "types": "Land",
+    "colors": "L",
+    "identity": "L",
+    "mv": 0,
+    "pt": null,
+    "loyalty": null,
+    "kind": "land",
+    "img": "c|Asgardian Citadel|",
+    "set": "",
+    "number": "",
+    "playable": true,
+    "basic": false,
+    "most": null,
+    "legendary": false
+   },
+   "Pit of Offerings": {
+    "name": "Pit of Offerings",
+    "cost": null,
+    "types": "Land - Cave",
+    "colors": "L",
+    "identity": "L",
+    "mv": 0,
+    "pt": null,
+    "loyalty": null,
+    "kind": "land",
+    "img": "c|Pit of Offerings|",
+    "set": "",
+    "number": "",
+    "playable": true,
+    "basic": false,
+    "most": null,
+    "legendary": false
+   },
+   "Smash to Smithereens": {
+    "name": "Smash to Smithereens",
+    "cost": "{1}{R}",
+    "types": "Instant",
+    "colors": "R",
+    "identity": "R",
+    "mv": 2,
+    "pt": null,
+    "loyalty": null,
+    "kind": "instant",
+    "img": "c|Smash to Smithereens|",
+    "set": "",
+    "number": "",
+    "playable": true,
+    "basic": false,
+    "most": null,
+    "legendary": false
+   },
+   "Explosive Derailment": {
+    "name": "Explosive Derailment",
+    "cost": "{R}",
+    "types": "Instant",
+    "colors": "R",
+    "identity": "R",
+    "mv": 1,
+    "pt": null,
+    "loyalty": null,
+    "kind": "instant",
+    "img": "c|Explosive Derailment|",
+    "set": "",
+    "number": "",
+    "playable": true,
+    "basic": false,
+    "most": null,
+    "legendary": false
+   }
+  }
+ },
+ "rows": {
+  "Monastery Swiftspear": {
+   "Rabbit Battery": {
+    "tier": "s",
+    "rows": [
+     [
+      "down",
+      "TOUGHNESS",
+      "2",
+      "1"
+     ],
+     [
+      "up",
+      "CARD TYPES",
+      "Creature",
+      "Artifact Creature"
+     ],
+     [
+      "down",
+      "DROPS",
+      "",
+      "prowess"
+     ],
+     [
+      "up",
+      "ADDS",
+      "",
+      "Equipped creature gets +1/+1 and has haste."
+     ],
+     [
+      "up",
+      "ADDS",
+      "",
+      "haste"
+     ],
+     [
+      "up",
+      "ADDS",
+      "",
+      "reconfigure"
+     ]
+    ]
+   }
+  },
+  "Skewer the Critics": {
+   "Reality Hemorrhage": {
+    "tier": "s",
+    "rows": [
+     [
+      "up",
+      "MANA VALUE",
+      "3",
+      "2"
+     ],
+     [
+      "down",
+      "DAMAGE",
+      "3",
+      "2"
+     ],
+     [
+      "up",
+      "SPEED",
+      "Sorcery",
+      "Instant"
+     ],
+     [
+      "down",
+      "DROPS",
+      "",
+      "spectacle"
+     ],
+     [
+      "up",
+      "ADDS",
+      "",
+      "devoid"
+     ]
+    ]
+   },
+   "Sudden Shock": {
+    "tier": "s",
+    "rows": [
+     [
+      "up",
+      "MANA VALUE",
+      "3",
+      "2"
+     ],
+     [
+      "down",
+      "DAMAGE",
+      "3",
+      "2"
+     ],
+     [
+      "up",
+      "SPEED",
+      "Sorcery",
+      "Instant"
+     ],
+     [
+      "down",
+      "DROPS",
+      "",
+      "spectacle"
+     ],
+     [
+      "up",
+      "ADDS",
+      "",
+      "split second"
+     ]
+    ]
+   },
+   "Ghostfire Slice": {
+    "tier": "s",
+    "rows": [
+     [
+      "up",
+      "DAMAGE",
+      "3",
+      "4"
+     ],
+     [
+      "up",
+      "SPEED",
+      "Sorcery",
+      "Instant"
+     ],
+     [
+      "down",
+      "DROPS",
+      "",
+      "spectacle"
+     ],
+     [
+      "up",
+      "ADDS",
+      "",
+      "This spell costs {2} less to cast if an opponent controls a multicolored permanent."
+     ],
+     [
+      "up",
+      "ADDS",
+      "",
+      "devoid"
+     ]
+    ]
+   },
+   "Puncture Blast": {
+    "tier": "c",
+    "rows": [
+     [
+      "up",
+      "SPEED",
+      "Sorcery",
+      "Instant"
+     ],
+     [
+      "down",
+      "DROPS",
+      "",
+      "spectacle"
+     ],
+     [
+      "up",
+      "ADDS",
+      "",
+      "wither"
+     ]
+    ]
+   }
+  },
+  "Inspiring Vantage": {
+   "Abraded Bluffs": {
+    "tier": "s",
+    "rows": [
+     [
+      "up",
+      "ADDS",
+      "",
+      "It deals 1 damage to target opponent."
+     ]
+    ]
+   },
+   "Jungle Shrine": {
+    "tier": "s",
+    "rows": [
+     [
+      "up",
+      "MANA TYPES",
+      "2",
+      "3"
+     ]
+    ]
+   },
+   "Mystic Monastery": {
+    "tier": "s",
+    "rows": [
+     [
+      "up",
+      "MANA TYPES",
+      "2",
+      "3"
+     ]
+    ]
+   },
+   "Nomad Outpost": {
+    "tier": "s",
+    "rows": [
+     [
+      "up",
+      "MANA TYPES",
+      "2",
+      "3"
+     ]
+    ]
+   },
+   "Asgardian Citadel": {
+    "tier": "s",
+    "rows": [
+     [
+      "up",
+      "ADDS",
+      "",
+      "You gain 1 life."
+     ]
+    ]
+   },
+   "Pit of Offerings": {
+    "tier": "s",
+    "rows": [
+     [
+      "up",
+      "MANA TYPES",
+      "2",
+      "6"
+     ],
+     [
+      "up",
+      "ADDS",
+      "",
+      "Exile up to three target cards from graveyards."
+     ],
+     [
+      "up",
+      "ADDS",
+      "",
+      "Add {C}."
+     ]
+    ]
+   }
+  },
+  "Smash to Smithereens": {
+   "Explosive Derailment": {
+    "tier": "s",
+    "rows": [
+     [
+      "up",
+      "MANA VALUE",
+      "2",
+      "1"
+     ],
+     [
+      "down",
+      "DROPS",
+      "",
+      "Smash to Smithereens deals 3 damage to that artifact's controller."
+     ],
+     [
+      "up",
+      "ADDS",
+      "",
+      "{2} — Explosive Derailment deals 4 damage to target creature."
+     ],
+     [
+      "up",
+      "ADDS",
+      "",
+      "spree"
+     ]
+    ]
+   }
+  }
+ }
+}

@@ -70,6 +70,8 @@
 .dk-shard { display: flex; align-items: center; gap: 7px; }
 .dk-shard-n { font-size: 30px; line-height: 1; }
 .dk-ways, .dk-styles { display: flex; gap: 14px; }
+.dk-ways.three { gap: 2px; }
+.dk-ways.three .dk-way { font-size: 18px; }
 .dk-way { height: 40px; padding: 0 4px !important; font-size: 23px; line-height: 40px; white-space: nowrap; }
 .dk-variants { display: flex; align-items: baseline; gap: 16px; height: 50px; white-space: nowrap; }
 .dk-variant { height: 50px; padding: 0 4px !important; font-size: 20px; line-height: 50px; white-space: nowrap; }
@@ -181,3 +183,11 @@
 .cu-step[disabled] { opacity: .3; }
 .cu-pip { flex: none; }
 .dk-dent-glyph.cu-multi { font-size: 15px; }
+
+/* the better cards of strictly-better.com, in place of the piles */
+.dk-up-mid { font-size: 26px; line-height: 1; }
+.dk-up-site { font-size: 16px; line-height: 1; }
+.dk-up-word { font-size: 18px; line-height: 1; }
+.dk-up-field { font-size: 17px; line-height: 1; }
+.dk-up-text { font-size: 21px; line-height: 1; }
+.dk-up-link { height: 44px; padding: 0 6px !important; font-size: 23px; line-height: 44px; white-space: nowrap; }
