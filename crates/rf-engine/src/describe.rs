@@ -275,7 +275,8 @@ fn counted(noun: &str, n: Option<i32>) -> String {
 fn plural(noun: &str) -> String {
     let ends = [" with ", " you ", " that ", " from ", " attached "].iter().filter_map(|w| noun.find(w)).min();
     let (head, rest) = noun.split_at(ends.unwrap_or(noun.len()));
-    if head.ends_with('s') { noun.to_owned() } else { format!("{head}s{rest}") }
+    let rest = rest.replacen(" that shares ", " that share ", 1);
+    if head.ends_with('s') { format!("{head}{rest}") } else { format!("{head}s{rest}") }
 }
 
 fn untapped(noun: &str) -> String {
