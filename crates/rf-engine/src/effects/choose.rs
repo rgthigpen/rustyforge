@@ -8,11 +8,11 @@ use rf_cards::script::Layout;
 
 use super::{Act, Io};
 use crate::chars::creature_types;
-use crate::decide::{Choice, Question, Wanted};
+use crate::decide::{Choice, FOR_MANA, Question, Wanted};
 use crate::log::Kind;
 use crate::lower::{Aim, Lower, Lowered, Reader, zone};
 use crate::rules::{Amount, Defined, Effect, Face, Filter, Op, Zone};
-use crate::state::{CardId, Ctx, Game, Obj, PlayerId, Step, Target};
+use crate::state::{CardId, Ctx, Game, Obj, PlayerId, Root, Step, Target};
 use crate::turn::Stop;
 
 /// Java: `ChooseCardEffect`.
@@ -1186,9 +1186,12 @@ impl Act for ChooseColor {
             let kind = ctx.choose.first().copied();
             let settled = kind.and_then(|k| colors.iter().position(|c| COLORS.get(k) == Some(c)));
             let question = Question::Choose(Wanted::Colors);
+            // a window shows the color of mana that is about to be made as it shows any choice of mana
+            let for_mana = matches!(&ctx.root, Some(Root::Activated(a)) if a.is_mana);
+            let about = for_mana.then(|| FOR_MANA.to_owned());
             let picked = match settled {
                 Some(i) => vec![i],
-                None => g.ask(io, p, question, Some(ctx.source.obj.id), choices, self.min, self.max)?,
+                None => g.ask_about(io, p, question, Some(ctx.source.obj.id), choices, self.min, self.max, about)?,
             };
             let chosen = picked.iter().filter_map(|i| COLORS.iter().position(|c| *c == colors[*i]));
             let mask = chosen.fold(0, |mask, i| mask | 1 << i);

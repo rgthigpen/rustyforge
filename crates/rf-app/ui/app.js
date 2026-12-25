@@ -176,7 +176,10 @@
     if (a.asks === "RollAgain" || a.asks === "ChangeRoll") return "dice";
     if (cs.every((c) => typeof c.n === "number") && a.min === 1 && a.max === 1) return "number";
     const words = cs.every((c) => c.card == null && c.player == null && c.item == null);
-    if (words && a.asks === "ManaColor" && cs.every((c) => window.Mana.isKind(c.text))) return "mana";
+    // which mana to make, under whatever name it is asked: the kind, the color of a mana ability that chooses one first,
+    // or the mana ability of one land that an effect has its player use
+    if (words && (a.asks === "ManaColor" || (a.mana && a.max === 1)) && cs.every((c) => window.Mana.isKind(c.text))) return "mana";
+    if (a.wanted === "Ability" && cs.every((c) => c.kind === "mana" && c.card === cs[0].card)) return "mana";
     if (words && (a.wanted === "Colors" || (a.asks === "Protection" && cs.every((c) => c.text in COLOR)))) return "colors";
     if (words && (a.asks === "Draft" || a.asks === "CardName" || a.wanted === "Name")) return "names";
     if (words) return n > 12 ? "search" : "lines";
@@ -213,7 +216,7 @@
       out.arrows = [[a.from, a.to, "hot"]];
     }
     // the card that asks which mana to make stays lit while something is tried as well
-    if (shape(a) === "mana" && a.source?.id != null) out.lit.set(a.source.id, "target");
+    if (shape(a) === "mana" && manaCard(a) != null) out.lit.set(manaCard(a), "target");
     const t = a.trying;
     if (a.priority) {
       // a card can be played or used in each of these ways; mana sources are not lit, as there would be no end to it
@@ -1244,6 +1247,9 @@
     return [box];
   }
 
+  // the card that a question which mana to make is about: the one whose abilities are offered, else the one that asks
+  const manaCard = (a) => a.choices[0]?.card ?? a.source?.id;
+
   // the ways a card can be played or used, next to it; over the enlarged card that the mouse is on (#raised, 5000).
   // The question which kind of mana to make is this menu too, and cannot be closed
   function waysOf() {
@@ -1253,8 +1259,8 @@
     if (asked) {
       // not over what was opened to be looked at
       if (ui.zone != null || ui.close || ui.stopWin != null || ui.log) return [];
-      id = a.source?.id;
-      list = window.Mana.asked(a.choices);
+      id = manaCard(a);
+      list = a.wanted === "Ability" ? window.Mana.lines(a.choices) : window.Mana.asked(a.choices);
     } else {
       if (ui.ways == null || !(a?.priority || a?.asks === "PayMana")) return [];
       id = ui.ways;
@@ -1309,7 +1315,7 @@
     let card = (mine.has(box.of) ? cardRect(box.of, ctx) : null) ?? ui.lastAt.get(box.of) ?? (stacked ? cardRect(box.of, ctx) : null);
     if (!card) {
       card = { x: 720, y: 450, w: 0, h: 0 };
-      const name = ui.ask?.source?.name;
+      const name = window.Table.cardsOf(ui.board ?? { players: [] }).get(box.of)?.name ?? ui.ask?.source?.name;
       if (name) box.prepend(el("div", "way-name", null, name));
     }
     const { left, top } = window.Mana.place(card, { w: box.offsetWidth, h: box.offsetHeight });

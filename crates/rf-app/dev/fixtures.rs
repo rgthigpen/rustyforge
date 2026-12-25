@@ -736,6 +736,12 @@ fn mana(library: &Library, out: &Path) -> Vec<String> {
     write("mana-1-filter", Question::ManaColor, gate, kinds(&["white", "blue"]), None);
     let five = ["white", "blue", "black", "red", "green"];
     write("mana-2-gone", Question::ManaColor, treasure, kinds(&five), None);
+    // a mana ability that chooses a color first (Nykthos), and a land whose abilities an effect has its player use
+    write("mana-3-color", Question::Choose(Wanted::Colors), lands.get(7).copied(), kinds(&five), Some("mana"));
+    if let Some(grave) = lands.get(3).copied() {
+        let abilities = (0..2).map(|i| Choice::MakeMana(grave, i)).collect();
+        write("mana-4-ability", Question::Choose(Wanted::Ability), spell.into(), abilities, None);
+    }
     written
 }
 

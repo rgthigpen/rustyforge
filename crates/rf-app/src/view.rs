@@ -4,7 +4,7 @@
 
 use rf_cards::CoreType;
 use rf_cards::mana::Colors;
-use rf_engine::decide::{Choice, Wanted};
+use rf_engine::decide::{Choice, FOR_MANA, Wanted};
 use rf_engine::describe::{choice, own_words, question};
 use rf_engine::rules::{Amount, CounterKind, Face, Kw, Op, Pay, Phase, Special, Way, What, Zone};
 use rf_engine::state::{CardId, StackItem, Target};
@@ -701,7 +701,7 @@ fn ask_in(eyes: &Eyes, d: &Decision, refusal: Option<String>) -> Value {
                 out["way"] = json!(way);
             }
             if let Choice::MakeMana(id, i) = c
-                && matches!(d.question, Question::Priority | Question::PayMana(_))
+                && matches!(d.question, Question::Priority | Question::PayMana(_) | Question::Choose(Wanted::Ability))
             {
                 mana_lines(game, d.player, *id, *i, &mut out);
             }
@@ -752,6 +752,10 @@ fn ask_in(eyes: &Eyes, d: &Decision, refusal: Option<String>) -> Value {
         // what kind of thing an effect asks for
         Question::Choose(wanted) => {
             extra.insert("wanted".into(), json!(format!("{wanted:?}")));
+            // the color of mana that is about to be made: asked as any choice of mana is
+            if *wanted == Wanted::Colors && d.about.as_deref() == Some(FOR_MANA) {
+                extra.insert("mana".into(), json!(true));
+            }
         }
         // whether the ones on top go to the bottom of the library or into the graveyard
         Question::Surveil | Question::ScryBottom => {

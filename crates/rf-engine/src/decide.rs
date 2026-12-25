@@ -14,6 +14,9 @@ pub const PAY_AUTO: &str = "Auto";
 pub const PAY_CANCEL: &str = "Cancel";
 /// Pays two life for one Phyrexian symbol (or black mana where that is allowed), as clicking one's own life total does.
 pub const PAY_LIFE: &str = "Life";
+/// [`Decision::about`] of a [`Wanted::Colors`] question that a mana ability asks: the color is that of the mana it
+/// makes. Only for windows.
+pub const FOR_MANA: &str = "mana";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Question {

@@ -19,7 +19,7 @@ use rf_app::stops::GameStops;
 use rf_app::undo::{Kept, Undo, Verdict};
 use rf_app::view;
 use rf_app::world::World;
-use rf_engine::decide::Choice;
+use rf_engine::decide::{Choice, FOR_MANA, Wanted};
 use rf_engine::rules::Zone;
 use rf_engine::state::CardId;
 use rf_engine::{Agent, Decision, Game, PlayerId, Question};
@@ -79,6 +79,76 @@ fn a_mana_choice_says_which_kinds_it_offers() {
     assert_eq!(gate[1]["also"], "pay {W/U}", "{gate}");
     let ring = asked(6, 1);
     assert_eq!(lines(&ring[0]), None, "{ring}");
+}
+
+#[test]
+fn the_other_questions_that_make_mana_say_so() {
+    let Some(world) = support::world() else { return eprintln!("no cards here") };
+    let (game, cards) = table_with(&world, &["Hinterland Harbor"]);
+    let harbor = cards[0];
+    let colors = || vec![Choice::Text("white".into()), Choice::Text("green".into())];
+    let asked = |about: Option<&str>| {
+        let mut d = decision(Question::Choose(Wanted::Colors), harbor, colors());
+        d.about = about.map(str::to_owned);
+        view::ask(&game, &d, None)
+    };
+    assert_eq!(asked(Some(FOR_MANA))["mana"], true);
+    assert_eq!(asked(None)["mana"], Value::Null);
+    // an effect that has the player of a land use it: the abilities of one land, with their lines
+    let d = decision(Question::Choose(Wanted::Ability), harbor, vec![Choice::MakeMana(harbor, 0)]);
+    let ask = view::ask(&game, &d, None);
+    assert_eq!(ask["choices"][0]["makes"].as_array().map(Vec::len), Some(2), "{ask}");
+}
+
+/// Plays a Rhystic Cave and uses it, and plays a land that chooses a color as it enters.
+struct Chooser {
+    tx: mpsc::Sender<Answer>,
+    /// The `mana` flag of each color question, by the card that asked.
+    colors: Mutex<Vec<(String, bool)>>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Line for Chooser {
+    fn ask(&self, ask: Value) {
+        let q = ask["q"].as_u64().unwrap_or(0);
+        let cs = ask["choices"].as_array().cloned().unwrap_or_default();
+        let at = |f: &dyn Fn(&Value) -> bool| cs.iter().position(f);
+        let reply = if ask["wanted"] == "Colors" {
+            let mut colors = self.colors.lock().unwrap();
+            colors.push((ask["source"]["name"].as_str().unwrap_or("").to_owned(), ask["mana"] == true));
+            let both = |mana: bool| colors.iter().any(|(_, m)| *m == mana);
+            if (both(true) && both(false)) || colors.len() > 40 {
+                self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            Reply::Pick(vec![0])
+        } else if ask["asks"] == "Mulligan" {
+            Reply::Pick(vec![at(&|c| c["text"] == "No").unwrap_or(0)])
+        } else if ask["priority"] == true {
+            let i = at(&|c| c["kind"] == "play").or_else(|| at(&|c| c["kind"] == "mana"));
+            Reply::Pick(vec![i.or_else(|| at(&|c| c["kind"] == "pass")).unwrap_or(0)])
+        } else if ask["asks"] == "PayUnless" {
+            Reply::Pick(vec![at(&|c| c["text"] == "No").unwrap_or(0)])
+        } else {
+            Reply::Pick((0..ask["min"].as_u64().unwrap_or(0) as usize).collect())
+        };
+        let _ = self.tx.send(Answer { q, reply });
+    }
+    fn watch(&self, _: Value) {}
+    fn over(&self, _: Over) {}
+}
+
+#[test]
+fn in_a_game_only_the_color_of_a_mana_ability_is_about_mana() {
+    let Some(world) = support::world() else { return eprintln!("no cards here") };
+    let (tx, rx) = mpsc::channel();
+    let stop = Arc::new(AtomicBool::new(false));
+    let line = Arc::new(Chooser { tx, colors: Mutex::default(), stop: stop.clone() });
+    play_lands(&world, "30 Rhystic Cave\n30 Thriving Heath", line.clone(), rx, stop);
+    let colors = line.colors.lock().unwrap();
+    for (card, mana) in colors.iter() {
+        assert_eq!(*mana, card == "Rhystic Cave", "{colors:?}");
+    }
+    assert!(colors.iter().any(|(_, m)| *m) && colors.iter().any(|(_, m)| !*m), "{colors:?}");
 }
 
 #[test]
@@ -181,6 +251,45 @@ fn a_kept_kind_answers_only_the_next_question_of_its_own_card() {
     }
 }
 
+/// A duel of these lands against the computer, with this person at the window, until it is stopped.
+fn play_lands(
+    world: &Arc<World>,
+    lands: &str,
+    line: Arc<dyn Line>,
+    answers: mpsc::Receiver<Answer>,
+    stop: Arc<AtomicBool>,
+) {
+    let settings = Settings { try_first: false, pace: "at once".into(), ..Settings::default() };
+    let person = Person {
+        line,
+        answers,
+        stops: Arc::new(Mutex::new(GameStops::start(2, &settings))),
+        settings: Arc::new(Mutex::new(settings.clone())),
+        ctl: Arc::new(Ctl::default()),
+        book: Arc::default(),
+    };
+    let deck = Deck::parse(&format!("[Main]\n{lands}\n"), "lands");
+    let entries = vec![
+        Entry { name: "You".into(), deck: deck.clone(), who: Who::Person(person) },
+        Entry { name: "Ada".into(), deck, who: Who::Computer("Simple".into()) },
+    ];
+    let plan = Plan {
+        kind: Kind::Duel,
+        entries,
+        seed: 5,
+        online: false,
+        planning: false,
+        planechase: false.into(),
+        live: Arc::new(Mutex::new(settings)),
+        stop,
+        spy: None,
+        key: None,
+    };
+    let w = Arc::clone(world);
+    let big = std::thread::Builder::new().stack_size(64 << 20).spawn(move || play(&w, plan).map(|_| ()));
+    big.unwrap().join().unwrap().unwrap();
+}
+
 /// Plays lands, and makes green with each Harbor it can; takes the first of them back once.
 #[derive(Default)]
 struct Played {
@@ -264,35 +373,7 @@ fn in_a_game_the_land_taps_for_the_kind_that_was_picked() {
     let (tx, rx) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
     let line = Arc::new(Player { tx, seen: Mutex::default(), stop: stop.clone() });
-    let settings = Settings { try_first: false, pace: "at once".into(), ..Settings::default() };
-    let person = Person {
-        line: line.clone(),
-        answers: rx,
-        stops: Arc::new(Mutex::new(GameStops::start(2, &settings))),
-        settings: Arc::new(Mutex::new(settings.clone())),
-        ctl: Arc::new(Ctl::default()),
-        book: Arc::default(),
-    };
-    let deck = Deck::parse("[Main]\n30 Forest\n30 Hinterland Harbor\n", "lands");
-    let entries = vec![
-        Entry { name: "You".into(), deck: deck.clone(), who: Who::Person(person) },
-        Entry { name: "Ada".into(), deck, who: Who::Computer("Simple".into()) },
-    ];
-    let plan = Plan {
-        kind: Kind::Duel,
-        entries,
-        seed: 5,
-        online: false,
-        planning: false,
-        planechase: false.into(),
-        live: Arc::new(Mutex::new(settings)),
-        stop,
-        spy: None,
-        key: None,
-    };
-    let w = Arc::clone(&world);
-    let big = std::thread::Builder::new().stack_size(64 << 20).spawn(move || play(&w, plan).map(|_| ()));
-    big.unwrap().join().unwrap().unwrap();
+    play_lands(&world, "30 Forest\n30 Hinterland Harbor", line.clone(), rx, stop);
     let s = line.seen.lock().unwrap();
     assert!(s.wrong.is_empty(), "{}", s.wrong.join("\n\n"));
     assert!(s.undone && s.made >= 3, "made {}", s.made);
