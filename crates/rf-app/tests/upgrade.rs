@@ -41,22 +41,27 @@ fn deck(kind: &str, format: &str, main: &[&str], commander: &[&str]) -> Draft {
 }
 
 #[test]
-fn command_tower_is_not_a_modern_card_whatever_the_site_says() {
+fn the_sites_legality_is_not_ours() {
     let Some(w) = world() else { return };
-    let d = deck("duel", "Modern", &["Monastery Swiftspear"], &[]);
-    let ok = ours(&w, &d);
-    // the site calls it legal in Modern; the sets of Modern have no Command Tower
-    assert_eq!(ok("Command Tower"), None);
-    // a card of Modern is let through, by the name RustyForge has for it
-    assert_eq!(ok("rabbit battery").as_deref(), Some("Rabbit Battery"));
-    // a banned card, and a card that is not a card
-    assert_eq!(ok("Ponder"), None);
-    assert_eq!(ok("No Such Card Anywhere"), None);
-    // the same answer from the site, cut down
+    // The site calls Command Tower legal in Modern. Forge's own data does too (it is in the Brawl decks of Throne of
+    // Eldraine, a set of Modern), so there the answer is Forge's, whatever it is: it must be what the format says
+    let modern = deck("duel", "Modern", &["Monastery Swiftspear"], &[]);
+    let says = w.format("Modern").is_some_and(|f| f.allows(&w.cards, "Command Tower"));
+    assert_eq!(ours(&w, &modern)("Command Tower").is_some(), says);
+    // but in Standard, which has no set that prints it, the site's answer is cut
+    let standard = deck("duel", "Standard", &["Monastery Swiftspear"], &[]);
+    assert_eq!(ours(&w, &standard)("Command Tower"), None);
     let reply = json!({ "results": [{ "card": { "id": "b", "name": "Monastery Swiftspear" }, "upgrades": [
         { "name": "Command Tower", "tier": "strictly_better" }, { "name": "Rabbit Battery", "tier": "strictly_better" } ] }] });
-    let found = pick(&reply, &["Monastery Swiftspear".to_owned()], &ours(&w, &d));
-    assert_eq!(found[0].ups, vec![("Rabbit Battery".to_owned(), 's')]);
+    let found = pick(&reply, &["Monastery Swiftspear".to_owned()], &ours(&w, &standard));
+    assert!(found.iter().all(|f| f.ups.iter().all(|(n, _)| n != "Command Tower")));
+    // a card of Modern is let through, by the name RustyForge has for it
+    let ok = ours(&w, &modern);
+    assert_eq!(ok("rabbit battery").as_deref(), Some("Rabbit Battery"));
+    // a card that no set of Modern prints, a banned one, and a card that is not a card
+    assert_eq!(ok("Library of Alexandria"), None);
+    assert_eq!(ok("Ponder"), None);
+    assert_eq!(ok("No Such Card Anywhere"), None);
     // in a Commander deck it is a legal card
     let cmd = deck("commander", "", &["Sol Ring"], &["Edgar Markov"]);
     assert_eq!(ours(&w, &cmd)("Command Tower").as_deref(), Some("Command Tower"));
