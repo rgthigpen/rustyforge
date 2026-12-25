@@ -389,3 +389,21 @@ SVar:OppDraw:DB$ ChoosePlayer | Defined$ You | Choices$ Player.Opponent | Choice
 SVar:DBDraw:DB$ Draw | Defined$ ChosenPlayer | SubAbility$ DBExile
 SVar:DBExile:DB$ ChangeZone | Defined$ Targeted | Origin$ Battlefield | Destination$ Exile
 SVar:AltCostPaid:Count$AltCost.1.0
+
+Name:Phyrexian Tower
+ManaCost:no cost
+Types:Legendary Land
+A:AB$ Mana | Cost$ T | Produced$ C | SpellDescription$ Add {C}.
+A:AB$ Mana | Cost$ T Sac<1/Creature> | Produced$ B | Amount$ 2 | SpellDescription$ Add {B}{B}.
+Oracle:{T}: Add {C}.\n{T}, Sacrifice a creature: Add {B}{B}.
+
+Name:Eight Mana Brute
+ManaCost:6 B B
+Types:Creature Horror
+PT:8/8
+Oracle:
+
+Name:Watery Grave
+ManaCost:no cost
+Types:Land Island Swamp
+Oracle:({T}: Add {U} or {B}.)\nAs Watery Grave enters, you may pay 2 life. If you don't, it enters tapped.

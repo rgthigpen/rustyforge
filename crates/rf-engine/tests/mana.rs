@@ -525,3 +525,25 @@ fn a_copy_knows_what_the_spell_was_cast_for() {
     p.run(1);
     assert_eq!(p.game.player(YOU).hand.len(), before + 2, "{}", p.log());
 }
+
+#[test]
+fn a_mana_ability_that_sacrifices_is_not_used_when_the_cost_is_paid_without_it() {
+    // 6BB with Phyrexian Tower out: {C} from the Tower pays for generic mana, and nothing is sacrificed for {B}{B}
+    // the Tower is first in the order the planner tries sources, and the Graves make {B} just as well
+    let mut p = with(&[
+        "Phyrexian Tower",
+        "Watery Grave",
+        "Watery Grave",
+        "Karplusan Forest",
+        "Karplusan Forest",
+        "Karplusan Forest",
+        "Karplusan Forest",
+        "Karplusan Forest",
+    ]);
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Eight Mana Brute"]);
+    p.moves(ME, &["cast Eight Mana Brute"]);
+    p.run(1);
+    assert_eq!(p.zone(bears), Zone::Battlefield, "{}", p.log());
+    assert!(p.board(ME).contains(&"Eight Mana Brute"), "{}", p.log());
+}

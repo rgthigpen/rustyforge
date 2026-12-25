@@ -65,6 +65,8 @@ window.Raise = (() => {
   function look(again) {
     const hit = mouse && !mouse.down ? document.elementFromPoint(mouse.x, mouse.y)?.closest(".card") : null;
     if (!hit || !stage.contains(hit) || hit.closest(".closeup")) { if (on) lower(true); return; }
+    // the card whose ways to act are open is not enlarged over them
+    if (hit.classList.contains("look-target") && stage.querySelector(".ways")) { if (on) lower(); return; }
     if (hit !== on || again) raise(hit);
   }
 

@@ -254,10 +254,24 @@
     // paying by hand: what makes mana is lit, and a click taps it
     if (a.asks === "PayMana") {
       const byCard = new Map();
-      for (const c of a.choices) if (c.card != null && c.kind === "mana" && !byCard.has(c.card)) byCard.set(c.card, c);
+      for (const c of a.choices) {
+        if (c.card == null || c.kind !== "mana") continue;
+        if (!byCard.has(c.card)) byCard.set(c.card, []);
+        byCard.get(c.card).push(c);
+      }
       for (const id of byCard.keys()) out.lit.set(id, "usable");
+      if (ui.ways != null) out.lit.set(ui.ways, "target");
       if (a.source?.id != null) out.lit.set(a.source.id, "target");
-      out.onCard = (id) => (byCard.has(id) ? () => reply([byCard.get(id).i]) : null);
+      // one way to make mana taps it; with several, the person picks, as Java's `InputPayMana.onCardSelected` asks
+      out.onCard = (id) => {
+        const list = byCard.get(id);
+        if (!list) return null;
+        return () => {
+          if (list.length === 1) return reply([list[0].i]);
+          ui.ways = ui.ways === id ? null : id;
+          draw();
+        };
+      };
       // one's own life total pays two life for a Phyrexian symbol, if that is offered. Java: `onPlayerSelected`
       const life = a.choices.find((c) => c.kind === "life");
       if (life) {
@@ -1221,18 +1235,18 @@
     return [box];
   }
 
-  // the ways a card can be played or used, next to it
+  // the ways a card can be played or used, next to it; over the enlarged card that the mouse is on (#raised, 5000)
   function waysOf(ctx) {
     const a = ui.ask;
-    if (ui.ways == null || !a?.priority) return [];
-    const list = a.choices.filter((c) => c.card === ui.ways && c.kind !== "pass");
+    if (ui.ways == null || !(a?.priority || a?.asks === "PayMana")) return [];
+    const list = a.choices.filter((c) => c.card === ui.ways && (a.priority ? c.kind !== "pass" : c.kind === "mana"));
     if (!list.length) return [];
     const [x, y] = ctx.at.get(ui.ways) ?? [1100, 560];
     // over a card in the hand, which is lifted; beside one on the table
     const low = y > 640;
     const left = low ? x - 70 : x + 52;
     const top = low ? 652 - list.length * 33 : Math.max(8, y - list.length * 17);
-    const box = el("div", "ways", { left: px(Math.min(left, 1440 - 330)), top: px(top), zIndex: 1450 });
+    const box = el("div", "ways", { left: px(Math.min(left, 1440 - 330)), top: px(top), zIndex: 5100 });
     for (const c of list) {
       const b = el("button", "way can");
       b.append(rich(c.way ?? c.text, 22));

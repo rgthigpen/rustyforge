@@ -990,6 +990,9 @@ fn price(a: &Activated) -> u8 {
     a.cost.parts.iter().map(part).chain(a.effect.chain().map(hurts)).max().unwrap_or(0)
 }
 
+/// The price of a way that gives something up for its mana, which cannot be used again.
+const COSTLY: u8 = 3;
+
 fn most(w: &Way) -> i32 {
     w.outputs.iter().map(|o| o.len() as i32).max().unwrap_or(0)
 }
@@ -1268,47 +1271,54 @@ impl Search<'_> {
             }
         }
         let sources = self.sources;
-        let mut tried: Vec<&[Way]> = Vec::new();
-        for (i, source) in sources.iter().enumerate() {
-            // identical sources fail identically
-            if self.used[i] || tried.contains(&&source.ways[..]) {
-                continue;
-            }
-            tried.push(&source.ways);
-            for (j, way) in source.ways.iter().enumerate() {
-                if way.owed.is_some() || !self.usable(way.flags, need.stage) || need.snow && way.flags & SNOW == 0 {
+        // what gives something up for its mana (a sacrifice) comes last, as in Java's `sortManaAbilities`
+        for costly in [false, true] {
+            let mut tried: Vec<&[Way]> = Vec::new();
+            for (i, source) in sources.iter().enumerate() {
+                // identical sources fail identically
+                if self.used[i] || tried.contains(&&source.ways[..]) {
                     continue;
                 }
-                for (o, output) in way.outputs.iter().enumerate() {
-                    if !output.iter().any(|k| need.paid_by(*k, way.flags) != 0) {
+                tried.push(&source.ways);
+                for (j, way) in source.ways.iter().enumerate() {
+                    if way.owed.is_some()
+                        || (way.price >= COSTLY) != costly
+                        || !self.usable(way.flags, need.stage)
+                        || need.snow && way.flags & SNOW == 0
+                    {
                         continue;
                     }
-                    let mut seen = 0;
-                    for (nth, kinds) in output.iter().enumerate() {
-                        let pays =
-                            |k: &usize| need.paid_by(*kinds, way.flags) & (1 << k) != 0 && state.is_new(need, *k);
-                        for kind in (0..6).filter(pays) {
-                            if seen & (1 << kind) != 0 {
-                                continue;
+                    for (o, output) in way.outputs.iter().enumerate() {
+                        if !output.iter().any(|k| need.paid_by(*k, way.flags) != 0) {
+                            continue;
+                        }
+                        let mut seen = 0;
+                        for (nth, kinds) in output.iter().enumerate() {
+                            let pays =
+                                |k: &usize| need.paid_by(*kinds, way.flags) & (1 << k) != 0 && state.is_new(need, *k);
+                            for kind in (0..6).filter(pays) {
+                                if seen & (1 << kind) != 0 {
+                                    continue;
+                                }
+                                seen |= 1 << kind;
+                                let mut next = state.clone();
+                                self.used[i] = true;
+                                self.add(&mut next, i, j, o, 0);
+                                let at = kind + KINDS * way.flags;
+                                if kinds.count_ones() == 1 {
+                                    next.pools[0][at] -= 1;
+                                } else {
+                                    let pick = self.picks.len() - 1;
+                                    next.open.retain(|o| (o.3, o.4) != (pick, nth));
+                                    self.picks[pick].made[nth] = 1 << kind;
+                                }
+                                next.pay(need, kind, way.flags);
+                                if let Some(done) = self.solve(rest, next) {
+                                    return Some(done);
+                                }
+                                self.picks.pop();
+                                self.used[i] = false;
                             }
-                            seen |= 1 << kind;
-                            let mut next = state.clone();
-                            self.used[i] = true;
-                            self.add(&mut next, i, j, o, 0);
-                            let at = kind + KINDS * way.flags;
-                            if kinds.count_ones() == 1 {
-                                next.pools[0][at] -= 1;
-                            } else {
-                                let pick = self.picks.len() - 1;
-                                next.open.retain(|o| (o.3, o.4) != (pick, nth));
-                                self.picks[pick].made[nth] = 1 << kind;
-                            }
-                            next.pay(need, kind, way.flags);
-                            if let Some(done) = self.solve(rest, next) {
-                                return Some(done);
-                            }
-                            self.picks.pop();
-                            self.used[i] = false;
                         }
                     }
                 }
@@ -1392,12 +1402,20 @@ impl Search<'_> {
     fn one_more(&mut self, state: &mut State, stage: usize) -> bool {
         // what is left over here can still pay later
         let wanted = state.generic[stage..].iter().sum::<i32>();
+        let pays = |w: &Way| w.owed.is_none() && w.flags & COLORED_ONLY == 0 && self.usable(w.flags, stage);
+        // Java sorts a mana ability that gives something up (a sacrifice, a discard) behind the ones that can be used
+        // again (`ComputerUtilMana.sortManaAbilities`): while what can be used again is enough, what costs a permanent
+        // is left alone. Otherwise it is the way to the mana that is missing, as it always was
+        let free = |w: &&Way| pays(w) && w.price < COSTLY;
+        let most_free = |s: &Source| s.ways.iter().filter(free).map(most).max().unwrap_or(0);
+        let enough =
+            self.sources.iter().enumerate().filter(|(i, _)| !self.used[*i]).map(|(_, s)| most_free(s)).sum::<i32>()
+                >= wanted;
         for (i, source) in self.sources.iter().enumerate() {
             if self.used[i] {
                 continue;
             }
-            let pays = |w: &Way| w.owed.is_none() && w.flags & COLORED_ONLY == 0 && self.usable(w.flags, stage);
-            let ways = source.ways.iter().enumerate().filter(|(_, w)| pays(w));
+            let ways = source.ways.iter().enumerate().filter(|(_, w)| if enough { free(w) } else { pays(w) });
             let best = ways.min_by_key(|(_, w)| {
                 let n = most(w);
                 (if n >= wanted { n - wanted } else { 100 + wanted - n }, w.price)
