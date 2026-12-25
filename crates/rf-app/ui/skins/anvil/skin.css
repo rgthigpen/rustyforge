@@ -155,7 +155,6 @@ select.plain option { background: #1b1d20; color: var(--ink); }
 .spread-title { color: var(--ink); text-shadow: var(--shadow); }
 .spread-where { font-family: var(--gothic); color: var(--gold); text-shadow: var(--shadow); }
 .place { font-family: var(--gothic); color: var(--ink-soft); text-shadow: var(--engraved); }
-.order-number { font-family: var(--gothic); font-weight: 800; color: var(--gold); -webkit-text-stroke: 8px var(--black); paint-order: stroke fill; }
 .under { font-family: var(--face); color: var(--ink-soft); text-shadow: 0 1px 2px #000, 0 0 4px #000; }
 .spread-name { font-family: var(--gothic); color: var(--ink-soft); text-shadow: var(--engraved); }
 .spread-name:hover, .spread-name.on { color: var(--gold); }

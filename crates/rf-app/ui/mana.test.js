@@ -38,6 +38,9 @@ assert.deepStrictEqual(ways(lines([{ i: 0, kind: "activate", way: "{1} Draw" }, 
 const q = [{ i: 0, text: "green" }, { i: 1, text: "colorless" }];
 assert.deepStrictEqual(ways(asked(q)), ["Add {G}", "Add {C}"]);
 assert.ok(isKind("blue") && !isKind("Flying") && !isKind("toString"));
+// the color a mana ability chooses comes with a capital
+assert.ok(isKind("Blue"));
+assert.deepStrictEqual(ways(asked([{ i: 0, text: "White" }])), ["Add {W}"]);
 
 // the menu stays on the table and off its card: at the right edge, at the bottom, over the hand
 const menu = { w: 120, h: 170 };
@@ -48,5 +51,14 @@ for (const card of [{ x: 300, y: 500, w: 90, h: 126 }, { x: 1400, y: 640, w: 90,
   assert.ok(at.left >= 8 && at.left + menu.w <= 1432 && at.top >= 8 && at.top + menu.h <= 892, JSON.stringify([card, at]));
   assert.ok(!covers(card, at), JSON.stringify([card, at]));
 }
+
+// the menu keeps off what is written beside its card, on the other side if need be
+const words = { left: 910, top: 380, w: 320, h: 190 };
+const beside = { x: 850, y: 500, w: 90, h: 126 };
+const at = place(beside, menu, [words]);
+assert.ok(at.left + menu.w <= beside.x - beside.w / 2, JSON.stringify(at));
+// with no side free it goes over the card
+const both = place(beside, menu, [words, { left: 600, top: 380, w: 180, h: 190 }]);
+assert.ok(both.top + menu.h <= beside.y - beside.h / 2, JSON.stringify(both));
 
 console.log("mana: ok");

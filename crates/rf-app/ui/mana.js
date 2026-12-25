@@ -19,18 +19,27 @@ window.Mana = (() => {
   }
 
   // the lines of the question which kind of mana to make
-  const asked = (choices) => choices.map((c) => ({ i: c.i, way: `Add {${SYMBOL[c.text] ?? "C"}}`, title: c.text }));
+  const asked = (choices) => choices.map((c) => ({ i: c.i, way: `Add {${SYMBOL[c.text.toLowerCase()] ?? "C"}}`, title: c.text }));
 
-  const isKind = (text) => Object.hasOwn(SYMBOL, text);
+  const isKind = (text) => Object.hasOwn(SYMBOL, text.toLowerCase());
+
+  const over = (at, menu, r) => at.left < r.left + r.w && at.left + menu.w > r.left && at.top < r.top + r.h && at.top + menu.h > r.top;
 
   // where a menu of this size goes: beside its card (`card`: the middle and how wide and high it shows), to the right
-  // if there is room, else to the left; over a card in the hand, which is low. All of it stays on the table
-  function place(card, menu) {
+  // if there is room, else to the left; over a card in the hand, which is low. All of it stays on the table, and where it
+  // can be it keeps off what is written (`keep`, as rectangles): then on the other side, over the card or under it
+  function place(card, menu, keep = []) {
     const within = (v, most) => Math.max(EDGE, Math.min(v, most - EDGE));
-    if (card.y > 700) return { left: within(card.x - menu.w / 2, W - menu.w), top: within(Math.min(card.y - card.h / 2, H - 250) - menu.h - 8, H - menu.h) };
-    const right = card.x + card.w / 2 + 6;
-    const left = right + menu.w <= W - EDGE ? right : card.x - card.w / 2 - 6 - menu.w;
-    return { left: within(left, W - menu.w), top: within(card.y - menu.h / 2, H - menu.h) };
+    const x = (left) => within(left, W - menu.w), y = (top) => within(top, H - menu.h);
+    const middle = x(card.x - menu.w / 2);
+    const above = { left: middle, top: y(Math.min(card.y - card.h / 2, H - 250) - menu.h - 8) };
+    const below = { left: middle, top: y(card.y + card.h / 2 + 8) };
+    const right = card.x + card.w / 2 + 6, left = card.x - card.w / 2 - 6 - menu.w;
+    const side = (l) => ({ left: x(l), top: y(card.y - menu.h / 2) });
+    const sides = right + menu.w <= W - EDGE ? [side(right), side(left)] : [side(left)];
+    const all = card.y > 700 ? [above] : [...sides, above, below];
+    const self = { left: card.x - card.w / 2, top: card.y - card.h / 2, w: card.w, h: card.h };
+    return all.find((at) => ![self, ...keep].some((r) => over(at, menu, r))) ?? all[0];
   }
 
   return { lines, asked, isKind, place };

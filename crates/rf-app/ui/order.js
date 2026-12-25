@@ -1,11 +1,16 @@
 "use strict";
-// The window for ordering triggers and copies, and for choosing which replacement effect applies first: a steel plate
-// over a dark scrim, with the effects as their cards, fanned like a stack. Triggers and copies are dragged (or moved
-// with the arrow keys) into the order they go on the stack; replacements are only clicked.
+// The window for putting things in order, and for choosing which replacement effect applies first: a steel plate over a
+// dark scrim, with the effects or cards as their cards, fanned like a stack. They are dragged (or moved with the arrow
+// keys) into their order; replacements are only clicked.
 //
-// The order is kept as a list of the choices' numbers, left to right. The engine's answer to `OrderTriggers` and
-// `OrderCopies` is the order they go on the stack, first to last, which is the same list: the leftmost goes on the
-// stack first and resolves last, the rightmost goes on last and resolves first.
+// The order is kept as a list of the choices' numbers, left to right, and that list is the answer. What the left end is
+// differs from question to question (`ENDS`):
+//   OrderTriggers, OrderCopies  the order they go on the stack: the left one resolves last
+//   ScryTop                     the order on top of the library: the left one is the top card
+//   Bottom                      they go under the library one after the other: the right one is the bottom card
+//   OpeningHand                 the order they are used in
+//   Arrange                     the order they are moved in; where to is not said by the question (top or bottom of a
+//                               library, a graveyard, or only the order things are done in), so the ends say no more
 window.Order = (() => {
   const { el, px } = window.Table;
   const W = 1440, PLATE = { x: 90, y: 90, w: 1260, h: 720 }, AREA = 1100, SIZE = 220;
@@ -33,17 +38,30 @@ window.Order = (() => {
   // what is sent to the engine for an order on the screen: the numbers of the choices, left to right
   const answer = (list) => list.slice();
 
+  // for each question: the title, what the ends are, and the button
+  const ENDS = {
+    OrderTriggers: ["Order your triggers", "resolves last", "resolves first", "Stack them"],
+    OrderCopies: ["Order the copies", "resolves last", "resolves first", "Stack them"],
+    ScryTop: ["Order the top of your library", "Top", "Bottom", "Done"],
+    Bottom: ["Order for the bottom", "Top", "Bottom", "Bottom them"],
+    OpeningHand: ["Order of use", "First", "Last", "Use them"],
+    Arrange: ["Put away in order", "First", "Last", "Done"],
+  };
+
   // ---- the window -----------------------------------------------------------------------------------------------
 
   // one list per question, kept while the page draws again
   const kept = { ask: null, list: [], focus: null };
 
-  // `o`: the question, the board's picture of a card, a choice's face, and what to do to answer and to draw again
+  // `o`: the question, the board's picture of a card, a choice's face, and what to do to answer, to draw again and, where
+  // the cards were picked first, to go back to picking
   function view(o) {
     const a = o.ask;
     const pick = a.asks === "Replacement";
     if (kept.ask !== a) Object.assign(kept, { ask: a, list: a.choices.map((c) => c.i), focus: null });
     const n = a.choices.length;
+    const [heading, first, last, done] = ENDS[a.asks] ?? ["Which applies first"];
+    const choice = (i) => a.choices.find((c) => c.i === i);
     const G = geometry(n, !pick);
     const x0 = PLATE.x + (PLATE.w - G.total) / 2, y0 = PLATE.y + 180;
     const H = Math.round(G.size * 1.4);
@@ -57,8 +75,7 @@ window.Order = (() => {
     const inner = el("div", "inner", { position: "absolute", left: "0px", top: "0px", width: px(W), height: "900px" });
     veil.append(inner);
     const from = a.source?.name ? ` (${a.source.name})` : "";
-    const title = pick ? "Which applies first" : a.asks === "OrderCopies" ? "Order the copies" : "Order your triggers";
-    inner.append(el("h2", "dk-adv-title", { position: "absolute", left: px(PLATE.x + 44), top: px(PLATE.y + 24), margin: "0", fontSize: "50px" }, title + from));
+    inner.append(el("h2", "dk-adv-title", { position: "absolute", left: px(PLATE.x + 44), top: px(PLATE.y + 24), margin: "0", fontSize: "50px" }, heading + from));
 
     // which event the replacement effects are about, engraved over the cards
     if (pick && a.about) {
@@ -66,16 +83,15 @@ window.Order = (() => {
       inner.append(el("div", "dk-adv-label order-about", { position: "absolute", left: px(PLATE.x + 44), top: px(PLATE.y + 118), width: px(PLATE.w - 88), fontSize: "30px", textAlign: "left" }, text));
     }
 
-    // which end resolves first, engraved over the cards
+    // which end is which, engraved over the cards
     if (!pick) {
       const left = x0, right = x0 + G.total;
       const bar = (label, align, x, w) => el("div", "dk-adv-label order-end", { position: "absolute", left: px(x), top: px(PLATE.y + 118), width: px(w), fontSize: "26px", textAlign: align }, label);
-      inner.append(bar("resolves last", "left", left, 300), bar("resolves first", "right", right - 300, 300));
+      inner.append(bar(first, "left", left, 300), bar(last, "right", right - 300, 300));
       inner.append(el("div", "order-rule", { position: "absolute", left: px(left), top: px(PLATE.y + 160), width: px(G.total) }));
     }
 
     const ctx = { layer: inner, at: new Map(), lit: new Map(), marks: new Map(), tips: new Map(), picture: o.picture, onCard: null };
-    const choice = (i) => a.choices[i];
     const parts = new Map();
     const place = (i, slot, lift) => {
       const p = parts.get(i), left = x0 + slot * G.step;
@@ -112,7 +128,7 @@ window.Order = (() => {
       const p = parts.get(i);
       place(i, slot, false);
       const name = p.c.what ? `${o.faceOf(p.c)?.name ?? "Card"}: ${p.c.what}` : (o.faceOf(p.c)?.name ?? p.c.text ?? "choice");
-      p.card.setAttribute("aria-label", pick ? `${name}. Choose to apply first` : `${name}. Place ${slot + 1} of ${n}, ${slot === n - 1 ? "resolves first" : slot === 0 ? "resolves last" : "in between"}. Arrow keys move it`);
+      p.card.setAttribute("aria-label", pick ? `${name}. Choose to apply first` : `${name}. Place ${slot + 1} of ${n}, ${slot === n - 1 ? last : slot === 0 ? first : "in between"}. Arrow keys move it`);
       p.card.classList.add("can");
       if (kept.focus === i) setTimeout(() => p.card.focus(), 0);
       if (pick) {
@@ -181,15 +197,22 @@ window.Order = (() => {
     });
 
     if (!pick) {
-      const f = window.Skin.fit("Stack them", 54);
+      const f = window.Skin.fit(done, 54);
       const go = el("button", "billet", { position: "absolute", left: px(PLATE.x + PLATE.w - 44 - f.w), top: px(PLATE.y + PLATE.h - 40 - f.h), width: px(f.w), height: px(f.h), fontSize: "54px", lineHeight: px(f.h) });
       go.insertAdjacentHTML("beforeend", window.Skin.billet(f.w, f.h));
-      go.append(el("span", null, null, "Stack them"));
+      go.append(el("span", null, null, done));
+      // Enter presses it for the cards of a library or a hand; the stack is only stacked by the button itself
+      if (!["OrderTriggers", "OrderCopies"].includes(a.asks)) go.classList.add("enter");
       go.onclick = () => o.reply(answer(kept.list));
       inner.append(go);
+      if (o.back) {
+        const back = el("button", "second", { position: "absolute", left: px(PLATE.x + 44), top: px(PLATE.y + PLATE.h - 80), right: "auto", bottom: "auto", width: "auto" }, "Back");
+        back.onclick = () => o.back();
+        inner.append(back);
+      }
     }
     return veil;
   }
 
-  return { view, geometry, slotAt, moved, answer };
+  return { ENDS, view, geometry, slotAt, moved, answer };
 })();

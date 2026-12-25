@@ -721,7 +721,8 @@ impl Counter {
         let (mut to, mut bottom) = (self.to, self.bottom);
         if !self.places.is_empty() && g.can_be_countered(spell) {
             let choices = self.places.iter().map(|(name, ..)| Choice::Text(name.clone())).collect();
-            let picked = g.ask(io, ctx.you, Question::Choose(Wanted::Type), Some(spell.id), choices, 1, 1)?;
+            let (question, words) = (Question::Choose(Wanted::Type), Some("Put it where?".to_owned()));
+            let picked = g.ask_about(io, ctx.you, question, Some(spell.id), choices, 1, 1, words)?;
             (to, bottom) = picked.first().map_or((to, bottom), |i| (self.places[*i].1, self.places[*i].2));
         }
         let mut how = Arrival { position: if bottom { -1 } else { 0 }, ..Arrival::default() };

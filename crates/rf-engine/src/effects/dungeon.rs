@@ -123,7 +123,8 @@ impl Act for Venture {
                     }
                     let choices = self.dungeons.iter().map(|d| Choice::Text(d.name.clone())).collect();
                     let source = Some(ctx.source.obj.id);
-                    let picked = g.ask(io, p, Question::Choose(Wanted::Name), source, choices, 1, 1)?;
+                    let (question, words) = (Question::Choose(Wanted::Name), Some("Enter which dungeon?".to_owned()));
+                    let picked = g.ask_about(io, p, question, source, choices, 1, 1, words)?;
                     let Some(i) = picked.first() else { continue };
                     let id = g.create(Arc::clone(&self.dungeons[*i]), p, Zone::Nowhere, false);
                     g.card_mut(id).zone = Zone::Command;

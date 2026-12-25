@@ -72,7 +72,10 @@ impl Lower<'_> {
         let taps = c.has(CostKind::Tap);
         let untaps = c.has(CostKind::Untap);
         for part in &c.parts {
-            out.parts.extend(self.part(part, taps, untaps)?);
+            if let Some(mut lowered) = self.part(part, taps, untaps)? {
+                lowered.said = crate::describe::said(part);
+                out.parts.push(lowered);
+            }
         }
         out.sort();
         Ok(out)
@@ -220,7 +223,7 @@ impl Lower<'_> {
             return Ok(Cost { mana_of: Some((self.defined(of)?, 0)), with_x: true, ..Cost::default() });
         }
         if text == "LifeTotalHalfUp" {
-            return Ok(Cost::of(vec![Part { pay: Pay::HalfLife, amount: Amount::Fixed(1) }]));
+            return Ok(Cost::of(vec![Part { pay: Pay::HalfLife, amount: Amount::Fixed(1), said: Default::default() }]));
         }
         if text != "X" && self.face.svars.get(text).is_some() {
             let x = self.amount(text).map_err(|e| format!("cost unless {e}"))?;
@@ -361,12 +364,16 @@ impl Lower<'_> {
                 let text = part.arg(1).unwrap_or_default();
                 if let Some(text) = text.strip_suffix(".sharesCreatureTypeWith") {
                     let pay = Pay::TapAlike { what: self.filter(&list(text))?, source_too: !taps };
-                    return Ok(Some(Part { pay, amount: amount()? }));
+                    return Ok(Some(Part { pay, amount: amount()?, said: Default::default() }));
                 }
                 if let Some((text, power)) = text.split_once("+withTotalPowerGE") {
                     let what = self.filter(&list(text))?;
                     let pay = Pay::TapOthers { what, source_too: !taps, power: true };
-                    return Ok(Some(Part { pay, amount: Amount::Fixed(power.parse().map_err(|_| missing())?) }));
+                    return Ok(Some(Part {
+                        pay,
+                        amount: Amount::Fixed(power.parse().map_err(|_| missing())?),
+                        said: Default::default(),
+                    }));
                 }
                 Pay::TapOthers { what: self.filter(&list(text))?, source_too: !taps, power: false }
             }
@@ -376,7 +383,11 @@ impl Lower<'_> {
             CostKind::Sacrifice => {
                 if part.arg(0) == Some("All") {
                     let What::Cards(f) = what()? else { return Err("cost Sac All".to_owned()) };
-                    return Ok(Some(Part { pay: Pay::SacrificeAll(f), amount: Amount::Fixed(1) }));
+                    return Ok(Some(Part {
+                        pay: Pay::SacrificeAll(f),
+                        amount: Amount::Fixed(1),
+                        said: Default::default(),
+                    }));
                 }
                 Pay::Sacrifice(what()?)
             }
@@ -390,7 +401,11 @@ impl Lower<'_> {
             CostKind::ExileFromGrave if part.arg(1).is_some_and(|t| t.contains("+withTotalCMCGE")) => {
                 let (text, least) = part.arg(1).and_then(|t| t.split_once("+withTotalCMCGE")).ok_or_else(missing)?;
                 let amount = Amount::Fixed(least.parse().map_err(|_| missing())?);
-                return Ok(Some(Part { pay: Pay::ExileWorth(self.filter(&list(text))?), amount }));
+                return Ok(Some(Part {
+                    pay: Pay::ExileWorth(self.filter(&list(text))?),
+                    amount,
+                    said: Default::default(),
+                }));
             }
             CostKind::ExileFromGrave => exile(vec![Zone::Graveyard], Owners::Payer)?,
             CostKind::ExileFromTop => exile(vec![Zone::Library], Owners::Payer)?,
@@ -436,7 +451,11 @@ impl Lower<'_> {
                                 Measure::Sum(Stat::Counters(kind.clone())),
                             )),
                         }));
-                        return Ok(Some(Part { pay: Pay::Counters(Some(kind), what), amount: all }));
+                        return Ok(Some(Part {
+                            pay: Pay::Counters(Some(kind), what),
+                            amount: all,
+                            said: Default::default(),
+                        }));
                     }
                     _ => Pay::Counters(kind, what),
                 }
@@ -474,7 +493,7 @@ impl Lower<'_> {
             _ => return Err(missing()),
         };
         // `Discard<0/Hand>` and `Discard<1/Hand>` are the same
-        Ok(Some(Part { pay, amount: amount()? }))
+        Ok(Some(Part { pay, amount: amount()?, said: Default::default() }))
     }
 
     /// Whether an effect or one that follows it moves a card to or from a library, whatever happens in

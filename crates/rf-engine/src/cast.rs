@@ -600,7 +600,8 @@ impl Game {
             let its_own = self.full_cost(id, &a.cost);
             let text = |c: &Cost| if its_own.as_deref() == Some(c) { &a.cost_text } else { "another cost" };
             let choices = costs.iter().map(|c| Choice::Text(text(c).to_owned())).collect();
-            let picked = self.ask(io, p, Question::AbilityCost, Some(id), choices, 1, 1)?;
+            let words = lines(costs.iter());
+            let picked = self.ask_about(io, p, Question::AbilityCost, Some(id), choices, 1, 1, words)?;
             return Ok(picked.first().map(|i| costs.swap_remove(*i)));
         }
         Ok(costs.pop())
@@ -757,7 +758,8 @@ impl Game {
             let n = if *extra == Extra::CasualtyX {
                 // a number is as good as another if the same creatures can be sacrificed
                 let choices: Vec<_> = (0..=MOST_X).filter(|n| *n == 0 || can(*n)).map(Choice::Number).collect();
-                let picked = self.ask(io, p, Question::Times(*extra), id, choices.clone(), 1, 1)?;
+                let words = said_cost(&rules.optional[i].1);
+                let picked = self.ask_about(io, p, Question::Times(*extra), id, choices.clone(), 1, 1, words)?;
                 match picked.first().map(|i| &choices[*i]) {
                     Some(Choice::Number(n)) => *n,
                     _ => 0,
@@ -765,11 +767,15 @@ impl Game {
             } else if extra.repeats() {
                 let choices: Vec<_> =
                     std::iter::once(0).chain((1..=MOST_X).take_while(|n| can(*n))).map(Choice::Number).collect();
-                self.ask(io, p, Question::Times(*extra), id, choices, 1, 1)?.first().map_or(0, |i| *i as i32)
+                let words = said_cost(&rules.optional[i].1);
+                let picked = self.ask_about(io, p, Question::Times(*extra), id, choices, 1, 1, words)?;
+                picked.first().map_or(0, |i| *i as i32)
             } else {
+                let words = said_cost(&rules.optional[i].1);
                 before
                     + i32::from(
-                        must == Some(*extra) || can(before + 1) && self.ask_yes(io, p, Question::Extra(*extra), id)?,
+                        must == Some(*extra)
+                            || can(before + 1) && self.ask_yes_about(io, p, Question::Extra(*extra), id, words)?,
                     )
             };
             ctx.extras = ctx.extras.with(*extra, n);
@@ -782,7 +788,8 @@ impl Game {
         let all: Vec<_> = costs.into_iter().zip(&rules.one_of).collect();
         let open: Vec<_> = all.iter().filter(open).collect();
         let choices = open.iter().map(|(_, (text, _))| Choice::Text(text.clone())).collect();
-        let picked = self.ask(io, p, Question::OneCost, id, choices, 1, 1)?;
+        let words = lines(open.iter().map(|(_, (_, more))| more));
+        let picked = self.ask_about(io, p, Question::OneCost, id, choices, 1, 1, words)?;
         Ok(picked.first().map(|i| open[*i].0.clone()))
     }
 
@@ -857,7 +864,9 @@ impl Game {
             };
             let open: Vec<_> = (0..=most).filter(able).collect();
             let choices = open.iter().copied().map(Choice::Number).collect();
-            let Some(i) = self.ask(io, p, Question::Times(this), Some(id), choices, 1, 1)?.first().copied() else {
+            let words = rules.announced_words.get(i).cloned().flatten();
+            let asked = self.ask_about(io, p, Question::Times(this), Some(id), choices, 1, 1, words)?;
+            let Some(i) = asked.first().copied() else {
                 return Ok(false);
             };
             ctx.extras = ctx.extras.with(this, open[i]);
@@ -1929,6 +1938,15 @@ fn spell_costs(listed: &CardRules, rules: &CardRules, way: Way, extras: Extras, 
 }
 
 /// With everything on the list that makes a spell cost less.
+fn said_cost(cost: &Cost) -> Option<String> {
+    crate::describe::cost_words(cost, &|_| None)
+}
+
+/// The words of several costs, a line each, empty for one that has none.
+fn lines<'a>(costs: impl Iterator<Item = &'a Cost>) -> Option<String> {
+    Some(costs.map(|c| said_cost(c).unwrap_or_default()).collect::<Vec<_>>().join("\n"))
+}
+
 fn all_discounts(extras: Extras, list: &[(Extra, Cost)]) -> Extras {
     let less = list.iter().filter(|(e, _)| matches!(e, Extra::Reduce(_)));
     less.fold(extras, |all, (e, _)| all.with(*e, all.get(*e) + 1))

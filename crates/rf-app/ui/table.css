@@ -121,7 +121,6 @@ body[data-sick=marked] .card .sickmark { display: block; }
 .spread-name { font-size: 34px; text-align: center !important; }
 .spread-layer { left: 0; top: 0; width: 1440px; height: 900px; pointer-events: none; }
 .spread-layer > * { pointer-events: auto; }
-.order-number { position: absolute; left: -14px; top: -20px; line-height: 1; pointer-events: none; }
 .under { position: absolute; text-align: center; white-space: normal; line-height: 1.15; pointer-events: none; }
 .lines { display: flex; flex-direction: column; gap: 10px; }
 .lines.many-lines { display: block; columns: 3; column-gap: 28px; }
@@ -129,7 +128,7 @@ body[data-sick=marked] .card .sickmark { display: block; }
 .line { font-size: 27px; font-weight: 600; text-align: left; white-space: normal; padding: 2px 6px !important; }
 .find { width: 520px; height: 60px; border: 0; padding: 0 4px; background: transparent; font-size: 36px; outline: none; }
 
-/* the window that orders triggers and copies, or picks the replacement that applies first (order.js) */
+/* the window that puts things in order, or picks the replacement that applies first (order.js) */
 .order-window .order-card { cursor: grab; touch-action: none; transition: left .18s ease, top .12s ease; }
 .order-window .order-card.can:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
 .order-window .order-cap { text-align: left; white-space: normal; line-height: 1.15; pointer-events: none; transition: left .18s ease; }

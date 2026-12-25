@@ -517,6 +517,7 @@ impl<'a> Lower<'a> {
             extra_cost: Cost::default(),
             optional: Vec::new(),
             announced: Vec::new(),
+            announced_words: Vec::new(),
             chooses: None,
             one_of: Vec::new(),
             gift: None,
@@ -689,6 +690,16 @@ impl<'a> Lower<'a> {
                 Amount::Math(Box::new(value), std::iter::once(MathOp::NotNegative).chain(sign).collect())
             }
         })
+    }
+
+    /// The question about an announced number: what is paid that often, or else what the script calls it.
+    fn how_many(&self, name: &str, title: Option<&str>) -> Option<String> {
+        let often = self.face.statics.iter().find(|s| s.params.get("Amount") == Some(name));
+        let cost = often.and_then(|s| s.params.get("Cost")).and_then(|c| rf_cards::mana::ManaCost::parse(c).ok());
+        match cost {
+            Some(cost) => Some(format!("How many times to pay {cost}?")),
+            None => title.map(|t| format!("{}?", crate::describe::capital(t.trim_end_matches(['.', '?'])))),
+        }
     }
 
     /// The numbers besides X that its player names before they cast the spell.
@@ -3291,8 +3302,8 @@ impl<'a> Lower<'a> {
     fn spell_cost(self, a: &Ability, r: &Reader<'_>, rules: &mut CardRules) -> Lowered<()> {
         rules.chooses = self.chosen_first(r)?;
         if !self.announced().is_empty() {
-            // only the words of the question
-            r.get("AnnounceTitle");
+            let title = r.get("AnnounceTitle");
+            rules.announced_words = self.announced().iter().map(|name| self.how_many(name, title)).collect();
             let most = r.get("AnnounceMax").map(|n| self.amount(n)).transpose()?;
             rules.announced = vec![most; self.announced().len()];
         }

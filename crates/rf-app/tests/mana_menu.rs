@@ -93,6 +93,8 @@ fn the_other_questions_that_make_mana_say_so() {
         view::ask(&game, &d, None)
     };
     assert_eq!(asked(Some(FOR_MANA))["mana"], true);
+    // what the color is for is not the words of the question
+    assert_eq!(asked(Some(FOR_MANA))["question"], "Choose a color (Hinterland Harbor)");
     assert_eq!(asked(None)["mana"], Value::Null);
     // an effect that has the player of a land use it: the abilities of one land, with their lines
     let d = decision(Question::Choose(Wanted::Ability), harbor, vec![Choice::MakeMana(harbor, 0)]);

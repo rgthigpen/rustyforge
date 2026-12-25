@@ -5,7 +5,7 @@
 use rf_cards::CoreType;
 use rf_cards::mana::Colors;
 use rf_engine::decide::{Choice, FOR_MANA, Wanted};
-use rf_engine::describe::{choice, own_words, question};
+use rf_engine::describe::{choice, extra_button, own_words, question, short_cost, shown};
 use rf_engine::rules::{Amount, CounterKind, Face, Kw, Op, Pay, Phase, Special, Way, What, Zone};
 use rf_engine::state::{CardId, StackItem, Target};
 use rf_engine::{Decision, Game, PlayerId, Question};
@@ -72,6 +72,14 @@ impl<'a> Eyes<'a> {
             (c.whole.name == name || c.printed.name == name || c.rules.name == name)
                 && (c.owner == self.me || c.token || self.knows(CardId(i as u32)))
         })
+    }
+
+    /// Words with the name of the card they are about, for a player who may know it.
+    fn named_in(&self, words: String, id: Option<CardId>) -> String {
+        match id.filter(|id| self.knows(*id)) {
+            Some(id) => own_words(&words, self.game.name(id)),
+            None => words.replace("CARDNAME", "this card"),
+        }
     }
 
     fn shown(&self, id: CardId) -> bool {
@@ -672,7 +680,7 @@ fn ask_in(eyes: &Eyes, d: &Decision, refusal: Option<String>) -> Value {
         .enumerate()
         .filter(|(i, c)| listed(c) || (blank && *i < d.min.max(1)))
         .map(|(i, c)| {
-            let mut text = choice(game, c);
+            let mut text = shown(game, d, i, c);
             // the script's CARDNAME is the card's name, as it is for the player who may see the card
             if let Some(src) = d.source.filter(|id| eyes.knows(*id)) {
                 text = own_words(&text, game.name(src));
@@ -748,21 +756,33 @@ fn ask_in(eyes: &Eyes, d: &Decision, refusal: Option<String>) -> Value {
     // what kind of question, such as `Attack`, for the window to name its buttons
     let kind: String = format!("{:?}", d.question).chars().take_while(char::is_ascii_alphanumeric).collect();
     let mut extra = Map::new();
-    match &d.question {
-        // what kind of thing an effect asks for
-        Question::Choose(wanted) => {
-            extra.insert("wanted".into(), json!(format!("{wanted:?}")));
-            // the color of mana that is about to be made: asked as any choice of mana is
-            if *wanted == Wanted::Colors && d.about.as_deref() == Some(FOR_MANA) {
-                extra.insert("mana".into(), json!(true));
-            }
+    // what kind of thing an effect asks for
+    if let Question::Choose(wanted) = &d.question {
+        extra.insert("wanted".into(), json!(format!("{wanted:?}")));
+        // the color of mana that is about to be made: asked as any choice of mana is
+        if *wanted == Wanted::Colors && d.about.as_deref() == Some(FOR_MANA) {
+            extra.insert("mana".into(), json!(true));
         }
+    }
+    match &d.question {
         // whether the ones on top go to the bottom of the library or into the graveyard
         Question::Surveil | Question::ScryBottom => {
             extra.insert("away".into(), json!(if d.question == Question::Surveil { "graveyard" } else { "bottom" }));
         }
+        // the words of the button that pays it
         Question::Extra(e) | Question::Times(e) => {
-            extra.insert("extra".into(), json!(words(&format!("{e:?}"))));
+            extra.insert("extra".into(), json!(eyes.named_in(extra_button(*e, d.about.as_deref()), d.source)));
+        }
+        Question::PayUnless { .. } => {
+            if let Some(cost) = d.about.as_deref().map(short_cost) {
+                extra.insert("cost".into(), json!(eyes.named_in(cost, d.source)));
+            }
+        }
+        // entering a dungeon or ignoring a roll is not naming a card: the button says which it is
+        Question::Choose(Wanted::Name) => {
+            if let Some(verb) = d.about.as_deref().and_then(|a| a.split(' ').next()) {
+                extra.insert("verb".into(), json!(verb));
+            }
         }
         Question::MoreMana { usual } => {
             extra.insert("usual".into(), json!(usual));
@@ -879,8 +899,9 @@ fn interchangeable(eyes: &Eyes, choices: &[Choice]) -> bool {
 fn words_of(game: &Game, d: &Decision) -> String {
     let Question::Choose(wanted) = &d.question else { return question(game, d) };
     let what = match wanted {
-        // words for what the choice is for, such as the left pile of Raging River
-        Wanted::Objects => d.about.as_deref().unwrap_or("Choose"),
+        // words for what the choice is for, such as the left pile of Raging River or which dungeon to enter
+        _ if d.about.as_deref().is_some_and(|a| a != FOR_MANA) => d.about.as_deref().unwrap_or_default(),
+        Wanted::Objects => "Choose",
         Wanted::Number => "Choose a number",
         Wanted::Type => "Choose a type",
         Wanted::Counter => "Choose a kind of counter",

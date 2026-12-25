@@ -703,7 +703,7 @@ window.Table = (() => {
     const step = Math.min(35, n > 1 ? 300 / (n - 1) : 35);
     const label = (y, who, what) => {
       // at most as wide as the room that the opponent's stops leave it; a long aim is cut with dots
-      const e = el("div", "word", { right: px(208), left: "auto", top: px(y + 3), height: "30px", maxWidth: "190px", display: "flex", gap: "9px", fontSize: "21px", fontWeight: 600, zIndex: 760 });
+      const e = el("div", "word stack-word", { right: px(208), left: "auto", top: px(y + 3), height: "30px", maxWidth: "190px", display: "flex", gap: "9px", fontSize: "21px", fontWeight: 600, zIndex: 760 });
       e.append(el("span", null, { color: "var(--ink-dim)", flex: "none" }, who), el("span", null, { color: "var(--gold)", minWidth: "0", overflow: "hidden", textOverflow: "ellipsis" }, what));
       ctx.layer.append(e);
     };
@@ -738,7 +738,7 @@ window.Table = (() => {
       label(y, name(res.who), aims.length ? "resolving, at " + aims.join(", ") : "resolving");
       // what it does, beside it: small, a few lines
       if (res.text) {
-        const said = el("div", "word resolving-text", { right: px(208), left: "auto", top: px(y + 40), width: "190px", whiteSpace: "normal", fontSize: "17px", lineHeight: "20px", display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: "3", overflow: "hidden", zIndex: 760, textAlign: "right" }, res.text);
+        const said = el("div", "word stack-word resolving-text", { right: px(208), left: "auto", top: px(y + 40), width: "190px", whiteSpace: "normal", fontSize: "17px", lineHeight: "20px", display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: "3", overflow: "hidden", zIndex: 760, textAlign: "right" }, res.text);
         said.title = res.text;
         ctx.layer.append(said);
       }
