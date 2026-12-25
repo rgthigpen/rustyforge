@@ -276,6 +276,13 @@ fn choices_start_with_a_capital() {
 fn what_one_would_pay() {
     with_cards(|world| {
         let mut t = Table::new(world);
+        t.field(ME, &["Mountain", "Mountain", "Raging Goblin", "Raging Goblin"]);
+        t.hand(&["Burn Trail"]);
+        let asked = t.run(&["Cast Burn Trail", "you"]);
+        let cost = "tap 2 untapped creatures you control that share a color with it";
+        assert_eq!(of(&asked, "Extra")["question"], format!("Also pay for Conspire: {cost}? (Burn Trail)"));
+
+        let mut t = Table::new(world);
         t.field(ME, &["Plains", "Island"]);
         let bears = t.field(YOU, &["Grizzly Bears"])[0];
         t.game.card_mut(bears).tapped = true;

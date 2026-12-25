@@ -214,9 +214,9 @@ fn part_words(part: &Part, n: Option<i32>) -> Option<String> {
                 _ => format!("exile {}{place}", some_cards()?),
             }
         }
-        Pay::TapOthers { power: false, .. } => format!("tap {} you control", counted(&untapped(noun?), n)),
+        Pay::TapOthers { power: false, .. } => format!("tap {}", yours(&counted(&untapped(noun?), n))),
         Pay::TapOthers { power: true, .. } => {
-            format!("tap {} you control with total power {count} or greater", plural(&untapped(noun?)))
+            format!("tap {} with total power {count} or greater", yours(&plural(&untapped(noun?))))
         }
         Pay::Counters(kind, what) => {
             let kind =
@@ -285,6 +285,15 @@ fn untapped(noun: &str) -> String {
     }
 }
 
+/// "2 untapped creatures you control that share a color with it".
+fn yours(what: &str) -> String {
+    if what.contains("you control") {
+        return what.to_owned();
+    }
+    let (head, rest) = what.split_at(what.find(" that ").unwrap_or(what.len()));
+    format!("{head} you control{rest}")
+}
+
 /// A card in a hand or graveyard is "a creature card".
 fn as_card(noun: &str) -> String {
     if noun.split([' ', ',']).any(|w| w == "card" || w == "cards") {
@@ -312,6 +321,8 @@ pub(crate) fn said(part: &CostPart) -> Said {
         CostKind::Draw => part.arg(1).filter(|who| *who == "You").map(|_| "you".to_owned()),
         _ => part.arg(at).and_then(|kind| {
             let told = part.arg(at + 1).filter(|d| !d.is_empty() && *d != "other" && !d.contains("NICKNAME"));
+            // the power they need together is said with the verb
+            let kind = kind.split_once("+withTotalPowerGE").map_or(kind, |(of, _)| of);
             told.map_or_else(|| noun_of(kind), |d| Some(d.to_owned()))
         }),
     };
