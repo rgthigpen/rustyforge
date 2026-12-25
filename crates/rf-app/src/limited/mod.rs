@@ -15,6 +15,7 @@ pub mod hub;
 pub mod java;
 pub mod own;
 pub mod packs;
+pub mod pods;
 pub mod products;
 pub mod rank;
 pub mod rounds;

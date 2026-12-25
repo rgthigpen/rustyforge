@@ -433,6 +433,7 @@ window.Limited = (() => {
 
   function drawRounds(stage) {
     const v = m.rounds;
+    if (v?.pods) { drawTables(stage); return; }
     slab(stage, crackPts(470, 40), v ? (v.over ? 1500 : COLUMNS[Math.min(2, v.round - 1)] + 200) : 0);
     const layer = el("div", "layer menus lm");
     stage.append(layer);
@@ -468,6 +469,76 @@ window.Limited = (() => {
     standings(layer, v);
     layer.append(button("Back", 22, 838, "corner", back));
     if (m.status) layer.append(word(m.status, 260, 846, "ember small"));
+  }
+
+  // ---- the tables of a Commander draft -------------------------------------------------------------------------------
+
+  // the three rounds along the crack, the tables of each over it, your table under it, and the points
+  function drawTables(stage) {
+    const v = m.rounds;
+    slab(stage, crackPts(470, 40), v.over ? 1500 : COLUMNS[Math.min(2, v.round - 1)] + 200);
+    const layer = el("div", "layer menus lm");
+    stage.append(layer);
+    layer.append(el("h2", "engraved lm-heading lm-start", { left: "50px", top: "34px" }, full(v)));
+    const at = (x) => { const [c, k] = window.Skin.lines.crack(470, 40 / 1440, 1440); return c - x * k; };
+    COLUMNS.forEach((x, i) => {
+      const r = i + 1, now = !v.over && r === v.round, past = r < v.round || (v.over && r <= v.round);
+      layer.append(el("div", "mword lm-round" + (now ? " now" : past ? " past" : ""), { left: px(x), top: px(at(x) + (now ? 20 : 26)), fontSize: px(now ? 54 : 34), transform: `rotate(${-1.6 * window.Skin.lines.lean}deg)` }, `Round ${r}`));
+    });
+    // each round's tables over it: with the points that were won where the game is played
+    v.rounds.forEach((r, i) => {
+      let y = 116;
+      for (const t of r.tables) {
+        t.seats.forEach((seat, k) => {
+          layer.append(el("div", "mword lm-seatname" + (seat === 0 ? " me won" : t.done ? " won" : ""), { left: px(COLUMNS[i]), top: px(y) }, v.seats[seat]));
+          if (t.done) {
+            const hot = window.Lead.lit(t, k);
+            const d = el("div", "lm-stud pts" + (hot ? " hot" : ""), { left: px(COLUMNS[i] + 150), top: px(y + 2), width: "26px", height: "26px", lineHeight: "26px" }, String(t.points[k]));
+            d.setAttribute("role", "img");
+            d.setAttribute("aria-label", window.Lead.points(t.points[k]));
+            layer.append(d);
+          }
+          y += 36;
+        });
+        y += 22;
+      }
+    });
+    if (v.over) finish(layer, v); else yourTable(layer, v);
+    // where everybody stands
+    layer.append(word("points", 930, 560, "lm-note"));
+    v.standings.forEach((s, i) => {
+      layer.append(el("div", "mword lm-stand" + (s.seat === 0 ? " me" : ""), { left: "932px", top: px(590 + i * 30) }, s.name));
+      layer.append(el("div", "mword lm-stand rec" + (s.seat === 0 ? " me" : ""), { left: "1030px", top: px(590 + i * 30) }, String(s.points)));
+    });
+    layer.append(button("Back", 22, 838, "corner", back));
+    if (m.status) layer.append(word(m.status, 260, 846, "ember small"));
+  }
+
+  // the table that you play: everybody at it with the commander or two of their deck, and their points so far
+  function yourTable(layer, v) {
+    const mine = v.mine, t = mine && v.rounds[v.round - 1]?.tables[mine.table];
+    if (!t) return;
+    layer.append(word("your table", 64, 548, "lm-note"));
+    const step = t.seats.length > 3 ? 214 : 280;
+    t.seats.forEach((seat, i) => {
+      const x = 70 + i * step, me = seat === 0;
+      (v.commanders[seat] ?? []).forEach((c, j) => {
+        const e = window.Table.card({ name: c.name, cost: c.cost, types: c.types, colors: c.colors, img: c.img }, 112, { x: x + j * 34, y: 576 + j * 14, turn: j ? 5 : -3, upright: true, bare: true }, ctxOf(layer));
+        e.classList.add("dk-card");
+      });
+      layer.append(el("div", me ? "engraved lm-tablename" : "mword lm-tablename", { left: px(x), top: "752px" }, v.seats[seat]));
+      layer.append(word(window.Lead.points(v.standings.find((s) => s.seat === seat)?.points ?? 0), x + 2, 800, "lm-note"));
+    });
+    const wait = v.waiting > 0;
+    if (mine.done) {
+      if (wait) layer.append(word(`waiting for ${v.waiting} ${v.waiting === 1 ? "table" : "tables"}`, 1160, 800, "lm-note wait"));
+      const b = billet("Next round", 1120, 660, 280, 66, nextRound);
+      if (wait) { b.disabled = true; b.classList.add("not-yet"); }
+      layer.append(b);
+    } else {
+      layer.append(billet(v.paused ? "Resume" : "Play", 1120, 660, 280, 78, play));
+      layer.append(link("Change deck", 1166, 770, 24, { click: () => build(v.id, true) }));
+    }
   }
 
   // you, and who sits across: the deck's best card, its colors, a way to change the deck

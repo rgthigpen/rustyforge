@@ -85,6 +85,22 @@ impl Choices {
     }
 }
 
+impl Lead {
+    /// The cards that lead, the commander first.
+    pub fn cards(&self) -> Vec<Card> {
+        self.commander.iter().chain(&self.partner).cloned().collect()
+    }
+
+    /// A lead of up to two cards, the first the commander.
+    pub fn of(cards: &[Card]) -> Self {
+        Self { commander: cards.first().cloned(), partner: cards.get(1).cloned() }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.commander.is_none()
+    }
+}
+
 impl Limited {
     /// Whether an edition is a Commander draft, and what it says. Java: `CardEdition.getDraftType` and
     /// `getDraftOptions`.
@@ -156,13 +172,88 @@ impl Limited {
         self.world.cards.get(&c.name)
     }
 
-    fn identity(&self, c: &Card) -> Colors {
+    pub(crate) fn identity(&self, c: &Card) -> Colors {
         self.rules_of(c).map_or(Colors::NONE, |r| r.identity)
     }
 
     /// `CommanderDraftUtil.getCommanderColorIdentity`.
     pub fn commander_identity(&self, commanders: &[Card]) -> Colors {
         Colors(commanders.iter().fold(0, |m, c| m | self.identity(c).0))
+    }
+
+    /// A person's click on the crown of a card: if the card leads, it stops; else if exactly one card leads and the two
+    /// may lead together, it becomes the partner; otherwise it becomes the only commander. A card that may not lead
+    /// changes nothing. The app's own (Forge's draft screen picks a commander by another way).
+    pub fn toggle_lead(&self, pool: &[Card], lead: &Lead, card: &Card) -> Lead {
+        let leads = |l: &Lead, name: &str| l.cards().iter().any(|c| c.name == name);
+        if leads(lead, &card.name) {
+            let rest: Vec<Card> = lead.cards().into_iter().filter(|c| c.name != card.name).collect();
+            return Lead::of(&rest);
+        }
+        let choices = self.commander_choices(pool);
+        let Some(me) = choices.leaders.iter().find(|l| l.card.name == card.name) else { return lead.clone() };
+        let card = me.card.clone();
+        if let (Some(first), None) = (&lead.commander, &lead.partner)
+            && let Some(by) = choices.leaders.iter().find(|l| l.card.name == first.name)
+            && by.partners.iter().any(|p| p.card.name == card.name)
+        {
+            return Lead { commander: Some(first.clone()), partner: Some(card) };
+        }
+        Lead { commander: Some(card), partner: None }
+    }
+
+    /// Which cards the colours of the commanders do not hold, by name: those of `deck` as the deck rules judge them one
+    /// after the other (a colourless commander allows one kind of basic land, and one that adds a colour lets the first
+    /// cards that need it have it), and then those of `rest` (the pool or a pack), which have what is left. Java:
+    /// `DeckFormat.getCommanderConformanceProblem`.
+    pub fn outside_colors(&self, commanders: &[Card], deck: &[Card], rest: &[Card]) -> Vec<String> {
+        let rules: Vec<&std::sync::Arc<Rules>> = commanders.iter().filter_map(|c| self.rules_of(c)).collect();
+        let mut identity = rules.iter().fold(Colors::NONE, |m, c| m.union(c.identity));
+        let mut wild: usize = rules.iter().map(|c| usize::from(c.adds_wild_color())).sum();
+        let mut basics: Vec<&str> = Vec::new();
+        let mut out: Vec<String> = Vec::new();
+        for c in deck {
+            let Some(r) = self.rules_of(c) else { continue };
+            if identity == Colors::NONE && r.basic_land() {
+                if !basics.contains(&c.name.as_str()) {
+                    basics.push(&c.name);
+                }
+                if basics.len() < 2 {
+                    continue;
+                }
+            }
+            let missing = Colors(r.identity.0 & !identity.0).count() as usize;
+            if missing == 0 {
+                continue;
+            }
+            if missing <= wild {
+                wild -= missing;
+                identity = identity.union(r.identity);
+            } else {
+                out.push(c.name.clone());
+            }
+        }
+        for c in rest {
+            let Some(r) = self.rules_of(c) else { continue };
+            if Colors(r.identity.0 & !identity.0).count() as usize > wild {
+                out.push(c.name.clone());
+            }
+        }
+        out
+    }
+
+    /// Whether nothing more can be added to a lead: two cards, or one that has no partner in the pool.
+    pub fn lead_is_whole(&self, pool: &[Card], lead: &Lead) -> bool {
+        match (&lead.commander, &lead.partner) {
+            (Some(_), Some(_)) => true,
+            (Some(first), None) => self
+                .commander_choices(pool)
+                .leaders
+                .iter()
+                .find(|l| l.card.name == first.name)
+                .is_none_or(|l| l.partners.is_empty()),
+            _ => false,
+        }
     }
 
     /// Who may lead a deck, for a pool: the commanders in it and the free ones, and with whom each may, as the deck
@@ -434,16 +525,23 @@ pub fn is_commander_draft_deck(deck: &Deck) -> bool {
     deck.meta("Tags").is_some_and(|t| t.split(',').any(|t| t.trim() == "CommanderDraft")) || !deck.commander.is_empty()
 }
 
-/// A game of Commander between computers, one deck each, to its end (`Some(i)` if the player of the `i`th deck won), as
-/// `LimitedMatch` plays a Commander draft deck: with Commander's rules, 40 life and the commander in the command zone.
-/// Nobody wins a game that is not over after `turns`; the computers do not play ahead.
+/// How a game of a table went: who won it (if anybody did), and the points of each player, in the order of the decks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PodGame {
+    pub winner: Option<usize>,
+    pub points: Vec<u32>,
+}
+
+/// A game of Commander between computers, one deck each, to its end, as `LimitedMatch` plays a Commander draft deck:
+/// with Commander's rules, 40 life and the commander in the command zone. A game that is not over after `turns` is
+/// ranked as it stands (`pods::points_of`); the computers do not play ahead. `None` if it was stopped.
 pub fn play_pod(
     world: &World,
     players: &[(String, &Built)],
     seed: i64,
     turns: u32,
     stop: &AtomicBool,
-) -> Result<Option<usize>, String> {
+) -> Result<Option<PodGame>, String> {
     let decks: Vec<(String, Deck)> =
         players.iter().map(|(name, built)| (name.clone(), deck_of(&format!("{name}'s deck"), built))).collect();
     let mut game = crate::setup::game(&world.library, Kind::Commander, decks, &world.cards, seed, false, false)?;
@@ -453,8 +551,10 @@ pub fn play_pod(
     if stop.load(Ordering::SeqCst) {
         return Ok(None);
     }
-    match game.play(&mut agents, turns).map_err(|e| format!("{e:?}"))? {
-        Outcome::Finished(Some(p)) => Ok(Some(usize::from(p.0))),
-        _ => Ok(None),
-    }
+    let outcome = game.play(&mut agents, turns).map_err(|e| format!("{e:?}"))?;
+    let winner = match outcome {
+        Outcome::Finished(Some(p)) => Some(usize::from(p.0)),
+        _ => None,
+    };
+    Ok(Some(PodGame { winner, points: super::pods::points_of(&game) }))
 }

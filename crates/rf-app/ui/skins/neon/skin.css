@@ -125,6 +125,14 @@ body { background: var(--room); color: var(--ink); font-family: var(--face); }
 .handle .grip { fill: #120d2c; stroke: #2de2ff; }
 .handle .rim { fill: none; stroke: rgba(125, 249, 255, .4); }
 .handle .arrow { fill: none; stroke: #7df9ff; }
+.crown { display: block; overflow: visible; filter: drop-shadow(0 2px 2px #000); }
+.crown .disc { fill: #151233; stroke: #07060f; }
+.crown .cr { fill: #5f6a96; stroke: #07060f; }
+.crown.on { filter: drop-shadow(0 0 8px rgba(255, 42, 138, .95)); }
+.crown.on .disc { fill: #ff6fb4; }
+.crown.on .cr { fill: #2a0420; }
+.dk-mark.m-crown:hover .crown .cr { fill: var(--gold); }
+.dk-mark.m-crown:hover .crown.on .cr { fill: #2a0420; }
 .dk-handle:hover .arrow { stroke: #fff; }
 
 .act, .billet { color: #fff; font-family: var(--gothic); font-weight: 800; letter-spacing: .06em; text-shadow: 0 0 3px rgba(255, 255, 255, .9), 0 0 10px #ff2a8a, 0 0 26px rgba(255, 42, 138, .7), 0 2px 3px #000; }
@@ -544,7 +552,7 @@ h2.lm-start { color: #aebbe0; }
 .dk-qwell.pool .dk-glass { top: 25px; }
 .billet.not-yet { opacity: .42; filter: grayscale(.5); }
 .lm-stud { background: #0c0a1d; box-shadow: inset 0 3px 5px #000, 0 1px 0 rgba(125, 249, 255, .14); color: #c3d0ee; font-family: var(--gothic); font-weight: 700; }
-.lm-stud.hot { background: radial-gradient(circle at 40% 35%, #ffffff, #ff6fb4 55%, #b0125f); box-shadow: 0 0 10px 3px rgba(255, 42, 138, .7), 0 0 0 2px #07060f; }
+.lm-stud.hot { background: radial-gradient(circle at 40% 35%, #ffffff, #ff6fb4 55%, #b0125f); box-shadow: 0 0 10px 3px rgba(255, 42, 138, .7), 0 0 0 2px #07060f; color: #2a0420; }
 .dk-part > .lm-stud:not(.small):not(.hot) { background: #19143a; box-shadow: 0 0 0 2px #07060f, 0 2px 3px rgba(0, 0, 0, .7); }
 .lm-title { font-family: var(--gothic); font-weight: 800; color: #f0f6ff; text-shadow: var(--engraved); }
 .lm-sub { color: #9ba8cf; font-weight: 600; text-shadow: var(--shadow); }
@@ -568,6 +576,7 @@ h2.lm-start { color: #aebbe0; }
 .lm-seatname.bye { color: var(--ink-faint); }
 .lm-me { color: #f0f6ff; }
 .lm-stand { color: #c3d0ee; font-weight: 600; text-shadow: var(--shadow); }
+.lm-tablename:not(.engraved) { color: #c3d0ee; font-family: var(--gothic); font-weight: 700; text-shadow: var(--shadow); }
 .lm-stand.rec { color: #9ba8cf; }
 .lm-stand.me { color: var(--gold); }
 

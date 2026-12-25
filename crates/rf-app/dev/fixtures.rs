@@ -139,6 +139,11 @@ fn main() {
     let out = PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| "crates/rf-app/dev/fixtures".to_owned()));
     let res = PathBuf::from(std::env::var_os("FORGE_RES").expect("FORGE_RES names Forge's res folder"));
     std::fs::create_dir_all(&out).expect("the fixture folder");
+    // `--commander` writes only the Commander draft's
+    if std::env::args().any(|a| a == "--commander") {
+        commander(&res, &out.with_file_name("limited"));
+        return;
+    }
     // `--limited` writes only draft and sealed
     if !std::env::args().any(|a| a == "--limited") {
         menus(&res, &out.with_file_name("menus"));
@@ -1262,7 +1267,230 @@ fn limited(res: &Path, out: &Path) {
     }
     write("rounds.json", &Value::Object(rounds));
     let _ = std::fs::remove_dir_all(&dir);
+    commander(res, out);
     eprintln!("draft and sealed fixtures in {}", out.display());
+}
+
+/// What the Commander draft's screens get from the app (`dev/limited/commander.json`, from the real code): a whole draft
+/// of Commander Legends where every pick is the first card (with the choice of commander at one pick, in each of its
+/// states), the pool that follows with the deck the computer would build, and the tables of eight, five and two drafters
+/// in each state.
+fn commander(res: &Path, out: &Path) {
+    use rf_app::limited::Limited;
+    use rf_app::limited::hub::Hub;
+    use rf_app::world::World;
+    std::fs::create_dir_all(out).expect("the folder for draft and sealed");
+    let world = Arc::new(World::load(res).expect("Forge's cards"));
+    let l = Arc::new(Limited::load(world, res));
+    let dir = std::env::temp_dir().join(format!("rustyforge-commander-fixtures-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let hub = Hub::new(Arc::clone(&l), dir.clone(), Box::new(|| {}));
+    hub.stop();
+    let id_of = |v: &Value| v["id"].as_str().expect("an id").to_owned();
+    let names_of = |v: &Value| -> Vec<String> {
+        v.as_array().expect("cards").iter().map(|c| c["name"].as_str().unwrap_or_default().to_owned()).collect()
+    };
+    const SET: &str = "set:CMR";
+    let mut cards = serde_json::Map::new();
+    let mut note = |list: &Value| {
+        for c in list.as_array().into_iter().flatten() {
+            cards.entry(c["name"].as_str().unwrap_or_default().to_owned()).or_insert_with(|| c.clone());
+        }
+    };
+    // the person takes a legendary creature when the pack has one, else the first card
+    let choice = |v: &Value| -> usize {
+        v["pack"]
+            .as_array()
+            .and_then(|p| p.iter().position(|c| c["types"].as_str().is_some_and(|t| t.contains("Legendary Creature"))))
+            .unwrap_or(0)
+    };
+    // a draft, and a pick of it where a commander and a partner for it are in the picks: the choice in each state
+    let showcase = |seed: i64| -> Option<(usize, serde_json::Map<String, Value>)> {
+        let mut view = hub.start(true, SET, None, 8, seed).expect("a draft");
+        let aid = id_of(&view);
+        let clear = || {
+            loop {
+                let led = names_of(&hub.open(&aid).expect("the draft")["commander"]["lead"]);
+                let Some(first) = led.first() else { break };
+                hub.lead(&aid, first, None).expect("a crown");
+            }
+        };
+        let mut at = 0;
+        while view["phase"] == "draft" && at < 50 {
+            let leads: Vec<String> = view["commander"]["leads"]
+                .as_array()
+                .expect("leads")
+                .iter()
+                .filter_map(|n| n.as_str().map(str::to_owned))
+                .filter(|n| n != "The Prismatic Piper")
+                .collect();
+            if at >= 30 {
+                for a in &leads {
+                    clear();
+                    if hub.lead(&aid, a, None).expect("a crown")["commander"]["whole"] != false {
+                        continue;
+                    }
+                    for b in leads.iter().filter(|b| *b != a) {
+                        clear();
+                        hub.lead(&aid, a, None).expect("a crown");
+                        let two = hub.lead(&aid, b, None).expect("a crown")["commander"].clone();
+                        if two["lead"].as_array().is_some_and(|l| l.len() == 2) {
+                            let mut states = serde_json::Map::new();
+                            clear();
+                            states.insert("none".to_owned(), hub.open(&aid).expect("the draft")["commander"].clone());
+                            states.insert("one".to_owned(), hub.lead(&aid, a, None).expect("one")["commander"].clone());
+                            states.insert("two".to_owned(), two);
+                            states.insert("a".to_owned(), json!(a));
+                            states.insert("b".to_owned(), json!(b));
+                            states.insert(
+                                "picks".to_owned(),
+                                json!(names_of(&hub.open(&aid).expect("the draft")["picks"])),
+                            );
+                            clear();
+                            return Some((at, states));
+                        }
+                    }
+                }
+                clear();
+            }
+            view = hub.pick(&aid, choice(&view)).expect("a pick");
+            at += 1;
+        }
+        None
+    };
+    let (seed, at, states) = (1..80)
+        .find_map(|seed| showcase(seed).map(|(at, states)| (seed, at, states)))
+        .expect("a draft with a commander and a partner for it among the picks");
+    eprintln!("Commander draft: seed {seed}, pick {at}");
+
+    // the whole draft of that seed, every pick the first card: the packs the person sees
+    let first = hub.start(true, SET, None, 8, seed).expect("a draft");
+    let id = id_of(&first);
+    let mut view = first.clone();
+    let mut packs = Vec::new();
+    while view["phase"] == "draft" {
+        note(&view["pack"]);
+        packs.push(json!({
+            "round": view["round"], "pick": view["pick"], "of": view["of"], "total": view["total"], "twice": view["twice"],
+            "direction": view["direction"], "pack": names_of(&view["pack"]),
+        }));
+        view = hub.pick(&id, choice(&view)).expect("a pick");
+    }
+    let picks_at = states["picks"].clone();
+    for key in ["none", "one", "two"] {
+        if let Some(s) = states.get(key) {
+            note(&s["lead"]);
+            if !s["free"].is_null() {
+                note(&json!([s["free"]]));
+            }
+        }
+    }
+    let draft = json!({
+        "id": id, "name": first["name"], "seats": first["seats"], "cards": cards, "packs": packs, "at": at,
+        "picksAt": picks_at, "states": states,
+    });
+
+    // the pool of the whole draft, the person leading with the commander that the computer would choose, and the deck
+    let pool_view = {
+        let mut v = hub.start(true, SET, None, 8, seed).expect("a draft");
+        let mut n = 0;
+        while v["phase"] == "draft" {
+            // the person's choice of commander and partner is made at the pick that the draft above stopped at
+            if n == at {
+                for name in [states["a"].as_str(), states["b"].as_str()].into_iter().flatten() {
+                    hub.lead(&id_of(&v), name, None).expect("a crown");
+                }
+            }
+            v = hub.pick(&id_of(&v), choice(&v)).expect("a pick");
+            n += 1;
+        }
+        v
+    };
+    let bid = id_of(&pool_view);
+    let data = hub.build(&bid).expect("the pool");
+    let suggested = hub.suggest(&bid).expect("a deck");
+    let checked = hub.check(&bid, &suggested).expect("a check");
+    let mut known = serde_json::Map::new();
+    let ev = events::load(&dir, &bid).expect("the event");
+    let mut all: Vec<rf_app::limited::packs::Card> = ev.seats[0].pool.clone();
+    for line in data["lands"].as_array().expect("lands") {
+        all.push(rf_app::limited::packs::Card {
+            name: line["name"].as_str().unwrap_or_default().to_owned(),
+            set: line["set"].as_str().unwrap_or_default().to_owned(),
+            number: line["art"].as_str().unwrap_or_default().trim_matches(['[', ']']).to_owned(),
+            foil: false,
+            rarity: 'L',
+            art: 1,
+        });
+    }
+    for c in &all {
+        known.entry(c.name.clone()).or_insert_with(|| hub.card_value(c, 0));
+    }
+    // what is outside the colors of the commander of the deck: the pool, and the basic lands
+    let mut full = suggested.clone();
+    full.side = ev.seats[0].pool.iter().map(|c| c.line(1)).collect();
+    let about = hub.check(&bid, &full).expect("a check");
+    let build = json!({
+        "data": data, "suggested": suggested, "checked": checked, "cards": known,
+        "outside": about["lead"]["outside"], "leads": about["lead"]["leads"], "free": about["lead"]["free"],
+        "lead": about["lead"]["lead"],
+    });
+
+    // the tables, in their states; the person has the most points at every table they play, the computers' go by seat
+    let mut rounds = serde_json::Map::new();
+    for (key, pod) in [("8", 8usize), ("5", 5), ("2", 2)] {
+        let mut v = hub.start(true, SET, None, pod, seed + 1).expect("a draft");
+        while v["phase"] == "draft" {
+            v = hub.pick(&id_of(&v), 0).expect("a pick");
+        }
+        let rid = id_of(&v);
+        let deck = hub.suggest(&rid).expect("a deck");
+        let mut states: Vec<(String, Value)> = vec![("1".to_owned(), hub.ready(&rid, &deck).expect("ready"))];
+        let computers = |round: usize, upto: usize| {
+            let ev = events::load(&dir, &rid).expect("the event");
+            let mut left = upto;
+            for (i, t) in ev.pods[round].tables.iter().enumerate() {
+                if t.done || t.place_of(0).is_some() {
+                    continue;
+                }
+                if left == 0 {
+                    break;
+                }
+                left -= 1;
+                let points: Vec<u32> =
+                    (0..t.seats.len() as u32).map(|k| (k + i as u32 + round as u32) % t.seats.len() as u32).collect();
+                hub.record_table(&rid, round, i, &points).expect("a result");
+            }
+        };
+        let mine = |round: usize| {
+            let setup = hub.table_setup(&rid).expect("a table");
+            let n = setup.players.len() as u32;
+            // you, then the others as they sit: the person wins in the first round, comes second in the second
+            let points: Vec<u32> = (0..n).map(|k| if round == 1 { (n - 1 + k) % n } else { n - 1 - k }).collect();
+            hub.record_table(&rid, setup.round, setup.table, &points).expect("a result");
+        };
+        mine(0);
+        states.push(("1b".to_owned(), hub.rounds(&rid).expect("rounds")));
+        computers(0, 9);
+        states.push(("1c".to_owned(), hub.rounds(&rid).expect("rounds")));
+        hub.next_round(&rid).expect("round two");
+        states.push(("2".to_owned(), hub.rounds(&rid).expect("rounds")));
+        mine(1);
+        computers(1, 9);
+        states.push(("2b".to_owned(), hub.rounds(&rid).expect("rounds")));
+        hub.next_round(&rid).expect("round three");
+        states.push(("3".to_owned(), hub.rounds(&rid).expect("rounds")));
+        mine(2);
+        computers(2, 9);
+        states.push(("over".to_owned(), hub.rounds(&rid).expect("rounds")));
+        for (name, v) in states {
+            rounds.insert(format!("{key}-{name}"), v);
+        }
+    }
+    std::fs::write(out.join("commander.json"), json!({ "draft": draft, "build": build, "rounds": rounds }).to_string())
+        .expect("a fixture");
+    let _ = std::fs::remove_dir_all(&dir);
+    eprintln!("Commander draft fixtures in {}", out.display());
 }
 
 /// The cube editor's: two of the person's own cubes (a copy of the 360 card Pauper cube, and a small one that cannot be

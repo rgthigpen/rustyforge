@@ -103,7 +103,7 @@ const fakeDocument = { createElement: () => ({ getContext: () => ({ measureText:
 // what to call a member with, to see that it draws: [arguments], by name
 const SAMPLES = {
   fit: [["Start", 40]], billet: [[], [100, 50]], arrow: [[[0, 0], [20, 10], [300, 200], 11, "hot"], [[0, 0], [20, 10], [300, 200], 11, "steel"]],
-  glass: [[26, "x", "left:1px"], [34]], ember: [["left:0px"]], next: [["left:0px"]], foil: [["ABC"], [null]], pack: [["#334455"]], avatar: [[40]], handle: [[true], [false]],
+  glass: [[26, "x", "left:1px"], [34]], ember: [["left:0px"]], next: [["left:0px"]], foil: [["ABC"], [null]], pack: [["#334455"]], avatar: [[40]], handle: [[true], [false]], crown: [[true], [false]],
 };
 const SLAB = { crack: [[0, 500], [700, 470], [1440, 520]], forks: [[[300, 480], [320, 300]]], plates: [{ pts: [[0, 0], [400, 0], [300, 480]], shade: 0.2 }], glows: [{ pts: [[0, 500], [300, 490]], w: 40, o: 0.5 }], warm: [[0, 500], [300, 490]], hot: [[0, 500], [200, 495]], white: [[0, 500], [100, 498]], sparks: [[100, 497, 3, true]] };
 const TABLE = () => ({ W: 1440, H: 900, crack: [[0, 450], [700, 430], [1440, 470]], crackY: () => 450, forks: [{ pts: [[300, 440], [320, 300]], active: true }], plates: [{ pts: [[0, 0], [400, 0], [300, 440]], active: true }, { pts: [[400, 0], [900, 0], [700, 430]] }], warm: 400, hot: 300 });

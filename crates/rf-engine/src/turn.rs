@@ -1080,6 +1080,7 @@ impl Game {
             }
         }
         self.check_over(io)?;
+        self.loss_checks += 1;
         Ok(changed)
     }
 
@@ -1291,6 +1292,7 @@ impl Game {
             if conceded { said } else { said.t(" the game") }
         });
         self.player_mut(p).lost = true;
+        self.losses.push((p, self.loss_checks));
         // what was there is known to what triggers, although the cards of that player leave at once
         let field: Vec<_> = self.battlefield.iter().map(|id| Thing::Card(self.snap(*id))).collect();
         let cause = Cause { player: Some(p), ..Cause::default() }.with(Key::Player, [Thing::Player(p)]);

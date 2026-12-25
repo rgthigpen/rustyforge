@@ -6,8 +6,10 @@ use std::path::{Path, PathBuf};
 
 use super::Limited;
 use super::build::Built;
+use super::commander::Lead;
 use super::draft::Draft;
 use super::packs::Card;
+use super::pods::PodRound;
 use super::products::Product;
 use super::rounds::{ROUNDS, Round};
 use super::sealed::Sealed;
@@ -48,6 +50,14 @@ pub struct Event {
     /// The rounds that were paired, the last one the round being played; none while the deck is not chosen.
     #[serde(default)]
     pub rounds: Vec<Round>,
+    /// A Commander draft: the rounds are played at tables of four instead (`pods.rs`), and the person's choice of
+    /// commander or two, from the draft, goes into the deck.
+    #[serde(default)]
+    pub commander: bool,
+    #[serde(default)]
+    pub lead: Lead,
+    #[serde(default)]
+    pub pods: Vec<PodRound>,
 }
 
 /// What a list of events shows.
@@ -86,6 +96,9 @@ impl Event {
             seats: Vec::new(),
             deck_name: String::new(),
             rounds: Vec::new(),
+            commander: draft.is_commander(),
+            lead: Lead::default(),
+            pods: Vec::new(),
         };
         event.update_draft(l, draft, only_playable)?;
         Ok(event)
@@ -98,11 +111,10 @@ impl Event {
             return Ok(());
         }
         let decks = draft.decks(l, only_playable, false)?;
-        let mut seats = vec![SeatRecord {
-            name: "You".to_owned(),
-            pool: draft.picks().to_vec(),
-            deck: draft.suggest_deck(l, only_playable)?,
-        }];
+        // a person builds their own Commander deck, round the commander that they chose
+        let deck = if draft.is_commander() { Built::default() } else { draft.suggest_deck(l, only_playable)? };
+        let mut seats = vec![SeatRecord { name: "You".to_owned(), pool: draft.picks().to_vec(), deck }];
+        self.lead = draft.lead(0).cloned().unwrap_or_default();
         for (i, deck) in decks.into_iter().enumerate() {
             let pool = draft.seat(i + 1).map(|(p, _)| p.to_vec()).unwrap_or_default();
             seats.push(SeatRecord { name: format!("Opponent {}", i + 1), pool, deck });
@@ -129,11 +141,24 @@ impl Event {
             seats,
             deck_name: String::new(),
             rounds: Vec::new(),
+            commander: false,
+            lead: Lead::default(),
+            pods: Vec::new(),
         }
+    }
+
+    /// Whether the deck is chosen and the rounds are going: the first round is paired.
+    pub fn started(&self) -> bool {
+        if self.commander { !self.pods.is_empty() } else { !self.rounds.is_empty() }
     }
 
     /// Whether all the rounds are paired and played.
     pub fn is_over(&self) -> bool {
+        if self.commander {
+            return self.draft.is_none()
+                && self.pods.len() >= ROUNDS
+                && self.pods.last().is_some_and(PodRound::all_done);
+        }
         self.draft.is_none() && self.rounds.len() >= ROUNDS && self.rounds.last().is_some_and(Round::all_done)
     }
 

@@ -222,6 +222,9 @@ ${rain.join("")}
   // the handle on the tube of the deck builder: a cut plate of glass with an arrow, down to pull the results over the deck and up to push them back
   const handle = (pulled) => `<svg width="84" height="44" viewBox="0 0 84 44" class="handle" aria-hidden="true"><path class="grip" d="M14 4H72L80 12V32L72 40H14L4 32V12Z" stroke-width="2.4" stroke-linejoin="round"></path><path class="rim" d="M16 8H68" stroke-width="1.6"></path><path class="arrow" d="${pulled ? "M28 28L42 16 56 28" : "M28 16L42 28 56 16"}" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"></path></svg>`;
 
+  // the crown on a card that may lead a Commander deck, a button's face; lit once the card leads
+  const crown = (on) => `<svg width="44" height="44" viewBox="0 0 44 44" class="crown${on ? " on" : ""}" aria-hidden="true"><circle class="disc" cx="22" cy="22" r="15" stroke-width="2.5"></circle><path class="cr" d="M13 28L12 16 18 21 22 13 26 21 32 16 31 28Z" stroke-width="1.2" stroke-linejoin="round"></path></svg>`;
+
   // the hourglass on a card that is not yet ready, in the box of the card's mark
   const hourglass = `<svg viewBox="0 0 30 30" width="100%" height="100%" aria-hidden="true"><path d="M10 8h10M10 22h10M11 8c0 5 8 5 8 7s-8 2-8 7M19 8c0 5-8 5-8 7s8 2 8 7" fill="none" stroke="#c9fbff" stroke-width="2" stroke-linecap="round"></path></svg>`;
 
@@ -265,5 +268,5 @@ ${rain.join("")}
   // the planar die, a cube showing one of its sides on the right face: the walk, the chaos spiral, or blank
   const die = (side) => `<svg viewBox="0 0 56 56" aria-hidden="true"><path d="M28 5L51 17 28 29 5 17Z" fill="#241a45" stroke="#7df9ff" stroke-width="2.5" stroke-linejoin="round"></path><path d="M5 17L28 29V53L5 41Z" fill="#120d24" stroke="#7df9ff" stroke-width="2.5" stroke-linejoin="round"></path><path d="M51 17L28 29V53L51 41Z" fill="#120d24" stroke="#7df9ff" stroke-width="2.5" stroke-linejoin="round"></path>${side === "Chaos" ? '<path d="M39 36c-2-4-7-3-7 1s6 5 8 1" fill="none" stroke="#ff4fd8" stroke-width="2.4" stroke-linecap="round"></path>' : side === "Planeswalk" ? '<path d="M39 28L43 36 39 44 35 36Z" fill="none" stroke="#7df9ff" stroke-width="2.2" stroke-linejoin="round"></path>' : '<circle cx="39.5" cy="36" r="2.4" fill="#7df9ff"></circle>'}<circle cx="16" cy="32" r="2" fill="#7df9ff"></circle><circle cx="28" cy="16.5" r="2" fill="#7df9ff"></circle></svg>`;
 
-  return { name: "neon", lines, table, slab, arrow, billet, fit, eye, handle, hourglass, planeIcon, tick, die, glass: lens, ember, next, shape, foil, pack, avatar };
+  return { name: "neon", lines, table, slab, arrow, billet, fit, eye, handle, crown, hourglass, planeIcon, tick, die, glass: lens, ember, next, shape, foil, pack, avatar };
 })();

@@ -45,6 +45,8 @@
 .lm-seatname.bye { font-size: 22px; }
 .lm-me { font-size: 60px; line-height: 1; white-space: nowrap; }
 .lm-stand { font-size: 24px; line-height: 1; white-space: nowrap; }
+.lm-tablename { font-size: 42px; line-height: 1; white-space: nowrap; }
+.lm-stud.pts { font-size: 17px; }
 .lm .billet > span, .dk-part > .billet > span { white-space: nowrap; }
 
 /* a mix: the place of each pack */

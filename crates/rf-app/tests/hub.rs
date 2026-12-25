@@ -303,3 +303,97 @@ fn a_match_between_computers_is_played() {
     eprintln!("{wins:?} in {:?}", started.elapsed());
     assert!(wins.contains(&2));
 }
+
+/// A Commander draft for `pod` drafters, picked to its end, the person leading with the first card that may.
+fn commander_ready(hub: &Arc<Hub>, pod: usize) -> Value {
+    let mut view = hub.start(true, "set:CMM", None, pod, 5).expect("a draft");
+    let id = view["id"].as_str().expect("an id").to_owned();
+    assert_eq!(view["phase"], "draft");
+    assert!(view["commander"]["free"].is_null() || view["commander"]["free"]["name"].is_string());
+    let mut picked = 0;
+    let mut crowned = false;
+    while view["phase"] == "draft" {
+        // two cards from a pack each time it comes
+        assert_eq!(
+            view["twice"],
+            view["pick"].as_u64().unwrap_or(0) % 2 == 1 && view["pack"].as_array().map_or(0, Vec::len) > 1
+        );
+        if !crowned
+            && let Some(first) = view["commander"]["leads"].as_array().and_then(|l| l.first()).and_then(Value::as_str)
+        {
+            let first = first.to_owned();
+            view = hub.lead(&id, &first, None).expect("a crown");
+            assert_eq!(view["commander"]["lead"][0]["name"], first.as_str());
+            crowned = true;
+        }
+        view = hub.pick(&id, 0).expect("a pick");
+        picked += 1;
+    }
+    assert_eq!(picked, 3 * 20, "three packs of twenty");
+    assert_eq!(view["phase"], "build");
+    view
+}
+
+#[test]
+fn a_commander_draft_goes_from_the_first_pick_through_three_rounds_at_tables() {
+    let dir = scratch("cmd");
+    let Some(hub) = hub_in(&dir, Arc::new(AtomicUsize::new(0))) else { return };
+    let built = commander_ready(&hub, 8);
+    let id = built["id"].as_str().expect("id").to_owned();
+    // the deck: the commander chosen in the draft is in the slots, and the computer builds round it
+    let data = hub.build(&id).expect("the pool");
+    assert_eq!(data["commander"], true);
+    let mine = draft_of(&data);
+    assert!(mine.main.is_empty());
+    let deck = hub.suggest(&id).expect("a deck");
+    assert!(!deck.commander.is_empty() && deck.commander.len() <= 2);
+    let checked = hub.check(&id, &deck).expect("a check");
+    assert_eq!(checked["lead"]["problem"], Value::Null, "{checked}");
+    assert!(checked["lead"]["outside"].as_array().is_some_and(Vec::is_empty));
+    // a deck without a commander is not ready, and one that is has its first round at two tables of four
+    let mut none = deck.clone();
+    none.commander.clear();
+    assert!(hub.ready(&id, &none).is_err());
+    let view = hub.ready(&id, &deck).expect("ready");
+    assert_eq!(view["pods"], true);
+    assert_eq!(view["round"], 1);
+    assert_eq!(view["rounds"][0]["tables"].as_array().map(Vec::len), Some(2));
+    assert_eq!(view["rounds"][0]["tables"][0]["seats"].as_array().map(Vec::len), Some(4));
+    assert_eq!(view["waiting"], 1);
+    assert_eq!(hub.open(&id).expect("open")["phase"], "rounds");
+    for round in 0..ROUNDS {
+        // the person's table: the person wins
+        let setup = hub.table_setup(&id).expect("a table");
+        assert_eq!(setup.players.len(), 4);
+        assert_eq!(setup.players[0].0, "You");
+        assert!(!setup.players[0].1.commander.is_empty());
+        hub.record_table(&id, setup.round, setup.table, &[3, 0, 1, 2]).expect("a result");
+        // the other table is played by the computers
+        let started = Instant::now();
+        while hub.rounds(&id).expect("rounds")["waiting"] != 0 && started.elapsed() < Duration::from_secs(600) {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        let view = hub.rounds(&id).expect("rounds");
+        assert_eq!(view["waiting"], 0, "the computers' table was played");
+        assert_eq!(view["allDone"], true);
+        let other = view["rounds"][round]["tables"]
+            .as_array()
+            .expect("tables")
+            .iter()
+            .find(|t| t["seats"].as_array().is_some_and(|s| !s.iter().any(|x| x == 0)))
+            .expect("a table without the person")
+            .clone();
+        let points: u64 = other["points"].as_array().expect("points").iter().filter_map(Value::as_u64).sum();
+        assert!(points <= 6, "a game of four gives at most 0 + 1 + 2 + 3: {other}");
+        if round + 1 < ROUNDS {
+            let next = hub.next_round(&id).expect("the next round");
+            assert_eq!(next["round"].as_u64(), Some(round as u64 + 2));
+            // everybody is reseated by points: the person won, so they sit at the first table
+            assert_eq!(next["rounds"][round + 1]["tables"][0]["seats"][0], 0);
+        } else {
+            assert_eq!(view["over"], true);
+        }
+    }
+    hub.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}

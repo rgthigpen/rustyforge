@@ -58,6 +58,9 @@ window.Decks = (() => {
 
   const drafting = () => s.lim?.kind === "draft";
   const building = () => s.lim?.kind === "build";
+  // a draft or a pool of Commander sets: its commander or two, and the crowns that choose them
+  const leading = () => (drafting() ? !!s.lim.ev.commander : building() && !!s.lim.commander);
+  const leadOf = () => (drafting() ? s.lim.ev.commander : s.view?.lead);
   const BASICS = ["Plains", "Island", "Swamp", "Mountain", "Forest"];
   const commanderKind = () => !s.lim && !s.cube && s.draft && s.draft.kind !== "duel" && s.draft.kind !== "ffa";
   const cubing = () => !!s.cube;
@@ -108,11 +111,15 @@ window.Decks = (() => {
   function check(cards = true) {
     const n = ++checking;
     const light = cubing() && !cards && s.view?.main;
-    const asked = cubing() ? host.invoke("cube_check", { draft: s.draft, cards: !light }) : host.invoke("deck_check", { draft: s.draft });
+    const asked = cubing()
+      ? host.invoke("cube_check", { draft: s.draft, cards: !light })
+      : building() && s.lim.commander ? host.invoke("limited_check", { id: s.lim.id, draft: s.draft }) : host.invoke("deck_check", { draft: s.draft });
     return asked.then((v) => {
       if (n !== checking) return;
       s.view = light ? { ...s.view, count: v.count, draft: v.draft, sealed: v.sealed, unknown: v.unknown } : v;
       paintDeck();
+      // a Commander deck's commander, crowns and dim cards come with its check
+      if (building() && s.lim.commander) { paintPanel(); paintResults(); }
     }).catch((e) => { s.status = String(e); paintDeck(); });
   }
 
@@ -515,10 +522,11 @@ window.Decks = (() => {
       ? s.draft.side.filter((l) => l.name === c.name).reduce((n, l) => n + l.count, 0)
       : [...s.draft.main, ...s.draft.side].filter((l) => l.name === c.name).reduce((n, l) => n + l.count, 0);
     const full = building() || cubing() ? false : inDeck >= mostOf(c) || s.draft.commander.some((l) => l.name === c.name);
+    const lead = building() && s.lim.commander ? s.view?.lead : null;
     // a cube may have cards that cannot be played yet
     const later = !cubing() && !c.playable;
     card(L, c, size, x, y, TILT[i % TILT.length], {
-      op: full ? 0.42 : 1, look: later ? "dim" : s.armed != null ? "usable" : undefined,
+      op: full ? 0.42 : lead?.lead.length && lead.outside.includes(c.name) ? 0.5 : 1, look: later ? "dim" : s.armed != null ? "usable" : undefined,
       title: c.name + (later ? "\ncan't be played yet" : ""),
       // looked at by a click, added by two, as the deck's cards are looked at and taken out; while a place in the command
       // zone waits for its card, one click chooses it
@@ -531,6 +539,7 @@ window.Decks = (() => {
       look2: () => lookAt(c.name),
     });
     if (building() ? inDeck > 1 : inDeck) badge(L, inDeck, x - 9, y + Math.round(size * 1.4) - 29);
+    if (lead?.leads.includes(c.name)) crown(L, c.name, x + 90, y - 18);
     if (later) L.append(el("div", "dk-later", { left: px(x - 10), top: px(y + Math.round(size * 1.4) + 2), width: px(size + 20) }, "can't be played yet"));
   }
 
@@ -838,7 +847,8 @@ window.Decks = (() => {
   // the deck while the results are pulled down: how many cards, how many in each group of the piles, and Save if it is not
   function deckStrip(L) {
     const v = s.view;
-    const count = building() ? mainCount() : v?.count ?? 0, target = building() ? 40 : v?.target ?? (commanderKind() ? 100 : 60);
+    const cmd = building() && s.lim.commander;
+    const count = cmd ? v?.count ?? 0 : building() ? mainCount() : v?.count ?? 0, target = cmd ? 60 : building() ? 40 : v?.target ?? (commanderKind() ? 100 : 60);
     const row = el("div", "dk-strip", { left: "702px", top: "816px", width: "724px" });
     const box = el("div", "dk-count");
     box.setAttribute("aria-label", `${count} of ${target} cards`);
@@ -852,7 +862,7 @@ window.Decks = (() => {
     row.append(box, curve);
     if (building()) {
       const b = el("button", "mbutton underlined dk-strip-save", null, "Ready");
-      b.disabled = mainCount() < 40;
+      b.disabled = cmd ? !v?.lead || !!v.lead.problem : mainCount() < 40;
       b.onclick = ready;
       row.append(b);
     } else if (dirty()) {
@@ -1196,8 +1206,10 @@ window.Decks = (() => {
         const y = top + j * strip;
         const last = j === col.es.length - 1;
         const bad = c.bad;
+        // in a Commander deck what the commander's colors do not hold glows
+        const outside = building() && s.lim.commander && s.view?.lead?.lead.length && s.view.lead.outside.includes(c.name);
         const ce = card(L, c, size, x, y, 0, {
-          look: c.playable === false ? "dim" : undefined,
+          look: outside ? "target" : c.playable === false ? "dim" : undefined,
           title: `${c.name}${c.count > 1 ? " ×" + c.count : ""}${bad ? "\n" + bad : ""}${c.playable === false ? "\ncan't be played yet" : ""}`,
           onclick: drafting() ? (ev) => lookAt(c.name, ev.currentTarget) : (ev) => lookOr(`${e.which} ${c.name}`, c.name, () => bump(c.name, -1, e.which), ev),
           look2: () => lookAt(c.name),
@@ -1205,6 +1217,8 @@ window.Decks = (() => {
         ce.dataset.k = `${e.which}|${c.name}`;
         if (bad) ember(L, x + 4, y + 2, size - 8, last ? cardH - 4 : strip - 2);
         if (c.count > 1 || bad) badge(L, c.count, x - (cmd ? 15 : 22), y - (cmd ? 2 : 1), cmd ? 23 : 26, !!bad);
+        // a card of the picks that may lead has a crown beside it
+        if (drafting() && s.lim.ev.commander?.leads.includes(c.name)) crown(L, c.name, x + size + 3, y - 8);
         if (step >= size + 40 && !s.lim) {
           const code = el("button", "dk-code", { left: px(x + size + 2), top: px(y + 2) }, c.set ?? "");
           code.setAttribute("aria-label", `${c.name}: printing ${c.set}. Choose another`);
@@ -1847,18 +1861,82 @@ window.Decks = (() => {
   // the picks as the piles want them: a line for each card, with how many there are
   function draftView(ev) {
     const lines = [];
-    for (const c of ev.picks) {
+    // the cards that lead are in the slots, not in the piles
+    for (const c of ev.commander ? window.Lead.inPiles(ev.picks, ev.commander.lead) : ev.picks) {
       const l = lines.find((x) => x.name === c.name);
       if (l) l.count += 1; else lines.push({ ...c, count: 1 });
     }
     return { main: lines, side: [], commander: [], count: ev.picks.length, target: ev.total };
   }
 
+  // the crown of a card that may lead: lit once it does; clicking it chooses it or lets it go
+  function crown(L, name, x, y) {
+    const on = !!leadOf()?.lead.some((c) => c.name === name);
+    const b = el("button", "dk-mark m-crown" + (on ? " on" : ""), { left: px(x), top: px(y), width: "44px", height: "44px" });
+    b.insertAdjacentHTML("beforeend", window.Skin.crown(on));
+    b.setAttribute("aria-label", (on ? "Stop leading with " : "Lead with ") + name);
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+    b.onclick = () => crownClick(name);
+    L.append(b);
+    return b;
+  }
+
+  // the crown is clicked: the app says who leads now. In a draft that is the draft's; in a pool the deck is made again
+  // (the commander or two leave the pool and the deck, and what they leave comes back to it).
+  function crownClick(name) {
+    const l = s.lim;
+    if (!l || l.crowning) return;
+    l.crowning = true;
+    host.invoke("limited_lead", { id: l.id, name, deck: building() ? s.draft : null }).then((r) => {
+      l.crowning = false;
+      if (s.lim !== l) return;
+      if (drafting()) {
+        l.ev.commander = r.commander;
+        s.view = draftView(l.ev);
+        paintPanel();
+        paintResults();
+        paintDeck();
+        return;
+      }
+      Object.assign(s.draft, { main: r.main, side: r.side, commander: r.commander, name: r.name });
+      s.keep = true;
+      if (nodes.name) nodes.name.value = r.name;
+      changed();
+      search();
+    }).catch((e) => { l.crowning = false; s.status = String(e); paintPanel(); });
+  }
+
+  // the commander of a Commander draft, at `y`: the word, a slot for the commander and one for a partner, the free
+  // commander as a third card that is dim until it leads, the colors of all that lead, and a crown on each that does
+  function commanderPlate(L, lead, y, pip) {
+    tag(L, "commander", 28, y);
+    const free = lead.free, seats = lead.lead.filter((c) => c.name !== free?.name);
+    [0, 1].forEach((i) => {
+      const x = 24 + i * 104, c = seats[i];
+      L.append(el("div", "hollow dk-slot-empty", { left: px(x), top: px(y + 28), width: "96px", height: "134px" }));
+      if (!c) return;
+      card(L, c, 96, x, y + 28, 0, { title: c.name, onclick: (ev) => lookAt(c.name, ev.currentTarget), look2: () => lookAt(c.name) });
+      crown(L, c.name, x + 62, y + 14);
+    });
+    if (free) {
+      const on = lead.lead.some((c) => c.name === free.name);
+      card(L, free, 96, 232, y + 28, 0, { op: on ? 1 : 0.42, title: free.name, onclick: (ev) => lookAt(free.name, ev.currentTarget), look2: () => lookAt(free.name) });
+      crown(L, free.name, 294, y + 14);
+      tag(L, "free", 260, y + 170);
+    }
+    [...lead.identity].forEach((k, i) => {
+      const p = window.Table.pip(k, pip, "mpip");
+      Object.assign(p.style, { position: "absolute", left: px(30 + i * (pip + 10)), top: px(y + 170) });
+      p.setAttribute("aria-label", COLOR[k]);
+      L.append(p);
+    });
+  }
+
   // the colors of what has been picked, how many cards of each
   function tablePanel(L) {
     const ev = s.lim.ev, n = ev.seats.length;
     L.append(el("div", "lm-word lm-title", { left: "26px", top: "30px" }, `Pack ${ev.round}`));
-    L.append(el("div", "lm-word lm-sub", { left: "30px", top: "92px" }, `pick ${ev.pick} of ${ev.of}`));
+    L.append(el("div", "lm-word lm-sub", { left: "30px", top: "92px" }, ev.commander ? window.Lead.pickWords(ev) : `pick ${ev.pick} of ${ev.of}`));
     ev.seats.forEach((name, i) => {
       const a = Math.PI / 2 + (i * 2 * Math.PI) / n, c = Math.cos(a), x = 172 + c * 108, y = 268 + Math.sin(a) * 92;
       const stud = el("div", "lm-stud" + (i === 0 ? " hot" : ""), { left: px(x - 17), top: px(y - 17), width: "34px", height: "34px", lineHeight: "34px" }, i === 0 ? "" : name[0]);
@@ -1871,14 +1949,16 @@ window.Decks = (() => {
     const left = ev.direction === "left";
     L.insertAdjacentHTML("beforeend", window.Skin.next(`left:150px;top:244px${left ? ";transform:rotate(180deg)" : ""}`));
     L.append(el("div", "lm-word lm-note", { left: "122px", top: "292px" }, `passing ${ev.direction}`));
-    L.append(el("div", "lm-word lm-note", { left: "28px", top: "438px" }, "your colors"));
+    const cmd = !!ev.commander, at = cmd ? 640 : 438, step = cmd ? 74 : 62;
+    if (cmd) commanderPlate(L, ev.commander, 404, 28);
+    L.append(el("div", "lm-word lm-note", { left: "28px", top: px(at) }, "your colors"));
     const have = {};
     for (const c of ev.picks) for (const k of c.colors ?? "") have[k] = (have[k] ?? 0) + 1;
     [..."WUBRG"].filter((k) => have[k]).forEach((k, i) => {
       const p = window.Table.pip(k, 30, "mpip");
-      Object.assign(p.style, { position: "absolute", left: px(28 + i * 62), top: "466px" });
+      Object.assign(p.style, { position: "absolute", left: px(28 + i * step), top: px(at + 28) });
       p.setAttribute("aria-label", `${have[k]} ${COLOR[k]}`);
-      L.append(p, el("div", "lm-word lm-n", { left: px(62 + i * 62), top: "468px" }, String(have[k])));
+      L.append(p, el("div", "lm-word lm-n", { left: px(28 + i * step + 34), top: px(at + 30) }, String(have[k])));
     });
   }
 
@@ -1886,12 +1966,18 @@ window.Decks = (() => {
   function paintPack(L) {
     L.replaceChildren();
     const pack = s.lim.ev.pack, n = pack.length;
-    const lay = n > 16 ? { per: 10, size: 92, dx: 100, dy: 138 } : n > 14 ? { per: 8, size: 110, dx: 124, dy: 178 } : { per: 7, size: 118, dx: 148, dy: 184 };
+    const ev = s.lim.ev;
+    // a pack of a Commander draft has twenty cards, nine to a row; with all twenty the rows are smaller still
+    const lay = ev.commander
+      ? n > 18 ? { per: 9, size: 88, dx: 112, dy: 128, y0: 12 } : { per: 9, size: 104, dx: 116, dy: 164, y0: 22 }
+      : n > 16 ? { per: 10, size: 92, dx: 100, dy: 138 } : n > 14 ? { per: 8, size: 110, dx: 124, dy: 178 } : { per: 7, size: 118, dx: 148, dy: 184 };
     pack.forEach((c, i) => {
-      const x = 384 + (i % lay.per) * lay.dx, y = 24 + Math.floor(i / lay.per) * lay.dy;
+      const x = 384 + (i % lay.per) * lay.dx, y = (lay.y0 ?? 24) + Math.floor(i / lay.per) * lay.dy;
       const hint = { set: c.set, art: `[${c.number}]` };
       card(L, c, lay.size, x, y, TILT[i % TILT.length], {
         title: c.name,
+        // once the commander is whole, what its colors cannot hold goes dim
+        op: window.Lead.dim(ev.commander, c.name) ? 0.34 : undefined,
         onclick: (ev) => {
           const e = ev.currentTarget, at = window.Motion.on() ? window.Motion.rect(e) : null;
           lookOr(`pack ${c.i}`, c.name, () => take(c, e, at), ev, { take: true, hint });
@@ -1943,12 +2029,15 @@ window.Decks = (() => {
   function acceptPack(next) {
     setTimeout(() => fetchComing(next), 250);
     const l = s.lim;
+    // the second card of a pack that is picked from twice: it is the same pack, which does not come again
+    const again = l.ev.twice;
     l.ev = next;
     s.view = draftView(next);
     paintPanel();
     paintResults();
     paintDeck();
     // the pack comes from the seat that passes to us: from the right when packs go left
+    if (again) return;
     const side = next.direction === "left" ? 1 : -1;
     window.Motion.go(nodes.results, [{ transform: `translateX(${side * 150}px)`, opacity: 0 }, { transform: "none", opacity: 1 }], 200, { kind: "pack" });
   }
@@ -1977,7 +2066,7 @@ window.Decks = (() => {
     host = h;
     window.Menus.state.screen = "decks";
     clearScreen();
-    s.lim = { kind: "build", id: data.id, event: data.name, api, lands: data.lands ?? [], timer: 0 };
+    s.lim = { kind: "build", id: data.id, event: data.name, api, lands: data.lands ?? [], timer: 0, commander: !!data.commander };
     s.draft = data.draft;
     s.draft.limited = true;
     s.browse = !!window.Menus.state.settings?.browse;
@@ -2055,6 +2144,16 @@ window.Decks = (() => {
       L.append(less, el("div", "lm-word lm-land" + (n2 ? " on" : ""), { left: px(n2 > 9 ? 132 : 140), top: px(y + 2) }, String(n2)), more);
     });
     L.append(button("Build it for me", 24, 536, "underlined", suggest));
+    // a Commander draft: the commander, and what is wrong with the deck for it
+    if (s.lim.commander) {
+      const lead = s.view?.lead;
+      if (lead) {
+        commanderPlate(L, lead, 594, 26);
+        const fault = window.Lead.problem(lead, s.draft.main);
+        if (fault) L.append(el("div", "dk-badnote lm-fault", { left: "28px", top: "796px", width: "300px" }, fault));
+      }
+      return;
+    }
     if (s.status) L.append(el("div", "dk-badnote", { left: "26px", top: "690px", width: "300px" }, s.status));
   }
 
@@ -2064,6 +2163,7 @@ window.Decks = (() => {
       if (s.lim !== l) return;
       s.draft.main = d.main;
       s.draft.side = d.side;
+      s.draft.commander = d.commander;
       s.draft.name = d.name;
       changed();
       search();
@@ -2072,7 +2172,11 @@ window.Decks = (() => {
 
   // the deck of a pool, or the picks of a draft, under the crack
   function limitedDeck(L, was) {
-    const draft = drafting(), n = draft ? s.lim.ev.picks.length : mainCount(), target = draft ? s.lim.ev.total : 40;
+    const draft = drafting(), cmd = building() && s.lim.commander;
+    // a Commander deck is counted with its commander or two, out of 60
+    const n = draft ? s.lim.ev.picks.length : cmd ? s.view?.count ?? mainCount() : mainCount(), target = draft ? s.lim.ev.total : cmd ? 60 : 40;
+    const short = !draft && (cmd ? window.Lead.outOfRange(n) : n < 40);
+    const wrong = cmd && (!s.view?.lead || !!s.view.lead.problem);
     if (draft) L.append(el("div", "lm-word lm-heading", { left: "376px", top: "414px" }, "Your picks"));
     else L.append(el("div", "lm-word lm-event", { left: px(376 + nameWidth() + 14), top: "436px" }, s.lim.event));
     const ways = el("div", "dk-ways", { left: "990px", top: "424px" });
@@ -2085,13 +2189,13 @@ window.Decks = (() => {
       ways.append(b);
     }
     L.append(ways);
-    const box = el("div", "dk-count" + (!draft && n < 40 ? " short" : ""), { left: "1236px", top: "404px" });
+    const box = el("div", "dk-count" + (short ? " short" : ""), { left: "1236px", top: "404px" });
     box.setAttribute("aria-label", `${n} of ${target} cards`);
     box.append(el("span", "dk-count-n", null, String(n)), el("span", "dk-count-of", null, `/ ${target}`));
     L.append(box);
     if (!draft) {
       const b = billet("Ready", 1174, 706, 264, 60, ready);
-      if (n < 40) { b.disabled = true; b.classList.add("not-yet"); }
+      if (cmd ? wrong : n < 40) { b.disabled = true; b.classList.add("not-yet"); }
       L.append(b);
     }
     piles(L);
@@ -2122,7 +2226,7 @@ window.Decks = (() => {
   // the deck is chosen: 40 cards at least
   function ready() {
     const l = s.lim;
-    if (!l || mainCount() < 40) return;
+    if (!l || (l.commander ? !s.view?.lead || s.view.lead.problem : mainCount() < 40)) return;
     clearTimeout(l.timer);
     host.invoke("limited_ready", { id: l.id, draft: s.draft }).then((view) => {
       if (s.lim !== l) return;

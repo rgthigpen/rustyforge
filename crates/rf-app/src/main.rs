@@ -18,6 +18,7 @@ use rf_app::formats::Kind;
 use rf_app::limited::Limited;
 use rf_app::limited::events;
 use rf_app::limited::hub::Hub;
+use rf_app::limited::pods;
 use rf_app::online::chance;
 use rf_app::online::client::{self, Client, Event};
 use rf_app::online::rejoin;
@@ -123,6 +124,8 @@ struct Match {
     seed: i64,
     /// The match of a draft or sealed event, whose result goes into the event when it is over.
     link: Option<Link>,
+    /// The game of a table of a Commander draft: its result is the points of everybody at the table.
+    pod: bool,
 }
 
 /// Where the result of a match of an event goes.
@@ -135,7 +138,7 @@ struct Link {
 
 impl Match {
     /// A game is over: the seat that won it has one more. A match of an event that is over goes into the event.
-    fn count(&mut self, winner: Option<usize>, hub: Option<&Arc<Hub>>) {
+    fn count(&mut self, winner: Option<usize>, points: &[u32], hub: Option<&Arc<Hub>>) {
         self.played += 1;
         if let Some(w) = winner.and_then(|i| self.wins.get_mut(i)) {
             *w += 1;
@@ -143,8 +146,13 @@ impl Match {
         if self.over()
             && let (Some(link), Some(hub)) = (&self.link, hub)
         {
-            let wins = [0, 1].map(|i| u8::try_from(self.wins.get(i).copied().unwrap_or(0)).unwrap_or(2));
-            if let Err(e) = hub.record(&link.event, link.round, link.pairing, wins) {
+            let kept = if self.pod {
+                hub.record_table(&link.event, link.round, link.pairing, points)
+            } else {
+                let wins = [0, 1].map(|i| u8::try_from(self.wins.get(i).copied().unwrap_or(0)).unwrap_or(2));
+                hub.record(&link.event, link.round, link.pairing, wins)
+            };
+            if let Err(e) = kept {
                 eprintln!("The result of the match could not be kept: {e}");
             }
         }
@@ -325,7 +333,7 @@ fn start(app: AppHandle, table: State<'_, Table>, setup: Setup, seed: Option<i64
     let wins = vec![0; players.len()];
     let shown: Vec<Value> = players.iter().map(|(n, d)| json!({ "name": n, "deck": d.name })).collect();
     *table.matchup.lock().map_err(error)? =
-        Some(Match { kind, planechase, players, ais, games, played: 0, wins, seed, link: None });
+        Some(Match { kind, planechase, players, ais, games, played: 0, wins, seed, link: None, pod: false });
     play_next(&app, &table, &world)?;
     Ok(json!({ "players": shown }))
 }
@@ -405,7 +413,7 @@ fn play_next(app: &AppHandle, table: &Table, world: &Arc<World>) -> Result<(), S
             };
             let score = matchup.lock().ok().and_then(|mut m| {
                 let m = m.as_mut()?;
-                m.count(finished.winner, hub.as_ref());
+                m.count(finished.winner, &pods::points_of(&finished.game), hub.as_ref());
                 Some(m.json())
             });
             line.over(finished.over(0, score.unwrap_or(Value::Null)));
@@ -1082,6 +1090,25 @@ fn limited_play(app: AppHandle, table: State<'_, Table>, id: String) -> Result<(
     leave(table.clone());
     let hub = hub(&app, &table)?;
     let world = world(&table)?;
+    if hub.is_commander(&id) {
+        // a game of four (or three, or two) of the drafted decks: one game, whose points go into the event
+        let setup = hub.table_setup(&id)?;
+        let others = setup.players.len() - 1;
+        let link = Link { event: id, round: setup.round, pairing: setup.table };
+        *table.matchup.lock().map_err(error)? = Some(Match {
+            kind: Kind::Commander,
+            planechase: false.into(),
+            wins: vec![0; setup.players.len()],
+            players: setup.players,
+            ais: vec!["Default".to_owned(); others],
+            games: 1,
+            played: 0,
+            seed: fresh_seed(),
+            link: Some(link),
+            pod: true,
+        });
+        return play_next(&app, &table, &world);
+    }
     let setup = hub.match_setup(&id)?;
     let seed = fresh_seed();
     let link = Link { event: id, round: setup.round, pairing: setup.pairing };
@@ -1095,6 +1122,7 @@ fn limited_play(app: AppHandle, table: State<'_, Table>, id: String) -> Result<(
         wins: vec![0, 0],
         seed,
         link: Some(link),
+        pod: false,
     });
     play_next(&app, &table, &world)
 }
@@ -1112,8 +1140,33 @@ fn limited_concede(table: State<'_, Table>) -> Result<Value, String> {
     leave(table.clone());
     let mut m = table.matchup.lock().map_err(error)?;
     let m = m.as_mut().ok_or("No match")?;
-    m.count(Some(1), table.hub.get());
+    if m.pod {
+        // the person comes last; the others are ranked by the draw of the seed
+        let points = pods::conceded(m.players.len(), 0, m.seed);
+        m.count(None, &points, table.hub.get());
+    } else {
+        m.count(Some(1), &[], table.hub.get());
+    }
     Ok(m.json())
+}
+
+/// The crown of a card is clicked: the card leads the deck of a Commander draft, or no more (`deck` is the deck being
+/// built, once the draft is over).
+#[tauri::command(async)]
+fn limited_lead(
+    app: AppHandle,
+    table: State<'_, Table>,
+    id: String,
+    name: String,
+    deck: Option<Draft>,
+) -> Result<Value, String> {
+    hub(&app, &table)?.lead(&id, &name, deck.as_ref())
+}
+
+/// A deck of a Commander draft as it is checked: with its commander, their colours and what is wrong with it.
+#[tauri::command(async)]
+fn limited_check(app: AppHandle, table: State<'_, Table>, id: String, draft: Draft) -> Result<Value, String> {
+    hub(&app, &table)?.check(&id, &draft)
 }
 
 /// Saves the deck of an event among the person's own decks.
@@ -1496,7 +1549,9 @@ fn main() {
             limited_next,
             limited_play,
             limited_concede,
-            limited_keep
+            limited_keep,
+            limited_lead,
+            limited_check
         ])
         .run(context)
         .expect("the window could not be opened");

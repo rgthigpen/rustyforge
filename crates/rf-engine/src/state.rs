@@ -1240,6 +1240,10 @@ pub struct Game {
     pub drawn: Given,
     pub timestamp: u64,
     pub winner: Option<Winner>,
+    /// Who lost the game, in the order they did, each with the number of the check of state-based actions that they
+    /// lost in (players with the same number lost together). Not part of the rules: the app ranks a game of four by it.
+    pub losses: Vec<(PlayerId, u32)>,
+    pub loss_checks: u32,
     /// An effect has begun the game again, and it goes on with opening hands.
     pub restarted: bool,
     /// What happened, for people. Off in automatic games.
@@ -1388,6 +1392,8 @@ impl Game {
             drawn: Given::default(),
             timestamp: 0,
             winner: None,
+            losses: Vec::new(),
+            loss_checks: 0,
             restarted: false,
             log: keep_log.then(Vec::new),
             hush: None,

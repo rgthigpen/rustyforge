@@ -429,10 +429,16 @@ fn four_computer_decks_play_a_game_of_commander_to_its_end() {
         assert_eq!(decks.len(), 4);
         let players: Vec<(String, &_)> = decks.iter().enumerate().map(|(i, b)| (format!("P{i}"), b)).collect();
         let stop = AtomicBool::new(false);
-        let won = commander::play_pod(&l.world, &players, seed, 400, &stop).expect("a game");
+        let game = commander::play_pod(&l.world, &players, seed, 400, &stop).expect("a game").expect("not stopped");
         games += 1;
-        finished += usize::from(won.is_some());
-        eprintln!("{set}: {won:?}");
+        finished += usize::from(game.winner.is_some());
+        eprintln!("{set}: {game:?}");
+        // each player has a point for each one they outlast: four players share 0 + 1 + 2 + 3 at most
+        assert_eq!(game.points.len(), 4);
+        assert!(game.points.iter().all(|p| *p <= 3));
+        if let Some(w) = game.winner {
+            assert_eq!(game.points[w], 3, "the winner outlasts the other three");
+        }
     }
     // a game goes to the end (a winner) in most; none may fail to start
     assert!(finished >= 2, "{finished} of {games} games had a winner");

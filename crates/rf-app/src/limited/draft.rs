@@ -203,6 +203,11 @@ impl Draft {
         self.seats.get(seat).map(|s| &s.lead)
     }
 
+    /// The person's choice of commander or two, which is theirs to change until the draft is over.
+    pub fn set_lead(&mut self, lead: Lead) {
+        self.seats[0].lead = lead;
+    }
+
     pub fn is_over(&self) -> bool {
         self.over
     }
