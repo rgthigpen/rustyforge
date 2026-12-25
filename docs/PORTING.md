@@ -222,28 +222,8 @@ Rulings that are worth knowing:
 | `.rnk` files that rank the same set (`one.rnk` has cards of KHM, NEO, SNC and DMU) are read in the order the system lists them, and the last wins | The file named like the set wins |
 | The last packs of a cube | Forge deals the cards that are left again when there are fewer than a pack has, and puts every card back when the cube is not `Singleton`. Here a card that was dealt has left the cube (decided by the user, 2026-12-19): never more copies than it has. A cube with a few cards too few gives packs that are all a card smaller, and one with fewer lets in fewer players |
 | Draft effects of cards (Cogwork Librarian, Agent of Acquisitions, Canal Dredger and the rest) | Left out; the card is a card. A draft of Conspiracy and Conspiracy: Take the Crown therefore picks differently from Forge's |
-| Commander drafts (`DraftType=Commander`), fantasy blocks, blocks with a choice of premade packs (`Meta-`), import of a cube by address, Winston draft | Left out |
+| Fantasy blocks, blocks with a choice of premade packs (`Meta-`), import of a cube by address, Winston draft | Left out. Commander drafts (`DraftType=Commander`) are in: `limited/commander.rs` and `limited/pods.rs` |
 | The computers' picks and decks are as Forge's, but see docs/AI_BUGS.md for what is better here | |
-
-## Cards that wait
-
-Cards from the list of single pieces that are still refused, because each needs something of its own that no other
-card here asks for. None of them is impossible.
-
-| Cards | What it would take |
-|---|---|
-| Raging River | Piles of blockers, which it keeps as imprinted cards on effects it finds by name |
-| Urza, Academy Headmaster | `GenericChoice` whose sixty choices have targets of their own, and one of them at random |
-| Master of the Wild Hunt | `DividerOnResolution$`: damage that another player divides as if it were combat damage |
-| Herald of Leshrac | A cost that is paid by gaining control (`CostGainControl`) |
-| Killing Wave | `LoseLifeMap$`: several players lose life as one event for "whenever one or more" |
-| Ashiok, Wicked Manipulator | Paying life replaced by exiling from the library, for part of a cost (`NotDefinedReplacedSimultaneousETB`) |
-| Conundrum Sphinx | A named card for each player. Here a card has the names that were chosen for it |
-| Martyrdom | `TransferActivator$`: an ability that somebody gives away but only they can use |
-| Thromok the Insatiable | `Devour:X` where X is what it has devoured |
-| Wall of Shadows | Asks for the words in `ValidTgts$`, which are gone once they are read |
-| Gutmorn, Pactbound Servant | A trigger whose controller is named by `TriggerController$` and that has conditions as well |
-| Backdraft | The damage that a spell, kept as a copy, dealt this turn |
 
 ## Java bugs we fixed
 
@@ -298,12 +278,9 @@ the game isn't put on the stack (CR 800.4d).
 
 Read this before you try these again.
 
-Left out by the user's decision on 2026-12-17, for now, together with Planechase, Archenemy, Vanguard,
-Conspiracy and ante: the cards that planeswalk or roll the planar die (the five Paths, Start the TARDIS, TARDIS,
-Susan Foreman, Fractured Powerstone, Ichor Elixir), which do nothing without a planar deck; the three that play a
-game within the game; and the Un-cards that open boosters or come in several versions (Booster Tutor, Ersta,
-Friend to All, Everythingamajig, Garbage Elemental, Sly Spy). The reasons for most of them are below. Every other
-card is to be played.
+Left out by the user's decision on 2026-12-17, for now, together with Archenemy, Vanguard, Conspiracy and ante: the
+three cards that play a game within the game, and the Un-cards that open boosters or come in several versions
+(Booster Tutor, Ersta, Friend to All, Everythingamajig, Garbage Elemental, Sly Spy). Every other card is played.
 
 - Enter the Dungeon, Shahrazad and The Countdown Is at One play a game within the game (`SubgameEffect`). It needs a
   second `Game` with libraries of the first one, all its players asked in it, and the cards back afterwards, and the
@@ -314,17 +291,6 @@ card is to be played.
 - Booster Tutor opens a booster of any edition (`MakeCardEffect` with `Booster`), and Ersta, Friend to All can make a
   Booster Tutor. `BoosterGenerator` needs the rarities, print sheets and slots of every edition, and draws by its own
   rules.
-- North Star asks whether mana may be spent as if it were of any type each time Java looks whether something can be
-  paid, not once (`StaticAbilityManaConvert`, which calls `confirmStaticApplication`). How often that is depends on how
-  Java looks for payments, and the planner here looks in another way. Seed 98100 shows what that means: 53,023 such
-  questions in 200 games, each answered at random by a random player. Each one first makes the effect forget its card
-  and then, with yes, remember the card of the spell it was asked about (`ForgetOnCast$ Card.IsRemembered` ends the
-  effect when that card is cast). So which spell uses it up is whichever Java looked at last before the cast. To copy
-  that, every place where Java checks whether a spell can be paid would have to ask here too, in the same order.
-- Piracy lets a player tap the lands of others for spells (`GameActionUtil.getAlternativeCosts`), and Shaman's Trance
-  lets one play cards from all graveyards as if they were the player's own (`SpellAbilityRestriction`, and two places in
-  `StaticAbilityContinuous`). Whose land or card it is counts in many places here: the planner in `mana.rs`,
-  `Game::ways`, and every permission to play something from a graveyard. That is much work for one card each.
 
 ## Done
 
