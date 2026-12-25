@@ -3934,7 +3934,7 @@ dependencies = [
 
 [[package]]
 name = "rf-ai"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "rf-ai-base",
  "rf-cards",
@@ -3943,7 +3943,7 @@ dependencies = [
 
 [[package]]
 name = "rf-ai-base"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "rf-cards",
  "rf-engine",
@@ -3951,7 +3951,7 @@ dependencies = [
 
 [[package]]
 name = "rf-app"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "arboard",
  "getrandom 0.4.4",
@@ -3972,11 +3972,11 @@ dependencies = [
 
 [[package]]
 name = "rf-cards"
-version = "0.1.6"
+version = "0.1.7"
 
 [[package]]
 name = "rf-cli"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "rf-ai",
  "rf-ai-base",
@@ -3986,7 +3986,7 @@ dependencies = [
 
 [[package]]
 name = "rf-engine"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "chacha20",
  "rand_core 0.10.1",
@@ -3995,7 +3995,7 @@ dependencies = [
 
 [[package]]
 name = "rf-net"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "argon2",
  "getrandom 0.4.4",
