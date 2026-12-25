@@ -912,6 +912,7 @@ impl rf_app::online::table::Spy for Order {
             state.extend([i64::from(p.life), p.hand.len() as i64, p.library.len() as i64, p.graveyard.len() as i64]);
         }
         state.push(game.cards_in(Zone::Battlefield).len() as i64);
+        state.push(i64::from(game.resolved));
         let hand = Hand {
             seat,
             turn: game.turn,
@@ -978,8 +979,10 @@ fn priority_faults(hands: &[Hand]) -> Vec<String> {
                 faults.push(format!("a step began with {} and not the active player: {h:?}", h.seat));
             }
             run.clear();
-        } else if h.seat == a.seat && !unchanged {
-            // acted: the same player again
+        } else if h.seat == a.seat {
+            // acted: the same player again. A pass always goes to the next player, so the same one twice in a row
+            // took an action, and what it did need not show in `state`: a mana ability, or an action that could not
+            // be completed and was taken back (CR 117.3c, 728)
             run.clear();
         } else if a.stack.len() > h.stack.len() || !unchanged {
             // something resolved: the active player gets priority
@@ -1059,4 +1062,56 @@ fn a_player_who_leaves_is_skipped_and_the_step_ends_without_giving_priority_agai
     );
     let faults = priority_faults(&hands);
     assert!(faults.is_empty(), "{:#?}", &faults[..faults.len().min(5)]);
+}
+
+/// A hand for the checks of `priority_faults` alone: `n` is what there is to see of the game, `resolved` the number of
+/// resolutions so far.
+fn hand(seat: usize, phase: rf_engine::rules::Phase, stack: &[&str], n: i64, resolved: i64) -> Hand {
+    Hand {
+        seat,
+        turn: 5,
+        phase,
+        active: 0,
+        stack: stack.iter().map(|s| (*s).to_owned()).collect(),
+        state: vec![n, resolved],
+        alive: vec![true, false, true],
+    }
+}
+
+#[test]
+fn the_same_player_twice_in_a_row_acted_and_did_not_pass() {
+    use rf_engine::rules::Phase::Main1;
+    // 0 taps a land for mana or has an action taken back: nothing shows. Then 0 passes, 2 passes, the step ends
+    let hands = [
+        hand(0, Main1, &[], 1, 0),
+        hand(0, Main1, &[], 1, 0),
+        hand(2, Main1, &[], 1, 0),
+        hand(0, rf_engine::rules::Phase::BeginCombat, &[], 1, 0),
+    ];
+    assert_eq!(priority_faults(&hands), Vec::<String>::new());
+    // still a fault: 0 and 2 passed and 0 has priority again, with nobody having acted in between
+    let hands = [hand(0, Main1, &[], 1, 0), hand(2, Main1, &[], 1, 0), hand(0, Main1, &[], 1, 0)];
+    assert!(!priority_faults(&hands).is_empty());
+    // and a player who acted visibly is given priority again, as before
+    let hands = [hand(0, Main1, &[], 1, 0), hand(0, Main1, &["a"], 2, 0), hand(2, Main1, &["a"], 2, 0)];
+    assert!(priority_faults(&hands).is_empty());
+}
+
+#[test]
+fn something_that_resolved_gives_priority_to_the_active_player_even_if_the_same_comes_up() {
+    use rf_engine::rules::Phase::CombatDamage;
+    // a trigger resolves and the same kind of trigger is put on the stack at once: the stack looks the same, only the
+    // number of resolutions shows that the active player gets priority again after both passed
+    let hands = [
+        hand(0, CombatDamage, &["t"], 1, 4),
+        hand(2, CombatDamage, &["t"], 1, 4),
+        hand(0, CombatDamage, &["t"], 1, 5),
+        hand(2, CombatDamage, &["t"], 1, 5),
+        hand(0, CombatDamage, &[], 1, 6),
+    ];
+    assert_eq!(priority_faults(&hands), Vec::<String>::new());
+    // the same, with the resolution not counted, is two passes in a row of the same two players
+    let hands =
+        [hand(0, CombatDamage, &["t"], 1, 4), hand(2, CombatDamage, &["t"], 1, 4), hand(0, CombatDamage, &["t"], 1, 4)];
+    assert!(!priority_faults(&hands).is_empty());
 }
