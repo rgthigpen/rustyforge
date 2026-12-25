@@ -468,8 +468,13 @@ fn menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
 
 /// The answer to the question that has this number; an answer to any other is dropped.
 #[tauri::command]
-fn answer(table: State<'_, Table>, q: u64, picks: Vec<usize>) -> Result<(), String> {
-    send(&table, q, Reply::Pick(picks))
+fn answer(table: State<'_, Table>, q: u64, picks: Vec<usize>, kind: Option<u8>) -> Result<(), String> {
+    // a mana ability and the kind of mana it is to make go together
+    let reply = match (kind, picks.as_slice()) {
+        (Some(kind), &[pick]) => Reply::Make { pick, kind },
+        _ => Reply::Pick(picks),
+    };
+    send(&table, q, reply)
 }
 
 /// Declares all blocks at once: pairs of a blocker and the attacker it blocks.

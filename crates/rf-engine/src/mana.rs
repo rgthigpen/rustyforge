@@ -730,6 +730,61 @@ impl Game {
         makes & wanted == 0
     }
 
+    /// For a window: what using a mana ability is sure to ask first, if that is which kind of mana to make. The kinds
+    /// that are offered, as in [`Produced`], and how much of the one that is picked it makes. `None` if nothing is
+    /// asked, if something else is asked first, or if that cannot be told before doing it.
+    pub fn mana_asked_first(&self, p: PlayerId, id: CardId, index: usize) -> Option<(u8, usize)> {
+        let a = self.card(id).rules.activated.get(index).filter(|a| a.is_mana)?;
+        let mana = &a.cost.mana;
+        let owes = mana.generic > 0 || !mana.symbols.is_empty() || a.cost.own_mana || a.cost.waterbend.is_some();
+        // what is chosen for a cost is asked before the mana
+        let quiet = |part: &Part| match &part.pay {
+            Pay::Tap | Pay::Untap | Pay::Life | Pay::Damage | Pay::SacrificeThis(_) | Pay::TapThis(_) => true,
+            Pay::Sacrifice(what) | Pay::Return(what) | Pay::Exert(what) | Pay::PutCounters(_, what) => {
+                *what == What::Source
+            }
+            Pay::Exile { what, .. } => *what == What::Source,
+            Pay::Counters(kind, what) => kind.is_some() && *what == What::Source,
+            _ => false,
+        };
+        if owes || a.cost.asks_x() || !a.cost.parts.iter().all(quiet) {
+            return None;
+        }
+        // targets and modes are chosen before anything is paid
+        if a.effect.chain().any(|e| e.target.is_some() || matches!(e.op, Op::Charm { .. })) {
+            return None;
+        }
+        let root = Some(Root::Activated(Arc::clone(a)));
+        let ctx = Ctx { you: p, kind: AbilityKind::Activated, root, ..self.ctx(id) };
+        let first = a.effect.chain().find(|e| self.all_hold(&e.conditions, &ctx))?;
+        let Op::Mana(m) = &first.op else { return None };
+        let mine = |d: &Defined| self.defined_players(d, &ctx, &[]) == [p];
+        if !mine(&m.who) || m.chooser.as_ref().is_some_and(|d| !mine(d)) {
+            return None;
+        }
+        let n = usize::try_from(self.amount(&m.amount, &ctx, &[])).unwrap_or(0);
+        if n == 0 {
+            return None;
+        }
+        // several mana that are each chosen are asked about one after the other: only one can be told
+        let each = |set: u8| {
+            let amount = m.each.as_ref().map_or(1, |n| usize::try_from(self.amount(n, &ctx, &[])).unwrap_or(0));
+            (n == 1 && amount > 0).then_some((set, amount))
+        };
+        let (set, amount) = match &m.kinds {
+            Kinds::One(set) => (*set, n),
+            Kinds::Like(like) => (self.like(like, &ctx), n),
+            Kinds::Chosen { or, each: false } => (or | self.chosen_colors(&ctx).0, n),
+            Kinds::Chosen { or, each: true } => each(or | self.chosen_colors(&ctx).0)?,
+            Kinds::Each(set) | Kinds::Different(set) => each(*set)?,
+            Kinds::Identity => each(self.identity_mana(p))?,
+            Kinds::LikeEach(like) => each(self.like(like, &ctx))?,
+            Kinds::Marked => each(self.marked_mana(&ctx))?,
+            Kinds::Fixed(_) | Kinds::ColorsOf(_) | Kinds::Again | Kinds::Noted | Kinds::Symbols { .. } => return None,
+        };
+        (set != 0).then_some((set, amount))
+    }
+
     /// The kinds of mana a card could make (Java: `Card.canProduceColorMana`).
     pub(crate) fn mana_made_by(&self, id: CardId) -> u8 {
         let itself = Like::MadeBy { cards: Valid::Defined(Defined::Source), colorless: true };

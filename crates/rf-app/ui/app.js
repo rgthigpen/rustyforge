@@ -28,6 +28,8 @@
     flash: 0,
     // the card whose ways to be played are shown next to it
     ways: null,
+    // where each permanent was drawn last: the menu of a card that asks after it has left goes there
+    lastAt: new Map(),
     // the card looked at closely, after a right click: { id, c } (its face as it was clicked)
     close: null,
     play: null,
@@ -174,7 +176,8 @@
     if (a.asks === "RollAgain" || a.asks === "ChangeRoll") return "dice";
     if (cs.every((c) => typeof c.n === "number") && a.min === 1 && a.max === 1) return "number";
     const words = cs.every((c) => c.card == null && c.player == null && c.item == null);
-    if (words && (a.asks === "ManaColor" || a.wanted === "Colors" || (a.asks === "Protection" && cs.every((c) => c.text in COLOR)))) return "colors";
+    if (words && a.asks === "ManaColor" && cs.every((c) => window.Mana.isKind(c.text))) return "mana";
+    if (words && (a.wanted === "Colors" || (a.asks === "Protection" && cs.every((c) => c.text in COLOR)))) return "colors";
     if (words && (a.asks === "Draft" || a.asks === "CardName" || a.wanted === "Name")) return "names";
     if (words) return n > 12 ? "search" : "lines";
     if (a.asks === "PlayAs") return "lines";
@@ -209,6 +212,8 @@
       out.lit.set(a.to, "pay");
       out.arrows = [[a.from, a.to, "hot"]];
     }
+    // the card that asks which mana to make stays lit while something is tried as well
+    if (shape(a) === "mana" && a.source?.id != null) out.lit.set(a.source.id, "target");
     const t = a.trying;
     if (a.priority) {
       // a card can be played or used in each of these ways; mana sources are not lit, as there would be no end to it
@@ -227,7 +232,7 @@
         return () => {
           // the card that is tried, clicked again, is done
           if (t?.confirm && t.preview.card === id) return confirm();
-          if (list.length === 1) return reply([list[0].i]);
+          if (window.Mana.lines(list).length === 1) return reply([list[0].i]);
           ui.ways = ui.ways === id ? null : id;
           ui.zone = null;
           draw();
@@ -267,7 +272,7 @@
         const list = byCard.get(id);
         if (!list) return null;
         return () => {
-          if (list.length === 1) return reply([list[0].i]);
+          if (window.Mana.lines(list).length === 1) return reply([list[0].i]);
           ui.ways = ui.ways === id ? null : id;
           draw();
         };
@@ -948,6 +953,10 @@
         numberPanel(a, panel);
         back(true);
         return panel;
+      // the lines next to the card that asks (waysOf); only what is tried can be taken back here
+      case "mana":
+        back(true);
+        return done();
       case "colors": {
         words.append(questionLine(a.question));
         const box = el("div", "colors");
@@ -1235,26 +1244,77 @@
     return [box];
   }
 
-  // the ways a card can be played or used, next to it; over the enlarged card that the mouse is on (#raised, 5000)
-  function waysOf(ctx) {
+  // the ways a card can be played or used, next to it; over the enlarged card that the mouse is on (#raised, 5000).
+  // The question which kind of mana to make is this menu too, and cannot be closed
+  function waysOf() {
     const a = ui.ask;
-    if (ui.ways == null || !(a?.priority || a?.asks === "PayMana")) return [];
-    const list = a.choices.filter((c) => c.card === ui.ways && (a.priority ? c.kind !== "pass" : c.kind === "mana"));
+    const asked = shape(a) === "mana";
+    let id, list;
+    if (asked) {
+      // not over what was opened to be looked at
+      if (ui.zone != null || ui.close || ui.stopWin != null || ui.log) return [];
+      id = a.source?.id;
+      list = window.Mana.asked(a.choices);
+    } else {
+      if (ui.ways == null || !(a?.priority || a?.asks === "PayMana")) return [];
+      id = ui.ways;
+      list = window.Mana.lines(a.choices.filter((c) => c.card === id && (a.priority ? c.kind !== "pass" : c.kind === "mana")));
+    }
     if (!list.length) return [];
-    const [x, y] = ctx.at.get(ui.ways) ?? [1100, 560];
-    // over a card in the hand, which is lifted; beside one on the table
-    const low = y > 640;
-    const left = low ? x - 70 : x + 52;
-    const top = low ? 652 - list.length * 33 : Math.max(8, y - list.length * 17);
-    const box = el("div", "ways", { left: px(Math.min(left, 1440 - 330)), top: px(top), zIndex: 5100 });
+    const box = el("div", "ways", { left: "0px", top: "0px", zIndex: 5100 });
+    box.of = id;
     for (const c of list) {
       const b = el("button", "way can");
-      b.append(rich(c.way ?? c.text, 22));
-      b.title = c.text;
-      b.onclick = (e) => { e.stopPropagation(); reply([c.i]); };
+      b.append(rich(c.way, 22));
+      b.title = c.title;
+      b.onclick = (e) => {
+        e.stopPropagation();
+        // the kind goes with the ability, and the question which kind is then answered without being asked
+        if (c.kind != null) sent("answer", { picks: [c.i], kind: c.kind });
+        else reply([c.i]);
+      };
       box.append(b);
     }
     return [box];
+  }
+
+  // the middle of a card as it was drawn, and how wide and high it shows
+  function cardRect(id, ctx) {
+    const at = ctx.at.get(id);
+    if (!at) return null;
+    const e = stage.querySelector(`.card[data-id="${id}"]`);
+    let w = e?.offsetWidth || 90, h = e?.offsetHeight || 126;
+    // a tapped card lies on its side
+    if (Math.abs(parseFloat(e?.style.transform.match(/rotate\(([-\d.]+)deg/)?.[1] ?? 0)) > 45) [w, h] = [h, w];
+    return { x: at[0], y: at[1], w, h };
+  }
+
+  // remembers where the permanents are, and puts the open menu beside its card: where it is, or where it was, or where
+  // it lies on the stack; else in the middle of the table under the card's name
+  function placeWays(ctx) {
+    const mine = new Set();
+    for (const p of (ui.play?.board ?? ui.board)?.players ?? []) {
+      for (const c of p.battlefield ?? []) {
+        const r = cardRect(c.id, ctx);
+        if (r) ui.lastAt.set(c.id, r);
+        mine.add(c.id);
+      }
+      for (const c of p.hand_cards ?? []) mine.add(c.id);
+    }
+    const box = stage.querySelector(".ways");
+    if (!box) return;
+    // a card that lies in a pile of a graveyard or elsewhere has left the table
+    const board = ui.play?.board ?? ui.board;
+    const stacked = [...(board?.stack ?? []).map((it) => it.card), board?.resolving?.card, ui.play?.ghost?.card].some((c) => c?.id === box.of);
+    let card = (mine.has(box.of) ? cardRect(box.of, ctx) : null) ?? ui.lastAt.get(box.of) ?? (stacked ? cardRect(box.of, ctx) : null);
+    if (!card) {
+      card = { x: 720, y: 450, w: 0, h: 0 };
+      const name = ui.ask?.source?.name;
+      if (name) box.prepend(el("div", "way-name", null, name));
+    }
+    const { left, top } = window.Mana.place(card, { w: box.offsetWidth, h: box.offsetHeight });
+    box.style.left = px(left);
+    box.style.top = px(top);
   }
 
   function corner() {
@@ -1516,6 +1576,7 @@
   // nothing on the table, and nothing in the log
   function clearTable() {
     ui.board = null; ui.stopWin = null; ui.ask = null; ui.over = null; ui.status = ""; ui.logs = []; ui.logTotal = 0; ui.logSeen = 0; ui.logFollow = true;
+    ui.lastAt.clear();
   }
 
   function nextGame() {
@@ -1600,7 +1661,8 @@
     drawn = window.Table.draw(stage, ui);
     aim.replaceChildren();
     const spread = spreadView();
-    stage.append(aim, ...(spread ? [spread] : []), askPanel(), ...waysOf(drawn), ...corner(), ...closeUp());
+    stage.append(aim, ...(spread ? [spread] : []), askPanel(), ...waysOf(), ...corner(), ...closeUp());
+    placeWays(drawn);
     if (ui.over) {
       // who won, struck across the table
       stage.append(el("div", "banner whose" + (ui.won ? " won" : ""), { zIndex: 1700 }, ui.over.replace(/\.$/, "")));
@@ -1713,6 +1775,7 @@
   listen("update_state", (e) => window.Menus.updating(e.payload));
   listen("over", (e) => {
     ui.ask = null;
+    ui.lastAt.clear();
     ui.board = e.payload.view;
     wantLog(ui.board);
     ui.over = e.payload.text;

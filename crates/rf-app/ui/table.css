@@ -69,6 +69,7 @@ body[data-sick=marked] .card .sickmark { display: block; }
 .tag { position: absolute; width: 150px; text-align: center; white-space: nowrap; pointer-events: none; }
 .ways { position: absolute; display: flex; flex-direction: column; gap: 2px; pointer-events: auto; }
 .way { white-space: nowrap; text-align: left; padding: 0 6px !important; }
+.way-name { font-size: 20px; font-weight: 600; white-space: nowrap; padding: 0 6px; }
 .aim { position: absolute; left: 0; top: 0; pointer-events: none; }
 .whose { position: absolute; white-space: nowrap; transform-origin: left center; }
 

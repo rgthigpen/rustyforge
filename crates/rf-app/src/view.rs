@@ -6,7 +6,7 @@ use rf_cards::CoreType;
 use rf_cards::mana::Colors;
 use rf_engine::decide::{Choice, Wanted};
 use rf_engine::describe::{choice, own_words, question};
-use rf_engine::rules::{CounterKind, Face, Kw, Phase, Special, Way, Zone};
+use rf_engine::rules::{Amount, CounterKind, Face, Kw, Op, Pay, Phase, Special, Way, What, Zone};
 use rf_engine::state::{CardId, StackItem, Target};
 use rf_engine::{Decision, Game, PlayerId, Question};
 use serde_json::{Map, Value, json};
@@ -509,7 +509,11 @@ fn short(text: &str, most: usize) -> String {
     if text.chars().count() <= most {
         return text.to_owned();
     }
-    let cut: String = text.chars().take(most - 1).collect();
+    let mut cut: String = text.chars().take(most - 1).collect();
+    // not in the middle of a symbol, which would be drawn as one with whatever follows
+    if let Some(open) = cut.rfind('{').filter(|open| !cut[*open..].contains('}')) {
+        cut.truncate(open);
+    }
     format!("{}…", cut.trim_end())
 }
 
@@ -570,10 +574,70 @@ fn way(game: &Game, c: &Choice) -> Option<String> {
         // what it makes is what matters
         Choice::MakeMana(id, i) => {
             let text = ability(*id, *i);
-            short(text.split_once(": ").map_or(&text[..], |(_, made)| made), 26)
+            // a symbol is three letters and drawn as one: what a filter land makes is to be read to its end
+            short(text.split_once(": ").map_or(&text[..], |(_, made)| made), 40)
         }
         _ => return None,
     })
+}
+
+/// The letters of the five colors and colorless, in the engine's order of the kinds of mana.
+const KIND_SYMBOLS: [&str; 6] = ["W", "U", "B", "R", "G", "C"];
+
+/// For a mana ability: the lines of a menu if using it is sure to ask which of several kinds to make (`makes`), and what
+/// else it costs or does apart from tapping (`also`), to tell the lines of one card apart.
+fn mana_lines(game: &Game, p: PlayerId, id: CardId, index: usize, out: &mut Value) {
+    let Some(a) = game.card(id).rules.activated.get(index) else { return };
+    let asked = game.mana_asked_first(p, id, index).filter(|(set, _)| set.count_ones() > 1);
+    let number = |n: &Amount| match n {
+        Amount::Fixed(n) => format!("{n} "),
+        _ => String::new(),
+    };
+    let mut also: Vec<String> = Vec::new();
+    let mana = mana_text(&a.cost.mana);
+    if !mana.is_empty() {
+        also.push(format!("pay {mana}"));
+    }
+    for part in &a.cost.parts {
+        also.push(match &part.pay {
+            Pay::Life => format!("pay {}life", number(&part.amount)),
+            Pay::Damage => format!("{}damage", number(&part.amount)),
+            Pay::Sacrifice(What::Source) | Pay::SacrificeThis(_) => "sacrifice".to_owned(),
+            Pay::Sacrifice(_) => "sacrifice another".to_owned(),
+            Pay::Exile { .. } => "exile".to_owned(),
+            Pay::Discard(_) => "discard".to_owned(),
+            Pay::Counters(..) | Pay::AnyCounters(..) => "remove counters".to_owned(),
+            Pay::TapOthers { .. } | Pay::TapAlike { .. } => "tap another".to_owned(),
+            Pay::Untap => "untap".to_owned(),
+            Pay::Return(_) => "return".to_owned(),
+            Pay::Exert(_) => "exert".to_owned(),
+            Pay::Energy => "pay energy".to_owned(),
+            _ => continue,
+        });
+    }
+    if let Some((set, amount)) = asked {
+        let lines: Vec<Value> = (0..6)
+            .filter(|k| set & (1 << k) != 0)
+            .map(|k| json!({ "kind": k, "way": format!("Add {}", format!("{{{}}}", KIND_SYMBOLS[k]).repeat(amount)) }))
+            .collect();
+        out["makes"] = json!(lines);
+        // what happens besides the mana, which the lines do not say
+        for effect in a.effect.chain().skip_while(|e| !matches!(e.op, Op::Mana(_))).skip(1) {
+            match &effect.op {
+                Op::Damage { amount, .. } => also.push(format!("{}damage", number(amount))),
+                Op::LoseLife { amount, .. } => also.push(format!("lose {}life", number(amount))),
+                _ => {
+                    let text = own_words(&a.text, game.name(id));
+                    let more = text.split_once(". ").map_or("and more", |(_, more)| more);
+                    also.push(short(more, 30));
+                    break;
+                }
+            }
+        }
+    }
+    if !also.is_empty() {
+        out["also"] = json!(also.join(", "));
+    }
 }
 
 /// `JumpStart` as `Jump start`.
@@ -635,6 +699,11 @@ fn ask_in(eyes: &Eyes, d: &Decision, refusal: Option<String>) -> Value {
             }
             if let Some(way) = way(game, c) {
                 out["way"] = json!(way);
+            }
+            if let Choice::MakeMana(id, i) = c
+                && matches!(d.question, Question::Priority | Question::PayMana(_))
+            {
+                mana_lines(game, d.player, *id, *i, &mut out);
             }
             match c {
                 Choice::Pass => out["kind"] = json!("pass"),

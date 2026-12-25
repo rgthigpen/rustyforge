@@ -139,6 +139,17 @@ fn main() {
     let out = PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| "crates/rf-app/dev/fixtures".to_owned()));
     let res = PathBuf::from(std::env::var_os("FORGE_RES").expect("FORGE_RES names Forge's res folder"));
     std::fs::create_dir_all(&out).expect("the fixture folder");
+    // `--mana` writes only the positions for the menu that asks which mana to make, and lists them
+    if std::env::args().any(|a| a == "--mana") {
+        let library = Library::load(&res).expect("Forge's cards");
+        let names = mana(&library, &out);
+        let file = out.join("index.json");
+        let mut list: Vec<String> =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap_or_default()).unwrap_or_default();
+        list.extend(names.into_iter().filter(|n| !list.contains(n)).collect::<Vec<_>>());
+        std::fs::write(file, serde_json::to_string_pretty(&list).expect("names")).expect("the index");
+        return;
+    }
     // `--commander` writes only the Commander draft's
     if std::env::args().any(|a| a == "--commander") {
         commander(&res, &out.with_file_name("limited"));
@@ -202,6 +213,7 @@ fn main() {
         let _ = std::fs::remove_file(out.join(format!("{old}.json")));
     }
     index.extend(choosing(&library, &out));
+    index.extend(mana(&library, &out));
 
     // boards made by hand, such as `info-four`, which shows every kind of thing a player may know, stay listed
     let mut kept: Vec<String> = std::fs::read_dir(&out)
@@ -667,6 +679,64 @@ impl Agent for Plain {
     fn decide(&mut self, _: &Game, d: &Decision) -> Vec<usize> {
         fight(d)
     }
+}
+
+/// Positions for the menu that asks which mana to make: paying with lands of every sort on the table (`pay-2-*`), and
+/// the engine's own question which kind, of a land on the table and of a card that has left it (`mana-*`).
+fn mana(library: &Library, out: &Path) -> Vec<String> {
+    let me = PlayerId(0);
+    let find = |name: &str| library.find(name).map_err(|e| eprintln!("{name}: {e:?}")).ok();
+    let forests: Vec<Arc<CardRules>> = std::iter::repeat_n(find("Forest"), 10).flatten().collect();
+    let decks = vec![("You".into(), forests.clone()), ("Opponent".into(), forests)];
+    let mut game = Game::new(library.clone(), decks, 3, true);
+    (game.turn, game.phase, game.active) = (7, Phase::Main1, me);
+    let mut put = |name: &str, zone: Zone| find(name).map(|r| game.place(r, me, zone));
+    let lands: Vec<_> = [
+        "Forest",
+        "Sol Ring",
+        "Hinterland Harbor",
+        "Watery Grave",
+        "Shivan Reef",
+        "Mystic Gate",
+        "Island",
+        "Swamp",
+        "Mountain",
+        "Plains",
+        "City of Brass",
+        "Mana Confluence",
+    ]
+    .iter()
+    .filter_map(|n| put(n, Zone::Battlefield))
+    .collect();
+    let treasure = put("Black Lotus", Zone::Graveyard);
+    let spell = put("Cultivate", Zone::Hand);
+    let spell = spell.expect("Cultivate");
+    let mut choices: Vec<Choice> = lands
+        .iter()
+        .flat_map(|id| {
+            (0..game.card(*id).rules.activated.len())
+                .filter(|i| game.card(*id).rules.activated[*i].is_mana)
+                .map(|i| Choice::MakeMana(*id, i))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    choices.extend(["Auto", "Cancel"].map(|t| Choice::Text(t.to_owned())));
+    let mut written = Vec::new();
+    let mut write = |name: &str, question, source, choices: Vec<Choice>, about: Option<&str>| {
+        let about = about.map(str::to_owned);
+        let d = Decision { player: me, question, source, choices, min: 1, max: 1, about };
+        let ask = view::ask(&game, &d, None);
+        if std::fs::write(out.join(format!("{name}.json")), ask.to_string()).is_ok() {
+            written.push(name.to_owned());
+        }
+    };
+    write("pay-2-lands", Question::PayMana(spell), Some(spell), choices, Some("{2}{G}"));
+    let kinds = |list: &[&str]| list.iter().map(|t| Choice::Text((*t).to_owned())).collect::<Vec<_>>();
+    let gate = lands.get(5).copied();
+    write("mana-1-filter", Question::ManaColor, gate, kinds(&["white", "blue"]), None);
+    let five = ["white", "blue", "black", "red", "green"];
+    write("mana-2-gone", Question::ManaColor, treasure, kinds(&five), None);
+    written
 }
 
 /// One question of each kind that is answered on the table, asked in a position made by hand: my first main phase,

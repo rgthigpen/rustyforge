@@ -61,7 +61,16 @@ pub enum Reply {
     Cancel,
     /// Take back the last answer (`crate::undo`).
     Undo,
+    /// Pick this mana ability, and make this kind of mana (0 to 4 in WUBRG order, 5 colorless) when the question which
+    /// kind follows, without asking it.
+    Make {
+        pick: usize,
+        kind: u8,
+    },
 }
+
+/// The kinds of mana as the engine names them in its question which one to make.
+const KINDS: [&str; 6] = ["white", "blue", "black", "red", "green", "colorless"];
 
 /// A reply and the number of the question it answers. An answer to any other question is dropped.
 #[derive(Clone, Debug)]
@@ -140,6 +149,11 @@ pub struct Seat {
     /// The last thing of an opponent on the stack that this person was stopped for (`Settings::stack_stop`): how
     /// deep the stack was and what it came from.
     shown_top: Option<(usize, rf_engine::state::Obj)>,
+    /// The choice and kind of mana of the last reply, if it named one.
+    said: Option<(usize, u8)>,
+    /// The kind of mana that was picked together with a mana ability of this card: it answers the next question, if
+    /// that is which kind of mana this card makes, and is forgotten whatever the next question is.
+    kept: Option<(CardId, u8)>,
 }
 
 /// What a seat is made from.
@@ -208,6 +222,8 @@ impl Seat {
             undo: w.undo,
             generation: 0,
             shown_top: None,
+            said: None,
+            kept: None,
         }
     }
 
@@ -287,12 +303,45 @@ impl Seat {
                 return Waited::Conceded;
             }
             match self.answers.recv_timeout(TICK) {
-                Ok(a) if a.q == self.q => return Waited::Reply(a.reply),
+                Ok(a) if a.q == self.q => {
+                    self.said = None;
+                    let reply = match a.reply {
+                        Reply::Make { pick, kind } => {
+                            self.said = Some((pick, kind));
+                            Reply::Pick(vec![pick])
+                        }
+                        other => other,
+                    };
+                    return Waited::Reply(reply);
+                }
                 Ok(_) | Err(mpsc::RecvTimeoutError::Timeout) => {}
                 // the window left the game
                 Err(mpsc::RecvTimeoutError::Disconnected) => return Waited::Left,
             }
         }
+    }
+
+    /// Keeps the kind of mana that came with this answer, if the answer is the mana ability it came with.
+    fn keep(&mut self, d: &Decision, answer: &[usize]) {
+        self.kept = match self.said.take() {
+            Some((pick, kind)) if answer == [pick] => match d.choices.get(pick) {
+                Some(Choice::MakeMana(id, _)) => Some((*id, kind)),
+                _ => None,
+            },
+            _ => None,
+        };
+    }
+
+    /// The answer to this question from the kind of mana that was kept, which is forgotten here. `None` if the question
+    /// is to be asked.
+    fn kept_answer(&mut self, d: &Decision) -> Option<Vec<usize>> {
+        let (card, kind) = self.kept.take()?;
+        if d.question != Question::ManaColor || d.source != Some(card) {
+            return None;
+        }
+        let name = KINDS.get(usize::from(kind))?;
+        let at = d.choices.iter().position(|c| matches!(c, Choice::Text(t) if t == name))?;
+        Some(vec![at]).filter(|a| d.allows(a))
     }
 
     /// Nothing is left for this person to decide: they gave up, or everybody else is out of the game.
@@ -534,8 +583,13 @@ impl Agent for Seat {
             self.attacked.clear();
             self.planned.clear();
             self.replay.clear();
+            (self.said, self.kept) = (None, None);
         }
         self.table.observe(game);
+        // picked together with the mana ability that asks: not shown, so it is no place to take an answer back to
+        if let Some(answer) = self.kept_answer(d) {
+            return answer;
+        }
         if let Some(answer) = self.replayed(d) {
             return answer;
         }
@@ -587,6 +641,7 @@ impl Agent for Seat {
                     }
                 }
                 Reply::Pick(answer) if d.allows(&answer) => {
+                    self.keep(d, &answer);
                     if d.question == Question::Attack {
                         self.attacked = answer.iter().map(|i| d.choices[*i].clone()).collect();
                     }
@@ -646,6 +701,7 @@ impl Agent for Seat {
     /// until it is clicked away all the same (`Settings::stack_stop`).
     fn has_priority(&mut self, game: &Game, player: PlayerId, choices: &[Choice]) -> bool {
         self.table.handed(usize::from(player.0), game);
+        self.kept = None;
         if player == self.me && choices.len() == 1 && !self.done() && self.stops_for_stack(game) {
             self.table.observe(game);
             let d = Decision {
@@ -693,6 +749,10 @@ impl Agent for Trying<'_> {
         if self.seat.stop.load(Ordering::SeqCst) {
             return give_up();
         }
+        if let Some(answer) = self.seat.kept_answer(d) {
+            self.record.push((d.clone(), answer.clone()));
+            return answer;
+        }
         let table = Arc::clone(&self.seat.table);
         let mut ask = table.view(self.me).ask(game, d, self.seat.refusal.take());
         ask["trying"] = table.view(self.me).trying(game, self.picked, self.aims);
@@ -712,6 +772,7 @@ impl Agent for Trying<'_> {
                     return give_up();
                 }
                 Waited::Reply(Reply::Pick(answer)) if d.allows(&answer) => {
+                    self.seat.keep(d, &answer);
                     if matches!(d.question, Question::Target { .. }) {
                         self.aims.extend(answer.iter().map(|i| d.choices[*i].clone()));
                     }
