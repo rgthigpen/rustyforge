@@ -160,5 +160,6 @@ fn a_local_game_asks_what_it_asked() {
 }
 
 /// How many questions, and their hash, as the last commit recorded them. The log is not in the questions any more
-/// (only how many entries there are), which changed the hash once.
-const BEFORE: (usize, u64) = (83, 0x8486_bc73_fa2e_2d2c);
+/// (only how many entries there are), which changed the hash once. Words changed it again: what is paid to stop an effect
+/// is named, and choices start with a capital.
+const BEFORE: (usize, u64) = (83, 0xe9c2_208b_251e_ef3d);
