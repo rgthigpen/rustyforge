@@ -1,9 +1,11 @@
 //! Words for people about cards, choices and questions: the same for every way of playing.
 
 use rf_cards::CoreType;
+use rf_cards::cost::{CostKind, CostPart};
+use rf_cards::mana::ManaSymbol;
 
-use crate::decide::{Choice, Decision, Paying, Question};
-use crate::rules::Zone;
+use crate::decide::{Choice, Decision, Paying, Question, Wanted};
+use crate::rules::{Amount, Cost, Count, CounterKind, Extra, Owners, Part, Pay, Pip, Said, What, Zone};
 use crate::state::{CardId, Game};
 
 /// A card in a hand: its name and mana cost.
@@ -74,6 +76,404 @@ pub fn choice(game: &Game, c: &Choice) -> String {
     }
 }
 
+/// One of the choices of a decision as a person is shown it, where that is not the value of the choice itself: costs,
+/// counters and places in words, and a capital first. `i` is where it is among the choices.
+pub fn shown(game: &Game, d: &Decision, i: usize, c: &Choice) -> String {
+    let Choice::Text(text) = c else { return choice(game, c) };
+    match d.question {
+        // the words of the costs come with the question, a line for each
+        Question::OneCost | Question::AbilityCost => {
+            let line = d.about.as_deref().and_then(|a| a.lines().nth(i)).filter(|l| !l.is_empty());
+            line.map_or_else(|| text.clone(), str::to_owned)
+        }
+        Question::CounterKind | Question::Choose(Wanted::Counter) => counter_words(text),
+        Question::Choose(Wanted::Type) if text == "TopOfLibrary" => "Top of library".to_owned(),
+        Question::Choose(Wanted::Type) if text == "BottomOfLibrary" => "Bottom of library".to_owned(),
+        // mana is asked about in its own way
+        Question::PayMana(_) | Question::ManaColor => text.clone(),
+        _ => capital(text),
+    }
+}
+
+/// With a capital first.
+pub fn capital(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
+}
+
+fn lower_first(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |c| c.to_lowercase().chain(chars).collect())
+}
+
+/// A kind of counter as people write it: "+1/+1", "−1/−1", "Charge".
+fn counter_words(name: &str) -> String {
+    let said = CounterKind::named(name).said();
+    // a minus sign, not a hyphen, in a change of power and toughness
+    if said.contains('/') { said.replace('-', "\u{2212}") } else { capital(&said) }
+}
+
+/// What a cost is, in words: "Pay {2}, discard a card". Nothing if some of it cannot be worded. `amount` works out
+/// an amount that is not simply a number, if it can be known yet. CARDNAME stands for the card (see [`own_words`]).
+pub fn cost_words(cost: &Cost, amount: &dyn Fn(&Amount) -> Option<i32>) -> Option<String> {
+    if cost.own_mana || cost.mana_of.is_some() || cost.mana_of_exiled || cost.times_x.is_some() {
+        return None;
+    }
+    let number = |a: &Amount| match a {
+        Amount::Fixed(n) => Some(*n),
+        Amount::Count(c) if **c == Count::XPaid => None,
+        other => amount(other),
+    };
+    let mut mana = cost.mana.clone();
+    // an X that the card works out is that much
+    if let Some(n) = cost.x.as_ref().and_then(&number) {
+        let times = mana.symbols.iter().filter(|s| **s == ManaSymbol::X).count();
+        mana.symbols.retain(|s| *s != ManaSymbol::X);
+        for _ in 0..times {
+            match cost.x_kind {
+                Some(kind) => mana.symbols.extend((0..n).map(|_| kind)),
+                None => mana.generic += n,
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if let Some(water) = &cost.waterbend {
+        let n = number(water);
+        mana.generic -= n.unwrap_or(0).min(mana.generic);
+        out.push(format!("waterbend {{{}}}", n.map_or_else(|| "X".to_owned(), |n| n.to_string())));
+    }
+    let free = mana.symbols.is_empty() && mana.generic <= 0;
+    if !free {
+        out.insert(0, format!("pay {mana}"));
+    } else if cost.parts.is_empty() && out.is_empty() {
+        out.push("pay {0}".to_owned());
+    }
+    for part in &cost.parts {
+        out.push(part_words(part, number(&part.amount))?);
+    }
+    Some(capital(&out.join(", ")))
+}
+
+fn part_words(part: &Part, n: Option<i32>) -> Option<String> {
+    let count = n.map_or_else(|| "X".to_owned(), |n| n.to_string());
+    let said = part.said.0.as_deref();
+    let verb = said.and_then(|s| s.0);
+    let noun = said.map(|s| s.1.as_str()).filter(|s| !s.is_empty());
+    let so_many = |word: &str| if n == Some(1) { format!("a {word}") } else { format!("{count} {word}s") };
+    // "a creature", "2 lands"
+    let some = || noun.map(|noun| counted(noun, n));
+    // "a Dinosaur card", for what is not a permanent
+    let some_cards = || noun.map(|noun| counted(&as_card(noun), n));
+    // the card itself, or so many of a kind
+    let these = |what: &What| match what {
+        What::Source | What::This(_) => Some("CARDNAME".to_owned()),
+        _ => some(),
+    };
+    let one = |what: &What| match what {
+        What::Source | What::This(_) => Some("CARDNAME".to_owned()),
+        _ => noun.map(|noun| counted(noun, Some(1))),
+    };
+    Some(match &part.pay {
+        Pay::Tap => "{T}".to_owned(),
+        Pay::Untap => "{Q}".to_owned(),
+        Pay::Life => format!("pay {count} life"),
+        Pay::HalfLife => "pay half your life, rounded up".to_owned(),
+        Pay::Energy => format!("pay {count} energy"),
+        Pay::Damage => format!("take {count} damage"),
+        Pay::Mill => format!("mill {}", so_many("card")),
+        Pay::Draw(_) if noun == Some("you") => format!("draw {}", so_many("card")),
+        Pay::Sacrifice(what) => format!("sacrifice {}", these(what)?),
+        Pay::SacrificeThis(_) => "sacrifice CARDNAME".to_owned(),
+        Pay::Discard(What::Hand) => "discard your hand".to_owned(),
+        Pay::Discard(What::Random) => format!("discard {} at random", so_many("card")),
+        Pay::Discard(What::LastDrawn) => "discard the card you drew last".to_owned(),
+        Pay::Discard(What::Source) => "discard CARDNAME".to_owned(),
+        Pay::Discard(_) => format!("discard {}", some_cards()?),
+        Pay::Return(what) => format!("return {} to your hand", these(what)?),
+        Pay::Reveal(_, What::Hand) => "reveal your hand".to_owned(),
+        Pay::Reveal(_, What::Source) => "reveal CARDNAME".to_owned(),
+        Pay::Reveal(from, _) if from[..] == [Zone::Hand] => format!("reveal {}", some_cards()?),
+        Pay::Reveal(from, _) if from[..] == [Zone::Hand, Zone::Battlefield] => {
+            format!("{} {}", verb.unwrap_or("behold"), some()?)
+        }
+        Pay::Exile { from, whose, what } => {
+            let place = match (from.as_slice(), whose) {
+                ([Zone::Battlefield], _) => "",
+                ([Zone::Hand], Owners::Payer) => " from your hand",
+                ([Zone::Graveyard], Owners::Payer) => " from your graveyard",
+                ([Zone::Graveyard], Owners::Anyone) => " from any graveyard",
+                ([Zone::Graveyard], _) => " from one graveyard",
+                ([Zone::Library], _) if n == Some(1) => return Some("exile the top card of your library".to_owned()),
+                ([Zone::Library], _) => return Some(format!("exile the top {count} cards of your library")),
+                _ => return None,
+            };
+            match what {
+                What::Source => format!("exile CARDNAME{place}"),
+                What::All => format!("exile all cards{place}"),
+                _ if place.is_empty() => format!("exile {}", some()?),
+                _ => format!("exile {}{place}", some_cards()?),
+            }
+        }
+        Pay::TapOthers { power: false, .. } => format!("tap {} you control", counted(&untapped(noun?), n)),
+        Pay::TapOthers { power: true, .. } => {
+            format!("tap {} you control with total power {count} or greater", plural(&untapped(noun?)))
+        }
+        Pay::Counters(kind, what) => {
+            let kind =
+                kind.as_ref().map_or_else(String::new, |k| format!("{} ", lower_first(&counter_words(k.name()))));
+            format!("remove {} from {}", counted(&format!("{kind}counter"), n), one(what)?)
+        }
+        Pay::PutCounters(kind, what) => match verb {
+            Some(verb) => format!("{verb} {count}"),
+            None => {
+                let counter = format!("{} counter", lower_first(&counter_words(kind.name())));
+                format!("put {} on {}", counted(&counter, n), one(what)?)
+            }
+        },
+        Pay::ToLibrary { from, what, bottom, .. } => {
+            let what = match (what, from) {
+                (What::Source, _) => "CARDNAME".to_owned(),
+                (_, Zone::Battlefield) => some()?,
+                _ => some_cards()?,
+            };
+            let place = match from {
+                Zone::Hand => " from your hand",
+                Zone::Graveyard => " from your graveyard",
+                _ => "",
+            };
+            format!("put {what}{place} on the {} of your library", if *bottom { "bottom" } else { "top" })
+        }
+        Pay::Evidence => format!("collect evidence {count}"),
+        Pay::Forage => "forage".to_owned(),
+        Pay::Flip => format!("flip {}", so_many("coin")),
+        Pay::ChooseColor => "choose a color".to_owned(),
+        Pay::Choose(_) => "choose a creature type".to_owned(),
+        _ => return None,
+    })
+}
+
+/// "a creature", "another creature", "2 creatures with flying".
+fn counted(noun: &str, n: Option<i32>) -> String {
+    let own_article = ["a ", "an ", "another ", "one "].iter().any(|a| noun.starts_with(a));
+    match n {
+        Some(1) if own_article => noun.to_owned(),
+        Some(1) => match noun.strip_prefix("other ") {
+            Some(rest) => format!("another {rest}"),
+            // "a +1/+1 counter" and "a −1/−1 counter" need no other article
+            None => crate::log::with_article(noun),
+        },
+        _ => {
+            let n = n.map_or_else(|| "X".to_owned(), |n| n.to_string());
+            let noun = noun.strip_prefix("another ").map_or_else(|| noun.to_owned(), |r| format!("other {r}"));
+            let all: Vec<String> = noun.split(" or ").map(plural).collect();
+            format!("{n} {}", all.join(" or "))
+        }
+    }
+}
+
+/// The word that says what there are many of comes before what else is said: "creatures with flying".
+fn plural(noun: &str) -> String {
+    let ends = [" with ", " you ", " that ", " from ", " attached "].iter().filter_map(|w| noun.find(w)).min();
+    let (head, rest) = noun.split_at(ends.unwrap_or(noun.len()));
+    if head.ends_with('s') { noun.to_owned() } else { format!("{head}s{rest}") }
+}
+
+fn untapped(noun: &str) -> String {
+    match noun.strip_prefix("another ") {
+        Some(rest) => format!("other untapped {rest}"),
+        None => format!("untapped {noun}"),
+    }
+}
+
+/// A card in a hand or graveyard is "a creature card".
+fn as_card(noun: &str) -> String {
+    if noun.split([' ', ',']).any(|w| w == "card" || w == "cards") {
+        return noun.to_owned();
+    }
+    let ends = [" with ", " that "].iter().filter_map(|w| noun.find(w)).min();
+    let (head, rest) = noun.split_at(ends.unwrap_or(noun.len()));
+    format!("{head} card{rest}")
+}
+
+/// What a part of a script cost is paid with, in words, and the verb where the script has its own.
+pub(crate) fn said(part: &CostPart) -> Said {
+    let at = match part.kind {
+        CostKind::SubCounter
+        | CostKind::RemoveAnyCounter
+        | CostKind::AddCounter
+        | CostKind::PutCardToLibFromHand
+        | CostKind::PutCardToLibFromGrave
+        | CostKind::PutCardToLibFromSameGrave
+        | CostKind::PutCardToLibFromBattlefield => 2,
+        _ => 1,
+    };
+    let verb = (part.kind == CostKind::Blight).then_some("blight");
+    let noun = match part.kind {
+        CostKind::Draw => part.arg(1).filter(|who| *who == "You").map(|_| "you".to_owned()),
+        _ => part.arg(at).and_then(|kind| {
+            let told = part.arg(at + 1).filter(|d| !d.is_empty() && *d != "other" && !d.contains("NICKNAME"));
+            told.map_or_else(|| noun_of(kind), |d| Some(d.to_owned()))
+        }),
+    };
+    match (verb, noun) {
+        (None, None) => Said::default(),
+        (verb, noun) => Said(Some(std::sync::Arc::new((verb, noun.unwrap_or_default())))),
+    }
+}
+
+/// A script's kind of card in words, such as "artifact, enchantment or token". Nothing for one that says more than
+/// these words can.
+fn noun_of(kind: &str) -> Option<String> {
+    let one = |alternative: &str| -> Option<String> {
+        let (base, props) = alternative.split_once(['.', '+']).unwrap_or((alternative, ""));
+        let core = ["Card", "Creature", "Artifact", "Enchantment", "Land", "Permanent", "Planeswalker", "Instant"];
+        let core = core.contains(&base) || ["Sorcery", "Battle"].contains(&base);
+        // a subtype keeps its capital
+        let mut noun = if core { base.to_lowercase() } else { base.to_owned() };
+        for prop in props.split(['.', '+']).filter(|p| !p.is_empty()) {
+            noun = match prop {
+                "Other" => format!("other {noun}"),
+                "token" => "token".to_owned(),
+                "!token" => format!("nontoken {noun}"),
+                "YouCtrl" | "YouOwn" => noun,
+                "White" | "Blue" | "Black" | "Red" | "Green" | "Legendary" => format!("{} {noun}", lower_first(prop)),
+                "nonLand" => format!("nonland {noun}"),
+                "powerGEKwCasualty" => format!("{noun} with power X or greater"),
+                "SharesColorWith" => format!("{noun} that shares a color with it"),
+                _ => {
+                    let n = prop.strip_prefix("powerGE")?.parse::<i32>().ok()?;
+                    format!("{noun} with power {n} or greater")
+                }
+            };
+        }
+        Some(noun)
+    };
+    let all: Vec<String> = kind.split([';', ',']).map(one).collect::<Option<_>>()?;
+    let (last, rest) = all.split_last()?;
+    Some(if rest.is_empty() { last.clone() } else { format!("{} or {last}", rest.join(", ")) })
+}
+
+/// What an extra cost is called.
+fn extra_name(extra: Extra) -> String {
+    match extra {
+        Extra::SecondKicker => "Second kicker".to_owned(),
+        Extra::CasualtyX => "Casualty X".to_owned(),
+        other => format!("{other:?}"),
+    }
+}
+
+/// The words of the button that pays an extra cost: its name, with the mana where that is all it is. One that is only
+/// in the card's text is named by what it costs.
+pub fn extra_button(extra: Extra, cost: Option<&str>) -> String {
+    match (extra, cost) {
+        (Extra::Generic | Extra::Reduce(_), Some(cost)) => short_cost(cost),
+        (Extra::Generic | Extra::Reduce(_), None) => "Pay".to_owned(),
+        (_, Some(cost)) => match only_mana(cost) {
+            Some(mana) => format!("{} {mana}", extra_name(extra)),
+            None => extra_name(extra),
+        },
+        (_, None) => extra_name(extra),
+    }
+}
+
+/// The words of a button that pays a cost: the cost itself if it fits on one.
+pub fn short_cost(cost: &str) -> String {
+    let mut inside = false;
+    // a mana symbol takes the room of one letter
+    let seen = cost.chars().filter(|c| {
+        let symbol = inside;
+        inside = *c == '{' || inside && *c != '}';
+        !symbol
+    });
+    if seen.count() > 24 { "Pay".to_owned() } else { cost.to_owned() }
+}
+
+/// The mana of a cost that is nothing but mana.
+fn only_mana(cost: &str) -> Option<&str> {
+    cost.strip_prefix("Pay ").filter(|m| m.starts_with('{') && m.ends_with('}') && !m.contains(' '))
+}
+
+/// An extra cost as a question names it: "Kicker {2}{R}", "Bargain: sacrifice a token".
+fn extra_said(extra: Extra, cost: Option<&str>) -> String {
+    let name = extra_name(extra);
+    match cost {
+        Some(cost) => match only_mana(cost) {
+            Some(mana) => format!("{name} {mana}"),
+            None => format!("{name}: {}", lower_first(cost)),
+        },
+        None => name,
+    }
+}
+
+fn extra_question(extra: Extra, cost: Option<&str>) -> String {
+    match (extra, cost) {
+        (Extra::Generic, Some(cost)) => format!("Also {}?", lower_first(cost)),
+        (Extra::Generic, None) => "Also pay the extra cost?".to_owned(),
+        (Extra::Reduce(pip), cost) => {
+            let pip = match pip {
+                Pip::W => 'W',
+                Pip::U => 'U',
+                Pip::B => 'B',
+                Pip::R => 'R',
+                Pip::G => 'G',
+            };
+            let cost = cost.map_or_else(|| "pay the extra cost".to_owned(), lower_first);
+            format!("Also {cost}, so that it costs {{{pip}}} less?")
+        }
+        (extra, cost) => format!("Also pay for {}?", extra_said(extra, cost)),
+    }
+}
+
+/// An optional ability as a question. What the engine words itself is a few words that are made a sentence here; a
+/// card's own text is kept as it is.
+fn may_question(text: &str) -> String {
+    match text {
+        // yes is to stop
+        "choose no more" => return "Stop choosing?".to_owned(),
+        "Sacrifice"
+        | "Attach it"
+        | "Counter it"
+        | "Repeat this"
+        | "Investigate"
+        | "Put counters"
+        | "Remove counters"
+        | "Change its counters" => return format!("{text}?"),
+        "draw 1" => return "Draw a card?".to_owned(),
+        "mill 1" => return "Mill a card?".to_owned(),
+        _ => {}
+    }
+    for (start, verb) in [("draw ", "Draw"), ("mill ", "Mill")] {
+        if let Some(n) = text.strip_prefix(start).and_then(|n| n.parse::<i32>().ok()) {
+            return format!("{verb} {n} cards?");
+        }
+    }
+    if let Some(who) = text.strip_suffix(" deals damage as though it weren't blocked") {
+        format!("Have {who} deal damage as though it weren't blocked?")
+    } else if let Some(who) = text.strip_suffix(" deals its damage to a creature instead") {
+        format!("Have {who} deal its damage to a creature instead?")
+    } else if text.chars().next().is_some_and(char::is_lowercase) {
+        match text.strip_prefix("change ").filter(|t| !t.starts_with("the targets")) {
+            Some(what) => format!("Apply this to {what}?"),
+            None => format!("{}?", capital(text)),
+        }
+    } else if text.starts_with("Put ") && !text.ends_with(['.', '!', '?']) || text.starts_with("Tribute: ") {
+        format!("{text}?")
+    } else {
+        format!("Use this? {text}")
+    }
+}
+
+/// Paying so that something does not happen, or so that it does.
+fn unless_question(text: &str, paid: bool, cost: Option<&str>) -> String {
+    match (cost, paid) {
+        (None, false) => format!("Pay to prevent this? {text}"),
+        (None, true) => format!("Pay as well, although somebody has? {text}"),
+        (Some(cost), false) if text.chars().next().is_some_and(char::is_lowercase) => format!("{cost} to {text}?"),
+        (Some(cost), false) => format!("{cost} to prevent this? {text}"),
+        (Some(cost), true) => format!("{cost} as well, although somebody has? {text}"),
+    }
+}
+
 /// A text from a card's script with the card's name where the script has CARDNAME or NICKNAME (and ORIGINALHOST).
 /// Java: `SpellAbility.toUnsuppressedString`, `Trigger.toString`.
 pub fn own_words(text: &str, name: &str) -> String {
@@ -103,13 +503,15 @@ pub fn question(game: &Game, d: &Decision) -> String {
         Question::Bottom => "Put on the bottom of your library:".to_owned(),
         Question::Mode => "Choose:".to_owned(),
         Question::X => "Choose X:".to_owned(),
-        Question::Extra(extra) => format!("Also pay for {extra:?}?"),
+        Question::Extra(extra) => extra_question(*extra, d.about.as_deref()),
         Question::MoreMana { .. } => "How much more mana to pay, for a +1/+1 counter each?".to_owned(),
         Question::Convoke(_) => "Tap creatures to convoke:".to_owned(),
         Question::Improvise(_) => "Tap artifacts to improvise:".to_owned(),
         Question::Delve(_) => "Exile cards to delve:".to_owned(),
         Question::PayMana(id) => format!("Pay for {}", permanent(game, *id)),
-        Question::Times(extra) => format!("How often to pay for {extra:?}?"),
+        Question::Times(Extra::Announced(_)) => d.about.clone().unwrap_or_else(|| "How many?".to_owned()),
+        Question::Times(Extra::CasualtyX) => "What is X for casualty?".to_owned(),
+        Question::Times(extra) => format!("How often to pay for {}?", extra_said(*extra, d.about.as_deref())),
         Question::Exert => "Exert it as it attacks?".to_owned(),
         Question::Assist => "Ask for help with paying?".to_owned(),
         Question::Help => "How much mana to pay for this spell?".to_owned(),
@@ -136,9 +538,8 @@ pub fn question(game: &Game, d: &Decision) -> String {
         }
         Question::OrderCopies => "Order of the copies with these targets (the last one resolves first):".to_owned(),
         Question::OrderTriggers => "Order of your triggers (the last one resolves first):".to_owned(),
-        Question::May(text) => format!("Use this? {text}"),
-        Question::PayUnless { text, paid: false } => format!("Pay to prevent this? {text}"),
-        Question::PayUnless { text, paid: true } => format!("Pay as well, although somebody has? {text}"),
+        Question::May(text) => may_question(text),
+        Question::PayUnless { text, paid } => unless_question(text, *paid, d.about.as_deref()),
         Question::Draft => "Draft a card:".to_owned(),
         Question::OpeningHand => "Use from your opening hand, in this order:".to_owned(),
         Question::PayTrigger(text) => format!("Pay for this? {text}"),

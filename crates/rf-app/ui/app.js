@@ -120,7 +120,7 @@
     Exert: () => ["Exert", "Don't exert"],
     PayAttack: (a) => [a.cost ? `Pay ${a.cost}` : "Pay", "Don't pay"],
     May: () => ["Yes", "No"],
-    PayUnless: () => ["Pay", "Don't pay"],
+    PayUnless: (a) => [a.cost ?? "Pay", "Don't pay"],
     PayTrigger: () => ["Pay", "Don't pay"],
     Miracle: () => ["Reveal", "Don't"],
     Untap: () => ["Untap", "Leave it"],
@@ -174,7 +174,7 @@
     if (a.asks === "RollAgain" || a.asks === "ChangeRoll") return "dice";
     if (cs.every((c) => typeof c.n === "number") && a.min === 1 && a.max === 1) return "number";
     const words = cs.every((c) => c.card == null && c.player == null && c.item == null);
-    if (words && (a.asks === "ManaColor" || a.wanted === "Colors" || (a.asks === "Protection" && cs.every((c) => c.text in COLOR)))) return "colors";
+    if (words && (a.asks === "ManaColor" || a.wanted === "Colors" || (a.asks === "Protection" && cs.every((c) => c.text.toLowerCase() in COLOR)))) return "colors";
     if (words && (a.asks === "Draft" || a.asks === "CardName" || a.wanted === "Name")) return "names";
     if (words) return n > 12 ? "search" : "lines";
     if (a.asks === "PlayAs") return "lines";
@@ -556,11 +556,15 @@
 
   // the molten button, for what is done most
   function act(text, onclick, enabled = true) {
-    const small = text.length > 7;
-    const f = window.Skin.fit(text, small ? 44 : 60);
+    // a mana symbol takes the room of one letter or so
+    const seen = text.replace(/\{[^}]*\}/g, "●");
+    const small = seen.length > 7;
+    const f = window.Skin.fit(seen, small ? 44 : 60);
     const b = el("button", "act" + (small ? " small" : ""), { width: px(f.w), height: px(f.h), lineHeight: px(f.h) });
     b.insertAdjacentHTML("beforeend", window.Skin.billet(f.w, f.h));
-    b.append(el("span", null, null, text));
+    const words = el("span");
+    words.append(text === seen ? text : rich(text, small ? 22 : 30));
+    b.append(words);
     b.disabled = !enabled;
     b.onclick = onclick;
     return b;
@@ -953,7 +957,7 @@
         const box = el("div", "colors");
         for (const c of cs) {
           const b = el("button", "color" + (ui.picks.includes(c.i) ? " on" : ""));
-          b.append(window.Table.pip(COLOR[c.text] ?? "C", 56));
+          b.append(window.Table.pip(COLOR[c.text.toLowerCase()] ?? "C", 56));
           b.title = c.text;
           b.setAttribute("aria-label", c.text);
           b.onclick = () => (a.max === 1 ? reply([c.i]) : togglePick(a, c));
@@ -993,7 +997,7 @@
         return panel;
       case "spread": case "names": case "piles": {
         const k = ui.picks.length;
-        const verb = s === "piles" ? "Take" : VERB[a.asks] ?? (a.wanted === "Name" ? "Name it" : "Choose");
+        const verb = s === "piles" ? "Take" : a.verb ?? VERB[a.asks] ?? (a.wanted === "Name" ? "Name it" : "Choose");
         const label = a.max > 1 && k ? `${verb} ${k}` : verb;
         panel.append(act(label, () => picksOk(a) && k > 0 && reply(ui.picks.slice()), picksOk(a) && k > 0));
         if (a.min === 0) panel.append(second(t ? "Not yet" : NONE[a.asks] ?? "None", t ? cancel : () => reply([])));

@@ -1406,6 +1406,18 @@ impl Game {
         question: Question,
         source: Option<CardId>,
     ) -> Result<bool, Stop> {
-        Ok(self.ask(io, player, question, source, vec![Choice::Yes, Choice::No], 1, 1)? == [0])
+        self.ask_yes_about(io, player, question, source, None)
+    }
+
+    /// Like [`Game::ask_yes`], with words about what it is about.
+    pub(crate) fn ask_yes_about(
+        &self,
+        io: Io<'_, '_>,
+        player: PlayerId,
+        question: Question,
+        source: Option<CardId>,
+        about: Option<String>,
+    ) -> Result<bool, Stop> {
+        Ok(self.ask_about(io, player, question, source, vec![Choice::Yes, Choice::No], 1, 1, about)? == [0])
     }
 }

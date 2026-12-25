@@ -1751,6 +1751,19 @@ pub struct Part {
     pub pay: Pay,
     /// How many or how much.
     pub amount: Amount,
+    /// What it is paid with, in words for people (see `describe::cost_words`).
+    pub said: Said,
+}
+
+/// Words about a part of a cost, from its script: a verb of its own, if it has one, and what it is paid with. They are
+/// never part of what a cost is.
+#[derive(Clone, Debug, Default)]
+pub struct Said(pub Option<Arc<(Option<&'static str>, String)>>);
+
+impl PartialEq for Said {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
 /// Which cards a part of a cost is paid with.
@@ -1957,13 +1970,13 @@ impl Cost {
 
     /// This and one more part.
     pub(crate) fn with(mut self, pay: Pay, n: i32) -> Self {
-        self.parts.push(Part { pay, amount: Amount::Fixed(n) });
+        self.parts.push(Part { pay, amount: Amount::Fixed(n), said: Said::default() });
         self.sort();
         self
     }
 
     pub fn tap() -> Self {
-        Self::of(vec![Part { pay: Pay::Tap, amount: Amount::Fixed(1) }])
+        Self::of(vec![Part { pay: Pay::Tap, amount: Amount::Fixed(1), said: Said::default() }])
     }
 
     pub fn sort(&mut self) {
@@ -2897,6 +2910,8 @@ pub struct CardRules {
     pub chooses: Option<Arc<Effect>>,
     /// Numbers to name before it is cast, each with its limit if it has one.
     pub announced: Vec<Option<Amount>>,
+    /// The question about each of those numbers, where the script says what is counted.
+    pub announced_words: Vec<Option<String>>,
     /// When it can be cast at all. Java: `SpellAbilityRestriction`.
     pub cast_only: Vec<Condition>,
     /// Paid in addition to the mana cost.

@@ -636,7 +636,9 @@ impl Game {
                     // the others may pay as well, for nothing
                     if self.can_pay(&unless.cost, &bill) {
                         let question = Question::PayUnless { text: text.to_owned(), paid };
-                        if (unless.cost.mandatory || self.ask_yes(io, p, question, Some(ctx.source.obj.id))?)
+                        let words = crate::describe::cost_words(&unless.cost, &|a| Some(self.amount(a, ctx, steps)));
+                        let source = Some(ctx.source.obj.id);
+                        if (unless.cost.mandatory || self.ask_yes_about(io, p, question, source, words)?)
                             && let Some(receipt) = self.pay(io, &unless.cost, &bill, None)?
                         {
                             paid = true;

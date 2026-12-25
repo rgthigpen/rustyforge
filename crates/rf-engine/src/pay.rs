@@ -134,7 +134,8 @@ impl Game {
             let alike: Vec<_> = cost.parts.iter().filter(|q| same(&p.pay, &q.pay)).collect();
             alike.len() < 2 || {
                 let of = |q: &&Part| self.amount(&q.amount, bill.ctx, bill.steps.unwrap_or_default()).max(0);
-                let all = Part { pay: p.pay.clone(), amount: Amount::Fixed(alike.iter().map(of).sum()) };
+                let amount = Amount::Fixed(alike.iter().map(of).sum());
+                let all = Part { pay: p.pay.clone(), amount, said: p.said.clone() };
                 self.can_pay_part(&all, bill)
             }
         })

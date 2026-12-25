@@ -435,7 +435,9 @@ impl Game {
                 break;
             }
             let choices = results.iter().map(|d| Choice::Text(d.name().to_owned())).collect();
-            let picked = self.ask(io, p, Question::Choose(Wanted::Name), None, choices, 1, 1)?;
+            let question = Question::Choose(Wanted::Name);
+            let words = Some("Ignore which planar die roll?".to_owned());
+            let picked = self.ask_about(io, p, question, None, choices, 1, 1, words)?;
             results.remove(picked.first().copied().unwrap_or(0));
         }
         let Some(mut result) = results.first().copied() else { return Ok(PlanarDie::Blank) };
