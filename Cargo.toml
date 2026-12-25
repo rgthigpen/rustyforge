@@ -5,7 +5,7 @@ members = ["crates/rf-cards", "crates/rf-engine", "crates/rf-ai", "crates/rf-ai-
 default-members = ["crates/rf-cards", "crates/rf-engine", "crates/rf-ai", "crates/rf-ai-base", "crates/rf-cli"]
 
 [workspace.package]
-version = "0.1.5"
+version = "0.1.6"
 edition = "2024"
 license = "GPL-3.0-or-later"
 publish = false
