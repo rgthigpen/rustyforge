@@ -196,6 +196,9 @@ window.Limited = (() => {
   // a pack of some set that nobody knows before it is opened
   const RANDOM = { id: "random", kind: "random", name: "Random", code: null, draft: true, sealed: true, maxPod: 8, maxSealed: 8 };
   const mixing = () => m.tab === "mix";
+  // the Commander tab has the sets that are made to be drafted for it, and only drafts them; they are among the sets too
+  const kindNow = () => (m.tab === "commander" ? "draft" : m.kind);
+  const inTab = (p) => (m.tab === "commander" ? p.commander && p.draft : tabOf(p) === m.tab);
   const setOf = (code) => (m.home?.products ?? []).find((p) => p.kind === "set" && p.code === code) ?? RANDOM;
 
   function visible() {
@@ -204,13 +207,13 @@ window.Limited = (() => {
       return [RANDOM, ...(m.home?.products ?? []).filter((p) => p.kind === "set" && can(p))]
         .filter((p) => !q || p.name.toLowerCase().includes(q) || (p.code ?? "").toLowerCase().includes(q));
     }
-    return (m.home?.products ?? []).filter((p) => tabOf(p) === m.tab && (!q || p.name.toLowerCase().includes(q) || (p.code ?? "").toLowerCase().includes(q)));
+    return (m.home?.products ?? []).filter((p) => inTab(p) && (!q || p.name.toLowerCase().includes(q) || (p.code ?? "").toLowerCase().includes(q)));
   }
 
   const chosen = (list = visible()) => list[Math.min(m.pick, list.length - 1)] ?? null;
-  const can = (p, kind = m.kind) => (kind === "draft" ? p.draft : p.sealed);
+  const can = (p, kind = kindNow()) => (kind === "draft" ? p.draft : p.sealed);
   // the most players: a cube can have too few cards for eight, and sooner for sealed
-  const maxOf = (p) => (m.kind === "sealed" ? p.maxSealed ?? 8 : p.maxPod);
+  const maxOf = (p) => (kindNow() === "sealed" ? p.maxSealed ?? 8 : p.maxPod);
   const podOf = (p) => Math.max(2, Math.min(m.pod, maxOf(p)));
 
   // a booster: crimped at both ends, the art of the set on its front (a drawn foil while there is none)
@@ -272,15 +275,17 @@ window.Limited = (() => {
     const layer = el("div", "layer menus lm");
     stage.append(layer);
     layer.append(el("h2", "engraved lm-heading lm-start", { left: "50px", top: "34px" }, "Draft and Sealed"));
-    [["sets", "Sets"], ["cubes", "Cubes"], ["chaos", "Chaos"], ["mix", "Mix"]].forEach(([k, t], i) => {
-      layer.append(link(t, 560 + i * 92, 52, 25, { on: k === m.tab, click: () => { m.tab = k; m.first = 0; m.pick = 0; m.status = ""; host.draw(); } }));
-    });
+    const tabs = el("div", "lm-tabs");
+    for (const [k, t] of [["sets", "Sets"], ["commander", "Commander"], ["cubes", "Cubes"], ["chaos", "Chaos"], ["mix", "Mix"]]) {
+      tabs.append(link(t, 0, 0, 25, { on: k === m.tab, click: () => { m.tab = k; m.first = 0; m.pick = 0; m.status = ""; host.draw(); } }));
+    }
+    layer.append(tabs);
     // the search
     layer.append(el("div", "dk-qwell lm-find", { left: "1080px", top: "40px", width: "308px", height: "52px" }));
     layer.insertAdjacentHTML("beforeend", window.Skin.glass(26, "dk-glass", "left:1092px;top:51px"));
     const input = el("input", "dk-query lm-input", { left: "1128px", top: "48px", width: "254px", height: "36px" });
     input.setAttribute("aria-label", "Find a set");
-    input.placeholder = m.tab === "sets" || mixing() ? "Find a set" : m.tab === "cubes" ? "Find a cube" : "Find";
+    input.placeholder = m.tab === "sets" || m.tab === "commander" || mixing() ? "Find a set" : m.tab === "cubes" ? "Find a cube" : "Find";
     input.spellcheck = false;
     input.value = m.q;
     input.oninput = () => {
@@ -327,9 +332,9 @@ window.Limited = (() => {
       }
     }
     // draft or sealed, along the crack
-    const draft = m.kind === "draft";
+    const draft = kindNow() === "draft";
     layer.append(link("Draft", 60, crackAt(60) + 18, draft ? 62 : 40, { goth: true, on: draft, tf: `rotate(${-1.8 * window.Skin.lines.lean}deg)`, click: () => { m.kind = "draft"; m.cur = 0; host.draw(); } }));
-    layer.append(link("Sealed", draft ? 226 : 180, crackAt(226) + (draft ? 32 : 14), draft ? 40 : 62, { goth: true, on: !draft, tf: `rotate(${-1.8 * window.Skin.lines.lean}deg)`, click: () => { m.kind = "sealed"; m.cur = 0; host.draw(); } }));
+    if (m.tab !== "commander") layer.append(link("Sealed", draft ? 226 : 180, crackAt(226) + (draft ? 32 : 14), draft ? 40 : 62, { goth: true, on: !draft, tf: `rotate(${-1.8 * window.Skin.lines.lean}deg)`, click: () => { m.kind = "sealed"; m.cur = 0; host.draw(); } }));
     if (p || mixing()) {
       const n = mixing() ? m.mix[m.kind].length : draft ? p.draftPacks : p.sealedPacks;
       layer.append(word(`${NUMBER[n] ?? n} ${n === 1 ? "pack" : "packs"}`, 64, 662, "lm-note"));
@@ -423,7 +428,7 @@ window.Limited = (() => {
     m.opening = true;
     const pod = packs ? Math.max(2, Math.min(m.pod, ...packs.map((c) => maxOf(setOf(c))))) : podOf(p);
     for (const node of document.querySelectorAll(packs ? "#stage .lm-place" : "#stage .lm-pack.on")) M.go(node, [{ transform: node.dataset.turn }, { transform: `${node.dataset.turn} translateY(-30px) scale(1.18)`, opacity: 0.1 }], 230, { kind: "tear" });
-    host.invoke("limited_start", { draft: m.kind === "draft", product: packs ? "mix" : p.id, packs, pod }).then((view) => { m.opening = false; go(view); }).catch((e) => { m.opening = false; m.status = String(e); host.draw(); });
+    host.invoke("limited_start", { draft: kindNow() === "draft", product: packs ? "mix" : p.id, packs, pod }).then((view) => { m.opening = false; go(view); }).catch((e) => { m.opening = false; m.status = String(e); host.draw(); });
   }
 
   // ---- the rounds --------------------------------------------------------------------------------------------------

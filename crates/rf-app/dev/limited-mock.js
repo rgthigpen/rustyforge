@@ -1,7 +1,8 @@
 // What the app answers to draft and sealed, from dev/limited (written by `fixtures --limited` from the real code): a
 // whole draft (the packs are those of a draft where every pick was the first card, whatever is taken here), a pool of
 // ninety cards, and the rounds of tables of two, five and eight in each state. `?limited=start|mix|draft|build|rounds`
-// goes there; `&pod=8|5|2` and `&r=1|1b|1c|2|2b|3|over` say which rounds. `?limited=cubes` is the Cubes tab and
+// goes there; `&pod=8|5|2` and `&r=1|1b|1c|2|2b|3|over` say which rounds. `?limited=commander` is the Commander tab,
+// `?limited=cubes` the Cubes tab and
 // `?limited=cube` the editor of the first cube (a copy of the 360 card Pauper cube); `&cube=small|big|empty` opens another
 // (40 cards, 534, none), and `&by=mv|type` lays it out so. A Commander draft (`limited/commander.json`, from the real code):
 // `?limited=cdraft` is the draft at pick `&at=N` (default 30) with `&lead=none|one|two` chosen, `?limited=cbuild` the deck
@@ -338,7 +339,7 @@
       }, 400);
       return;
     }
-    if (what === "mix") { setTimeout(() => click("Mix"), 600); return; }
+    if (what === "mix" || what === "commander") { setTimeout(() => click(what === "mix" ? "Mix" : "Commander"), 600); return; }
     // the Cubes tab, and the editor of its first cube, or of a new one
     if (what === "cubes" || what === "cube") {
       setTimeout(() => {

@@ -257,7 +257,7 @@ ${rain.join("")}
   }
 
   // a booster: crimped at both ends, in `foil` with a hologram over it; its set's art is laid over its front by limited.js
-  const PACK = "M4 0l6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 4 5V227l-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-4-5Z";
+  const PACK = "M4 0l6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 4 5V227l-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5-4-5Z";
   const pack = (color) => `<svg width="100%" height="100%" viewBox="-5 0 150 232" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="holo" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${MAGENTA}" stop-opacity=".55"/><stop offset=".3" stop-color="${CYAN}" stop-opacity=".45"/><stop offset=".55" stop-color="${VIOLET}" stop-opacity=".5"/><stop offset=".8" stop-color="#ffb547" stop-opacity=".3"/><stop offset="1" stop-color="${CYAN}" stop-opacity=".5"/></linearGradient></defs><path d="${PACK}" fill="${color}" stroke="#05040c" stroke-width="3"></path><path d="${PACK}" fill="url(#holo)"></path><path d="M3 18H139M1 214H138" stroke="#7df9ff" stroke-opacity=".5" stroke-width="1.5"></path><path d="M14 0L44 0 18 232H4Z" fill="#fff" opacity=".14"></path><path d="M120 0H132L112 232H98Z" fill="#fff" opacity=".1"></path><path d="${PACK}" fill="none" stroke="#7df9ff" stroke-opacity=".55" stroke-width="1.2"></path></svg>`;
 
   // a round picture of a player: the art of a card, with the ring that the skin draws round it

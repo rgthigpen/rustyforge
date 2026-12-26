@@ -153,6 +153,23 @@ fn an_event_is_kept_in_every_state() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// the Commander tab lists what says that it is a Commander draft
+#[test]
+fn the_start_says_which_sets_are_drafted_for_commander() {
+    let dir = scratch("commander-tab");
+    let Some(hub) = hub_in(&dir, Arc::default()) else { return };
+    let home = hub.home();
+    let products = home["products"].as_array().expect("products");
+    let mut sets: Vec<&str> = products
+        .iter()
+        .filter(|p| p["commander"] == true && p["draft"] == true)
+        .filter_map(|p| p["id"].as_str())
+        .collect();
+    sets.sort_unstable();
+    assert_eq!(sets, ["set:CLB", "set:CMM", "set:CMR", "set:MBC"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn the_result_of_a_match_reaches_the_event_and_the_rounds_go_on() {
     let dir = scratch("result");

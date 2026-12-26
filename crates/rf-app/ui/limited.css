@@ -2,6 +2,8 @@
 
 /* what to open */
 .lm .lm-start { margin: 0; font-size: 54px; line-height: 1; white-space: nowrap; }
+.lm-tabs { position: absolute; left: 556px; top: 52px; display: flex; gap: 20px; }
+.lm-tabs .lm-link { position: static; }
 .lm-link { height: auto; padding: 0 4px !important; line-height: 1.2; white-space: nowrap; transform-origin: left center; }
 .lm-row { left: 0; top: 0; width: 1440px; height: 520px; pointer-events: none; }
 .lm-row > * { pointer-events: auto; }
