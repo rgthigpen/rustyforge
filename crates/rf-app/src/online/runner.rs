@@ -11,6 +11,7 @@ use rf_engine::{Agent, Decision, Game, Mulligan, Outcome, PlayerId, Question};
 use serde_json::Value;
 
 use super::chance;
+use super::gallery::Gallery;
 use super::table::{Table, Watched};
 use crate::decks::Deck;
 use crate::formats::Kind;
@@ -138,6 +139,11 @@ const COPIES: usize = 4;
 
 /// Plays the game to its end. `Ok(None)` if it was stopped (`plan.stop`).
 pub fn play(world: &World, plan: Plan) -> Result<Option<Finished>, String> {
+    play_watched(world, plan, None)
+}
+
+/// [`play`], for a game that others than its players can watch from `gallery`. Only for a game over the internet.
+pub fn play_watched(world: &World, plan: Plan, gallery: Option<Arc<Gallery>>) -> Result<Option<Finished>, String> {
     let Plan { kind, entries, seed, online, planning, planechase, live, stop, spy, key } = plan;
     let players: Vec<(String, Deck)> = entries.iter().map(|e| (e.name.clone(), e.deck.clone())).collect();
     // the same chance each time the game is begun anew to take an answer back (`crate::undo`): online a fresh key
@@ -166,8 +172,11 @@ pub fn play(world: &World, plan: Plan) -> Result<Option<Finished>, String> {
             Who::Computer(_) => None,
         })
         .collect();
-    let table =
-        Arc::new(if online { Table::online(names, persons, &arts, spy) } else { Table::local(names, persons, &arts) });
+    let table = if online { Table::online(names, persons, &arts, spy) } else { Table::local(names, persons, &arts) };
+    let table = Arc::new(match gallery.filter(|_| online) {
+        Some(g) => table.watched_from(g, &arts),
+        None => table,
+    });
     let mut agents: Vec<Box<dyn Agent>> = Vec::new();
     for (i, e) in entries.into_iter().enumerate() {
         let me = PlayerId(i as u8);
@@ -247,5 +256,6 @@ pub fn play(world: &World, plan: Plan) -> Result<Option<Finished>, String> {
         Ok(_) => ("The game is a draw.".to_owned(), None),
         Err(e) => (format!("The game cannot go on: {e:?}"), None),
     };
+    table.ended(&game, &text);
     Ok(Some(Finished { text, winner: winner.map(|p| usize::from(p.0)), game, table }))
 }

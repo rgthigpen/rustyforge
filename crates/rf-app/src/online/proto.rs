@@ -1,7 +1,7 @@
 //! Every message between a host and the people who joined, one enum for each direction, as JSON.
 //!
-//! What a client may send is only this: its deck, whether it is ready, answers, its settings and stops, and that it
-//! concedes or leaves. Whatever else arrives, or whatever does not read, is ignored and counted; a client that sends
+//! What a client may send is only this: its deck, whether it is ready, answers, its settings and stops, that it
+//! concedes or leaves, and that it wants to watch a match or stop watching. Whatever else arrives, or whatever does not read, is ignored and counted; a client that sends
 //! too much of it is dropped (`MOST_BAD`). Raise `PROTOCOL` whenever a message changes: it goes into the version that
 //! `rf-net` compares when somebody joins, so that two different programs refuse each other.
 
@@ -12,7 +12,7 @@ use crate::seat::Reply;
 use crate::setup::{Settings, StopSet};
 
 /// The version of these messages.
-pub const PROTOCOL: u32 = 5;
+pub const PROTOCOL: u32 = 6;
 
 /// A client may send this many messages that are not understood or not allowed; the next one drops it.
 pub const MOST_BAD: u32 = 36;
@@ -44,14 +44,24 @@ pub enum ToHost {
     /// Turns one stop on or off, for the turns of the player in seat `whose`: the person's own, for them only.
     Stop { whose: usize, step: usize, on: bool },
     /// Asks for the entries of the game's log from number `from` on. The host answers from what it kept for the
-    /// person's own seat, a few at a time, and at most so often (`LOG_EVERY` of the room).
-    Log { from: u32 },
+    /// person's own seat, a few at a time, and at most so often (`LOG_EVERY` of the room). With `of`, the log of the
+    /// match of that number as an outsider reads it, for somebody who watches or watched it; the answer says `of` too.
+    Log {
+        from: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        of: Option<u32>,
+    },
     /// Gives up the game that is played. The person's seat is lost; the game goes on without them.
     Concede,
     /// Whether somebody who asked may take an answer back (`Undo`).
     Vote { allow: bool },
     /// Leaves the room for good.
     Leave,
+    /// Watch the match with this number (`Matches`). Only for somebody whose own match is not running. Answered with
+    /// `Spectating`. While watching, `Answer`, `Concede`, `Vote` and `Stop` are ignored and counted.
+    Spectate { id: u32 },
+    /// Stop watching.
+    StopSpectating,
 }
 
 /// From the host to a person.
@@ -81,6 +91,16 @@ pub enum ToClient {
     Verdict { ok: bool, short: Option<String>, long: Option<String> },
     /// The person is out of the room, and why: one of the `why` words below, or a sentence.
     Gone { why: String },
+    /// The matches of a room that plays several: sent with `Room`, whenever it changes.
+    Matches { matches: Vec<MatchView> },
+    /// The person watches the match `id` (`on`), or does not or no longer (`why`: `over`, `playing` for somebody who
+    /// has a match of their own to play, or `stopped`).
+    Spectating { id: u32, on: bool, why: Option<String> },
+    /// The watched match as an outsider sees it: `id`, `board` (its `me` is null, nothing hidden from anybody is in it),
+    /// `waiting`, `away`, and `result` when the game is over. Seats in it are the game's.
+    Spectated { spectated: Value },
+    /// How many watch the person's match: to its players, when it changes.
+    Audience { n: u32 },
 }
 
 /// The words of `Gone`.
@@ -189,6 +209,21 @@ pub struct SeatView {
     pub ai: Option<String>,
     /// The card whose art is the seat's picture; empty for none.
     pub avatar: String,
+}
+
+/// One match of a room that plays several, as everybody in the room may know it.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MatchView {
+    pub id: u32,
+    pub kind: String,
+    pub games: u32,
+    pub played: u32,
+    /// `playing`, `between` or `over`.
+    pub phase: String,
+    /// The room's seats in the match, their names, and games won.
+    pub seats: Vec<usize>,
+    pub names: Vec<String>,
+    pub wins: Vec<u32>,
 }
 
 /// A message from a client that is read, or `None` if it is not one of ours.

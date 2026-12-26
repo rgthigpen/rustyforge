@@ -4,8 +4,9 @@
 //! - `proto`: every message, in both directions.
 //! - `chance`: chance from the system's secure source.
 //! - `table`: what everybody is shown while others decide.
+//! - `gallery`: those who watch a match without playing in it.
 //! - `runner`: plays one game, for any mix of people and computers.
-//! - `room`: the host's side: seats, decks, readiness, the match.
+//! - `room`: the host's side: seats, decks, readiness, the matches (`matches`).
 //! - `net`: the ways messages travel (rf-net, or memory for tests), and the line of a person on the other end.
 //! - `client`: the joiner's side.
 //! - `rejoin`: the file that lets the app go back to a table after it was closed.
@@ -16,6 +17,7 @@
 pub mod bot;
 pub mod chance;
 pub mod client;
+pub mod gallery;
 mod matches;
 pub mod net;
 pub mod proto;

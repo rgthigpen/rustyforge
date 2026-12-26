@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use rf_engine::{Agent, Decision, Game, PlayerId};
 use serde_json::{Value, json};
 
+use super::gallery::Gallery;
 use crate::seat::{Ctl, Line};
 use crate::view::{Arts, Book, Viewer};
 
@@ -27,6 +28,10 @@ pub trait Spy: Send + Sync {
     fn told(&self, _seat: usize, _game: &Game, _entries: &[Value]) {}
     /// The seat is given priority, whether it is asked or passes at once.
     fn handed(&self, _seat: usize, _game: &Game) {}
+    /// A board for those who watch without playing (`Gallery`), whether anybody does at the moment or not.
+    fn outsider(&self, _game: &Game, _message: &Value) {}
+    /// Entries of the log that were just made for those who watch.
+    fn outsider_told(&self, _game: &Game, _entries: &[Value]) {}
 }
 
 /// The shortest time between two `watch` messages to one player.
@@ -73,6 +78,8 @@ pub struct Table {
     /// this computer, where it would only flash the computer's name at each of its moves.
     names_who: bool,
     spy: Option<Arc<dyn Spy>>,
+    /// Where those who watch see the game, and what an outsider knows of it.
+    gallery: Option<(Arc<Gallery>, Mutex<Viewer>)>,
 }
 
 impl Table {
@@ -92,7 +99,7 @@ impl Table {
         let watchers =
             persons.into_iter().map(|p| p.map(|(line, ctl, _)| Watcher { line, ctl, sent: Arc::default() })).collect();
         let (asked, stale) = (Mutex::new(None), AtomicBool::new(false));
-        Self { keeps, watchers, names, views, asked, stale, names_who: false, spy: None }
+        Self { keeps, watchers, names, views, asked, stale, names_who: false, spy: None, gallery: None }
     }
 
     /// A game over the internet: each person has their own numbers and watches. `persons` is the line and control of
@@ -111,7 +118,51 @@ impl Table {
         let watchers =
             persons.into_iter().map(|p| p.map(|(line, ctl, _)| Watcher { line, ctl, sent: Arc::default() })).collect();
         let (asked, stale) = (Mutex::new(None), AtomicBool::new(false));
-        Self { names, views, keeps, watchers, asked, stale, names_who: true, spy }
+        Self { names, views, keeps, watchers, asked, stale, names_who: true, spy, gallery: None }
+    }
+
+    /// The same table, and what goes on at it can be watched from `gallery`.
+    pub fn watched_from(mut self, gallery: Arc<Gallery>, arts: &Arts) -> Self {
+        let book = Arc::new(Book::default());
+        gallery.begin(Arc::clone(&book));
+        let eyes = Viewer::outsider(Arc::clone(arts)).reading(book);
+        self.gallery = Some((gallery, Mutex::new(eyes)));
+        self
+    }
+
+    /// The outsider looks at the game, so that their numbers and log follow it.
+    fn observe_outsider(&self, game: &Game) {
+        let Some((_, eyes)) = &self.gallery else { return };
+        let new = eyes.lock().unwrap_or_else(|e| e.into_inner()).observe(game);
+        if let Some(spy) = &self.spy
+            && !new.is_empty()
+        {
+            spy.outsider_told(game, &new);
+        }
+    }
+
+    /// Puts up what there is to see for those who watch, if it is not too soon. `result` is the end of the game.
+    fn show_gallery(&self, game: &Game, asked: Option<PlayerId>, result: Option<&str>) {
+        let Some((gallery, eyes)) = &self.gallery else { return };
+        if result.is_none() && !gallery.due() {
+            return;
+        }
+        self.observe_outsider(game);
+        let waiting = asked.map(|p| json!({ "id": p.0, "name": self.names[usize::from(p.0)] }));
+        let board = eyes.lock().unwrap_or_else(|e| e.into_inner()).board(game, asked);
+        let mut message = json!({ "board": board, "waiting": waiting, "away": self.away_list() });
+        if let Some(text) = result {
+            message["result"] = text.into();
+        }
+        if let Some(spy) = &self.spy {
+            spy.outsider(game, &message);
+        }
+        gallery.show(message);
+    }
+
+    /// The game is over: those who watch see how it ended.
+    pub fn ended(&self, game: &Game, text: &str) {
+        self.show_gallery(game, None, Some(text));
     }
 
     /// Entries of the log that this person will read, as they were just made.
@@ -154,6 +205,7 @@ impl Table {
                 self.told(seat, game, &new);
             }
         }
+        self.observe_outsider(game);
     }
 
     /// A question is about to go to this player: what was held back for them is older than it, and is not sent.
@@ -185,12 +237,10 @@ impl Table {
 
     /// Tells every person but the one that is asked how the table is. `asked` is who the game waits for, if anyone.
     pub fn watch(&self, game: &Game, asked: Option<PlayerId>) {
-        if self.watchers.iter().all(Option::is_none) {
-            return;
-        }
         if let Ok(mut now) = self.asked.lock() {
             *now = asked;
         }
+        self.show_gallery(game, asked, None);
         for (i, w) in self.watchers.iter().enumerate() {
             let Some(w) = w else { continue };
             if asked == Some(PlayerId(i as u8)) {
@@ -216,6 +266,9 @@ impl Table {
             stale |= w.ctl.news.swap(false, Ordering::SeqCst);
         }
         let asked = self.asked.lock().map_or(None, |a| *a);
+        if stale || self.gallery.as_ref().is_some_and(|(g, _)| g.owed()) {
+            self.show_gallery(game, asked, None);
+        }
         for (i, w) in self.watchers.iter().enumerate() {
             let Some(w) = w else { continue };
             if asked == Some(PlayerId(i as u8)) {
@@ -251,6 +304,10 @@ impl Table {
         for (seat, v) in self.views.iter().enumerate() {
             let me = PlayerId(seat as u8);
             v.lock().unwrap_or_else(|e| e.into_inner()).played_again(log, crate::undo::note(game, who, me));
+        }
+        if let Some((_, eyes)) = &self.gallery {
+            let mut eyes = eyes.lock().unwrap_or_else(|e| e.into_inner());
+            eyes.played_again(log, crate::undo::note(game, who, crate::view::NOBODY));
         }
         for w in self.watchers.iter().flatten() {
             if let Ok(mut sent) = w.sent.lock() {

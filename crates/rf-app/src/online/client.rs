@@ -10,7 +10,7 @@ use rf_net::ClientEvent;
 use serde_json::Value;
 
 use super::net::Link;
-use super::proto::{self, PROTOCOL, Prefs, RoomView, ToClient, ToHost};
+use super::proto::{self, MatchView, PROTOCOL, Prefs, RoomView, ToClient, ToHost};
 use crate::seat::Reply;
 
 /// What a joiner is told.
@@ -40,6 +40,18 @@ pub enum Event {
     },
     /// Out of the room, and why.
     Gone(String),
+    /// The matches of a room that plays several.
+    Matches(Vec<MatchView>),
+    /// Watching the match `id` or not (`ToClient::Spectating`).
+    Spectating {
+        id: u32,
+        on: bool,
+        why: Option<String>,
+    },
+    /// The watched match as an outsider sees it.
+    Spectated(Value),
+    /// How many watch this person's match.
+    Audience(u32),
     /// The connection is cut, and is being restored.
     Away,
     Back,
@@ -104,7 +116,12 @@ impl Client {
 
     /// Asks for the log from this entry on; the answer comes as `Event::Log`.
     pub fn log(&self, from: u32) -> bool {
-        self.send(&ToHost::Log { from })
+        self.send(&ToHost::Log { from, of: None })
+    }
+
+    /// The same for the match of this number, which this person watches or watched.
+    pub fn watched_log(&self, id: u32, from: u32) -> bool {
+        self.send(&ToHost::Log { from, of: Some(id) })
     }
 
     pub fn concede(&self) -> bool {
@@ -119,6 +136,15 @@ impl Client {
     /// For tests and the robot: cuts the connection.
     pub fn cut(&self) {
         self.link.cut();
+    }
+
+    /// Watches the match with this number.
+    pub fn spectate(&self, id: u32) -> bool {
+        self.send(&ToHost::Spectate { id })
+    }
+
+    pub fn stop_spectating(&self) -> bool {
+        self.send(&ToHost::StopSpectating)
     }
 
     pub fn leave(&self) {
@@ -162,6 +188,10 @@ fn read(events: &Receiver<ClientEvent>, stop: &AtomicBool, sink: &mut dyn FnMut(
                     Ok(ToClient::Log { log }) => Event::Log(log),
                     Ok(ToClient::Verdict { ok, short, long }) => Event::Verdict { ok, short, long },
                     Ok(ToClient::Gone { why }) => Event::Gone(why),
+                    Ok(ToClient::Matches { matches }) => Event::Matches(matches),
+                    Ok(ToClient::Spectating { id, on, why }) => Event::Spectating { id, on, why },
+                    Ok(ToClient::Spectated { spectated }) => Event::Spectated(spectated),
+                    Ok(ToClient::Audience { n }) => Event::Audience(n),
                     Err(_) => continue,
                 }
             }

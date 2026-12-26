@@ -200,6 +200,12 @@ impl Viewer {
         Self { me, numbers: Some(Numbers::default()), arts, book: None, reader: Reader::default() }
     }
 
+    /// For those who watch without playing ([`super::NOBODY`]): their own numbers, and nothing that is hidden from
+    /// anybody.
+    pub fn outsider(arts: Arts) -> Self {
+        Self::online(super::NOBODY, arts)
+    }
+
     /// The same, and it keeps this player's log in `book`.
     pub fn reading(mut self, book: Arc<Book>) -> Self {
         self.book = Some(book);

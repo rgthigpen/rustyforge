@@ -6,15 +6,51 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 
+use super::gallery::Gallery;
+use super::proto::MatchView;
 use super::room::Phase;
 use super::runner::Finished;
+use crate::decks::Deck;
 use crate::formats::Kind;
 use crate::setup::Planechase;
 
 /// What a game's thread leaves when it is over: the game, nothing if it was stopped, or what went wrong.
 pub(super) type Done = Result<Option<Finished>, String>;
 
+/// A match of a set that the host's code wants played (`Room::start_matches`).
+#[derive(Clone, Debug)]
+pub struct MatchPlan {
+    /// The room's seats that play, in the game's order, each with its deck. A person needs one; a computer without one
+    /// gets a random deck of the kind.
+    pub seats: Vec<(usize, Option<Deck>)>,
+    pub kind: Kind,
+    /// One, three or five games.
+    pub games: u32,
+}
+
+/// How a match of a set ended. The lists are by place in `seats`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MatchResult {
+    pub id: u32,
+    /// The room's seats that were in it.
+    pub seats: Vec<usize>,
+    /// Games won.
+    pub wins: Vec<u32>,
+    /// One for each player that was outlasted, added up over the games (`limited::pods::points_of`). A game that was
+    /// not played out, because the match ended between games, gives none.
+    pub points: Vec<u32>,
+    pub played: u32,
+    /// The room's seat that won more than half of the games, if one did.
+    pub winner: Option<usize>,
+    /// The room's seats whose person left or was removed during the match: they forfeited it.
+    pub left: Vec<usize>,
+    /// What went wrong, if a game of the match could not be played to its end.
+    pub error: Option<String>,
+}
+
 pub(super) struct Match {
+    /// Its number, which no other match of the room has. 0 for the one match of an ordinary room.
+    pub id: u32,
     /// The room's seats that are in this match.
     pub seats: Vec<usize>,
     pub kind: Kind,
@@ -32,12 +68,20 @@ pub(super) struct Match {
     pub stop: Arc<AtomicBool>,
     /// What the game's thread leaves when it is done.
     pub done: Arc<Mutex<Option<Done>>>,
+    /// Who was in it when it began, by place in `seats`: kept when somebody leaves.
+    pub labels: Vec<String>,
+    pub points: Vec<u32>,
+    pub left: Vec<usize>,
+    /// Where it can be watched: only a match of a set can.
+    pub gallery: Option<Arc<Gallery>>,
 }
 
 impl Match {
     pub fn new(seats: Vec<usize>, kind: Kind, games: u32, planechase: Planechase) -> Self {
         let wins = vec![0; seats.len()];
+        let points = wins.clone();
         Self {
+            id: 0,
             seats,
             kind,
             games,
@@ -49,6 +93,46 @@ impl Match {
             names: Vec::new(),
             stop: Arc::new(AtomicBool::new(false)),
             done: Arc::default(),
+            labels: Vec::new(),
+            points,
+            left: Vec::new(),
+            gallery: None,
+        }
+    }
+
+    /// Whether a game of it is played or waits to be.
+    pub fn running(&self) -> bool {
+        matches!(self.phase, Phase::Playing | Phase::Between)
+    }
+
+    /// Whether this seat of the room is in the match.
+    pub fn has(&self, seat: usize) -> bool {
+        self.seats.contains(&seat)
+    }
+
+    pub fn result(&self, error: Option<String>) -> MatchResult {
+        MatchResult {
+            id: self.id,
+            seats: self.seats.clone(),
+            wins: self.wins.clone(),
+            points: self.points.clone(),
+            played: self.played,
+            winner: self.winner(),
+            left: self.left.clone(),
+            error,
+        }
+    }
+
+    pub fn view(&self) -> MatchView {
+        MatchView {
+            id: self.id,
+            kind: self.kind.key().to_owned(),
+            games: self.games,
+            played: self.played,
+            phase: self.phase.word().to_owned(),
+            seats: self.seats.clone(),
+            names: self.labels.clone(),
+            wins: self.wins.clone(),
         }
     }
 

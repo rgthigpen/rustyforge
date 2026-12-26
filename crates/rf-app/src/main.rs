@@ -642,6 +642,18 @@ fn page_gets(app: &AppHandle, asked: &Arc<Mutex<Option<Value>>>, ctx: &Ctx, ev: 
         Event::Verdict { ok, short, long } => {
             let _ = app.emit("verdict", json!({ "ok": ok, "short": short, "long": long }));
         }
+        Event::Matches(m) => {
+            let _ = app.emit("matches", m);
+        }
+        Event::Spectating { id, on, why } => {
+            let _ = app.emit("spectating", json!({ "id": id, "on": on, "why": why }));
+        }
+        Event::Spectated(v) => {
+            let _ = app.emit("spectated", v);
+        }
+        Event::Audience(n) => {
+            let _ = app.emit("audience", n);
+        }
         Event::Away => {
             let _ = app.emit("link", "away");
         }

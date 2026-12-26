@@ -314,6 +314,11 @@ impl Remote {
         self.key.load(Ordering::SeqCst)
     }
 
+    /// Whether their connection is cut at the moment.
+    pub fn is_away(&self) -> bool {
+        self.ctl.away.load(Ordering::SeqCst)
+    }
+
     /// A message that is not about the game: sent now, not kept.
     pub fn tell(&self, message: &ToClient) {
         self.net.send(self.key(), &proto::write(message));

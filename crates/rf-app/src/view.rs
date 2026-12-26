@@ -23,7 +23,11 @@ fn step(phase: Phase) -> usize {
     crate::stops::step_of(phase).unwrap_or(0)
 }
 
-/// What one player knows about the cards of a game.
+/// Nobody at the table: the eyes of somebody who watches a match and does not play in it. No card is theirs, nothing
+/// was shown to them but what is shown to everybody, and no text of the log is for them.
+pub const NOBODY: PlayerId = PlayerId(u8::MAX);
+
+/// What one player knows about the cards of a game, or [`NOBODY`].
 struct Eyes<'a> {
     game: &'a Game,
     me: PlayerId,
@@ -355,7 +359,10 @@ impl<'a> Eyes<'a> {
         let decks: Vec<usize> =
             game.player_ids().map(|p| game.player(game.planar_holder(p)).planar_deck.len()).collect();
         // the die that this player has, which is asked about as a card
-        let die = game.player(self.me).command.iter().find(|id| game.card(**id).rules.name == "Planar Dice");
+        let die = game
+            .players
+            .get(usize::from(self.me.0))
+            .and_then(|p| p.command.iter().find(|id| game.card(**id).rules.name == "Planar Dice"));
         let last = game.last_planar.map(|(who, result, n)| json!({ "who": who.0, "result": result.name(), "n": n }));
         json!({
             "up": up,
@@ -484,7 +491,7 @@ fn board_in(eyes: &Eyes, priority: Option<PlayerId>) -> Value {
     let (game, me) = (eyes.game, eyes.me);
     let players: Vec<Value> = game.player_ids().map(|p| eyes.player(p)).collect();
     let mut board = json!({
-        "me": me.0,
+        "me": (me != NOBODY).then_some(me.0),
         "turn": game.turn,
         "phase": format!("{:?}", game.phase),
         "step": step(game.phase),

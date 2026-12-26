@@ -95,6 +95,7 @@ fn main() {
             Note::Started(g) => println!("started, {g} game(s)"),
             Note::Game(t) => println!("game: {t}"),
             Note::Trouble(t) => println!("trouble: {t}"),
+            Note::Result(r) => println!("match {} over", r.id),
             Note::Match(w) => {
                 println!("match over, won by {}", w.unwrap_or_else(|| "nobody".into()));
                 break;

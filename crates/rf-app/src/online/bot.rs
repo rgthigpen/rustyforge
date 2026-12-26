@@ -265,6 +265,8 @@ pub fn run(link: Arc<dyn Link>, mut o: Options) -> Report {
             }
             Event::Back => asking = false,
             Event::Away => {}
+            // a bot does not watch
+            Event::Matches(_) | Event::Spectating { .. } | Event::Spectated(_) | Event::Audience(_) => {}
         }
     }
     let _ = Reply::Cancel;
@@ -289,6 +291,10 @@ fn describe(ev: &Event) -> String {
         Event::Away => json!({ "away": true }).to_string(),
         Event::Back => json!({ "back": true }).to_string(),
         Event::Closed(w) => json!({ "closed": w }).to_string(),
+        Event::Matches(m) => json!({ "matches": m }).to_string(),
+        Event::Spectating { id, on, why } => json!({ "spectating": { "id": id, "on": on, "why": why } }).to_string(),
+        Event::Spectated(v) => json!({ "spectated": v }).to_string(),
+        Event::Audience(n) => json!({ "audience": n }).to_string(),
     }
 }
 
