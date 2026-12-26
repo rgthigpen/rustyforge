@@ -150,10 +150,21 @@ struct Fmt {
 pub struct Index {
     pub items: Vec<Item>,
     by_name: HashMap<String, usize>,
+    /// The other names that cards were printed under, by lower-case name.
+    other_names: HashMap<String, OtherName>,
     formats: Vec<Fmt>,
     pub printings: Arc<Printings>,
     /// The last search, so that turning pages does not search again.
     last: Mutex<Option<(String, Arc<Found>)>>,
+}
+
+/// A name that some printings of a card have instead of its own, such as `Zuko, Redeemed` for Rhys the Redeemed.
+#[derive(Clone, Debug)]
+struct OtherName {
+    name: String,
+    item: usize,
+    /// The newest printing with that name, in `Item::printings`.
+    printing: Option<usize>,
 }
 
 /// What a search found: the cards in their order, the words that could not be read, how it was sorted.
@@ -262,6 +273,7 @@ impl Index {
         let tiny = Kind::TinyLeaders.rules();
         let mut items = Vec::new();
         let mut by_name = HashMap::new();
+        let mut scripted: Vec<(String, String, Option<String>)> = Vec::new();
         for entry in &db.entries {
             let card = &entry.card;
             let name = card.name();
@@ -438,12 +450,19 @@ impl Index {
                 most: if rules.any_number() { Some(999) } else { rules.deck_limit() },
                 name,
             };
+            for f in &faces {
+                scripted.extend(f.flavor_name.iter().map(|n| (n.clone(), item.name.to_lowercase(), None)));
+                scripted.extend(f.variants.iter().filter_map(|(version, x)| {
+                    Some((x.flavor_name.clone()?, item.name.to_lowercase(), Some(version.clone())))
+                }));
+            }
             by_name.insert(item.name.to_lowercase(), items.len());
             items.push(item);
         }
         items.sort_by_key(|a| a.name.to_lowercase());
         let by_name = items.iter().enumerate().map(|(i, it)| (it.name.to_lowercase(), i)).collect();
-        Self { items, by_name, formats: fmts, printings, last: Mutex::new(None) }
+        let other_names = other_names(&items, &by_name, scripted);
+        Self { items, by_name, other_names, formats: fmts, printings, last: Mutex::new(None) }
     }
 
     pub fn get(&self, name: &str) -> Option<&Item> {
@@ -459,9 +478,16 @@ impl Index {
         })
     }
 
-    /// Every card name, lower case, with its index: for finding the nearest name.
-    pub fn names(&self) -> impl Iterator<Item = (usize, &str)> {
-        self.items.iter().enumerate().map(|(i, it)| (i, it.names[0].as_str()))
+    /// A card by a name that only some of its printings have, and the newest of those.
+    pub fn find_other(&self, name: &str) -> Option<(usize, Option<&Printing>)> {
+        let o = self.other_names.get(&name.trim().to_lowercase())?;
+        Some((o.item, o.printing.and_then(|p| self.items[o.item].printings.get(p))))
+    }
+
+    /// Every name a card can be asked for by, in lower case and as it is written: for finding the nearest name.
+    fn names(&self) -> impl Iterator<Item = (&str, &str)> {
+        let own = self.items.iter().map(|it| (it.names[0].as_str(), it.name.as_str()));
+        own.chain(self.other_names.iter().map(|(k, o)| (k.as_str(), o.name.as_str())))
     }
 
     /// The newest editions of a kind (`Expansion`, `Core`), released by now: what the panel's set word steps through.
@@ -1472,22 +1498,55 @@ pub fn split_pieces(q: &str) -> Vec<String> {
     out
 }
 
-/// The names nearest to one that is not a card, by edit distance; at most `most` edits.
+/// The other names of all cards: those the editions list with a printing, and those of the scripts' versions, each
+/// with its name, its card's name in lower case, and its version.
+fn other_names(
+    items: &[Item],
+    by_name: &HashMap<String, usize>,
+    scripted: Vec<(String, String, Option<String>)>,
+) -> HashMap<String, OtherName> {
+    let mut out: HashMap<String, OtherName> = HashMap::new();
+    let mut put = |name: &str, item: usize, printing: Option<usize>| {
+        let key = name.to_lowercase();
+        // a card's own name goes first, and a card before its Arena version
+        if by_name.contains_key(&key) || out.get(&key).is_some_and(|o| !items[o.item].name.starts_with("A-")) {
+            return;
+        }
+        out.insert(key, OtherName { name: name.to_owned(), item, printing });
+    };
+    for (i, it) in items.iter().enumerate() {
+        for (p, printing) in it.printings.iter().enumerate() {
+            let Some(flavor) = &printing.flavor else { continue };
+            put(flavor, i, Some(p));
+            for face in flavor.split(" // ").filter(|f| f.len() < flavor.len()) {
+                put(face, i, Some(p));
+            }
+        }
+    }
+    for (name, card, variant) in scripted {
+        let Some(&i) = by_name.get(&card) else { continue };
+        let printing = variant.and_then(|v| items[i].printings.iter().position(|p| p.variant.as_ref() == Some(&v)));
+        put(&name, i, printing);
+    }
+    out
+}
+
+/// The name nearest to one that is not a card, by edit distance; at most `most` edits.
 pub fn nearest(ix: &Index, name: &str, most: usize) -> Option<String> {
     let want: Vec<char> = name.trim().to_lowercase().chars().collect();
-    let mut best: Option<(usize, usize)> = None;
+    let mut best: Option<(usize, &str)> = None;
     let mut row = Vec::new();
-    for (i, n) in ix.names() {
+    for (n, written) in ix.names() {
         let len = n.chars().count();
         if len.abs_diff(want.len()) > most {
             continue;
         }
         let d = distance(&want, n, &mut row);
-        if d <= most && best.is_none_or(|(b, _)| d < b) {
-            best = Some((d, i));
+        if d <= most && best.is_none_or(|(b, w)| (d, written) < (b, w)) {
+            best = Some((d, written));
         }
     }
-    best.map(|(_, i)| ix.items[i].name.clone())
+    best.map(|(_, written)| written.to_owned())
 }
 
 fn distance(a: &[char], b: &str, row: &mut Vec<usize>) -> usize {

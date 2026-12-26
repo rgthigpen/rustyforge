@@ -35,6 +35,10 @@ pub struct Printing {
     pub art: usize,
     /// Listed among the edition's own cards (`[cards]`), not as a showcase, borderless or other special version.
     pub main: bool,
+    /// The name printed on it, if that is not the card's own: `Zuko, Redeemed` on a Rhys the Redeemed.
+    pub flavor: Option<String>,
+    /// The version of the card's script it is (`UniversesWithin`), which can have a name of its own too.
+    pub variant: Option<String>,
 }
 
 /// The sections of an edition whose cards can be had. Java: `CardEdition.EditionSectionWithCollectorNumbers`,
@@ -122,6 +126,8 @@ impl Printings {
                         artist: e.artist,
                         art: k + 1,
                         main: e.main,
+                        flavor: e.flavor,
+                        variant: e.variant,
                     });
                 }
             }
@@ -211,6 +217,8 @@ struct Entry {
     name: String,
     artist: String,
     main: bool,
+    flavor: Option<String>,
+    variant: Option<String>,
 }
 
 fn parse(text: &str) -> (Edition, Vec<Entry>) {
@@ -249,7 +257,10 @@ fn parse(text: &str) -> (Edition, Vec<Entry>) {
 
 /// `123 R Name @Artist ${...}`, or `R Name` without a number. Java: `CardEdition.CARD_PATTERN`.
 fn entry(line: &str) -> Option<Entry> {
-    let line = line.split(" ${").next()?;
+    let (line, more) = line.split_once(" $").map_or((line, None), |(l, m)| (l, serde_json::from_str(m).ok()));
+    let more: serde_json::Value = more.unwrap_or_default();
+    let word = |key: &str| more[key].as_str().map(str::to_owned);
+    let (flavor, variant) = (word("flavorName"), word("variant"));
     let (line, artist) = match line.split_once(" @") {
         Some((l, a)) => (l.trim(), a.trim().to_owned()),
         None => (line.trim(), String::new()),
@@ -259,12 +270,12 @@ fn entry(line: &str) -> Option<Entry> {
     let first = words.next()?;
     if let Some(r) = rarity_of(first) {
         let name = line.get(2..)?.trim().to_owned();
-        return Some(Entry { number: String::new(), rarity: r, name, artist, main: false });
+        return Some(Entry { number: String::new(), rarity: r, name, artist, main: false, flavor, variant });
     }
     let second = words.next()?;
     let rest = words.next()?;
     let rarity = rarity_of(second)?;
-    Some(Entry { number: first.to_owned(), rarity, name: rest.trim().to_owned(), artist, main: false })
+    Some(Entry { number: first.to_owned(), rarity, name: rest.trim().to_owned(), artist, main: false, flavor, variant })
 }
 
 /// Sorts collector numbers as numbers where they are.

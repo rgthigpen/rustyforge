@@ -8,7 +8,7 @@ use regex::Regex;
 use std::sync::OnceLock;
 
 use crate::decks::{Deck, Line};
-use crate::printings::Printings;
+use crate::printings::{Printing, Printings};
 use crate::search::{Index, nearest};
 
 /// Where a text came from.
@@ -475,29 +475,36 @@ fn import_in(text: &str, ix: &Index, commander_game: bool, cube: bool) -> Import
                 name.get_or_insert(n);
             }
             What::Card { count, name: wanted, set, number, section } => {
-                let found = ix.find(&wanted).or_else(|| {
+                // by its own name, or by one that only some printings have, which then says the printing too
+                let by = |n: &str| ix.find(n).map(|i| (i, None)).or_else(|| ix.find_other(n));
+                let found = by(&wanted).or_else(|| {
                     // Java: `checkDoubleSidedCard`, either half of `A // B`
                     let (a, b) = wanted.split_once("//")?;
-                    ix.find(a.trim()).or_else(|| ix.find(b.trim()))
+                    by(a.trim()).or_else(|| by(b.trim()))
                 });
                 match found {
-                    Some(i) => {
+                    Some((i, named)) => {
                         let card = ix.items[i].name.clone();
                         shown.what = "card";
                         shown.card = Some(card.clone());
                         let mut line = Line::new(count, &card);
+                        let mut printing = named;
                         if let Some(set) = &set {
                             let which = number.as_deref().map(|n| format!("[{n}]"));
                             let p = ix.printings.find(&card, set, which.as_deref()).or_else(|| {
                                 // an art index, or a number the edition writes otherwise
                                 number.as_deref().and_then(|n| ix.printings.find(&card, set, Some(n)))
                             });
-                            let p =
-                                p.or_else(|| number.is_none().then(|| ix.printings.find(&card, set, None)).flatten());
-                            if let Some(p) = p {
-                                line.set = Some(ix.printings.edition(p).code.clone());
-                                line.art = Some(format!("[{}]", p.number));
-                            }
+                            let there = |p: &&Printing| ix.printings.find_edition(set) == Some(p.edition);
+                            let p = p.or_else(|| {
+                                let any = || ix.printings.find(&card, set, None);
+                                number.is_none().then(|| named.filter(there).or_else(any)).flatten()
+                            });
+                            printing = p.or(named);
+                        }
+                        if let Some(p) = printing {
+                            line.set = Some(ix.printings.edition(p).code.clone());
+                            line.art = Some(format!("[{}]", p.number));
                         }
                         match section {
                             Section::Main => add(&mut deck.main, line),

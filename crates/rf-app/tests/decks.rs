@@ -259,6 +259,51 @@ fn imports_every_format() {
 }
 
 #[test]
+fn imports_know_the_other_names_of_cards() {
+    let Some(w) = world() else { return };
+    let ix = w.index();
+    let one = |line: &str| {
+        let r = deckio::import(&format!("1 Sol Ring\n{line}\n"), ix, false);
+        let l = r.deck.main.get(1).cloned().unwrap_or_else(|| panic!("{line}: {:?}", r.lines));
+        (l.name, l.set.unwrap_or_default(), l.art.unwrap_or_default())
+    };
+    let is = |a: &str, b: &str, c: &str| (a.to_owned(), b.to_owned(), c.to_owned());
+    // the name on the card says which printing it is; the card's own name does not
+    assert_eq!(one("1 Zuko, Redeemed"), is("Rhys the Redeemed", "TLE", "[52]"));
+    assert_eq!(one("1 zuko, redeemed (TLE)"), is("Rhys the Redeemed", "TLE", "[52]"));
+    assert_eq!(one("1 Zuko, Redeemed (TLE) 52"), is("Rhys the Redeemed", "TLE", "[52]"));
+    assert_eq!(one("1 Zuko, Redeemed (XYZ) 7"), is("Rhys the Redeemed", "TLE", "[52]"));
+    assert_eq!(one("1 Rhys the Redeemed (TLE) 52"), is("Rhys the Redeemed", "TLE", "[52]"));
+    assert_eq!(one("1 Rhys the Redeemed"), is("Rhys the Redeemed", "", ""));
+    // a set the person names goes before the name
+    assert_eq!(one("1 Zuko, Redeemed (SHM) 237"), is("Rhys the Redeemed", "SHM", "[237]"));
+    // two faces: the whole name, either half, and MTGO's one slash
+    for n in [
+        "Jonathan Harker // Harker's Obsessive Inquiry",
+        "Jonathan Harker",
+        "Jonathan Harker/Harker's Obsessive Inquiry",
+    ] {
+        assert_eq!(one(&format!("1 {n}")).0, "Jacob Hauken, Inspector", "{n}");
+    }
+    // a name that only the card's script has
+    assert_eq!(one("1 Stitcher's Wings").0, "Rocket-Powered Goblin Glider");
+    // a typing error in one
+    let typo = deckio::import("1 Zuko, Redemed\n", ix, false);
+    assert_eq!(typo.lines[0].fix.as_deref(), Some("Zuko, Redeemed"));
+    // every such name the editions have is found, and leads to the card it is on
+    let mut n = 0;
+    for it in &ix.items {
+        for p in it.printings.iter().filter(|p| p.flavor.is_some()) {
+            let name = p.flavor.as_deref().unwrap_or_default();
+            let line = one(&format!("1 {name}"));
+            assert_eq!(line.0.trim_start_matches("A-"), it.name.trim_start_matches("A-"), "{name}");
+            n += 1;
+        }
+    }
+    assert!(n > 600, "{n} other names");
+}
+
+#[test]
 fn exports_read_back() {
     let Some(w) = world() else { return };
     let ix = w.index();
