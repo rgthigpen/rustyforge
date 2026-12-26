@@ -60,7 +60,8 @@ impl Inbox {
     }
 
     /// The host said how the event is. What the page is to be told: the phase, the round, whether the person has a match
-    /// to play, and whether it has just begun (`begins`), so that the table is shown.
+    /// to play, and whether it has just begun (`begins`), so that the table is shown. `back`: this is the first word of
+    /// the event, so a match in it was under way already, and what it asks may be on the table before this comes.
     pub fn receive(&self, state: State) -> Value {
         let mut held = self.held();
         held.until = state.time_left.map(|s| Instant::now() + Duration::from_secs(s));
@@ -68,6 +69,7 @@ impl Inbox {
         held.seq = held.seq.max(state.ack);
         let round = round_of(&state);
         let playing = playing(&state);
+        let back = held.state.is_none();
         let begins = playing && held.seen != (state.serial, round);
         if begins {
             held.seen = (state.serial, round);
@@ -76,7 +78,7 @@ impl Inbox {
         }
         let push = json!({
             "online": true, "id": id_of(&state), "phase": phase_word(&state), "round": round,
-            "playing": playing, "begins": begins, "picks": state.pool.len(),
+            "playing": playing, "begins": begins, "back": back, "picks": state.pool.len(),
         });
         held.state = Some(state);
         self.came.notify_all();

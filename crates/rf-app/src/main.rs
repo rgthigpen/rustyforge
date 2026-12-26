@@ -635,7 +635,7 @@ fn page_gets(app: &AppHandle, asked: &Arc<Mutex<Option<Value>>>, ctx: &Ctx, ev: 
             let _ = app.emit("undo_asked", by);
         }
         Event::Room(r) => {
-            remember(app, ctx, |s| s.kind = r.kind.clone());
+            remember(app, ctx, |s| s.kind = r.limited.as_ref().map_or_else(|| r.kind.clone(), |l| l.kind.clone()));
             let v = json!(r);
             if let Ok(mut room) = app.state::<Table>().room.lock() {
                 *room = Some(v.clone());
@@ -696,6 +696,7 @@ fn page_gets(app: &AppHandle, asked: &Arc<Mutex<Option<Value>>>, ctx: &Ctx, ev: 
             let push = app.state::<Table>().event.receive(*state);
             // the question of the match before is not to come back with a reload
             if push["begins"] == true
+                && push["back"] == false
                 && let Ok(mut a) = asked.lock()
             {
                 *a = None;
@@ -1267,6 +1268,13 @@ fn with_pause(table: &Table, mut view: Value) -> Value {
 #[tauri::command(async)]
 fn limited_rounds(app: AppHandle, table: State<'_, Table>, id: String) -> Result<Value, String> {
     if event_client::is_online(&id) {
+        // back from a match that is over: a page that is reloaded does not show its end again
+        if table.event.state().is_some_and(|s| !event_client::playing(&s))
+            && let Ok(mut asked) = table.asked.lock()
+            && asked.as_ref().is_some_and(|a| a.get("over").is_some())
+        {
+            *asked = None;
+        }
         return with_friends(&app, &table, |s| s.rounds(&id));
     }
     let view = hub(&app, &table)?.rounds(&id)?;

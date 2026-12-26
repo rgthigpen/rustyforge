@@ -50,6 +50,8 @@
 
 .engraved:not(.title) { font-size: 40px !important; scale: none; }
 .engraved.you-name:not(.title) { font-size: 160px !important; }
+/* the names under the commanders: all of one size */
+.lm-tablename:not(.title) { font-family: var(--face) !important; font-size: 40px !important; }
 .fr-count { font-family: var(--face); }
 .item { font-size: 44px !important; }
 .spread-title, .dk-adv-title, .lg-turn { font-size: 24px !important; }

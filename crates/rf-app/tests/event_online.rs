@@ -830,7 +830,13 @@ fn somebody_away_is_waited_for_and_comes_back_in_every_part() {
     party.go(120, "a game", |p| p.robots.iter().any(|r| event_client::playing(&r.now())));
     let who = (1..3).find(|i| event_client::playing(&party.robots[*i].now())).expect("a friend who plays");
     back(&mut party, who);
-    assert!(event_client::playing(&party.robots[who].now()));
+    let now = party.robots[who].now();
+    assert!(event_client::playing(&now));
+    // the first word of the event: the match was on, and what it asks may be there already
+    let inbox = Inbox::default();
+    let first = inbox.receive(now.clone());
+    assert!(first["begins"] == true && first["back"] == true);
+    assert!(inbox.receive(now)["begins"] == false);
     party.finish();
     back(&mut party, 1);
     assert_eq!(party.robots[1].now().stage, Stage::Over);

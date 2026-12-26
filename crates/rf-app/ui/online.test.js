@@ -79,6 +79,7 @@ const kinds = [{ key: "commander", name: "Commander" }];
 assert.deepStrictEqual(O.goBack({ table: "Mara", kind: "commander", turn: 9 }, kinds), { title: "Mara's table", line: "Commander, turn 9" });
 assert.deepStrictEqual(O.goBack({ table: "Mara", kind: "commander", turn: 0 }, kinds), { title: "Mara's table", line: "Commander" });
 assert.strictEqual(O.goBack(null, kinds), null);
+assert.strictEqual(O.goBack({ table: "Mara", kind: "draft", turn: 2 }, kinds).line, "Draft, turn 2");
 
 // why it is over
 assert.strictEqual(O.goneWords({ why: "closed", table: "Robin" }), "Robin closed the table");
@@ -86,6 +87,7 @@ assert.strictEqual(O.goneWords({ why: "closed", table: "" }), "The host closed t
 assert.strictEqual(O.goneWords({ why: "removed" }), "You were removed from the game");
 assert.strictEqual(O.goneWords({ why: "The host is gone." }), "The host is gone");
 assert.ok(O.leaveText(true).includes("everybody") && !O.leaveText(false).includes("everybody"));
+assert.ok(O.leaveText(true, true).includes("everybody") && O.leaveText(false, true).includes("for good"));
 assert.strictEqual(O.refusal("The table is full"), "The table is full");
 assert.strictEqual(O.refusal(new Error("x")), "No connection");
 // a watched board has only the number of each hand: that many cards, face down, and each with an id of its own

@@ -178,7 +178,7 @@ window.Menus = (() => {
     if (!online && !inGame()) return go();
     if (online) {
       const closing = m.room.host;
-      m.ask = { text: window.Online.leaveText(closing), yes: closing ? "Close it" : "Leave it", no: "Stay", go: () => { quitRoom(); go(); } };
+      m.ask = { text: window.Online.leaveText(closing, inEvent()), yes: closing ? "Close it" : "Leave it", no: "Stay", go: () => { quitRoom(); go(); } };
     } else m.ask = { text, yes: "Leave it", no: "Stay", go };
     host.draw();
   }
@@ -693,7 +693,7 @@ window.Menus = (() => {
       if (label) b.setAttribute("aria-label", label);
       layer.append(b);
     };
-    const seatTo = (what) => ["room_seat", { seat: i, what }];
+    const seatTo = (what) => ["room_seat", { seat: i, what, kind: R.view.kind, format: R.view.format }];
     if (empty) {
       if (open) layer.append(el("div", "hollow still", spot));
       if (!R.host) return;
@@ -731,7 +731,7 @@ window.Menus = (() => {
     const face = window.Limited.face(host, what.pack, 344, 536, 164, -2);
     layer.append(face);
     if (me.ready && !R.host) layer.append(el("div", "edge", { left: "344px", top: "536px", width: "164px", height: "254px", transform: face.style.transform }));
-    const size = Math.min(54, Math.max(28, Math.floor(390 / (0.47 * Math.max(1, [...what.name].length)))));
+    const size = Math.min(54, Math.max(28, Math.floor(390 / (0.55 * Math.max(1, [...what.name].length)))));
     layer.append(word(what.name, 548, 534 + Math.round((54 - size) / 2), "deck-name big fr-title", { maxWidth: "392px", fontSize: px(size) }));
     layer.append(word(what.kind === "draft" ? "Draft" : "Sealed", 552, 600, "engraved fr-kind"));
     layer.append(word(`${{ 3: "three", 6: "six" }[what.packs] ?? what.packs} packs`, 554, 662, "from"));
@@ -759,7 +759,7 @@ window.Menus = (() => {
       layer.append(billet("Ready", 1130, 690, 290, 66, roomEnter));
     } else {
       if (R.table) layer.append(word(`waiting for ${R.table}`, 0, 742, "waiting fr-right", { left: "auto", right: "28px" }));
-      layer.append(button("Not ready", 1126, 786, "underlined slim", () => roomDo("online_ready", { ready: false })));
+      layer.append(button("Not ready", 0, 786, "underlined slim fr-right", () => roomDo("online_ready", { ready: false }), { left: "auto", right: "28px" }));
     }
     layer.append(button(R.host ? "Close the table" : "Leave", 24, 838, "corner", () => leaveAsk()));
     if (m.status) layer.append(word(m.status, 560, 846, "ember small wrap"));

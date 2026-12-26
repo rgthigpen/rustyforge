@@ -110,7 +110,8 @@ window.Limited = (() => {
     stale = false;
     host.invoke("limited_open", { id: live.id }).then((view) => {
       following = false;
-      if (!live) return;
+      // out of the event, or a match has begun since
+      if (!live || !host.ui.screen) return;
       if (stale) { follow(host); return; }
       host.ui.screen = "main";
       if (view.phase !== "draft" && view.phase !== "build") window.Menus.state.screen = "limited";
@@ -131,7 +132,7 @@ window.Limited = (() => {
     const leave = () => { live = null; window.Menus.room.leave(); };
     if (live?.phase === "over" && !isHost) { leave(); return; }
     const stay = () => { if (window.Menus.state.screen === "decks" && !window.Decks.limited()) follow(host); else host.draw(); };
-    host.ui.question = { text: window.Online.leaveText(isHost), yes: isHost ? "Close it" : "Leave it", no: "Stay", go: leave, nogo: stay };
+    host.ui.question = { text: window.Online.leaveText(isHost, true), yes: isHost ? "Close it" : "Leave it", no: "Stay", go: leave, nogo: stay };
     host.draw();
   }
 
@@ -160,6 +161,10 @@ window.Limited = (() => {
         m.screen = "rounds";
         m.rounds = null;
         window.Menus.state.screen = "limited";
+        // at once: what is said of the event while the table opens does not lead away from it
+        h.ui.screen = null;
+        // gone back to a match that is on: its table is there already, or comes by itself
+        if (p.back) { h.draw(); break; }
         h.play(p.id).catch((e) => { m.status = String(e); h.draw(); });
         break;
       // nothing to wait for at an empty table
@@ -173,12 +178,12 @@ window.Limited = (() => {
     }
   }
 
-  function forget() { live = null; }
+  function forget() { live = null; window.Decks.closeLimited(); }
 
   // an event as the app says it is: its draft, its deck, or its rounds
   function go(view) {
     m.status = "";
-    if (view.phase === "draft") window.Decks.openDraft(host, view, { over: go, leave: back, again: () => look(view.id) });
+    if (view.phase === "draft") window.Decks.openDraft(host, view, { over: go, leave: back, asks: window.Menus.room.event(), again: () => look(view.id) });
     else if (view.phase === "build") build(view.id, false);
     else showRounds(view);
   }
@@ -201,7 +206,7 @@ window.Limited = (() => {
 
   function build(id, started) {
     host.invoke("limited_build", { id }).then((data) => {
-      window.Decks.openBuild(host, data, { ready: showRounds, leave: () => (started ? toRounds(host, id) : back()) });
+      window.Decks.openBuild(host, data, { ready: showRounds, leave: () => (started ? toRounds(host, id) : back()), asks: !started && window.Menus.room.event() });
     }).catch((e) => { m.status = String(e); window.Menus.state.screen = "limited"; host.draw(); });
   }
 
@@ -643,7 +648,7 @@ window.Limited = (() => {
     });
     // the deck can be changed as soon as your match is over. Whoever opens it is no longer ready
     const between = !mine || mine.done || mine.bye;
-    if (between) layer.append(link("Change deck", 214, 730, 24, { click: () => build(v.id, true) }));
+    if (between && !last(v)) layer.append(link("Change deck", 214, 730, 24, { click: () => build(v.id, true) }));
     if (mine?.bye) layer.append(word("a bye this round", 440, 660, "lm-note big"));
     else if (mine) {
       const name = v.seats[mine.foe];
@@ -667,7 +672,7 @@ window.Limited = (() => {
   // in the standings, after a name: who is ready for the next round, and why somebody is not
   function standing(layer, v, seat, x, top) {
     const has = (list) => (list ?? []).includes(seat);
-    const state = has(v.left) ? "left" : has(v.away) ? "away" : v.over ? "" : atPlay(v, seat) ? "playing" : has(v.readySeats) ? "ready" : "";
+    const state = has(v.left) ? "left" : has(v.away) ? "away" : v.over ? "" : atPlay(v, seat) ? "playing" : has(v.readySeats) && !last(v) ? "ready" : "";
     if (state) layer.append(el("div", `fr-gone ${state === "ready" ? "status gold" : state === "playing" ? "mword small lm-note" : "mword ember small"}`, { left: px(x + 264), top: px(top) }, state));
     if (state === "away" && v.host) {
       const b = link("Remove", x + 318, top + 3, 17, { click: () => host.invoke("limited_remove", { id: v.id, seat }).catch(() => {}) });
@@ -676,10 +681,14 @@ window.Limited = (() => {
     }
   }
 
+  // whether no round comes after this one
+  const last = (v) => v.round >= COLUMNS.length;
+
   // your own game of the round is over: who is waited for, and saying that you are ready for the next
   function readiness(layer, v, one, many) {
     const text = v.waiting > 0 ? `waiting for ${v.waiting} ${v.waiting === 1 ? one : many}` : v.ready ? `waiting for ${v.waitingName}` : "";
     if (text) layer.append(el("div", "mword lm-note wait fr-right", { right: "40px", top: "772px" }, text));
+    if (last(v)) return;
     if (!v.ready) layer.append(billet("Ready", 1180, 660, 220, 66, nextRound));
     else {
       const b = link("Not ready", 0, 690, 24, { click: notReady });
@@ -766,7 +775,7 @@ window.Limited = (() => {
     if (v.online) {
       // the deck is fixed while the game is on
       if (mine.done) {
-        layer.append(link("Change deck", 1186, 612, 24, { click: () => build(v.id, true) }));
+        if (!last(v)) layer.append(link("Change deck", 1186, 612, 24, { click: () => build(v.id, true) }));
         readiness(layer, v, "table", "tables");
       } else layer.append(billet("Play", 1140, 660, 260, 78, play));
     } else if (mine.done) {

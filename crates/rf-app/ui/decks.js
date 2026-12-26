@@ -807,6 +807,8 @@ window.Decks = (() => {
     if (!L) return;
     if (cubing()) {
       if (nodes.name && document.activeElement !== nodes.name) nodes.name.value = s.draft.name;
+      // its box is as wide as the name, which "Build it for me" and the crown change
+      if (nodes.name && !drafting()) headAt();
       nodes.statsButton?.classList.toggle("on", s.stats.on);
       nodes.statsButton?.setAttribute("aria-pressed", s.stats.on ? "true" : "false");
       window.Cube.paint(L);
@@ -2579,7 +2581,7 @@ window.Decks = (() => {
     const short = !draft && (cmd ? window.Lead.outOfRange(n) : n < 40);
     const wrong = cmd && (!s.view?.lead || !!s.view.lead.problem);
     if (draft) L.append(el("div", "lm-word lm-heading", { left: "376px", top: "414px" }, "Your picks"));
-    else L.append(el("div", "lm-word lm-event", { left: px(376 + nameWidth() + 14), top: "436px" }, s.lim.event));
+    else L.append(el("div", "lm-word lm-event", { left: px(376 + nameWidth() + 14), top: "436px", maxWidth: px(990 - 376 - nameWidth() - 34), overflow: "hidden", textOverflow: "ellipsis" }, s.lim.event));
     const ways = el("div", "dk-ways", { left: "990px", top: "424px" });
     ways.setAttribute("role", "radiogroup");
     for (const [k, w] of [["mv", "Mana value"], ["type", "Type"]]) {
@@ -2651,6 +2653,8 @@ window.Decks = (() => {
       clearTimeout(l.timer);
       host.invoke("limited_deck", { id: l.id, draft: s.draft }).catch(() => {});
     }
+    // an event with friends is left after a question, over what is in front of you
+    if (l.api.asks) { l.api.leave(); return; }
     s.lim = null;
     s.draft = null;
     s.look = null;

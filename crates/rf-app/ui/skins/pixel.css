@@ -355,7 +355,7 @@ h2.lm-start { color: var(--k9); }
 .dk-qwell.pool .dk-glass { top: 25px; }
 .billet.not-yet { opacity: .42; filter: grayscale(.5); }
 .lm-stud { background: var(--k0); color: var(--k9); font-family: var(--gothic); }
-.lm-stud.hot { color: var(--k0); }
+.lm-stud.hot { background: var(--accent); color: var(--black); text-shadow: none; }
 .dk-part > .lm-stud:not(.small):not(.hot) { background: var(--k0); }
 .lm-title { font-family: var(--gothic); color: var(--k1); }
 .lm-sub { color: var(--k8); }

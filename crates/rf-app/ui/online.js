@@ -90,7 +90,7 @@
   // the table that can be gone back to: "Mara's table", "Commander, turn 9"
   function goBack(saved, kinds) {
     if (!saved) return null;
-    const kind = (kinds ?? []).find((k) => k.key === saved.kind)?.name ?? "";
+    const kind = (kinds ?? []).find((k) => k.key === saved.kind)?.name ?? { draft: "Draft", sealed: "Sealed" }[saved.kind] ?? "";
     const turn = saved.turn > 0 ? `turn ${saved.turn}` : "";
     return { title: saved.table ? `${saved.table}'s table` : "Your last table", line: [kind, turn].filter(Boolean).join(", ") };
   }
@@ -113,7 +113,8 @@
   }
 
   // the question before a running online game is left
-  function leaveText(isHost) {
+  function leaveText(isHost, event = false) {
+    if (event) return isHost ? "Close the table? It ends for everybody." : "Leave for good? You lose the matches that are left.";
     return isHost ? "Close the table? The game ends for everybody." : "Leave the game? You lose it.";
   }
 
