@@ -310,7 +310,7 @@ fn a_person_who_leaves_is_skipped_and_the_draft_ends() {
     // several, one after the other and at once
     leave_and_finish(l, "set:M10", 8, &[0, 1, 2, 5], &[(1, 4), (2, 4), (5, 20)], 5);
     // all but one, with computers and without
-    leave_and_finish(l, "set:M10", 4, &[0, 1, 2, 3], &[(0, 2), (1, 5), (2, 17)], 5);
+    leave_and_finish(l, "set:M10", 4, &[0, 1, 2, 3], &[(0, 2), (1, 5), (2, 17)], 6);
     leave_and_finish(l, "set:M10", 2, &[0, 1], &[(0, 1)], 2);
     // the last person
     leave_and_finish(l, "set:M10", 4, &[0, 2], &[(0, 3), (2, 9)], 0);
