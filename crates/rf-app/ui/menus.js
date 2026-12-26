@@ -110,7 +110,9 @@ window.Menus = (() => {
   // covers nothing beside it
   function billet(text, x, y, w, size, onclick) {
     const room = Math.round((w * 136) / 268);
-    const f = window.Skin.fit(text, size);
+    // a long word is set smaller, not wider than its place
+    let f = window.Skin.fit(text, size);
+    while (f.w > w && size > 16) f = window.Skin.fit(text, --size);
     const bw = Math.min(f.w, w), bh = f.h;
     const b = el("button", "billet", { left: px(x + w - bw), top: px(y + (room - bh) / 2), width: px(bw), height: px(bh), fontSize: px(size), lineHeight: px(bh) });
     b.insertAdjacentHTML("beforeend", window.Skin.billet(bw, bh));
@@ -1154,12 +1156,12 @@ window.Menus = (() => {
           const on = d.id === m.pick.picked;
           const bad = m.pick.edit ? null : m.problems[d.id];
           if (d.hollow) {
-            const hollow = el("button", "hollow" + (on ? " on" : ""), { left: px(x), top: px(y), width: "130px", height: "182px", transform: `rotate(${t}deg)` }, "+");
+            const hollow = el("button", "hollow", { left: px(x), top: px(y), width: "130px", height: "182px", transform: `rotate(${t}deg)` }, "+");
             hollow.setAttribute("aria-label", d.name);
-            hollow.onclick = () => { m.pick.picked = d.id; m.pick.scroll = box.scrollTop; host.draw(); };
-            hollow.ondblclick = () => { m.pick.picked = d.id; choose(); };
+            // there is nothing to look at first: a new deck opens at once
+            hollow.onclick = () => { m.pick.picked = d.id; choose(); };
             inner.append(hollow);
-            inner.append(el("div", "pick-label" + (on ? " on" : ""), { left: px(x - 45), top: px(y + 204) }, d.name));
+            inner.append(el("div", "pick-label", { left: px(x - 45), top: px(y + 204) }, d.name));
             continue;
           }
           deckPile(inner, d.random ? null : d, x, y, 130, t, {

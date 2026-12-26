@@ -251,7 +251,9 @@ window.Decks = (() => {
   // the molten billet, hugging its word, at the right of the place kept for it
   function billet(text, x, y, w, size, onclick) {
     const room = Math.round((w * 136) / 268);
-    const f = window.Skin.fit(text, size);
+    // a long word is set smaller, not wider than its place
+    let f = window.Skin.fit(text, size);
+    while (f.w > w && size > 16) f = window.Skin.fit(text, --size);
     const bw = Math.min(f.w, w), bh = f.h;
     const b = el("button", "billet", { left: px(x + w - bw), top: px(y + (room - bh) / 2), width: px(bw), height: px(bh), fontSize: px(size), lineHeight: px(bh) });
     b.insertAdjacentHTML("beforeend", window.Skin.billet(bw, bh));
@@ -785,24 +787,14 @@ window.Decks = (() => {
     nodes.statsButton?.setAttribute("aria-pressed", s.stats.on ? "true" : "false");
     if (s.lim && !s.browse) { limitedDeck(L, was); return; }
     if (s.browse) { deckStrip(L); tally(L); return; }
-    // the format, or the Commander variants along the crack
-    if (cmd) {
-      const row = el("div", "dk-variants", { left: "376px", top: "208px" });
-      row.setAttribute("role", "radiogroup");
-      for (const [k, w] of VARIANTS) {
-        const b = el("button", "dk-variant" + (k === d.kind ? " on" : ""), null, w);
-        b.setAttribute("role", "radio");
-        b.setAttribute("aria-checked", k === d.kind ? "true" : "false");
-        // the chosen one opens every kind of deck, constructed formats too
-        b.onclick = () => (k === d.kind ? toggleTypes() : setVariant(k));
-        row.append(b);
-      }
-      L.append(row);
-    } else {
-      const f = el("button", "dk-format", { left: "684px", top: "420px" }, d.format || "Any");
-      f.setAttribute("aria-label", `Format: ${d.format}. Change it`);
-      f.onclick = toggleTypes;
-      L.append(f);
+    // the format, or the Commander game: a click opens every kind of deck
+    const kind = cmd ? VARIANTS.find(([k]) => k === d.kind)?.[1] ?? "" : d.format || "Any";
+    const f = el("button", "dk-format", cmd ? { left: "370px", top: "212px" } : { left: "684px", top: "420px" }, kind);
+    f.setAttribute("aria-label", `Format: ${kind}. Change it`);
+    f.setAttribute("aria-expanded", s.types ? "true" : "false");
+    f.onclick = toggleTypes;
+    L.append(f);
+    if (!cmd) {
       const sh = el("div", "dk-shards", { left: "836px", top: "428px" });
       for (const [k, n] of v?.shards ?? []) {
         const one = el("span", "dk-shard");
@@ -826,8 +818,8 @@ window.Decks = (() => {
       ways.append(b);
     }
     L.append(ways);
-    // the ways go right of the variants, however long they are; three of them end before the count
-    if (cmd) { const row = L.querySelector(".dk-variants"); ways.style.left = px(Math.max(930, 376 + (row?.offsetWidth ?? 0) + 30)); }
+    // the ways end before the name, however many and long they are; for constructed decks three end before the count
+    if (cmd) ways.style.left = px(Math.min(930, 1170 - ways.offsetWidth));
     else if (upAsk) {
       // three words are tighter, and go right of the colours and left of the count
       ways.classList.add("three");
@@ -1367,17 +1359,6 @@ window.Decks = (() => {
     };
     L.append(button(cur.n > 1 ? `Swap all ${cur.n}` : "Swap", 548, 836 + dy, "underlined dk-up-link", () => swap(cur.n)));
     if (cur.n > 1) L.append(button("Swap one", 690, 836 + dy, "underlined dk-up-link", () => swap(1)));
-  }
-
-  function setVariant(k) {
-    const d = s.draft;
-    if (d.kind === k) return;
-    d.kind = k;
-    if (k !== "oathbreaker" && d.commander.length > 2) d.commander = d.commander.slice(0, 2);
-    s.armed = null;
-    setQ(Q.rewrite(s.q, ["f"], FKEY[k] ? "f:" + FKEY[k] : null));
-    changed();
-    host.draw();
   }
 
   // ---- save, try, leave ------------------------------------------------------------------------------------------

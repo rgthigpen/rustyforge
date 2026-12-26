@@ -73,9 +73,6 @@
 .dk-ways.three { gap: 2px; }
 .dk-ways.three .dk-way { font-size: 18px; }
 .dk-way { height: 40px; padding: 0 4px !important; font-size: 23px; line-height: 40px; white-space: nowrap; }
-.dk-variants { display: flex; align-items: baseline; gap: 16px; height: 50px; white-space: nowrap; }
-.dk-variant { height: 50px; padding: 0 4px !important; font-size: 20px; line-height: 50px; white-space: nowrap; }
-.dk-variant.on { font-size: 33px; }
 .dk-count { display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }
 .dk-count-n { font-size: 96px; line-height: .92; letter-spacing: -3px; }
 .dk-count.small .dk-count-n { font-size: 60px; letter-spacing: -2px; }

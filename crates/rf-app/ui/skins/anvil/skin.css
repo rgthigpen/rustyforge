@@ -317,9 +317,6 @@ select.plain option { background: #1b1d20; color: var(--ink); }
 .dk-st-button { color: var(--ink); font-weight: 600; text-shadow: 0 2px 3px #000; text-decoration: underline; text-decoration-color: var(--ink-faint); text-decoration-thickness: 2px; text-underline-offset: 6px; }
 .dk-st-button:hover:not([disabled]) { color: var(--gold); }
 .dk-st-button[disabled] { opacity: .35; cursor: default; }
-.dk-variant { color: #c9c3b9; font-family: var(--gothic); font-weight: 500; text-shadow: 0 2px 3px #000; }
-.dk-variant.on { color: #fff0c4; font-weight: 700; }
-.dk-variant:hover { color: var(--gold); }
 .dk-count-n { color: #f4efe6; font-family: var(--gothic); font-weight: 800; text-shadow: 0 -4px 3px #050506, 0 3px 1px rgba(255, 255, 255, .3); }
 .dk-count-of { color: var(--ink-dim); font-weight: 600; text-shadow: 0 2px 3px #000; }
 .dk-from { color: var(--ink-dim); font-weight: 600; }

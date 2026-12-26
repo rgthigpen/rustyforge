@@ -323,9 +323,6 @@ select.plain option { background: #110c26; color: var(--ink); }
 .dk-st-button { color: var(--ink); font-weight: 600; text-shadow: 0 2px 3px #000; text-decoration: underline; text-decoration-color: var(--ink-faint); text-decoration-thickness: 2px; text-underline-offset: 6px; }
 .dk-st-button:hover:not([disabled]) { color: var(--gold); }
 .dk-st-button[disabled] { opacity: .35; cursor: default; }
-.dk-variant { color: #b4c0e4; font-family: var(--gothic); font-weight: 500; text-shadow: 0 2px 3px #000; }
-.dk-variant.on { color: #dafcff; font-weight: 700; }
-.dk-variant:hover { color: var(--gold); }
 .dk-count-n { color: #f0f6ff; font-family: var(--gothic); font-weight: 800; text-shadow: var(--engraved); }
 .dk-count-of { color: var(--ink-dim); font-weight: 600; text-shadow: 0 2px 3px #000; }
 .dk-from { color: var(--ink-dim); font-weight: 600; }
@@ -625,7 +622,7 @@ h2.lm-start { color: #aebbe0; }
    letters are set in Chakra Petch */
 .whose, .panel-title, .many .step-button, .spread-where, .place, .spread-name, .find, .engraved, .item, .whose-turn, .kind, .leave, .deck-name,
 .bracket .underlined, .hollow, .pick-head h2, .pick-kind, .tab, .pick-label, .chance .step-button, .ask-line, .dk-found, .dk-opt.cmp, .dk-next,
-.dk-name, .dk-format, .dk-variant, .dk-wrote, .dk-saved, .dk-step, .dk-legal, .dk-adv-title, .dk-kind, .dk-line.l-header, .dk-line.l-name,
+.dk-name, .dk-format, .dk-wrote, .dk-saved, .dk-step, .dk-legal, .dk-adv-title, .dk-kind, .dk-line.l-header, .dk-line.l-name,
 .dk-line.l-out.l-header, .lg-turn, .turnword, .order-window .order-end, .order-window .order-plain, .lm-heading, .lm-link.goth, .lm-pod,
 .lm-step, .lm-event-name, .lm-left, .lm-land, .lm-round, .lm-seatname.me, .cu-step, .lm-new-plus, .online-name, .item-link, .status.gold,
 .waiting, .way, .name-input, .find { font-family: var(--face); font-weight: 700; }
@@ -636,12 +633,7 @@ h2.lm-start { color: #aebbe0; }
 .life { letter-spacing: 0 !important; }
 .card .title { color: #0f0d1a; }
 .dk-shard-n { font-family: var(--face); font-weight: 700; }
-.dk-variant { font-size: 17px; font-weight: 600; }
-.dk-variant.on { font-size: 28px; font-weight: 700; }
 .dk-way { font-size: 19px; }
-.dk-variant { font-size: 16px; }
-.dk-variant.on { font-size: 26px; }
-.dk-variants { gap: 12px; }
 .dk-badge { font-family: var(--face); font-weight: 700; }
 
 /* a plane lies on its side and the planar die beside it; the result of a roll shows for a moment */
