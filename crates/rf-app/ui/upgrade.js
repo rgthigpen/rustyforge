@@ -48,12 +48,17 @@ window.Upgrade = (() => {
   // many of the line as there are. The better card has the printing the card is shown with. How many were swapped.
   function swap(d, from, zone, to, k, info, most) {
     const list = zone === "side" ? d.side : d.main;
-    const old = list.find((l) => same(l.name, from));
-    if (!old) return 0;
-    const moved = Math.min(k, old.count, most);
+    // a card may be on several lines, one for each printing: the last ones go first
+    const old = list.filter((l) => same(l.name, from)).reverse();
+    const moved = Math.min(k, old.reduce((n, l) => n + l.count, 0), most);
     if (moved <= 0) return 0;
-    old.count -= moved;
-    if (old.count <= 0) list.splice(list.indexOf(old), 1);
+    let left = moved;
+    for (const l of old) {
+      const n = Math.min(left, l.count);
+      l.count -= n;
+      left -= n;
+      if (l.count <= 0) list.splice(list.indexOf(l), 1);
+    }
     let line = list.find((l) => same(l.name, to));
     if (!line) {
       line = { name: to, count: 0, set: info?.set || null, art: info?.set && info.number ? `[${info.number}]` : null };

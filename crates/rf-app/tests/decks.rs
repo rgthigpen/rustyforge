@@ -361,6 +361,39 @@ fn exports_read_back() {
 }
 
 #[test]
+fn a_card_may_have_several_printings_in_a_deck() {
+    let Some(w) = world() else { return };
+    let line = |count, name: &str, print: Option<(&str, &str)>| Line {
+        count,
+        name: name.to_owned(),
+        set: print.map(|p| p.0.to_owned()),
+        art: print.map(|p| p.1.to_owned()),
+    };
+    let mut d = Draft::new(rf_app::formats::Kind::Duel, "Modern");
+    d.main = vec![
+        line(1, "Lightning Bolt", Some(("TLE", "[32]"))),
+        line(2, "Lightning Bolt", Some(("FCA", "[40]"))),
+        line(1, "Lightning Bolt", None),
+        line(56, "Mountain", None),
+    ];
+    // each line has its own picture, and four copies on three lines are four
+    let view = builder::check(&w, w.index(), &d);
+    let bolts: Vec<_> = (0..3).map(|i| view["main"][i]["img"].as_str().unwrap_or("").to_owned()).collect();
+    assert!(bolts[0].contains("TLE") && bolts[1].contains("FCA"), "{bolts:?}");
+    assert!(bolts[2] != bolts[0] && bolts[2] != bolts[1], "{bolts:?}");
+    assert!((0..3).all(|i| view["main"][i]["bad"].is_null()), "{view}");
+    assert!(view["problem"].is_null(), "{}", view["problem"]);
+    // the file keeps the lines apart
+    let back = Deck::parse(&d.deck().text(), "x");
+    assert_eq!(back.main, d.main);
+    // a fifth is one too many, on whichever line it is
+    d.main[2].count = 2;
+    let view = builder::check(&w, w.index(), &d);
+    assert!((0..3).all(|i| view["main"][i]["bad"] == "more than 4"), "{view}");
+    assert!(!view["problem"].is_null());
+}
+
+#[test]
 fn saves_and_reads_decks() {
     let Some(_) = world() else { return };
     let dir = std::env::temp_dir().join(format!("rustyforge-decks-{}", std::process::id()));

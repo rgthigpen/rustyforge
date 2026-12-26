@@ -237,6 +237,14 @@ ${rain.join("")}
   // the arrow that goes on in the deck builder and the draft; `style` is where it lies and which way it points
   const next = (style) => `<svg class="lm-arrow" width="44" height="28" viewBox="0 0 44 28" aria-hidden="true" style="${style}"><path d="M5 14H37M26 4L38 14 26 24" fill="none" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"></path></svg>`;
 
+  // the mark in the deck builder that swaps piles for every card by itself (`apart` is what shows now): it draws the other
+  const deckView = (apart) => {
+    const box = ([x, y, h, w]) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="0"/>`;
+    const piles = [[3, 3, 5, 14], [3, 10, 5, 14], [3, 17, 14, 14], [21, 3, 5, 14], [21, 10, 21, 14]];
+    const each = [2, 14, 26].flatMap((x) => [[x, 3, 13, 9], [x, 19, 13, 9]]);
+    return `<svg width="38" height="34" viewBox="0 0 38 34" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="miter" aria-hidden="true">${(apart ? piles : each).map(box).join("")}</svg>`;
+  };
+
   // the table in the settings, as a small picture: the tube with its light
   const shape = () => `<svg width="100%" height="102" viewBox="0 0 100 102" preserveAspectRatio="none" aria-hidden="true" style="display:block"><path d="M0 58L18 54 34 57 52 50 70 52 86 46 100 45" fill="none" stroke="#02010a" stroke-width="5" vector-effect="non-scaling-stroke"></path><path d="M0 58L18 54 34 57" fill="none" stroke="#ff2a8a" stroke-width="3" vector-effect="non-scaling-stroke"></path><path d="M0 58L18 54 34 57" fill="none" stroke="#ffffff" stroke-width="1.2" vector-effect="non-scaling-stroke"></path><path d="M52 50L70 52 86 46 100 45" fill="none" stroke="#2de2ff" stroke-width="1.2" opacity=".6" vector-effect="non-scaling-stroke"></path></svg>`;
 
@@ -268,5 +276,5 @@ ${rain.join("")}
   // the planar die, a cube showing one of its sides on the right face: the walk, the chaos spiral, or blank
   const die = (side) => `<svg viewBox="0 0 56 56" aria-hidden="true"><path d="M28 5L51 17 28 29 5 17Z" fill="#241a45" stroke="#7df9ff" stroke-width="2.5" stroke-linejoin="round"></path><path d="M5 17L28 29V53L5 41Z" fill="#120d24" stroke="#7df9ff" stroke-width="2.5" stroke-linejoin="round"></path><path d="M51 17L28 29V53L51 41Z" fill="#120d24" stroke="#7df9ff" stroke-width="2.5" stroke-linejoin="round"></path>${side === "Chaos" ? '<path d="M39 36c-2-4-7-3-7 1s6 5 8 1" fill="none" stroke="#ff4fd8" stroke-width="2.4" stroke-linecap="round"></path>' : side === "Planeswalk" ? '<path d="M39 28L43 36 39 44 35 36Z" fill="none" stroke="#7df9ff" stroke-width="2.2" stroke-linejoin="round"></path>' : '<circle cx="39.5" cy="36" r="2.4" fill="#7df9ff"></circle>'}<circle cx="16" cy="32" r="2" fill="#7df9ff"></circle><circle cx="28" cy="16.5" r="2" fill="#7df9ff"></circle></svg>`;
 
-  return { name: "neon", lines, table, slab, arrow, billet, fit, eye, handle, crown, hourglass, planeIcon, tick, die, glass: lens, ember, next, shape, foil, pack, avatar };
+  return { name: "neon", lines, table, slab, arrow, billet, fit, eye, handle, deckView, crown, hourglass, planeIcon, tick, die, glass: lens, ember, next, shape, foil, pack, avatar };
 })();

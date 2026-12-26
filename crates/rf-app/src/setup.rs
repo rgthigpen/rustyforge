@@ -226,6 +226,8 @@ pub struct Settings {
     pub log: String,
     /// The deck builder's search results are pulled down over the deck.
     pub browse: bool,
+    /// The deck builder shows every card of the deck by itself, not in piles.
+    pub apart: bool,
 }
 
 impl Default for Settings {
@@ -262,6 +264,7 @@ impl Default for Settings {
             card_size: text("usual"),
             log: text("hidden"),
             browse: false,
+            apart: false,
         }
     }
 }

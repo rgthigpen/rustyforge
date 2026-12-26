@@ -188,3 +188,10 @@
 .dk-up-field { font-size: 17px; line-height: 1; }
 .dk-up-text { font-size: 21px; line-height: 1; }
 .dk-up-link { height: 44px; padding: 0 6px !important; font-size: 23px; line-height: 44px; white-space: nowrap; }
+
+/* the swap between piles and every card by itself, and the copies a printing is for */
+.dk-swap { width: 46px; height: 42px; padding: 4px !important; }
+.dk-spread-mark { position: absolute; }
+.dk-shards.down { display: grid; gap: 8px; }
+.dk-copies { display: flex; gap: 4px; max-width: 880px; overflow-x: auto; scrollbar-width: none; }
+.dk-copy { flex: none; min-width: 30px; height: 34px; padding: 0 6px !important; font-size: 21px; line-height: 34px; }

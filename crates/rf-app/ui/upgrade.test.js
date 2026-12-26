@@ -67,6 +67,11 @@ assert.strictEqual(d.main.length, 3);
 d = deck();
 assert.strictEqual(U.swap(d, "Monastery Swiftspear", "main", "Legend", 4, null, 1), 1);
 assert.deepStrictEqual(d.main.map((l) => [l.name, l.count]), [["Monastery Swiftspear", 3], ["Lightning Bolt", 4], ["Rabbit Battery", 2], ["Legend", 1]]);
+// a card on two lines, one for each printing, is swapped as one card, the last line first
+d = deck();
+d.main.push(L(2, "Monastery Swiftspear", "KTK", "[118]"));
+assert.strictEqual(U.swap(d, "Monastery Swiftspear", "main", "Legend", 3, null, 4), 3);
+assert.deepStrictEqual(d.main.map((l) => [l.name, l.count]), [["Monastery Swiftspear", 3], ["Lightning Bolt", 4], ["Rabbit Battery", 2], ["Legend", 3]]);
 // not in the deck: nothing happens
 assert.strictEqual(U.swap(deck(), "Nothing", "main", "Legend", 1, null, 4), 0);
 
