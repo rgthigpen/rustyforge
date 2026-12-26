@@ -59,7 +59,7 @@
   // ---- the draft --------------------------------------------------------------------------------------------------
   const hostSide = () => params.has("host");
   function people() {
-    const packs = [1, 0, 3, 1, 0, 1, 2, 1];
+    const packs = [1, 0, 3, 1, 0, 1, 0, 2];
     return NAMES.slice(0, N).map((name, i) => ({ name, packs: packs[i], away: i === 2 && N > 2, left: i === 6 }));
   }
   function draftPeople(v) {

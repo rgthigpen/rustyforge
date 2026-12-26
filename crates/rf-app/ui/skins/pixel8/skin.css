@@ -49,11 +49,13 @@
 #stage .act.small { font-size: 16px !important; }
 
 .engraved:not(.title) { font-size: 40px !important; scale: none; }
+.engraved.you-name:not(.title) { font-size: 160px !important; }
+.fr-count { font-family: var(--face); }
 .item { font-size: 44px !important; }
 .spread-title, .dk-adv-title, .lg-turn { font-size: 24px !important; }
 .my-life { font-size: 80px !important; }
 .foe-life { font-size: 24px !important; }
-.lm-heading, .deck-name.big, .dk-name { font-size: 24px !important; }
+.lm-heading, .deck-name.big:not(.fr-title), .dk-name { font-size: 24px !important; }
 .dk-count-n, .dk-bracket-n { font-size: 32px !important; }
 .dk-bracket-n { margin-top: 6px; }
 .dk-format, .dk-found, .dk-next { font-family: var(--face); }

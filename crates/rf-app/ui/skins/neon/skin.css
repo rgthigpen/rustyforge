@@ -560,6 +560,7 @@ h2.lm-start { color: #aebbe0; }
 .lm-seat { color: #9ba8cf; font-weight: 600; text-shadow: var(--shadow); }
 .dk-part > .lm-note { color: var(--ink-faint); font-size: 18px; font-weight: 600; text-shadow: var(--engraved); }
 .lm-n { color: var(--ink-soft); font-family: var(--gothic); font-weight: 700; text-shadow: var(--shadow); }
+.fr-count { font-size: 17px; line-height: 26px; }
 .lm-arrow path { stroke: #2de2ff; }
 .lm-arrow { filter: drop-shadow(0 0 4px rgba(45, 226, 255, .8)) drop-shadow(0 2px 3px #000); }
 .lm-left { color: #e6f0ff; font-family: var(--gothic); font-weight: 700; text-shadow: var(--shadow); }

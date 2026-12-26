@@ -43,6 +43,7 @@
 #stage .act.small { font-size: 48px !important; }
 .engraved.title { font-family: var(--gothic) !important; font-size: 128px !important; color: var(--accent); }
 .engraved:not(.title) { font-size: 56px !important; scale: none; }
+.engraved.you-name:not(.title) { font-size: 192px !important; }
 .item { font-size: 44px !important; }
 .way { font-size: 30px !important; }
 .many .many-n, .many .step-button { font-family: var(--gothic); font-size: 82px !important; }

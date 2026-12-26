@@ -727,7 +727,7 @@ window.Menus = (() => {
     layer.append(face);
     if (me.ready && !R.host) layer.append(el("div", "edge", { left: "344px", top: "536px", width: "164px", height: "254px", transform: face.style.transform }));
     const size = Math.min(54, Math.max(28, Math.floor(390 / (0.47 * Math.max(1, [...what.name].length)))));
-    layer.append(word(what.name, 548, 534 + Math.round((54 - size) / 2), "deck-name big", { maxWidth: "392px", fontSize: px(size) }));
+    layer.append(word(what.name, 548, 534 + Math.round((54 - size) / 2), "deck-name big fr-title", { maxWidth: "392px", fontSize: px(size) }));
     layer.append(word(what.kind === "draft" ? "Draft" : "Sealed", 552, 600, "engraved fr-kind"));
     layer.append(word(`${{ 3: "three", 6: "six" }[what.packs] ?? what.packs} packs`, 554, 662, "from"));
     if (what.kind === "draft") {
