@@ -670,7 +670,8 @@ pub fn ask(game: &Game, d: &Decision, refusal: Option<String>) -> Value {
 fn ask_in(eyes: &Eyes, d: &Decision, refusal: Option<String>) -> Value {
     let game = eyes.game;
     let mut seen: Vec<String> = Vec::new();
-    let naming = d.question == Question::Choose(Wanted::Name) && eyes.numbers.is_some();
+    // the other things asked as a name (which dungeon, which planar die roll) are public, and say what they are for
+    let naming = d.question == Question::Choose(Wanted::Name) && d.about.is_none() && eyes.numbers.is_some();
     let listed = |c: &Choice| !naming || !matches!(c, Choice::Text(t) if t != "another card" && !eyes.name_known(t));
     // if nothing that may be named is left, the first few stay, without their names, so that there is something to answer
     let blank = naming && !d.choices.iter().any(listed);

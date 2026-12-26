@@ -22,12 +22,21 @@ const YOU: PlayerId = PlayerId(1);
 struct Scripted {
     moves: Rc<RefCell<VecDeque<String>>>,
     asked: Rc<RefCell<Vec<Value>>>,
+    /// As somebody in a room on the internet is asked.
+    online: bool,
 }
 
 impl Agent for Scripted {
     fn decide(&mut self, game: &Game, d: &Decision) -> Vec<usize> {
         if d.question != Question::Priority {
-            self.asked.borrow_mut().push(view::ask(game, d, None));
+            let ask = if self.online {
+                let mut viewer = view::Viewer::online(d.player, Vec::new());
+                viewer.observe(game);
+                viewer.ask(game, d, None)
+            } else {
+                view::ask(game, d, None)
+            };
+            self.asked.borrow_mut().push(ask);
         }
         let mut moves = self.moves.borrow_mut();
         let mut picked = Vec::new();
@@ -57,6 +66,7 @@ struct Table<'a> {
     game: Game,
     moves: Rc<RefCell<VecDeque<String>>>,
     asked: Rc<RefCell<Vec<Value>>>,
+    online: bool,
 }
 
 impl<'a> Table<'a> {
@@ -64,7 +74,7 @@ impl<'a> Table<'a> {
         let forest = world.library.find("Forest").expect("Forest");
         let decks = ["me", "you"].map(|name| (name.to_owned(), vec![forest.clone(); 10])).to_vec();
         let game = Game::new(world.library.clone(), decks, 1, true);
-        Self { world, game, moves: Rc::default(), asked: Rc::default() }
+        Self { world, game, moves: Rc::default(), asked: Rc::default(), online: false }
     }
 
     fn put(&mut self, p: PlayerId, zone: Zone, names: &[&str]) -> Vec<CardId> {
@@ -88,7 +98,7 @@ impl<'a> Table<'a> {
             .into_iter()
             .map(|mine| {
                 let moves = if mine { Rc::clone(&self.moves) } else { Rc::default() };
-                Box::new(Scripted { moves, asked: Rc::clone(&self.asked) }) as Box<dyn Agent>
+                Box::new(Scripted { moves, asked: Rc::clone(&self.asked), online: self.online }) as Box<dyn Agent>
             })
             .collect();
         let until = self.game.turn + 1;
@@ -259,6 +269,34 @@ fn a_dungeon_and_a_planar_die() {
 }
 
 #[test]
+fn a_room_shows_dungeons_and_planar_die_rolls() {
+    with_cards(|world| {
+        // both are public, unlike the names of cards, which a room hides
+        let choices = |online| {
+            let mut t = Table::new(world);
+            t.online = online;
+            t.field(ME, &["Nadaar, Selfless Paladin"]);
+            let asked = t.run(&["Attack with Nadaar"]);
+            let dungeons = asked.iter().find(|a| a["wanted"] == "Name").map(texts).unwrap_or_default().join("; ");
+
+            let mut t = Table::new(world);
+            t.online = online;
+            t.game.planechase = true;
+            t.put(ME, Zone::PlanarDeck, &["Akoum", "Agyrem"]);
+            t.put(YOU, Zone::PlanarDeck, &["Akoum"]);
+            t.field(ME, &["Ichor Elixir"]);
+            let asked = t.run(&["Planar Dice"]);
+            let rolls = asked.iter().find(|a| a["wanted"] == "Name").map(texts).unwrap_or_default().join("; ");
+            (dungeons, rolls)
+        };
+        let (dungeons, rolls) = choices(true);
+        assert_eq!(dungeons, "Dungeon of the Mad Mage; Lost Mine of Phandelver; Tomb of Annihilation");
+        assert_eq!(rolls.split("; ").count(), 2, "{rolls}");
+        assert_eq!((dungeons, rolls), choices(false));
+    });
+}
+
+#[test]
 fn choices_start_with_a_capital() {
     with_cards(|world| {
         let mut t = Table::new(world);
@@ -329,6 +367,21 @@ fn paying_to_stop_an_effect_says_how_much() {
         let question = ask["question"].as_str().unwrap_or_default();
         assert!(question.starts_with("Pay {3} to prevent this? "), "{question}");
         assert_eq!(ask["cost"], "Pay {3}");
+    });
+}
+
+#[test]
+fn paying_to_make_an_effect_happen_does_not_say_prevent() {
+    with_cards(|world| {
+        // "that player may pay {2}. If the player does, they draw a card"
+        let mut t = Table::new(world);
+        t.field(ME, &["Unifying Theory", "Forest", "Forest", "Forest", "Forest"]);
+        t.hand(&["Grizzly Bears"]);
+        let asked = t.run(&["Cast Grizzly Bears"]);
+        let ask = of(&asked, "PayUnless");
+        let question = ask["question"].as_str().unwrap_or_default();
+        assert!(question.starts_with("Pay {2} to do this? "), "{question}");
+        assert_eq!(ask["cost"], "Pay {2}");
     });
 }
 
