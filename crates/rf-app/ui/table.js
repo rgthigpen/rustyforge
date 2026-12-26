@@ -626,20 +626,43 @@ window.Table = (() => {
     hand(ctx, p, board);
   }
 
-  // the hand, fanned along the bottom edge
+  // where the cards of a hand lie, by how many there are: up to ten in one fan, which never turns or sinks more than a
+  // fan of seven does; more than that in two or three straight rows over each other, so that the name of every card
+  // shows. `size` is their width; for each card its middle from the middle of the hand, its top and its turn
+  const HAND = { most: 640, turn: 11, sink: 36, top: 712 };
+  function handPlaces(n) {
+    const rows = n <= 10 ? 1 : n <= 24 ? 2 : 3;
+    const size = [152, 124, 116][rows - 1] - (rows === 1 && n > 8 ? 20 : 0);
+    const strip = [0, 40, 32][rows - 1];
+    const long = Math.ceil(n / rows);
+    const step = Math.min(rows === 1 ? 140 : size - 8, long > 1 ? HAND.most / (long - 1) : 0);
+    const at = [];
+    for (let i = 0; i < n; i++) {
+      if (rows > 1) {
+        const r = Math.floor(i / long);
+        at.push({ x: ((i % long) - (long - 1) / 2) * step, y: HAND.top + r * strip, turn: 0 });
+        continue;
+      }
+      const mid = (n - 1) / 2, off = i - mid;
+      const sink = Math.min(n > 6 ? 3 : 6, HAND.sink / (mid * mid || 1)), turn = Math.min(n > 6 ? 2.5 : 4.5, HAND.turn / (mid || 1));
+      at.push({ x: off * step, y: HAND.top + off * off * sink, turn: off * turn });
+    }
+    return { rows, size, step, at };
+  }
+
+  // the hand, along the bottom edge
   function hand(ctx, p, board) {
     const cards = p.hand_cards;
-    const n = cards.length;
-    if (!n) return;
-    const size = Math.round((n > 8 ? 132 : 152) * (ctx.scale ?? 1));
-    const spread = Math.min(140, n > 1 ? 640 / (n - 1) : 0);
-    const mid = (n - 1) / 2, center = W / 2;
+    if (!cards.length) return;
+    const { rows, size: wide, at } = handPlaces(cards.length);
+    const size = Math.round(wide * (ctx.scale ?? 1));
     const choosing = ctx.ask?.priority;
     cards.forEach((c, i) => {
       const lit = ctx.lit.get(c.id);
       const look = lit ?? (choosing ? "dim" : undefined);
-      const y = (lit === "target" ? 660 : lit === "usable" ? 690 : 712) + (i - mid) * (i - mid) * (n > 6 ? 3 : 6);
-      card(c, size, { x: center - size / 2 + (i - mid) * spread, y, turn: (i - mid) * (n > 6 ? 2.5 : 4.5), look, z: lit === "target" ? 690 : 600 + i }, ctx);
+      // what can be used or is picked stands out of the hand: less far in rows, where it would cover the row above
+      const up = lit === "target" ? (rows > 1 ? 14 : 52) : lit === "usable" ? (rows > 1 ? 0 : 22) : 0;
+      card(c, size, { x: W / 2 - size / 2 + at[i].x, y: at[i].y - up, turn: at[i].turn, look, z: lit === "target" && rows === 1 ? 690 : 600 + i }, ctx);
     });
     void board;
   }
@@ -1033,5 +1056,5 @@ window.Table = (() => {
     return ctx;
   }
 
-  return { draw, rich, pip, card, symbols, GLYPH, el, px, pileKey, cardsOf, STEPS, SPELLED, defaultStops };
+  return { draw, rich, pip, card, symbols, GLYPH, el, px, pileKey, cardsOf, handPlaces, STEPS, SPELLED, defaultStops };
 })();

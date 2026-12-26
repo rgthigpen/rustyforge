@@ -1,0 +1,28 @@
+"use strict";
+// Run by tests/raise.rs: node ui/hand.test.js
+const assert = require("assert");
+globalThis.window = {};
+globalThis.document = { getElementById: () => null, createElement: () => ({ style: {} }), addEventListener() {} };
+require("./table.js");
+const { handPlaces } = window.Table;
+
+for (let n = 1; n <= 100; n++) {
+  const { rows, size, step, at } = handPlaces(n);
+  assert.strictEqual(at.length, n);
+  for (const c of at) {
+    // clear of the piles at the left (up to 320) and of the main button at the right (from 1150)
+    assert.ok(720 + c.x - size / 2 >= 320 && 720 + c.x + size / 2 <= 1130, `${n} cards: one at ${c.x}`);
+    // the top of every card, with its name, is well inside the window, and no card is turned far
+    assert.ok(c.y >= 712 && c.y <= 780, `${n} cards: one at height ${c.y}`);
+    assert.ok(Math.abs(c.turn) <= 11.25, `${n} cards: one turned ${c.turn}`);
+  }
+  // enough of each card shows to read its name, for every hand up to thirty cards; rows do not hide the one behind
+  if (n > 1 && n <= 30) assert.ok(step >= 0.43 * size, `${n} cards: ${step} of ${size}`);
+  if (rows > 1) assert.ok(new Set(at.map((c) => c.y)).size === rows && at.every((c, i) => !i || c.y === at[i - 1].y || c.y - at[i - 1].y >= 32));
+  // from left to right, row after row
+  assert.ok(at.every((c, i) => !i || c.x > at[i - 1].x || c.y > at[i - 1].y));
+}
+// a usual hand lies as it always did
+assert.deepStrictEqual(handPlaces(7).at.map((c) => c.turn), [-7.5, -5, -2.5, 0, 2.5, 5, 7.5]);
+assert.deepStrictEqual([handPlaces(10).rows, handPlaces(11).rows, handPlaces(24).rows, handPlaces(25).rows], [1, 2, 2, 3]);
+console.log("ok");
