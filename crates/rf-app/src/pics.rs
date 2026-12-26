@@ -2,13 +2,13 @@
 //! card is first shown, and kept on disk. Java: `ImageFetcher`, `SwingImageFetcher`, `ImageUtil.getScryfallDownloadUrl`
 //! and `ScryfallRateLimiter`.
 //!
-//! Which printing: the edition a deck names for the card, else the newest edition with the card (Forge's default,
+//! Which printing: the edition the key names (a deck's, for that copy of the card), else the newest edition with the card (Forge's default,
 //! `CardArtPreference.LATEST_ART_ALL_EDITIONS`). If Scryfall has no picture of that one, older printings are tried,
 //! and the picture is kept under the name of the first, so it is not asked for again.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// The API, which answers a picture request with a redirect to its picture server. Java: `URL_PIC_SCRYFALL_DOWNLOAD`.
@@ -424,8 +424,6 @@ pub struct Pics {
     res: PathBuf,
     dir: PathBuf,
     index: OnceLock<Index>,
-    /// The edition and art index (or `[number]`) that the decks of this game name, by lower-case card name.
-    wanted: RwLock<HashMap<String, (String, String)>>,
     /// Pictures that Scryfall does not have, so they are not asked for again while the program runs.
     missing: Mutex<HashSet<PathBuf>>,
     /// One download of a picture at a time.
@@ -466,7 +464,6 @@ impl Pics {
             res,
             dir,
             index: OnceLock::new(),
-            wanted: RwLock::default(),
             missing: Mutex::default(),
             busy: Mutex::default(),
             pace: Pace::default(),
@@ -506,21 +503,6 @@ impl Pics {
         self.index.get_or_init(|| Index::load(&self.res))
     }
 
-    /// Notes the printings that a deck names, as `4 Name|SET|art` lines.
-    pub fn note_deck(&self, text: &str) {
-        let Ok(mut wanted) = self.wanted.write() else { return };
-        for line in text.lines().map(str::trim) {
-            let Some((count, card)) = line.split_once(' ') else { continue };
-            if count.parse::<u32>().is_err() {
-                continue;
-            }
-            let mut parts = card.split('|');
-            let (Some(name), Some(set)) = (parts.next(), parts.next()) else { continue };
-            let art = parts.next().unwrap_or("").trim().to_owned();
-            wanted.entry(name.trim().to_lowercase()).or_insert_with(|| (set.trim().to_owned(), art));
-        }
-    }
-
     /// Where a picture is kept, and the addresses to get it from, the best first.
     fn plan(&self, want: &Want) -> Option<(PathBuf, Vec<String>)> {
         let index = self.index();
@@ -536,12 +518,8 @@ impl Pics {
             ));
             (file, prints)
         } else {
-            let wanted = want
-                .set
-                .clone()
-                .or_else(|| self.wanted.read().ok().and_then(|w| w.get(&want.name.to_lowercase()).cloned()));
             let rule = self.rule.lock().map(|r| *r).unwrap_or_default();
-            let prints = index.prints(&want.name, wanted.as_ref(), rule);
+            let prints = index.prints(&want.name, want.set.as_ref(), rule);
             let first = prints.first()?;
             let edition = &index.editions[first.edition];
             let back = if want.face == "back" { ".back" } else { "" };

@@ -355,11 +355,6 @@ fn play_next(app: &AppHandle, table: &Table, world: &Arc<World>) -> Result<(), S
         let m = m.as_ref().ok_or("No match")?;
         (m.kind, m.planechase, m.players.clone(), m.ais.clone(), m.seed + i64::from(m.played))
     };
-    for (_, deck) in &players {
-        for l in deck.all().chain(&deck.extra) {
-            table.pics.note_deck(&format!("{} {}", l.count, l.request()));
-        }
-    }
     let opponents = players.len() - 1;
     if let Ok(mut asked) = table.asked.lock() {
         *asked = None;
@@ -844,7 +839,6 @@ fn online_deck(
     let settings: Settings = setup::load(&setup::settings_file());
     world.apply(&settings);
     let text = text_of(&world, &kind, &format, &deck, planes.unwrap_or_default())?;
-    note_deck(&table.pics, &text);
     let joined = table.joined.lock().map_err(error)?;
     let j = joined.as_ref().ok_or("You are not in a room.")?;
     // who sits here is told with the deck, so that the others see the picture too
@@ -954,11 +948,6 @@ fn room_start(table: State<'_, Table>) -> Result<(), String> {
 fn concede(table: State<'_, Table>) -> Result<bool, String> {
     let joined = table.joined.lock().map_err(error)?;
     Ok(joined.as_ref().is_some_and(|j| j.client.concede()))
-}
-
-/// The printings of the person's own deck, for their pictures: nobody else's are known.
-fn note_deck(pics: &Pics, text: &str) {
-    pics.note_deck(text);
 }
 
 /// The question that waits for an answer, if any, and the match it is in.

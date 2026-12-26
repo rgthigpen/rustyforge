@@ -767,7 +767,8 @@
       inner.append(head);
       const step = names.length > 1 ? Math.min(110, 330 / (names.length - 1)) : 0;
       names.forEach((name, j) => {
-        const e = window.Table.card(name ? named(name) : { hidden: true }, 160, { x: x0 + j * step, y: 200 - (picked ? 22 : 0), turn: LEAN[(j + k) % LEAN.length], z: 10 + j, look: picked ? "target" : undefined, upright: true }, ctx);
+        const img = c.pile_img?.[j];
+        const e = window.Table.card(name ? { ...named(name), ...(img && { img }) } : { hidden: true }, 160, { x: x0 + j * step, y: 200 - (picked ? 22 : 0), turn: LEAN[(j + k) % LEAN.length], z: 10 + j, look: picked ? "target" : undefined, upright: true }, ctx);
         e.classList.add("can");
         e.onclick = () => togglePick(a, c);
       });

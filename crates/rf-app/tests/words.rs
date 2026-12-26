@@ -30,7 +30,7 @@ impl Agent for Scripted {
     fn decide(&mut self, game: &Game, d: &Decision) -> Vec<usize> {
         if d.question != Question::Priority {
             let ask = if self.online {
-                let mut viewer = view::Viewer::online(d.player, Vec::new());
+                let mut viewer = view::Viewer::online(d.player, Default::default());
                 viewer.observe(game);
                 viewer.ask(game, d, None)
             } else {

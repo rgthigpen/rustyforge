@@ -14,7 +14,7 @@ use rf_engine::{Agent, Decision, Game, PlayerId};
 use serde_json::{Value, json};
 
 use crate::seat::{Ctl, Line};
-use crate::view::{Book, Viewer};
+use crate::view::{Arts, Book, Viewer};
 
 /// Sees every message that goes to a person, with the game as it is at that moment. For tests, which check that nothing
 /// hidden is sent against what is true in the game.
@@ -78,11 +78,11 @@ pub struct Table {
 impl Table {
     /// A game on this computer's window: the engine's numbers. `persons` is the line and control of the seats that
     /// people sit in: they watch what the others do.
-    pub fn local(names: Vec<String>, persons: Vec<Option<Seated>>) -> Self {
+    pub fn local(names: Vec<String>, persons: Vec<Option<Seated>>, arts: &Arts) -> Self {
         let keeps = persons.iter().map(Option::is_some).collect();
         let views = (0..names.len())
             .map(|i| {
-                let view = Viewer::local(PlayerId(i as u8));
+                let view = Viewer::local(PlayerId(i as u8), Arc::clone(arts));
                 Mutex::new(match persons.get(i).and_then(|p| p.as_ref()) {
                     Some((_, _, book)) => view.reading(Arc::clone(book)),
                     None => view,
@@ -97,18 +97,13 @@ impl Table {
 
     /// A game over the internet: each person has their own numbers and watches. `persons` is the line and control of
     /// the seats that people sit in.
-    pub fn online(
-        names: Vec<String>,
-        persons: Vec<Option<Seated>>,
-        printings: &[crate::view::Printings],
-        spy: Option<Arc<dyn Spy>>,
-    ) -> Self {
+    pub fn online(names: Vec<String>, persons: Vec<Option<Seated>>, arts: &Arts, spy: Option<Arc<dyn Spy>>) -> Self {
         let views = (0..names.len())
             .map(|i| {
                 let me = PlayerId(i as u8);
                 Mutex::new(match &persons[i] {
-                    Some((_, _, book)) => Viewer::online(me, printings.to_vec()).reading(Arc::clone(book)),
-                    None => Viewer::local(me),
+                    Some((_, _, book)) => Viewer::online(me, Arc::clone(arts)).reading(Arc::clone(book)),
+                    None => Viewer::local(me, Arc::clone(arts)),
                 })
             })
             .collect();

@@ -13,7 +13,7 @@ use rf_engine::log::{Entry, Part, second_person};
 use rf_engine::{Game, PlayerId};
 use serde_json::{Value, json};
 
-use super::{Eyes, Printings};
+use super::{Art, Eyes};
 
 /// The most entries in one answer to the page, and the most bytes of them.
 pub const CHUNK: usize = 120;
@@ -176,7 +176,7 @@ fn parts(eyes: &Eyes, list: &[Part]) -> Vec<Value> {
                 first = false;
                 let c = eyes.game.card(*id);
                 // only a picture of what the text says: the card as it may be now says nothing more
-                let image = (c.token || c.whole.name == *name).then(|| eyes.image(c, false));
+                let image = (c.token || c.whole.name == *name).then(|| eyes.image(*id, false));
                 out.push(json!({ "c": name, "img": image }));
             }
         }
@@ -190,7 +190,7 @@ fn capital(text: &str) -> String {
 }
 
 /// Every entry of the game for this player, in one go: for the pictures of the page, and for tests.
-pub fn all(game: &Game, me: PlayerId, printings: &[Printings]) -> Vec<Value> {
-    let eyes = Eyes::with(game, me, None, printings);
+pub fn all(game: &Game, me: PlayerId, arts: &[Option<Art>]) -> Vec<Value> {
+    let eyes = Eyes::with(game, me, None, arts);
     Reader::default().read(&eyes)
 }

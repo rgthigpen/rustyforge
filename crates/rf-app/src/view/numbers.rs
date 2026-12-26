@@ -23,7 +23,7 @@ use rf_engine::{Decision, Game, PlayerId};
 use serde_json::Value;
 
 use super::log::{Book, Reader};
-use super::{Eyes, Printings};
+use super::{Arts, Eyes};
 
 /// Numbers of cards that were seen: random ones are drawn from here up to `PLACES`, a place gets one from `PLACES` on,
 /// and nothing from the engine is anywhere near.
@@ -96,8 +96,8 @@ impl Numbers {
     }
 
     /// Looks at the game: which card is what to this player now, and what that does to their numbers.
-    fn observe(&mut self, game: &Game, me: PlayerId, printings: &[Printings]) {
-        let eyes = Eyes::with(game, me, None, printings);
+    fn observe(&mut self, game: &Game, me: PlayerId) {
+        let eyes = Eyes::with(game, me, None, &[]);
         let n = game.cards.len();
         self.fresh.resize(n, 0);
         self.mode.resize(n, Mode::New);
@@ -183,7 +183,7 @@ impl Numbers {
 pub struct Viewer {
     pub me: PlayerId,
     numbers: Option<Numbers>,
-    printings: Vec<Printings>,
+    arts: Arts,
     /// What this player was told of the game's log, if they read one.
     book: Option<Arc<Book>>,
     reader: Reader,
@@ -191,13 +191,13 @@ pub struct Viewer {
 
 impl Viewer {
     /// For the window of a game on this computer: the engine's numbers.
-    pub fn local(me: PlayerId) -> Self {
-        Self { me, numbers: None, printings: Vec::new(), book: None, reader: Reader::default() }
+    pub fn local(me: PlayerId, arts: Arts) -> Self {
+        Self { me, numbers: None, arts, book: None, reader: Reader::default() }
     }
 
-    /// For a player of a game over the internet. `printings` are those of every deck, by seat.
-    pub fn online(me: PlayerId, printings: Vec<Printings>) -> Self {
-        Self { me, numbers: Some(Numbers::default()), printings, book: None, reader: Reader::default() }
+    /// For a player of a game over the internet. `arts` are the printings of all cards of the game.
+    pub fn online(me: PlayerId, arts: Arts) -> Self {
+        Self { me, numbers: Some(Numbers::default()), arts, book: None, reader: Reader::default() }
     }
 
     /// The same, and it keeps this player's log in `book`.
@@ -220,12 +220,12 @@ impl Viewer {
     pub fn observe(&mut self, game: &Game) -> Vec<Value> {
         let me = self.me;
         if let Some(n) = &mut self.numbers {
-            n.observe(game, me, &self.printings);
+            n.observe(game, me);
         }
         if let Some(book) = &self.book
             && self.reader.pending(game)
         {
-            let eyes = Eyes::with(game, me, self.numbers.as_ref(), &self.printings);
+            let eyes = Eyes::with(game, me, self.numbers.as_ref(), &self.arts);
             let new = self.reader.read(&eyes);
             book.add_all(new.clone());
             return new;
@@ -239,7 +239,7 @@ impl Viewer {
     }
 
     fn eyes<'a>(&'a self, game: &'a Game, me: PlayerId) -> Eyes<'a> {
-        Eyes::with(game, me, self.numbers.as_ref(), &self.printings)
+        Eyes::with(game, me, self.numbers.as_ref(), &self.arts)
     }
 
     /// The number of a card in a message.

@@ -25,4 +25,11 @@ for (let n = 1; n <= 100; n++) {
 // a usual hand lies as it always did
 assert.deepStrictEqual(handPlaces(7).at.map((c) => c.turn), [-7.5, -5, -2.5, 0, 2.5, 5, 7.5]);
 assert.deepStrictEqual([handPlaces(10).rows, handPlaces(11).rows, handPlaces(24).rows, handPlaces(25).rows], [1, 2, 2, 3]);
+// lands pile whatever their art, other cards only if their pictures are the same
+const { pileKey } = window.Table;
+const printed = (name, types, set) => ({ name, types, img: `c|${name}||${set}|` });
+const one = (name, types, set) => pileKey(printed(name, types, set), new Map());
+assert.strictEqual(one("Mountain", "Basic Land - Mountain", "M10"), one("Mountain", "Basic Land - Mountain", "TLE"));
+assert.notStrictEqual(one("Goblin Guide", "Creature - Goblin", "M10"), one("Goblin Guide", "Creature - Goblin", "TLE"));
+assert.strictEqual(one("Goblin Guide", "Creature - Goblin", "TLE"), one("Goblin Guide", "Creature - Goblin", "TLE"));
 console.log("ok");

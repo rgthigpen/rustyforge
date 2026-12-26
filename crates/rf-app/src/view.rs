@@ -11,8 +11,10 @@ use rf_engine::state::{CardId, StackItem, Target};
 use rf_engine::{Decision, Game, PlayerId, Question};
 use serde_json::{Map, Value, json};
 
+mod arts;
 mod log;
 mod numbers;
+pub use arts::{Art, Arts, arts};
 pub use log::{Book, CHUNK, CHUNK_BYTES, all as log_entries};
 pub use numbers::{Numbers, Viewer};
 
@@ -29,14 +31,11 @@ struct Eyes<'a> {
     shown: Vec<CardId>,
     /// The same for every player, to tell what is shown to all from what only this player sees.
     shown_to_all: Vec<CardId>,
-    /// The numbers this player gets for cards, when they are not the engine's (games over the internet), and the
-    /// printings of the decks, by owner.
+    /// The numbers this player gets for cards, when they are not the engine's (games over the internet).
     numbers: Option<&'a Numbers>,
-    printings: &'a [Printings],
+    /// The printing of each card (`arts`).
+    arts: &'a [Option<Art>],
 }
-
-/// The printing of each card of a deck, by lower-case name: its edition and art or collector number.
-pub type Printings = std::collections::HashMap<String, (String, String)>;
 
 /// For each card of the game, whether `me` may see its face where it is now.
 pub fn known_to(game: &Game, me: PlayerId) -> Vec<bool> {
@@ -49,12 +48,12 @@ impl<'a> Eyes<'a> {
         Self::with(game, me, None, &[])
     }
 
-    fn with(game: &'a Game, me: PlayerId, numbers: Option<&'a Numbers>, printings: &'a [Printings]) -> Self {
+    fn with(game: &'a Game, me: PlayerId, numbers: Option<&'a Numbers>, arts: &'a [Option<Art>]) -> Self {
         let shown = game.shown_to(me);
         let others: Vec<Vec<CardId>> = game.player_ids().filter(|p| *p != me).map(|p| game.shown_to(p)).collect();
         let shown_to_all =
             shown.iter().copied().filter(|id| others.iter().all(|o| o.binary_search(id).is_ok())).collect();
-        Self { game, me, shown, shown_to_all, numbers, printings }
+        Self { game, me, shown, shown_to_all, numbers, arts }
     }
 
     /// The number that a card goes by in everything this player is sent: the engine's own, or (games over the internet)
@@ -163,7 +162,7 @@ impl<'a> Eyes<'a> {
         if down {
             out.insert("face_down".into(), json!(true));
         }
-        out.insert("img".into(), json!(self.image(c, down)));
+        out.insert("img".into(), json!(self.image(id, down)));
         Value::Object(out)
     }
 
@@ -370,18 +369,25 @@ impl<'a> Eyes<'a> {
         })
     }
 
-    /// The picture of a card for the window to ask for: `c|name|face` for a card, `t|script|face` for a token. In a game
-    /// over the internet the printing comes with it, from the deck of the card's owner, as the window cannot know it.
-    fn image(&self, c: &rf_engine::state::Card, down: bool) -> String {
-        let key = image(c, down);
-        let printing = (!c.token)
-            .then(|| self.printings.get(usize::from(c.owner.0)))
-            .flatten()
-            .and_then(|p| p.get(&c.whole.name.to_lowercase()));
-        match printing {
-            Some((set, art)) => format!("{key}|{set}|{art}"),
-            None => key,
-        }
+    /// The picture of a card for the window to ask for: `c|name|face` for a card, `t|script|face` for a token. The
+    /// printing of this copy comes with it, as the window cannot know it.
+    fn image(&self, id: CardId, down: bool) -> String {
+        let c = self.game.card(id);
+        arts::with_printing(self.arts, id, &c.whole.name, image(c, down))
+    }
+
+    /// The pictures of the cards of a pile, which the question has only by name: cards of those names that this player
+    /// is shown, or saw on top of a library, each one once. `None` for a name that no such card has.
+    fn pile_images(&self, names: &[String], used: &mut Vec<CardId>) -> Vec<Option<String>> {
+        let game = self.game;
+        let library = |p: PlayerId| game.player(p).library.iter().filter(|id| game.knows_card(self.me, **id));
+        let mut find = |name: &String| {
+            let mut seen = self.shown.iter().chain(game.player_ids().flat_map(library));
+            let id = *seen.find(|id| game.card(**id).rules.name == *name && !used.contains(id))?;
+            used.push(id);
+            Some(self.image(id, false))
+        };
+        names.iter().map(&mut find).collect()
     }
 
     /// Spells and abilities on the stack, the oldest first, each as its card with what it targets.
@@ -800,10 +806,12 @@ fn ask_in(eyes: &Eyes, d: &Decision, refusal: Option<String>) -> Value {
     }
     // two piles to choose between, Fact or Fiction style: the names of the cards of each, to draw them
     if d.question == Question::Choose(Wanted::Either) {
+        let mut used = Vec::new();
         for (c, out) in d.choices.iter().zip(choices.iter_mut()) {
             if let Choice::Text(text) = c
                 && let Some(names) = pile(game, text)
             {
+                out["pile_img"] = json!(eyes.pile_images(&names, &mut used));
                 out["pile"] = json!(names);
             }
         }

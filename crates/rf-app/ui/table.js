@@ -250,7 +250,9 @@ window.Table = (() => {
   const isFront = (c) => isCreature(c) || /Planeswalker|Battle/.test(c.types ?? "");
 
   // what a permanent is and is doing, without what it fights: identical ones share it
-  const baseKey = (c) => JSON.stringify([c.name, c.img, c.hidden, c.tapped, c.now, c.counters, c.damage, c.sick, c.attacking, c.face_down, c.token]);
+  // lands pile whatever their art; other cards only if their pictures are the same. `img` without its printing
+  const anyArt = (c) => (isLand(c) ? c.img?.split("|", 3).join("|") : c.img);
+  const baseKey = (c) => JSON.stringify([c.name, anyArt(c), c.hidden, c.tapped, c.now, c.counters, c.damage, c.sick, c.attacking, c.face_down, c.token]);
 
   // the same, with what kind of creature it blocks or is blocked by: twenty Soldiers that each block one of twenty
   // Goblins are one pile, and so are the Goblins. `byId` finds the cards of every player.
@@ -330,7 +332,9 @@ window.Table = (() => {
       // the whole pile is in one place, whichever of its cards is drawn on top
       for (const other of p.cards) ctx.at.set(other.id, [cx, y + h / 2]);
       for (let k = 0; k < deep; k++) {
-        const one = k === deep - 1 ? c : p.cards[deep - 1 - k] ?? c;
+        let one = k === deep - 1 ? c : p.cards[deep - 1 - k] ?? c;
+        // a pile of lands shows the art of its first
+        if (one.img !== c.img) one = { ...one, img: c.img };
         card(one, size, { x: cx - size / 2 + (deep - 1 - k) * 4, y: y - (deep - 1 - k) * 3, turn: lean(ctx), z: z + k, bare: k < deep - 1 }, ctx);
       }
       for (const other of p.cards) {

@@ -183,7 +183,7 @@ fn seated(replies: &[Reply]) -> (Kept, Arc<Scripted>, Arc<Undo>) {
     let line = Arc::new(Scripted { tx, replies: Mutex::new(replies.to_vec().into()), shown: Mutex::default() });
     let ctl = Arc::new(Ctl::default());
     let person = Some((line.clone() as Arc<dyn Line>, ctl.clone(), Arc::default()));
-    let table = Arc::new(Table::local(vec!["Me".into(), "Them".into()], vec![person, None]));
+    let table = Arc::new(Table::local(vec!["Me".into(), "Them".into()], vec![person, None], &Default::default()));
     let undo = Arc::new(Undo::default());
     let settings = Settings::default();
     let seat = Seat::new(Wiring {

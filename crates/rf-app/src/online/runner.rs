@@ -1,7 +1,7 @@
 //! Plays one game of a match, for any mix of people on the window or on the internet and computers. The caller gives it
 //! its own thread (the engine wants a big stack) and does what comes after: counting the game, telling everybody.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
@@ -18,7 +18,7 @@ use crate::seat::{Answer, Ctl, Line, Over, Seat, Wiring};
 use crate::setup::{self, Settings};
 use crate::stops::GameStops;
 use crate::undo::{Kept, Undo};
-use crate::view::{Book, Printings};
+use crate::view::{self, Book};
 use crate::world::World;
 
 /// A person at a seat: where their questions go and answers come from.
@@ -136,28 +136,10 @@ impl Agent for Paced {
 /// How many copies of the game are kept, one as each of the last turns began, to take answers back from.
 const COPIES: usize = 4;
 
-/// The printing of each card of the decks, by seat.
-fn printings(entries: &[Entry]) -> Vec<Printings> {
-    entries
-        .iter()
-        .map(|e| {
-            let mut out: Printings = HashMap::new();
-            for l in e.deck.all().chain(&e.deck.extra) {
-                if let Some(set) = &l.set {
-                    out.entry(l.name.to_lowercase())
-                        .or_insert_with(|| (set.clone(), l.art.clone().unwrap_or_default()));
-                }
-            }
-            out
-        })
-        .collect()
-}
-
 /// Plays the game to its end. `Ok(None)` if it was stopped (`plan.stop`).
 pub fn play(world: &World, plan: Plan) -> Result<Option<Finished>, String> {
     let Plan { kind, entries, seed, online, planning, planechase, live, stop, spy, key } = plan;
     let players: Vec<(String, Deck)> = entries.iter().map(|e| (e.name.clone(), e.deck.clone())).collect();
-    let prints = printings(&entries);
     // the same chance each time the game is begun anew to take an answer back (`crate::undo`): online a fresh key
     let key = key.or_else(|| online.then(chance::key));
     // the host's rule for the mulligan holds for everybody at the table
@@ -173,6 +155,8 @@ pub fn play(world: &World, plan: Plan) -> Result<Option<Finished>, String> {
         })
     };
     let mut game = begin()?;
+    // the same for a game that is begun anew, which makes the same cards
+    let arts = view::arts(&game, players.iter().map(|(_, d)| d));
     let undo = Arc::new(Undo::default());
     let names: Vec<String> = entries.iter().map(|e| e.name.clone()).collect();
     let persons: Vec<Option<super::table::Seated>> = entries
@@ -183,7 +167,7 @@ pub fn play(world: &World, plan: Plan) -> Result<Option<Finished>, String> {
         })
         .collect();
     let table =
-        Arc::new(if online { Table::online(names, persons, &prints, spy) } else { Table::local(names, persons) });
+        Arc::new(if online { Table::online(names, persons, &arts, spy) } else { Table::local(names, persons, &arts) });
     let mut agents: Vec<Box<dyn Agent>> = Vec::new();
     for (i, e) in entries.into_iter().enumerate() {
         let me = PlayerId(i as u8);
