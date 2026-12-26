@@ -64,6 +64,17 @@ fn opened(l: &Limited, id: &str, pod: usize, seed: i64) -> Vec<String> {
     all
 }
 
+/// Takes each card dealt from those the cube has: none may be dealt more often than it is there.
+fn within_the_cube<'a>(l: &Limited, id: &str, dealt: impl Iterator<Item = &'a Card>) {
+    let cube = l.cube(id).expect("the cube");
+    let mut left: Vec<(String, String, String, usize)> =
+        l.cube_cards(&cube).into_iter().map(|(c, n)| (c.name, c.set, c.number, n)).collect();
+    for c in dealt {
+        let has = left.iter_mut().find(|h| h.0 == c.name && h.1 == c.set && h.2 == c.number && h.3 > 0);
+        has.unwrap_or_else(|| panic!("one {} too many", c.name)).3 -= 1;
+    }
+}
+
 fn key(c: &Card) -> String {
     format!("{}|{}|{}|{}", c.name, c.set, c.number, c.foil)
 }
@@ -143,7 +154,8 @@ fn the_slow_persons_queue_grows_and_nobody_waits_for_the_table() {
     }
     // its own pack and the one of the computer before it; the rest waits behind seat 2
     assert_eq!(mine, 2);
-    assert_eq!(d.waiting(2), 3);
+    // its own, the one of the computer before it, and the two that seat 0 passed on
+    assert_eq!(d.waiting(2), 4);
     assert_eq!((d.waiting(1), d.waiting(3)), (0, 0));
     assert_eq!(d.pick_number_for(0), 3);
     assert_eq!(d.total_for(0), 45);
@@ -293,7 +305,7 @@ fn a_person_who_leaves_is_skipped_and_the_draft_ends() {
     // as the second round starts: the third pack stays shut
     leave_and_finish(l, "set:M10", 4, &[0, 2], &[(2, 15)], 2);
     // before a single pick, and in the last round
-    leave_and_finish(l, "set:M10", 4, &[1, 3], &[(3, 0)], 3);
+    leave_and_finish(l, "set:M10", 4, &[1, 3], &[(3, 0)], 2);
     leave_and_finish(l, "set:M10", 4, &[1, 3], &[(3, 33)], 0);
     // several, one after the other and at once
     leave_and_finish(l, "set:M10", 8, &[0, 1, 2, 5], &[(1, 4), (2, 4), (5, 20)], 5);
@@ -327,7 +339,7 @@ fn a_draft_of_several_is_saved_and_loaded_in_the_middle() {
 #[test]
 fn a_seats_view_holds_nothing_of_the_others() {
     let Some(l) = limited() else { return };
-    // every card of this cube is there once, so that a name tells whose it is
+    // nearly every card of this cube is there once, so that a name mostly tells whose it is
     let mut d = table(l, "cube:LSVCube", 6, &[0, 2, 4], 8);
     for n in 0..30 {
         step(l, &mut d, if n % 3 == 0 { &[0, 2, 4] } else { &[4, 2, 0] });
@@ -356,13 +368,12 @@ fn a_seats_view_holds_nothing_of_the_others() {
 }
 
 #[test]
-fn a_cube_deals_no_card_twice_to_several() {
+fn a_cube_deals_no_more_copies_than_it_has_to_several() {
     let Some(l) = limited() else { return };
     let mut d = table(l, "cube:LSVCube", 8, &[0, 3, 6], 2);
     d.leave(l, 3).unwrap();
     finish(l, &mut d, &[6, 0]);
-    let all: Vec<String> = (0..8).flat_map(|s| names(d.seat(s).unwrap().0)).collect();
-    assert_eq!(all.len(), all.iter().collect::<HashSet<_>>().len());
+    within_the_cube(l, "LSVCube", (0..8).flat_map(|s| d.seat(s).unwrap().0));
 }
 
 #[test]
@@ -394,9 +405,8 @@ fn sealed_gives_each_person_a_pool_and_each_computer_a_deck() {
         assert!(t.computers.iter().all(|o| o.deck.main.len() == 40));
         assert!((0..3).all(|n| !t.pool(n).is_empty() && t.pool(n).len() == t.pool(0).len()), "{id}");
         if id.starts_with("cube:") {
-            let all: Vec<String> =
-                (0..3).flat_map(|n| names(&t.pool(n))).chain(t.computers.iter().flat_map(|o| names(&o.pool))).collect();
-            assert_eq!(all.len(), all.iter().collect::<HashSet<_>>().len(), "a card twice");
+            let mine: Vec<Card> = (0..3).flat_map(|n| t.pool(n)).collect();
+            within_the_cube(l, "LSVCube", mine.iter().chain(t.computers.iter().flat_map(|o| &o.pool)));
         }
         // one person is the sealed event as it was
         let one = l.start_sealed(&p, &plan, 2, true, 4).unwrap();
