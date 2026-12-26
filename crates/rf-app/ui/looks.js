@@ -51,7 +51,8 @@ window.Looks = (() => {
     });
 
   function inMenu(a) {
-    const kind = a.asks === "Choose" ? MENU_WANTED.includes(a.wanted) : MENU.includes(a.asks);
+    // `wanted` also comes with a question that is one of two things but not an effect's "choose", as riot's
+    const kind = a.wanted ? MENU_WANTED.includes(a.wanted) : MENU.includes(a.asks);
     // a card to play is named by the choices themselves; everything else in a menu is words
     if (!kind || a.max !== 1 || (a.asks !== "PlayAs" && !isWords(a.choices))) return false;
     return a.choices.length <= MOST_LINES && menuLines(a).every((l) => letters(l.way) <= MOST_LETTERS);

@@ -71,7 +71,11 @@ const TABLE = {
   May: [[yesNo("May"), "yesno"]],
   AbilityCost: [[ask("AbilityCost", words("Pay {1}{G}", "Pay 3 life")), "menu"]],
   Miracle: [[yesNo("Miracle"), "yesno"]],
-  PayUnless: [[yesNo("PayUnless"), "yesno"]],
+  PayUnless: [
+    [yesNo("PayUnless"), "yesno"],
+    // riot
+    [ask("PayUnless", words("+1/+1 counter", "Haste"), { wanted: "Either" }), "menu"],
+  ],
   PayTrigger: [[yesNo("PayTrigger"), "yesno"]],
   Discard: [[ask("Discard", cards(1, 2), { max: 2 }), "table"]],
   Sacrifice: [[ask("Sacrifice", cards(1, 2)), "table"]],

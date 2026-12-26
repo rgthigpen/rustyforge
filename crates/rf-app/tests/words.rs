@@ -386,6 +386,25 @@ fn paying_to_make_an_effect_happen_does_not_say_prevent() {
 }
 
 #[test]
+fn riot_is_a_choice_of_two_things() {
+    with_cards(|world| {
+        // the first line, the counter, is what yes does; the second is haste, so that it can attack at once
+        for (answer, power, life) in [("Yes", 3, 20), ("No", 2, 18)] {
+            let mut t = Table::new(world);
+            t.field(ME, &["Mountain", "Forest"]);
+            let goblin = t.hand(&["Zhur-Taa Goblin"])[0];
+            let asked = t.run(&["Cast Zhur-Taa Goblin", answer, "Attack with Zhur-Taa Goblin"]);
+            let ask = of(&asked, "PayUnless");
+            assert_eq!(ask["question"], "Riot: which one?");
+            assert_eq!(ask["wanted"], "Either");
+            assert_eq!(texts(ask), ["+1/+1 counter", "Haste"]);
+            assert_eq!(ask["cost"], Value::Null);
+            assert_eq!((t.game.card(goblin).now.power, t.game.player(YOU).life), (power, life), "{answer}");
+        }
+    });
+}
+
+#[test]
 fn paying_to_stop_an_effect_with_an_x() {
     with_cards(|world| {
         // an X that was paid for the spell is that much

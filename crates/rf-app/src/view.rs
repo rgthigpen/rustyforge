@@ -5,7 +5,7 @@
 use rf_cards::CoreType;
 use rf_cards::mana::Colors;
 use rf_engine::decide::{Choice, FOR_MANA, Wanted};
-use rf_engine::describe::{choice, extra_button, own_words, question, short_cost, shown};
+use rf_engine::describe::{RIOT, choice, extra_button, own_words, question, short_cost, shown};
 use rf_engine::rules::{Amount, CounterKind, Face, Kw, Op, Pay, Phase, Special, Way, What, Zone};
 use rf_engine::state::{CardId, StackItem, Target};
 use rf_engine::{Decision, Game, PlayerId, Question};
@@ -773,6 +773,14 @@ fn ask_in(eyes: &Eyes, d: &Decision, refusal: Option<String>) -> Value {
         // the words of the button that pays it
         Question::Extra(e) | Question::Times(e) => {
             extra.insert("extra".into(), json!(eyes.named_in(extra_button(*e, d.about.as_deref()), d.source)));
+        }
+        // a choice of two things, told as one: it gets their look, the first line being yes
+        Question::PayUnless { .. } if d.about.as_deref() == Some(RIOT) => {
+            extra.insert("question".into(), json!("Riot: which one?"));
+            extra.insert("wanted".into(), json!("Either"));
+            for (c, out) in d.choices.iter().zip(choices.iter_mut()) {
+                out["text"] = json!(if *c == Choice::Yes { "+1/+1 counter" } else { "Haste" });
+            }
         }
         Question::PayUnless { .. } => {
             if let Some(cost) = d.about.as_deref().map(short_cost) {
