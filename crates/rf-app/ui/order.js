@@ -88,7 +88,7 @@ window.Order = (() => {
     const inner = el("div", "inner", { position: "absolute", left: "0px", top: "0px", width: px(W), height: "900px" });
     veil.append(inner);
     const from = a.source?.name ? ` (${a.source.name})` : "";
-    inner.append(el("h2", "dk-adv-title", { position: "absolute", left: px(PLATE.x + 44), top: px(PLATE.y + 24), margin: "0", fontSize: heading.length + from.length > 48 ? "36px" : "50px", whiteSpace: "nowrap" }, heading + from));
+    inner.append(el("h2", "dk-adv-title", { position: "absolute", left: px(PLATE.x + 44), top: px(PLATE.y + 24), margin: "0", fontSize: heading.length + from.length > 60 ? "36px" : "50px", whiteSpace: "nowrap" }, heading + from));
 
     // which event the replacement effects are about, engraved over the cards
     if (pick && a.about) {
