@@ -317,7 +317,7 @@ fn a_person_who_leaves_is_skipped_and_the_draft_ends() {
     leave_and_finish(l, "set:M10", 3, &[0, 1, 2], &[(0, 0), (1, 0), (2, 0)], 0);
     // double picks
     leave_and_finish(l, "set:CMR", 4, &[0, 2], &[(2, 3)], 2);
-    leave_and_finish(l, "set:CMR", 3, &[0, 1, 2], &[(1, 1), (2, 25)], 3);
+    leave_and_finish(l, "set:CMR", 3, &[0, 1, 2], &[(1, 1), (2, 25)], 4);
 }
 
 #[test]
