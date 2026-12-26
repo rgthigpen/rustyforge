@@ -576,13 +576,21 @@ window.Decks = (() => {
       result(L, c, i, cmd ? 384 + i * 144 : 384 + (i % 7) * 148, cmd ? 24 : 24 + Math.floor(i / 7) * 184, size);
     });
     if (!f.cards.length) L.append(word("No card is like that", 390, cmd ? 80 : 120, "dim big-word"));
-    if (f.pages > 1) {
-      const next = el("button", "dk-next", { left: "1392px", top: cmd ? "66px" : "160px" }, "›");
-      next.setAttribute("aria-label", "More cards");
-      next.onclick = () => { s.page = (s.page + 1) % f.pages; search(); };
-      L.append(next);
-      L.append(el("div", "dk-pageno", { left: "1384px", top: cmd ? "136px" : "230px" }, `${f.page + 1}/${f.pages}`));
-    }
+    pager(L, 344, 1392, cmd ? 66 : 160, f.page, f.pages, "cards", (d) => { s.page = Math.max(0, Math.min(f.pages - 1, s.page + d)); search(); });
+  }
+
+  // the arrows at both sides of a page of cards, where there is a page that way, and which page it is
+  function pager(L, left, right, y, page, pages, what, go) {
+    if (pages < 2) return;
+    const arrow = (x, ch, label, d) => {
+      const b = el("button", "dk-next", { left: px(x), top: px(y) }, ch);
+      b.setAttribute("aria-label", label);
+      b.onclick = () => go(d);
+      L.append(b);
+    };
+    if (page > 0) arrow(left, "‹", `Previous ${what}`, -1);
+    if (page < pages - 1) arrow(right, "›", `More ${what}`, 1);
+    L.append(el("div", "dk-pageno", { left: px(right - 8), top: px(y + 70) }, `${page + 1}/${pages}`));
   }
 
   // ---- all the results, pulled down over the deck --------------------------------------------------------------------
@@ -1564,12 +1572,7 @@ window.Decks = (() => {
       lab.append(top, el("div", "dk-print-year", null, String(p.year)));
       L.append(lab);
     });
-    if (pages > 1 && !s.lim) {
-      const next = el("button", "dk-next", { left: "1376px", top: "230px" }, "›");
-      next.setAttribute("aria-label", "More printings");
-      next.onclick = () => { s.look.page = (page + 1) % pages; paintLook(); };
-      L.append(next);
-    }
+    if (!s.lim) pager(L, 398, 1376, 230, page, pages, "printings", (d) => { s.look.page = page + d; paintLook(); });
     if (!s.lim) L.append(el("div", "dk-tag", { left: "454px", top: "524px" }, "may be played in"));
     const fm = el("div", "dk-formats", { left: "452px", top: "552px", width: "900px" });
     for (const f of s.lim ? [] : c.formats) {
