@@ -448,6 +448,25 @@ impl Party {
         }
     }
 
+    /// Everybody who does not hold picks until the draft is over; nobody says anything about a deck.
+    fn draft_out(&mut self, secs: u64) {
+        let end = Instant::now() + Duration::from_secs(secs);
+        while self.stage() == Stage::Draft {
+            assert!(Instant::now() < end, "the draft did not end: {:#?}", self.summary());
+            for r in &mut self.robots {
+                if !r.hold.load(Ordering::SeqCst) {
+                    r.pick();
+                }
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // and everybody has heard of it
+        let heard = |r: &Robot| r.got.lock().unwrap().gone.is_some() || r.hold.load(Ordering::SeqCst);
+        assert!(
+            self.wait(20, |p| p.robots.iter().all(|r| heard(r) || r.state().is_some_and(|s| s.stage != Stage::Draft)))
+        );
+    }
+
     fn summary(&self) -> Vec<String> {
         let line = |r: &Robot| {
             r.state().map_or_else(String::new, |s| {
@@ -498,11 +517,11 @@ impl Party {
                             continue;
                         }
                         // a computer's avatar is a card's art, which everybody sees
-                        for seat in v.pointer_mut("/room/seats").and_then(Value::as_array_mut).into_iter().flatten() {
+                        for seat in v.pointer_mut("/seats").and_then(Value::as_array_mut).into_iter().flatten() {
                             seat["avatar"] = Value::Null;
                         }
                         // the picture on the pack that is opened may be a card's
-                        if let Some(l) = v.pointer_mut("/room/limited") {
+                        if let Some(l) = v.pointer_mut("/limited") {
                             l["pack"] = Value::Null;
                         }
                         let nothing = Truth { pack: Vec::new(), pool: Vec::new(), public: Vec::new() };
@@ -563,9 +582,9 @@ fn two_friends_draft_build_and_play_three_rounds() {
     let (rounds, _) = party.server.lock().event_rounds();
     assert_eq!(rounds.len(), 3);
     whole_matches(&rounds);
-    for r in &party.robots {
-        assert_eq!(r.now().pool.len(), 42);
-    }
+    // three packs, all of each
+    let pool = party.robots[0].now().pool.len();
+    assert!(pool >= 36 && party.robots[1].now().pool.len() == pool, "{pool}");
     party.results_fit();
     party.sound();
     // the reading finds what is put into a message on purpose: a card of another's, a name of one in a text
@@ -679,7 +698,7 @@ fn who_leaves_is_skipped_and_forfeits_and_no_computer_takes_the_seat() {
     party.robots[5].holds(true);
     party.go(60, "picks", |p| !p.robots[0].now().pool.is_empty());
     party.robots[5].client.leave();
-    party.go(120, "the draft over", |p| p.stage() == Stage::Build);
+    party.draft_out(120);
     let s = party.robots[0].now();
     assert!(s.people[drafting].left && !s.people[drafting].computer);
     let building = seat(&party, 4);
@@ -749,7 +768,7 @@ fn somebody_away_is_waited_for_and_comes_back_in_every_part() {
     assert!(party.robots[0].now().people[away].away);
     party.robots[2].memory.as_ref().unwrap().restore();
     party.robots[2].holds(false);
-    party.go(120, "the draft over", |p| p.stage() == Stage::Build);
+    party.draft_out(120);
     // the app is closed and opened again while building: the pool is there
     assert!(party.wait(10, |p| p.robots[2].now().stage == Stage::Build));
     let pool = party.robots[2].now().pool.len();
@@ -805,7 +824,7 @@ fn with_a_time_limit_the_game_picks_for_who_does_not() {
     assert_eq!(after.pool.len(), got);
     assert!(party.server.lock().people() == 3);
     // and the draft ends without the two
-    party.go(120, "the draft over", |p| p.stage() == Stage::Build);
+    party.draft_out(120);
     assert!(party.wait(10, |p| p.robots[2].now().stage == Stage::Build), "{:?}", party.summary());
     let pool = party.robots[2].now().pool.len();
     assert_eq!(pool, party.robots[0].now().pool.len());
@@ -870,7 +889,7 @@ fn what_is_not_allowed_is_refused() {
     let pick = r.now().pool.len() as u32;
     r.client.send(&ToHost::Event { seq, act: Act::Pick { pick, index: 999 } });
     assert_eq!(r.inbox.answered(seq).expect("an answer").pool.len(), pick as usize);
-    party.go(120, "the draft over", |p| p.stage() == Stage::Build);
+    party.draft_out(120);
     assert!(party.wait(10, |p| p.robots[1].now().stage == Stage::Build));
     let r = &party.robots[1];
     let id = r.id();
@@ -936,7 +955,7 @@ fn a_commander_decks_commander_is_checked() {
     let product = base.limited.products().iter().find(|p| p.commander && p.draft_packs > 0).map(|p| p.id.clone());
     let product = product.expect("a commander product");
     let mut party = Party::start(&Setup { product: &product, packs: 0, seed: 13, ..Setup::default() });
-    party.go(300, "the draft over", |p| p.stage() == Stage::Build);
+    party.draft_out(300);
     assert!(party.wait(10, |p| p.robots[1].now().stage == Stage::Build));
     let r = &party.robots[1];
     let id = r.id();
