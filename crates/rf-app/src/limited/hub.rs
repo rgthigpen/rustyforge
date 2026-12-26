@@ -20,7 +20,7 @@ use super::events::{self, Event, EventKind};
 use super::java::Chm;
 use super::packs::Card;
 use super::pods;
-use super::products::{Kind, Product};
+use super::products::{Kind, PackSource, Product};
 use super::rounds::{self, ROUNDS};
 use crate::builder::{self, Draft};
 use crate::decks::{Deck, Line};
@@ -66,6 +66,20 @@ pub struct TableSetup {
     pub table: usize,
     /// The seed that settles a game that is given up.
     pub seed: i64,
+}
+
+/// What the rounds of an event are drawn from, for the person in seat `you`: the app's own events, and those with
+/// friends, which are kept by the host (`online/event.rs`).
+pub(crate) struct Tables<'a> {
+    pub event: &'a Event,
+    pub names: Vec<String>,
+    pub you: usize,
+    pub rounds: &'a [rounds::Round],
+    pub pods: &'a [pods::PodRound],
+    /// The commander or two of every seat (Commander drafts).
+    pub commanders: Vec<Vec<Card>>,
+    /// All the rounds are played, or the event ended before them.
+    pub over: bool,
 }
 
 /// The decks of the person's match, and where its result goes.
@@ -173,7 +187,7 @@ impl Hub {
 
     // ---- what to open --------------------------------------------------------------------------------------------
 
-    fn product_json(&self, p: &Product) -> Value {
+    pub(crate) fn product_json(&self, p: &Product) -> Value {
         let art = match p.kind {
             Kind::Set => p.code.as_deref().and_then(|c| self.limited.pack_art(c)),
             Kind::Block => p.sets.first().and_then(|c| self.limited.pack_art(c)),
@@ -294,6 +308,28 @@ impl Hub {
         pod: usize,
         seed: i64,
     ) -> Result<Value, String> {
+        let (product, plan, pod) = self.opening(draft, product_id, packs, pod, seed)?;
+        let event = if draft {
+            let d = self.limited.start_draft(&product, &plan, pod, None, seed)?;
+            Event::of_draft(&self.limited, &product, &d, true)?
+        } else {
+            let s = self.limited.start_sealed(&product, &plan, pod - 1, true, seed)?;
+            Event::of_sealed(&product, &s, Built::default())
+        };
+        let _held = self.lock.lock();
+        event.save(&self.dir)?;
+        self.view_of(&event)
+    }
+
+    /// What a draft or a sealed pool of `product` opens, and for how many of the `pod` that were asked for.
+    pub(crate) fn opening(
+        &self,
+        draft: bool,
+        product_id: &str,
+        packs: Option<&[Option<String>]>,
+        pod: usize,
+        seed: i64,
+    ) -> Result<(Product, Vec<PackSource>, usize), String> {
         let (product, plan) = if let Some(packs) = packs {
             self.limited.mix(draft, packs, seed)?
         } else {
@@ -305,16 +341,7 @@ impl Hub {
             (product, plan)
         };
         let pod = pod.clamp(2, if draft { product.max_pod } else { product.max_sealed }.clamp(2, 8));
-        let event = if draft {
-            let d = self.limited.start_draft(&product, &plan, pod, None, seed)?;
-            Event::of_draft(&self.limited, &product, &d, true)?
-        } else {
-            let s = self.limited.start_sealed(&product, &plan, pod - 1, true, seed)?;
-            Event::of_sealed(&product, &s, Built::default())
-        };
-        let _held = self.lock.lock();
-        event.save(&self.dir)?;
-        self.view_of(&event)
+        Ok((product, plan, pod))
     }
 
     pub fn open(self: &Arc<Self>, id: &str) -> Result<Value, String> {
@@ -370,7 +397,7 @@ impl Hub {
     /// What the screens show of a person's choice of commander: the cards that lead (the first is the commander), the free
     /// commander if the engine can play it, the cards of the pool that may lead, their colour identity, whether nothing
     /// more can be added, and which cards of `deck` and of `rest` are outside that identity.
-    fn lead_value(&self, pool: &[Card], lead: &Lead, deck: &[Card], rest: &[Card]) -> Value {
+    pub(crate) fn lead_value(&self, pool: &[Card], lead: &Lead, deck: &[Card], rest: &[Card]) -> Value {
         let l = &self.limited;
         let free = l.free_commander_cards(pool, true).into_iter().next();
         let leads: Vec<String> = l
@@ -413,28 +440,35 @@ impl Hub {
             return Ok(self.draft_view(&ev));
         }
         let mut deck = deck.cloned().ok_or("There is no deck")?;
-        let pool = Self::pool(&ev);
-        let (now, _, _) = self.resolve(&ev, &deck);
+        let view = self.lead_in_deck(&mut ev, name, &mut deck)?;
+        ev.save(&self.dir)?;
+        Ok(view)
+    }
+
+    /// A crown is clicked in the deck that is built: who leads it now, and what that leaves in the pool.
+    pub(crate) fn lead_in_deck(&self, ev: &mut Event, name: &str, deck: &mut Draft) -> Result<Value, String> {
+        let l = &self.limited;
+        let pool = Self::pool(ev);
+        let (now, _, _) = self.resolve(ev, deck);
         let card = self.leader_named(&pool, name).ok_or_else(|| format!("{name} cannot lead a deck"))?;
         let lead = l.toggle_lead(&pool, &Lead::of(&now), &card);
         deck.commander = lines(&lead.cards());
         // the deck is named for its commanders
-        let (_, main, _) = self.resolve(&ev, &deck);
+        let (_, main, _) = self.resolve(ev, deck);
         deck.name = Self::led_by(&lead.cards()).unwrap_or_else(|| self.deck_name(&main));
-        self.keep_deck(&mut ev, &deck);
-        ev.save(&self.dir)?;
-        Ok(json!(self.draft_of(&ev)))
+        self.keep_deck(ev, deck);
+        Ok(json!(self.draft_of(ev)))
     }
 
     /// The card of that name that may lead from a pool: one of the pool, or the free commander.
-    fn leader_named(&self, pool: &[Card], name: &str) -> Option<Card> {
+    pub(crate) fn leader_named(&self, pool: &[Card], name: &str) -> Option<Card> {
         let choices = self.limited.commander_choices(pool);
         choices.leaders.into_iter().find(|x| x.card.name == name).map(|x| x.card)
     }
 
     /// What a deck being built of a Commander draft is: its commander or two, the cards of its main deck, and what is
     /// left of the pool, each taken from the pool (the free commander is not in it).
-    fn resolve(&self, ev: &Event, draft: &Draft) -> (Vec<Card>, Vec<Card>, Vec<Card>) {
+    pub(crate) fn resolve(&self, ev: &Event, draft: &Draft) -> (Vec<Card>, Vec<Card>, Vec<Card>) {
         let mut rest = Self::pool(ev);
         let land_set = Self::land_set(ev);
         let mut commanders: Vec<Card> = Vec::new();
@@ -476,9 +510,12 @@ impl Hub {
     /// commanders, their colours, the cards outside them, and what is wrong with it (`None` if nothing).
     pub fn check(&self, id: &str, draft: &Draft) -> Result<Value, String> {
         let _held = self.lock.lock();
-        let ev = self.load(id)?;
-        let pool = Self::pool(&ev);
-        let (commanders, main, rest) = self.resolve(&ev, draft);
+        Ok(self.check_of(&self.load(id)?, draft))
+    }
+
+    pub(crate) fn check_of(&self, ev: &Event, draft: &Draft) -> Value {
+        let pool = Self::pool(ev);
+        let (commanders, main, rest) = self.resolve(ev, draft);
         let mut plain = draft.clone();
         plain.commander.clear();
         plain.limited = true;
@@ -491,7 +528,7 @@ impl Hub {
         view["count"] = json!(main.len() + commanders.len());
         view["target"] = json!(60);
         view["lead"] = about;
-        Ok(view)
+        view
     }
 
     /// The person takes the card at `index` of the pack in front of them.
@@ -515,11 +552,11 @@ impl Hub {
     // ---- the deck --------------------------------------------------------------------------------------------------
 
     /// The pool the person builds from: the draft's picks or the sealed pool.
-    fn pool(ev: &Event) -> Vec<Card> {
+    pub(crate) fn pool(ev: &Event) -> Vec<Card> {
         ev.seats.first().map(|s| s.pool.clone()).unwrap_or_default()
     }
 
-    fn land_set(ev: &Event) -> String {
+    pub(crate) fn land_set(ev: &Event) -> String {
         let from = ev.sealed.as_ref().and_then(|s| s.land_set.clone());
         from.or_else(|| ev.product.land_set.clone())
             .or_else(|| ev.product.code.clone())
@@ -527,7 +564,7 @@ impl Hub {
     }
 
     /// The person's deck and what is left of the pool as a deck being built.
-    fn draft_of(&self, ev: &Event) -> Draft {
+    pub(crate) fn draft_of(&self, ev: &Event) -> Draft {
         let you = ev.seats.first();
         let main = you.map(|s| s.deck.main.clone()).unwrap_or_default();
         // what leads a Commander draft deck: what the deck has, else what was chosen in the draft
@@ -597,20 +634,28 @@ impl Hub {
         if ev.draft.is_some() {
             return Err("The draft is not over.".to_owned());
         }
-        let land_set = Self::land_set(&ev);
+        Ok(self.build_of(&ev))
+    }
+
+    /// What the screen of the deck is given, from an event whose draft is over.
+    pub(crate) fn build_of(&self, ev: &Event) -> Value {
+        let land_set = Self::land_set(ev);
         let lands: Vec<Line> = BASICS.iter().map(|n| self.limited.basic_land(n, &land_set).line(1)).collect();
-        Ok(json!({
-            "id": ev.id, "name": ev.name, "kind": ev.kind, "draft": self.draft_of(&ev),
+        json!({
+            "id": ev.id, "name": ev.name, "kind": ev.kind, "draft": self.draft_of(ev),
             "started": ev.started(), "lands": lands, "commander": ev.commander,
-        }))
+        })
     }
 
     /// Makes the deck from the pool as the computer players do: "build it for me".
     pub fn suggest(&self, id: &str) -> Result<Draft, String> {
         let _held = self.lock.lock();
-        let mut ev = self.load(id)?;
-        let pool = Self::pool(&ev);
-        let land_set = Self::land_set(&ev);
+        self.suggest_of(&mut self.load(id)?)
+    }
+
+    pub(crate) fn suggest_of(&self, ev: &mut Event) -> Result<Draft, String> {
+        let pool = Self::pool(ev);
+        let land_set = Self::land_set(ev);
         let seed = ev.seed;
         let built = if ev.commander {
             // round the commander that the person has chosen, or the one that the pool fits best
@@ -621,7 +666,7 @@ impl Hub {
             }
             let flat: Vec<Card> = order.iter().flat_map(|(c, n)| std::iter::repeat_n(c.clone(), n as usize)).collect();
             let rng = rf_engine::rng::JavaRandom::new(seed);
-            let chosen = self.draft_of(&ev).commander;
+            let chosen = self.draft_of(ev).commander;
             let lead: Vec<Card> =
                 chosen.iter().filter_map(|l| pool.iter().find(|c| same_printing(c, l)).cloned()).collect();
             if lead.is_empty() {
@@ -639,12 +684,11 @@ impl Hub {
             you.deck = built;
         }
         ev.deck_name = String::new();
-        let draft = self.draft_of(&ev);
-        Ok(draft)
+        Ok(self.draft_of(ev))
     }
 
     /// Writes the deck the person has built into the event; what is not in it is the sideboard.
-    fn keep_deck(&self, ev: &mut Event, draft: &Draft) {
+    pub(crate) fn keep_deck(&self, ev: &mut Event, draft: &Draft) {
         let (commanders, main, rest) = self.resolve(ev, draft);
         let colors = if ev.commander {
             super::build::letters(self.limited.commander_identity(&commanders))
@@ -710,41 +754,54 @@ impl Hub {
     }
 
     /// The rounds of a Commander draft: the tables of each, what each player has won, and the commanders at the tables.
-    fn pods_view(&self, ev: &Event) -> Value {
-        let n = ev.seats.len();
-        let names = self.names(n);
-        let last = ev.pods.last();
-        let table = pods::standings(n, &ev.pods);
-        let mine = last.and_then(|r| r.table_of(0).map(|t| json!({ "table": t, "done": r.tables[t].done })));
-        let waiting = last.map_or(0, |r| r.tables.iter().filter(|t| !t.done && t.place_of(0).is_none()).count());
+    fn pods_view(&self, t: &Tables) -> Value {
+        let (ev, names, you) = (t.event, &t.names, t.you);
+        let n = names.len();
+        let last = t.pods.last();
+        let table = pods::standings(n, t.pods);
+        let mine = last.and_then(|r| r.table_of(you).map(|i| json!({ "table": i, "done": r.tables[i].done })));
+        let waiting = last.map_or(0, |r| r.tables.iter().filter(|t| !t.done && t.place_of(you).is_none()).count());
         let top = self.top_cards(ev, 1).into_iter().next().unwrap_or(Value::Null);
         json!({
             "phase": "rounds", "pods": true, "id": ev.id, "name": ev.name, "kind": ev.kind,
-            "total": ROUNDS, "round": ev.pods.len(), "seats": names,
-            "rounds": ev.pods.iter().map(|r| json!({
+            "total": ROUNDS, "round": t.pods.len(), "seats": names,
+            "rounds": t.pods.iter().map(|r| json!({
                 "tables": r.tables.iter().map(|t| json!({ "seats": t.seats, "points": t.points, "done": t.done })).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
             "standings": table.iter().map(|s| json!({ "seat": s.seat, "name": names[s.seat], "points": s.points })).collect::<Vec<_>>(),
-            "commanders": ev.seats.iter().map(|s| s.deck.commanders.iter().enumerate().map(|(i, c)| self.card_value(c, i)).collect::<Vec<_>>()).collect::<Vec<_>>(),
+            "commanders": t.commanders.iter().map(|cs| cs.iter().enumerate().map(|(i, c)| self.card_value(c, i)).collect::<Vec<_>>()).collect::<Vec<_>>(),
             "mine": mine, "waiting": waiting,
             "allDone": last.is_some_and(pods::PodRound::all_done),
-            "over": ev.is_over(),
+            "over": t.over,
             "deck": { "name": ev.deck_name, "colors": ev.seats.first().map(|s| s.deck.colors.clone()).unwrap_or_default(), "top": top },
         })
     }
 
     fn rounds_view(&self, ev: &Event) -> Value {
+        self.tables_view(&Tables {
+            event: ev,
+            names: self.names(ev.seats.len()),
+            you: 0,
+            rounds: &ev.rounds,
+            pods: &ev.pods,
+            commanders: ev.seats.iter().map(|s| s.deck.commanders.clone()).collect(),
+            over: ev.is_over(),
+        })
+    }
+
+    pub(crate) fn tables_view(&self, t: &Tables) -> Value {
+        let ev = t.event;
         if ev.commander {
-            return self.pods_view(ev);
+            return self.pods_view(t);
         }
-        let names = self.names(ev.seats.len());
-        let current = ev.rounds.len();
-        let last = ev.rounds.last();
-        let table = rounds::standings(ev.seats.len(), &ev.rounds);
+        let (names, you) = (&t.names, t.you);
+        let current = t.rounds.len();
+        let last = t.rounds.last();
+        let table = rounds::standings(names.len(), t.rounds);
         let mine = last.and_then(|r| {
             r.matches.iter().enumerate().find_map(|(i, m)| {
-                m.against(0).map(|foe| {
-                    let wins = if m.a == 0 { m.wins } else { [m.wins[1], m.wins[0]] };
+                m.against(you).map(|foe| {
+                    let wins = if m.a == you { m.wins } else { [m.wins[1], m.wins[0]] };
                     let rec =
                         foe.map(|f| table.iter().find(|s| s.seat == f).map(|s| (s.won, s.lost)).unwrap_or((0, 0)));
                     json!({
@@ -754,15 +811,13 @@ impl Hub {
                 })
             })
         });
-        let waiting = last.map_or(0, |r| r.matches.iter().filter(|m| !m.done && m.against(0).is_none()).count());
-        let you = ev.seats.first();
-        let colors = you.map(|s| s.deck.colors.clone()).unwrap_or_default();
+        let waiting = last.map_or(0, |r| r.matches.iter().filter(|m| !m.done && m.against(you).is_none()).count());
+        let colors = ev.seats.first().map(|s| s.deck.colors.clone()).unwrap_or_default();
         let top = self.top_cards(ev, 1).into_iter().next().unwrap_or(Value::Null);
-        let over = ev.is_over();
         json!({
             "phase": "rounds", "id": ev.id, "name": ev.name, "kind": ev.kind,
             "total": ROUNDS, "round": current, "seats": names,
-            "rounds": ev.rounds.iter().map(|r| json!({
+            "rounds": t.rounds.iter().map(|r| json!({
                 "matches": r.matches.iter().map(|m| json!({ "a": m.a, "b": m.b, "wins": m.wins, "done": m.done })).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
             "standings": table.iter().map(|s| json!({
@@ -771,7 +826,7 @@ impl Hub {
             })).collect::<Vec<_>>(),
             "mine": mine, "waiting": waiting,
             "allDone": last.is_some_and(rounds::Round::all_done),
-            "over": over,
+            "over": t.over,
             "deck": { "name": ev.deck_name, "colors": colors, "top": top },
         })
     }
@@ -916,20 +971,17 @@ impl Hub {
     pub fn keep(&self, id: &str) -> Result<String, String> {
         let draft = {
             let _held = self.lock.lock();
-            let ev = self.load(id)?;
-            let draft = self.draft_of(&ev);
-            // a Commander draft deck is kept as a Commander deck, with its commander or two
-            let (kind, format) =
-                if ev.commander { ("commander", String::new()) } else { ("duel", draft.format.clone()) };
-            Draft {
-                name: format!("{} ({})", draft.name, ev.name),
-                limited: false,
-                kind: kind.to_owned(),
-                format,
-                ..draft
-            }
+            self.kept(&self.load(id)?)
         };
         builder::save(self.world(), &draft)
+    }
+
+    /// The person's deck as one of their own decks, with the rest of the pool as its sideboard.
+    pub(crate) fn kept(&self, ev: &Event) -> Draft {
+        let draft = self.draft_of(ev);
+        // a Commander draft deck is kept as a Commander deck, with its commander or two
+        let (kind, format) = if ev.commander { ("commander", String::new()) } else { ("duel", draft.format.clone()) };
+        Draft { name: format!("{} ({})", draft.name, ev.name), limited: false, kind: kind.to_owned(), format, ..draft }
     }
 
     // ---- the matches between computers -----------------------------------------------------------------------------

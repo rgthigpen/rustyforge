@@ -265,8 +265,9 @@ pub fn run(link: Arc<dyn Link>, mut o: Options) -> Report {
             }
             Event::Back => asking = false,
             Event::Away => {}
-            // a bot does not watch
+            // a bot does not watch, and plays in no draft
             Event::Matches(_) | Event::Spectating { .. } | Event::Spectated(_) | Event::Audience(_) => {}
+            Event::Limited(_) => {}
         }
     }
     let _ = Reply::Cancel;
@@ -295,6 +296,7 @@ fn describe(ev: &Event) -> String {
         Event::Spectating { id, on, why } => json!({ "spectating": { "id": id, "on": on, "why": why } }).to_string(),
         Event::Spectated(v) => json!({ "spectated": v }).to_string(),
         Event::Audience(n) => json!({ "audience": n }).to_string(),
+        Event::Limited(s) => json!({ "event": s }).to_string(),
     }
 }
 

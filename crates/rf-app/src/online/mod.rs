@@ -7,6 +7,8 @@
 //! - `gallery`: those who watch a match without playing in it.
 //! - `runner`: plays one game, for any mix of people and computers.
 //! - `room`: the host's side: seats, decks, readiness, the matches (`matches`).
+//! - `event`: a draft or sealed event of a room, on the host; `event_msg` what is said of it, `event_client` what a
+//!   person's app makes of that.
 //! - `net`: the ways messages travel (rf-net, or memory for tests), and the line of a person on the other end.
 //! - `client`: the joiner's side.
 //! - `rejoin`: the file that lets the app go back to a table after it was closed.
@@ -17,6 +19,9 @@
 pub mod bot;
 pub mod chance;
 pub mod client;
+pub mod event;
+pub mod event_client;
+pub mod event_msg;
 pub mod gallery;
 mod matches;
 pub mod net;

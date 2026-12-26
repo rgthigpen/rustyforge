@@ -149,6 +149,74 @@ pub fn pair_round(seats: usize, rounds: &[Round], seed: i64) -> Round {
     Round { matches }
 }
 
+/// The next round of an event with friends: people play people whenever that can be, computers fill the gaps. Of all
+/// seats those in `playing` are paired (who left is not), and `computer` says which of all seats are computers.
+///
+/// Among all pairings: the fewest meetings again, then the most matches of person against person, then the closest in
+/// the standings. The first round is any of those with the most matches of people. The bye goes to a computer that has
+/// not had one, if there is one; else as offline, to the lowest that has not had one.
+pub fn pair_people(playing: &[usize], computer: &[bool], rounds: &[Round], rng: &JavaRandom) -> Round {
+    let first = rounds.is_empty();
+    let mut order: Vec<usize> = if first {
+        let mut all = playing.to_vec();
+        for i in (1..all.len()).rev() {
+            all.swap(i, rng.below(i + 1));
+        }
+        all
+    } else {
+        standings(computer.len(), rounds).into_iter().map(|s| s.seat).filter(|s| playing.contains(s)).collect()
+    };
+    let mut bye = None;
+    if order.len() % 2 == 1 {
+        let at = order
+            .iter()
+            .rposition(|s| computer[*s] && !had_bye(rounds, *s))
+            .or_else(|| order.iter().rposition(|s| !had_bye(rounds, *s)))
+            .unwrap_or(order.len() - 1);
+        bye = Some(order.remove(at));
+    }
+    let mut all = Vec::new();
+    every_pairing(&order, &mut Vec::new(), &mut all);
+    // how good a pairing is, the smallest the best
+    let cost = |pairs: &Vec<(usize, usize, usize)>| {
+        let again: usize = pairs.iter().map(|(x, y, _)| met(rounds, *x, *y)).sum();
+        let people = pairs.iter().filter(|(x, y, _)| !computer[*x] && !computer[*y]).count();
+        let apart: usize = if first { 0 } else { pairs.iter().map(|p| p.2).sum() };
+        (again, usize::MAX - people, apart)
+    };
+    let best = all.iter().map(cost).min();
+    let mut good: Vec<&Vec<(usize, usize, usize)>> = all.iter().filter(|p| Some(cost(p)) == best).collect();
+    let at = if first && good.len() > 1 { rng.below(good.len()) } else { 0 };
+    let mut matches: Vec<Pairing> = if good.is_empty() {
+        Vec::new()
+    } else {
+        good.swap_remove(at)
+            .iter()
+            .map(|(x, y, _)| Pairing { a: *x.min(y), b: Some(*x.max(y)), wins: [0, 0], done: false })
+            .collect()
+    };
+    if let Some(seat) = bye {
+        matches.push(Pairing { a: seat, b: None, wins: [2, 0], done: true });
+    }
+    matches.sort_by_key(|m| m.a);
+    Round { matches }
+}
+
+/// Every way to pair `left` off: the pairs, each with how many in the order were passed over to make it.
+fn every_pairing(left: &[usize], taken: &mut Vec<(usize, usize, usize)>, out: &mut Vec<Vec<(usize, usize, usize)>>) {
+    let Some((&x, rest)) = left.split_first() else {
+        out.push(taken.clone());
+        return;
+    };
+    for (i, &y) in rest.iter().enumerate() {
+        let mut others = rest.to_vec();
+        others.remove(i);
+        taken.push((x, y, i));
+        every_pairing(&others, taken, out);
+        taken.pop();
+    }
+}
+
 /// Every way to pair `left` off, keeping the cheapest: first by how many meet again, then by how far apart in the
 /// standings the two are (so that the best play the best).
 fn search(left: &[usize], rounds: &[Round], taken: &mut Vec<(usize, usize)>, cost: (usize, usize), best: &mut Found) {

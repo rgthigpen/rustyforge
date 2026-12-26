@@ -147,6 +147,27 @@ impl Event {
         }
     }
 
+    /// One person's part of an event that is kept in memory only (with friends, `online/event.rs`): what they have to
+    /// build from. Nothing is opened from it again, so that the seed is any number.
+    pub fn of_one(kind: EventKind, name: &str, product: &Product, land_set: Option<String>, seed: i64) -> Self {
+        Self {
+            id: String::new(),
+            kind,
+            name: name.to_owned(),
+            product: Product { land_set: land_set.or_else(|| product.land_set.clone()), ..product.clone() },
+            date: crate::printings::today(),
+            seed,
+            draft: None,
+            sealed: None,
+            seats: vec![SeatRecord { name: "You".to_owned(), pool: Vec::new(), deck: Built::default() }],
+            deck_name: String::new(),
+            rounds: Vec::new(),
+            commander: false,
+            lead: Lead::default(),
+            pods: Vec::new(),
+        }
+    }
+
     /// Whether the deck is chosen and the rounds are going: the first round is paired.
     pub fn started(&self) -> bool {
         if self.commander { !self.pods.is_empty() } else { !self.rounds.is_empty() }

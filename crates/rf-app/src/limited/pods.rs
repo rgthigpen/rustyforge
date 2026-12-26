@@ -112,6 +112,16 @@ pub fn next_round(drafters: usize, rounds: &[PodRound]) -> PodRound {
     seat_tables(&order)
 }
 
+/// The next round of an event with friends: the people sit together as far as the tables allow, then by points. Who
+/// left does not sit (`playing`); `computer` says which of all seats are computers.
+pub fn people_first(playing: &[usize], computer: &[bool], rounds: &[PodRound]) -> PodRound {
+    let mut order: Vec<usize> =
+        standings(computer.len(), rounds).into_iter().map(|s| s.seat).filter(|s| playing.contains(s)).collect();
+    // a sort that keeps the order of the points among the people and among the computers
+    order.sort_by_key(|s| computer[*s]);
+    seat_tables(&order)
+}
+
 /// The points of each player of a game from when they lost: `None` is a player who has not. A player has a point for
 /// each other player that lost before them (or lost at all, if they did not).
 pub fn points_from(lost: &[Option<u32>]) -> Vec<u32> {

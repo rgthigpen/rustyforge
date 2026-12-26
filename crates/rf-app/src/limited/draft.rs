@@ -42,6 +42,9 @@ struct Seat {
     /// A Commander draft: the commander or two that the computer has taken.
     #[serde(default)]
     lead: Lead,
+    /// A person has chosen who leads, or that nobody does: a pick made for them leaves it so.
+    #[serde(default)]
+    chose_lead: bool,
     /// A person who has left for good.
     #[serde(default)]
     left: bool,
@@ -184,6 +187,7 @@ impl Limited {
                 drafted_this_round: 0,
                 colors: DeckColors::default(),
                 lead: Lead::default(),
+                chose_lead: false,
                 left: false,
                 round_size: 0,
             })
@@ -345,6 +349,7 @@ impl Draft {
     /// The choice of commander or two of the person in seat 0, which is theirs to change until the draft is over.
     pub fn set_lead(&mut self, lead: Lead) {
         self.seats[0].lead = lead;
+        self.seats[0].chose_lead = true;
     }
 
     /// [`Draft::set_lead`] for any person, of cards that they have picked (or the free commanders).
@@ -361,6 +366,7 @@ impl Draft {
             }
         }
         self.seats[seat].lead = lead;
+        self.seats[seat].chose_lead = true;
         Ok(())
     }
 
@@ -465,7 +471,12 @@ impl Draft {
 
     pub fn auto_pick_for(&mut self, limited: &Limited, seat: usize) -> Result<(), String> {
         self.may_act(seat)?;
+        let chosen = self.seats[seat].chose_lead.then(|| self.seats[seat].lead.clone());
         let card = self.choose(limited, seat).ok_or("There is no pack to pick from")?;
+        // the drafter that looks at the pack chooses a commander too, which is not to replace the person's
+        if let Some(lead) = chosen {
+            self.seats[seat].lead = lead;
+        }
         self.pick_for(limited, seat, &card)
     }
 

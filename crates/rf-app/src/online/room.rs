@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use super::event::OnlineEvent;
 use super::gallery::Gallery;
 use super::matches::{Done, Match};
 pub use super::matches::{MatchPlan, MatchResult};
@@ -55,7 +56,7 @@ pub struct Config {
 
 /// What a seat holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Slot {
+pub(super) enum Slot {
     /// Waits for somebody to come.
     Open,
     /// Stays empty: the game is played by those who are there.
@@ -111,23 +112,23 @@ impl Phase {
 }
 
 /// A person in the room.
-struct Person {
+pub(super) struct Person {
     name: String,
     /// The card whose art is their picture, as they said (`Prefs`).
     avatar: String,
     /// Secret between the host and this person: it brings them back to their seat. Never sent to anybody else, never
     /// shown or logged.
     token: [u8; 16],
-    seat: Option<usize>,
-    ready: bool,
+    pub(super) seat: Option<usize>,
+    pub(super) ready: bool,
     deck: Option<Deck>,
-    away: bool,
+    pub(super) away: bool,
     /// Messages that were not understood or not allowed.
     bad: u32,
     settings: Arc<Mutex<Settings>>,
     stops: Arc<Mutex<GameStops>>,
     ctl: Arc<Ctl>,
-    line: Arc<Remote>,
+    pub(super) line: Arc<Remote>,
     /// Where answers go while a game is played.
     answers: Option<SyncSender<Answer>>,
     /// What they are told of the log of the game that is played, or of the last one.
@@ -137,12 +138,15 @@ struct Person {
     log_rush: u32,
     last_deck: Option<Instant>,
     /// Said goodbye, or was dropped: gone when the game is over.
-    leaving: bool,
+    pub(super) leaving: bool,
     /// The number of the match that they watch, and of the last one they did, whose log they may still read.
     watching: Option<u32>,
     watched: Option<u32>,
     last_spectate: Option<Instant>,
     spectate_rush: u32,
+    /// How often and when they last said something about a draft or sealed event.
+    pub(super) last_act: Option<Instant>,
+    pub(super) act_rush: u32,
 }
 
 /// The most seats of a room that plays a set of matches.
@@ -160,9 +164,9 @@ pub struct Room {
     world: Arc<World>,
     net: Arc<dyn Net>,
     wake: Sender<NetEvent>,
-    cfg: Config,
-    seats: Vec<Slot>,
-    people: HashMap<Key, Person>,
+    pub(super) cfg: Config,
+    pub(super) seats: Vec<Slot>,
+    pub(super) people: HashMap<Key, Person>,
     computer_decks: Vec<Option<Deck>>,
     /// The one match of the room, on all of its seats, or those of a set.
     matches: Vec<Match>,
@@ -175,7 +179,10 @@ pub struct Room {
     /// Seats that somebody left during the match: they are empty until it is over, and open after it.
     vacated: Vec<usize>,
     /// The host's own player: the only one that the host's window speaks for.
-    host: Option<Key>,
+    pub(super) host: Option<Key>,
+    /// A room that drafts or plays sealed (`event.rs`), and how many the room has had.
+    pub(super) event: Option<Box<OnlineEvent>>,
+    pub(super) event_serial: u32,
     /// Connections that have not said who they are yet, and since when.
     pending: HashMap<Key, (String, Instant)>,
     live: Arc<Mutex<Settings>>,
@@ -272,6 +279,8 @@ impl Room {
             gathering: false,
             vacated: Vec::new(),
             host: None,
+            event: None,
+            event_serial: 0,
             pending: HashMap::new(),
             live: Arc::new(Mutex::new(cfg.settings.clone())),
             notes,
@@ -281,7 +290,7 @@ impl Room {
         })
     }
 
-    fn note(&self, n: Note) {
+    pub(super) fn note(&self, n: Note) {
         if let Some(tx) = &self.notes {
             let _ = tx.send(n);
         }
@@ -392,6 +401,8 @@ impl Room {
                 Slot::Person(k) => {
                     let p = self.people.get(k);
                     let deck_ok = p.is_some_and(|p| p.deck.is_some());
+                    // an event's decks are made from its packs
+                    let deck_ok = deck_ok || self.event.is_some();
                     // the host does not say "ready": starting is it
                     let ready = if self.host == Some(*k) && self.phase() == Phase::Lobby {
                         deck_ok
@@ -423,6 +434,7 @@ impl Room {
             phase: mine.map_or_else(|| self.phase(), |m| m.phase).word().to_owned(),
             seats,
             you: you.and_then(|s| order.iter().position(|o| *o == s)),
+            limited: self.event_view(),
         }
     }
 
@@ -440,7 +452,7 @@ impl Room {
     }
 
     /// Everybody gets the state of the room.
-    fn broadcast(&self) {
+    pub(super) fn broadcast(&self) {
         for p in self.people.values() {
             self.tell_room(p);
         }
@@ -544,8 +556,10 @@ impl Room {
         line.again();
         line.tell(&ToClient::Log { log: book.chunk(usize::MAX) });
         self.show_again(new);
+        self.event_again(new);
         self.note(Note::Back(name));
         self.broadcast();
+        self.event_tell();
     }
 
     /// Somebody who is back is shown what they watch, or told how many watch their match.
@@ -567,6 +581,9 @@ impl Room {
     }
 
     fn joined(&mut self, key: Key, raw: &str) {
+        if let Some(word) = self.closed_to_new() {
+            return self.turn_away(key, word);
+        }
         let seat = (self.phase() == Phase::Lobby).then(|| self.seats.iter().position(|s| *s == Slot::Open)).flatten();
         let Some(seat) = seat else {
             let word = if self.phase() == Phase::Lobby { why::FULL } else { why::BEGUN };
@@ -612,6 +629,8 @@ impl Room {
             watched: None,
             last_spectate: None,
             spectate_rush: 0,
+            last_act: None,
+            act_rush: 0,
         };
         self.seats[seat] = Slot::Person(key);
         self.people.insert(key, person);
@@ -626,7 +645,7 @@ impl Room {
         self.broadcast();
     }
 
-    fn strike(&mut self, key: Key) {
+    pub(super) fn strike(&mut self, key: Key) {
         let Some(p) = self.people.get_mut(&key) else { return };
         p.bad += 1;
         if p.bad > MOST_BAD {
@@ -655,9 +674,14 @@ impl Room {
             ToHost::Hello { .. } => self.strike(key),
             ToHost::Deck { text } => self.deck(key, &text),
             ToHost::Ready { ready } => {
-                let phase = self.match_of(key).map(|i| self.matches[i].phase);
+                let mut phase = self.match_of(key).map(|i| self.matches[i].phase);
+                // before the packs of an event are opened, there is no deck to have
+                let drafting = self.event.is_some() && !self.event_begun();
+                if drafting {
+                    phase = Some(Phase::Lobby);
+                }
                 let Some(p) = self.people.get_mut(&key) else { return };
-                if ready && p.deck.is_none() {
+                if ready && p.deck.is_none() && !drafting {
                     return self.strike(key);
                 }
                 if matches!(phase, None | Some(Phase::Playing | Phase::Over)) {
@@ -754,6 +778,7 @@ impl Room {
                 p.ctl.vote.store(if allow { 1 } else { 2 }, Ordering::SeqCst);
             }
             ToHost::Leave => self.drop_person(key, why::LEFT),
+            ToHost::Event { seq, act } => self.event_act(key, seq, act),
             ToHost::Spectate { id } => {
                 if self.may_switch(key) {
                     self.spectate(key, id);
@@ -770,7 +795,7 @@ impl Room {
     /// Reads, checks and keeps a person's deck, and tells them what it found.
     fn deck(&mut self, key: Key, text: &str) {
         // a set is played with the decks that the host's code gave
-        if self.set || matches!(self.main().phase, Phase::Playing | Phase::Over) {
+        if self.set || self.event.is_some() || matches!(self.main().phase, Phase::Playing | Phase::Over) {
             return;
         }
         let too_soon = self.people.get(&key).is_some_and(|p| p.last_deck.is_some_and(|t| t.elapsed() < DECK_EVERY));
@@ -853,6 +878,7 @@ impl Room {
         if !away && let Some(p) = self.people.get(&key) {
             p.line.again();
             self.show_again(key);
+            self.event_again(key);
         }
     }
 
@@ -976,6 +1002,9 @@ impl Room {
     /// is over.
     fn remove(&mut self, key: Key) {
         self.unwatch(key, None);
+        if let Some(seat) = self.people.get(&key).and_then(|p| p.seat) {
+            self.event_gone(seat);
+        }
         let mine = self.match_of(key);
         let playing = mine.is_some_and(|i| self.matches[i].phase == Phase::Playing);
         let Some(p) = self.people.get_mut(&key) else { return };
@@ -1041,8 +1070,8 @@ impl Room {
         self.host = Some(key);
     }
 
-    fn in_lobby(&self) -> Result<(), String> {
-        if self.phase() == Phase::Lobby { Ok(()) } else { Err("The game has begun.".into()) }
+    pub(super) fn in_lobby(&self) -> Result<(), String> {
+        if self.phase() == Phase::Lobby && !self.event_begun() { Ok(()) } else { Err("The game has begun.".into()) }
     }
 
     fn persons(&self) -> usize {
@@ -1076,6 +1105,9 @@ impl Room {
     /// Chooses the kind of game. A kind with fewer seats than there are people cannot be chosen.
     pub fn set_kind(&mut self, kind: Kind) -> Result<(), String> {
         self.in_lobby()?;
+        if self.event.is_some() {
+            return Err("This is a draft.".into());
+        }
         // a room that gathers people for sets keeps its seats
         if self.gathering {
             self.cfg.kind = kind;
@@ -1269,6 +1301,9 @@ impl Room {
 
     /// Begins the match: the computers get their decks, and the first game is played.
     pub fn start(&mut self) -> Result<(), String> {
+        if self.event.is_some() {
+            return self.event_start();
+        }
         self.ordinary()?;
         if self.gathering {
             return Err("This room plays sets of matches.".into());
@@ -1660,7 +1695,7 @@ impl Room {
 
     /// Somebody has left this seat. In a match it stays empty: nobody comes in once it has begun.
     fn vacate(&mut self, seat: usize) {
-        if self.phase() == Phase::Lobby {
+        if self.phase() == Phase::Lobby && !self.event_begun() {
             self.seats[seat] = Slot::Open;
             return;
         }
@@ -1671,13 +1706,17 @@ impl Room {
             m.left.push(seat);
         }
         self.seats[seat] = Slot::Nobody;
-        self.vacated.push(seat);
+        // the seats of an event stay empty to its end
+        if !self.event_begun() {
+            self.vacated.push(seat);
+        }
     }
 
     /// Does what the room does by itself: finishes the games that are done, starts the next game of a match of a set
     /// when its players are ready, and with `auto` does the same for an ordinary room.
     pub fn advance(&mut self) {
         self.finish();
+        self.event_step();
         if self.set {
             let mut begun = false;
             for i in 0..self.matches.len() {
@@ -1688,6 +1727,7 @@ impl Room {
             }
             if begun {
                 self.broadcast();
+                self.event_step();
             }
             return;
         }
@@ -1770,8 +1810,8 @@ impl Server {
             .name("room".into())
             .spawn(move || {
                 loop {
-                    // a second without news: the room looks at connections that said nothing
-                    let ev = match rx.recv_timeout(Duration::from_secs(1)) {
+                    // a moment without news: the room looks at connections that said nothing, and at the time of a pick
+                    let ev = match rx.recv_timeout(Duration::from_millis(250)) {
                         Ok(ev) => ev,
                         Err(mpsc::RecvTimeoutError::Timeout) => NetEvent::Wake,
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,

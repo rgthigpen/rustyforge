@@ -1,18 +1,20 @@
 //! Every message between a host and the people who joined, one enum for each direction, as JSON.
 //!
 //! What a client may send is only this: its deck, whether it is ready, answers, its settings and stops, that it
-//! concedes or leaves, and that it wants to watch a match or stop watching. Whatever else arrives, or whatever does not read, is ignored and counted; a client that sends
+//! concedes or leaves, that it wants to watch a match or stop watching, and in a draft or sealed event its picks, deck
+//! and readiness there (`event_msg.rs`). Whatever else arrives, or whatever does not read, is ignored and counted; a client that sends
 //! too much of it is dropped (`MOST_BAD`). Raise `PROTOCOL` whenever a message changes: it goes into the version that
 //! `rf-net` compares when somebody joins, so that two different programs refuse each other.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::event_msg;
 use crate::seat::Reply;
 use crate::setup::{Settings, StopSet};
 
 /// The version of these messages.
-pub const PROTOCOL: u32 = 6;
+pub const PROTOCOL: u32 = 7;
 
 /// A client may send this many messages that are not understood or not allowed; the next one drops it.
 pub const MOST_BAD: u32 = 36;
@@ -62,6 +64,9 @@ pub enum ToHost {
     Spectate { id: u32 },
     /// Stop watching.
     StopSpectating,
+    /// A pick, the deck or readiness in a draft or sealed event. `seq` counts the person's messages of this kind: the
+    /// host's next `ToClient::Event` says that it was handled.
+    Event { seq: u32, act: event_msg::Act },
 }
 
 /// From the host to a person.
@@ -101,6 +106,8 @@ pub enum ToClient {
     Spectated { spectated: Value },
     /// How many watch the person's match: to its players, when it changes.
     Audience { n: u32 },
+    /// The draft or sealed event, as this person may see it.
+    Event { event: Box<event_msg::State> },
 }
 
 /// The words of `Gone`.
@@ -194,6 +201,25 @@ pub struct RoomView {
     pub seats: Vec<SeatView>,
     /// The seat of the person this is sent to.
     pub you: Option<usize>,
+    /// A room that drafts or plays sealed: what is opened, the time for a pick, and whether it has begun.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limited: Option<LimitedRoom>,
+}
+
+/// What the room of a draft or sealed event says of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LimitedRoom {
+    /// `draft` or `sealed`.
+    pub kind: String,
+    pub name: String,
+    /// Packs a person opens.
+    pub packs: u32,
+    /// Seconds for a pick; 0 for none.
+    pub pick_seconds: u64,
+    /// The pack as the screen draws it: `id`, `code`, `name`, `art`, `kind`, `own`.
+    pub pack: Value,
+    pub started: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]

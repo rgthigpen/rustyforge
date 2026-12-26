@@ -9,6 +9,7 @@ use std::time::Duration;
 use rf_net::ClientEvent;
 use serde_json::Value;
 
+use super::event_msg;
 use super::net::Link;
 use super::proto::{self, MatchView, PROTOCOL, Prefs, RoomView, ToClient, ToHost};
 use crate::seat::Reply;
@@ -52,6 +53,8 @@ pub enum Event {
     Spectated(Value),
     /// How many watch this person's match.
     Audience(u32),
+    /// The draft or sealed event, as this person may see it.
+    Limited(Box<event_msg::State>),
     /// The connection is cut, and is being restored.
     Away,
     Back,
@@ -192,6 +195,7 @@ fn read(events: &Receiver<ClientEvent>, stop: &AtomicBool, sink: &mut dyn FnMut(
                     Ok(ToClient::Spectating { id, on, why }) => Event::Spectating { id, on, why },
                     Ok(ToClient::Spectated { spectated }) => Event::Spectated(spectated),
                     Ok(ToClient::Audience { n }) => Event::Audience(n),
+                    Ok(ToClient::Event { event }) => Event::Limited(event),
                     Err(_) => continue,
                 }
             }

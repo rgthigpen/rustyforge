@@ -32,6 +32,8 @@ pub trait Spy: Send + Sync {
     fn outsider(&self, _game: &Game, _message: &Value) {}
     /// Entries of the log that were just made for those who watch.
     fn outsider_told(&self, _game: &Game, _entries: &[Value]) {}
+    /// What a person in this seat of a draft or sealed event is about to be told, and what is true then.
+    fn event(&self, _seat: usize, _truth: &super::event::Truth, _state: &super::event_msg::State) {}
 }
 
 /// The shortest time between two `watch` messages to one player.
