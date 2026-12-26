@@ -11,13 +11,14 @@ use std::sync::mpsc::{self, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
+use super::matches::Match;
 use super::net::{Gateway, Key, Net, NetEvent, Remote};
 use super::proto::{
     self, MOST_BAD, MOST_CARDS, MOST_DECK, MOST_NAME, Prefs, RoomView, SeatView, ToClient, ToHost, why,
 };
-use super::runner::{self, Entry, Finished, Person as Seated, Plan, Who};
+use super::runner::{self, Entry, Person as Seated, Plan, Who};
 use crate::decks::Deck;
 use crate::formats::Kind;
 use crate::seat::{Answer, Ctl, Over, Reply};
@@ -25,9 +26,6 @@ use crate::setup::{self, Settings};
 use crate::stops::GameStops;
 use crate::view::Book;
 use crate::world::World;
-
-/// What a game's thread leaves when it is over: the game, nothing if it was stopped, or what went wrong.
-type Done = Result<Option<Finished>, String>;
 
 /// How a room is set up.
 #[derive(Clone)]
@@ -149,13 +147,9 @@ pub struct Room {
     cfg: Config,
     seats: Vec<Slot>,
     people: HashMap<Key, Person>,
-    phase: Phase,
-    played: u32,
-    wins: Vec<u32>,
     computer_decks: Vec<Option<Deck>>,
-    /// The room's seats that played the last game, in the game's order, and their names then.
-    playing: Vec<usize>,
-    game_names: Vec<String>,
+    /// The match of the room, on all of its seats.
+    main: Match,
     /// Seats that somebody left during the match: they are empty until it is over, and open after it.
     vacated: Vec<usize>,
     /// The host's own player: the only one that the host's window speaks for.
@@ -163,9 +157,6 @@ pub struct Room {
     /// Connections that have not said who they are yet, and since when.
     pending: HashMap<Key, (String, Instant)>,
     live: Arc<Mutex<Settings>>,
-    stop: Arc<AtomicBool>,
-    /// What the game thread leaves when it is done.
-    done: Arc<Mutex<Option<Done>>>,
     notes: Option<Sender<Note>>,
     /// Starts the games by itself when everybody is ready.
     pub auto: bool,
@@ -251,18 +242,12 @@ impl Room {
             wake,
             seats: slots,
             people: HashMap::new(),
-            phase: Phase::Lobby,
-            played: 0,
-            wins: vec![0; n],
             computer_decks: vec![None; n],
-            playing: Vec::new(),
-            game_names: Vec::new(),
+            main: Match::new((0..n).collect(), cfg.kind, cfg.games, cfg.planechase),
             vacated: Vec::new(),
             host: None,
             pending: HashMap::new(),
             live: Arc::new(Mutex::new(cfg.settings.clone())),
-            stop: Arc::new(AtomicBool::new(false)),
-            done: Arc::default(),
             notes,
             auto: false,
             auto_next: false,
@@ -277,7 +262,7 @@ impl Room {
     }
 
     pub fn phase(&self) -> Phase {
-        self.phase
+        self.main.phase
     }
 
     pub fn names(&self) -> Vec<String> {
@@ -350,7 +335,7 @@ impl Room {
                     let p = self.people.get(k);
                     let deck_ok = p.is_some_and(|p| p.deck.is_some());
                     // the host does not say "ready": starting is it
-                    let ready = if self.host == Some(*k) && self.phase == Phase::Lobby {
+                    let ready = if self.host == Some(*k) && self.main.phase == Phase::Lobby {
                         deck_ok
                     } else {
                         p.is_some_and(|p| p.ready)
@@ -373,9 +358,9 @@ impl Room {
             planechase: self.cfg.planechase.on(),
             communal: self.cfg.planechase == crate::setup::Planechase::Communal,
             games: self.cfg.games,
-            played: self.played,
-            wins: self.wins.clone(),
-            phase: self.phase.word().to_owned(),
+            played: self.main.played,
+            wins: self.main.wins.clone(),
+            phase: self.main.phase.word().to_owned(),
             seats,
             you,
         }
@@ -494,9 +479,10 @@ impl Room {
     }
 
     fn joined(&mut self, key: Key, raw: &str) {
-        let seat = (self.phase == Phase::Lobby).then(|| self.seats.iter().position(|s| *s == Slot::Open)).flatten();
+        let seat =
+            (self.main.phase == Phase::Lobby).then(|| self.seats.iter().position(|s| *s == Slot::Open)).flatten();
         let Some(seat) = seat else {
-            let word = if self.phase == Phase::Lobby { why::FULL } else { why::BEGUN };
+            let word = if self.main.phase == Phase::Lobby { why::FULL } else { why::BEGUN };
             return self.turn_away(key, word);
         };
         let name = unique(&clean_name(raw), &self.person_names());
@@ -582,7 +568,7 @@ impl Room {
                 if ready && p.deck.is_none() {
                     return self.strike(key);
                 }
-                if matches!(self.phase, Phase::Playing | Phase::Over) {
+                if matches!(self.main.phase, Phase::Playing | Phase::Over) {
                     return;
                 }
                 p.ready = ready;
@@ -644,7 +630,7 @@ impl Room {
             }
             ToHost::Concede => {
                 if let Some(p) = self.people.get(&key)
-                    && self.phase == Phase::Playing
+                    && self.main.phase == Phase::Playing
                 {
                     p.ctl.conceded.store(true, Ordering::SeqCst);
                 }
@@ -660,7 +646,7 @@ impl Room {
 
     /// Reads, checks and keeps a person's deck, and tells them what it found.
     fn deck(&mut self, key: Key, text: &str) {
-        if matches!(self.phase, Phase::Playing | Phase::Over) {
+        if matches!(self.main.phase, Phase::Playing | Phase::Over) {
             return;
         }
         let too_soon = self.people.get(&key).is_some_and(|p| p.last_deck.is_some_and(|t| t.elapsed() < DECK_EVERY));
@@ -763,7 +749,7 @@ impl Room {
 
     /// A person goes. During a game their seat is given up first (they lose), and the seat is cleared when it is over.
     fn remove(&mut self, key: Key) {
-        let playing = self.phase == Phase::Playing;
+        let playing = self.main.phase == Phase::Playing;
         let Some(p) = self.people.get_mut(&key) else { return };
         if playing && p.seat.is_some() {
             p.leaving = true;
@@ -773,7 +759,7 @@ impl Room {
             p.ctl.news.store(true, Ordering::SeqCst);
             let nobody = !self.people.values().any(|o| !o.leaving);
             if nobody {
-                self.stop.store(true, Ordering::SeqCst);
+                self.main.stop.store(true, Ordering::SeqCst);
             }
             for o in self.people.values() {
                 o.ctl.news.store(true, Ordering::SeqCst);
@@ -796,16 +782,18 @@ impl Room {
 
     /// Between games, a match with fewer than two left is over: the one who stayed has won it.
     fn survivors(&mut self) {
-        if !matches!(self.phase, Phase::Between) {
+        if !matches!(self.main.phase, Phase::Between) {
             return;
         }
-        let alive: Vec<usize> = self.playing.iter().copied().filter(|i| self.seats[*i] != Slot::Nobody).collect();
+        let alive: Vec<usize> = self.main.playing.iter().copied().filter(|i| self.seats[*i] != Slot::Nobody).collect();
         if alive.len() < 2 {
             if let [i] = alive[..] {
-                let need = self.cfg.games / 2 + 1;
-                self.wins[i] = self.wins[i].max(need);
+                let need = self.main.games / 2 + 1;
+                if let Some(w) = self.main.wins_mut(i) {
+                    *w = (*w).max(need);
+                }
             }
-            self.phase = Phase::Over;
+            self.main.phase = Phase::Over;
         }
     }
 
@@ -819,7 +807,7 @@ impl Room {
     }
 
     fn in_lobby(&self) -> Result<(), String> {
-        if self.phase == Phase::Lobby { Ok(()) } else { Err("The game has begun.".into()) }
+        if self.main.phase == Phase::Lobby { Ok(()) } else { Err("The game has begun.".into()) }
     }
 
     fn persons(&self) -> usize {
@@ -895,7 +883,7 @@ impl Room {
         }
         self.seats = now;
         self.computer_decks = decks;
-        self.wins = vec![0; seats];
+        self.main = Match::new((0..seats).collect(), kind, self.cfg.games, self.cfg.planechase);
         self.cfg.kind = kind;
         self.judged_again();
         Ok(())
@@ -1007,7 +995,7 @@ impl Room {
 
     /// The room's seat of the player who has this number in the game that is played.
     pub fn playing_seat(&self, game_seat: usize) -> Option<usize> {
-        self.playing.get(game_seat).copied()
+        self.main.playing.get(game_seat).copied()
     }
 
     /// Who is away, by name.
@@ -1016,7 +1004,7 @@ impl Room {
     }
 
     fn all_ready(&self) -> bool {
-        let host_waits = self.phase == Phase::Lobby;
+        let host_waits = self.main.phase == Phase::Lobby;
         self.sitting().len() >= 2
             && !self.seats.contains(&Slot::Open)
             && self
@@ -1027,7 +1015,7 @@ impl Room {
 
     /// Begins the match: the computers get their decks, and the first game is played.
     pub fn start(&mut self) -> Result<(), String> {
-        if self.phase != Phase::Lobby {
+        if self.main.phase != Phase::Lobby {
             return Err("The match has begun.".into());
         }
         if self.seats.contains(&Slot::Open) {
@@ -1063,15 +1051,15 @@ impl Room {
                 self.computer_decks[i] = Some(world.deck(&setup, &seat, true, &rng)?);
             }
         }
-        self.played = 0;
-        self.wins = vec![0; self.seats.len()];
+        (self.main.kind, self.main.games, self.main.planechase) = (self.cfg.kind, self.cfg.games, self.cfg.planechase);
+        self.main.reset();
         self.note(Note::Started(self.cfg.games));
         self.play_next()
     }
 
     /// The next game of the match.
     pub fn next_game(&mut self) -> Result<(), String> {
-        if self.phase != Phase::Between {
+        if self.main.phase != Phase::Between {
             return Err("There is no next game.".into());
         }
         if !self.all_ready() {
@@ -1082,12 +1070,11 @@ impl Room {
 
     /// After a match: the same people and decks, from the start. They are ready again by saying so.
     pub fn rematch(&mut self) -> Result<(), String> {
-        if !matches!(self.phase, Phase::Over | Phase::Between) {
+        if !matches!(self.main.phase, Phase::Over | Phase::Between) {
             return Err("The match is not over.".into());
         }
-        self.phase = Phase::Lobby;
-        self.played = 0;
-        self.wins = vec![0; self.seats.len()];
+        self.main.phase = Phase::Lobby;
+        self.main.reset();
         for p in self.people.values_mut() {
             p.ready = false;
         }
@@ -1141,30 +1128,30 @@ impl Room {
             };
             entries.push(entry);
         }
-        if self.cfg.planechase.on() {
+        if self.main.planechase.on() {
             let decks: Vec<(String, Deck)> = entries.iter().map(|e| (e.name.clone(), e.deck.clone())).collect();
-            crate::setup::check_planes(&self.world.library, &decks, self.cfg.planechase)?;
+            crate::setup::check_planes(&self.world.library, &decks, self.main.planechase)?;
         }
-        self.game_names = order.iter().map(|i| names[*i].clone()).collect();
-        self.playing = order;
+        self.main.names = order.iter().map(|i| names[*i].clone()).collect();
+        self.main.playing = order;
         for p in self.people.values_mut() {
             p.ready = false;
         }
-        self.stop = Arc::new(AtomicBool::new(false));
+        self.main.stop = Arc::new(AtomicBool::new(false));
         let plan = Plan {
-            kind: self.cfg.kind,
+            kind: self.main.kind,
             entries,
             seed: 0,
             online: true,
             planning: self.cfg.settings.planning,
-            planechase: self.cfg.planechase,
+            planechase: self.main.planechase,
             live: Arc::clone(&self.live),
-            stop: Arc::clone(&self.stop),
+            stop: Arc::clone(&self.main.stop),
             spy: self.cfg.spy.clone(),
             key: self.cfg.key,
         };
-        let (world, done, wake) = (Arc::clone(&self.world), Arc::clone(&self.done), self.wake.clone());
-        self.phase = Phase::Playing;
+        let (world, done, wake) = (Arc::clone(&self.world), Arc::clone(&self.main.done), self.wake.clone());
+        self.main.phase = Phase::Playing;
         let spawned = std::thread::Builder::new().name("game".into()).stack_size(64 << 20).spawn(move || {
             // a game that panics (a bug) ends that game, not the host
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| runner::play(&world, plan)))
@@ -1175,7 +1162,7 @@ impl Room {
             let _ = wake.send(NetEvent::Wake);
         });
         if let Err(e) = spawned {
-            self.phase = Phase::Between;
+            self.main.phase = Phase::Between;
             return Err(e.to_string());
         }
         self.broadcast();
@@ -1184,14 +1171,15 @@ impl Room {
 
     /// The game thread is done: count the game, tell everybody, and go on.
     fn finish(&mut self) {
-        let Some(result) = self.done.lock().ok().and_then(|mut d| d.take()) else { return };
-        self.phase = Phase::Between;
+        let Some(result) = self.main.done.lock().ok().and_then(|mut d| d.take()) else { return };
+        self.main.phase = Phase::Between;
         // those who gave up the seat for good go now, and their seats stay empty
         let gone: Vec<Key> = self.people.iter().filter(|(_, p)| p.leaving).map(|(k, _)| *k).collect();
         match result {
             Ok(Some(f)) => {
-                self.played += 1;
-                if let Some(w) = f.winner.and_then(|g| self.playing.get(g).copied()).and_then(|i| self.wins.get_mut(i))
+                self.main.played += 1;
+                if let Some(seat) = f.winner.and_then(|g| self.main.playing.get(g).copied())
+                    && let Some(w) = self.main.wins_mut(seat)
                 {
                     *w += 1;
                 }
@@ -1205,12 +1193,12 @@ impl Room {
                     }
                 }
                 self.survivors();
-                let over = self.over() || self.phase == Phase::Over;
+                let over = self.main.decided() || self.main.phase == Phase::Over;
                 if over {
-                    self.phase = Phase::Over;
+                    self.main.phase = Phase::Over;
                 }
-                let score = self.score();
-                for (game_seat, &seat) in self.playing.iter().enumerate() {
+                let score = self.main.score();
+                for (game_seat, &seat) in self.main.playing.iter().enumerate() {
                     if let Slot::Person(k) = &self.seats[seat]
                         && let Some(p) = self.people.get(k)
                     {
@@ -1220,18 +1208,17 @@ impl Room {
                 }
                 self.note(Note::Game(f.text.clone()));
                 if over {
-                    let best = self.wins.iter().enumerate().max_by_key(|(_, w)| **w).map(|(i, _)| i);
-                    let winner = best.filter(|i| self.wins[*i] * 2 > self.cfg.games).map(|i| self.names()[i].clone());
+                    let winner = self.main.winner().map(|i| self.names()[i].clone());
                     self.note(Note::Match(winner));
                 }
             }
             Ok(None) => {
-                self.phase = Phase::Lobby;
+                self.main.phase = Phase::Lobby;
                 self.clear_gone(&gone);
             }
             Err(e) => {
                 self.note(Note::Trouble(e));
-                self.phase = Phase::Over;
+                self.main.phase = Phase::Over;
                 self.clear_gone(&gone);
             }
         }
@@ -1254,7 +1241,7 @@ impl Room {
 
     /// Somebody has left this seat. In a match it stays empty: nobody comes in once it has begun.
     fn vacate(&mut self, seat: usize) {
-        if self.phase == Phase::Lobby {
+        if self.main.phase == Phase::Lobby {
             self.seats[seat] = Slot::Open;
         } else {
             self.seats[seat] = Slot::Nobody;
@@ -1262,25 +1249,11 @@ impl Room {
         }
     }
 
-    /// Over once somebody has won more than half of the games, or all were played.
-    fn over(&self) -> bool {
-        self.wins.iter().any(|w| *w * 2 > self.cfg.games) || self.played >= self.cfg.games
-    }
-
-    /// The score as the page shows it: the seats that play, in the game's order.
-    fn score(&self) -> Value {
-        let wins: Vec<u32> = self.playing.iter().map(|i| self.wins.get(*i).copied().unwrap_or(0)).collect();
-        json!({
-            "games": self.cfg.games, "played": self.played, "wins": wins, "names": self.game_names,
-            "over": self.over() || self.phase == Phase::Over, "limited": Value::Null,
-        })
-    }
-
     /// Does what the room does by itself: finishes a game that is done, and with `auto` starts the next.
     pub fn advance(&mut self) {
         self.finish();
         let next = self.auto || self.auto_next;
-        match self.phase {
+        match self.main.phase {
             Phase::Lobby if self.auto && self.all_ready() => {
                 if let Err(e) = self.start() {
                     self.note(Note::Trouble(e));
@@ -1313,7 +1286,7 @@ impl Room {
 
     /// Ends the game that is played, if any.
     pub fn stop(&self) {
-        self.stop.store(true, Ordering::SeqCst);
+        self.main.stop.store(true, Ordering::SeqCst);
     }
 
     /// For tests: how many people are in the room.
@@ -1322,7 +1295,7 @@ impl Room {
     }
 
     pub fn score_now(&self) -> Value {
-        self.score()
+        self.main.score()
     }
 
     /// For tests: the state as the person in this seat is told it.

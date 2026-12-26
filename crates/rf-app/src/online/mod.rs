@@ -16,6 +16,7 @@
 pub mod bot;
 pub mod chance;
 pub mod client;
+mod matches;
 pub mod net;
 pub mod proto;
 pub mod rejoin;
