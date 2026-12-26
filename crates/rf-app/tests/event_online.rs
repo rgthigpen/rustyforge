@@ -351,6 +351,13 @@ impl Robot {
         }
     }
 
+    /// Leaves the room: nothing more comes.
+    fn quit(&self) {
+        self.holds(true);
+        self.got.lock().unwrap().gone = Some("left".into());
+        self.client.leave();
+    }
+
     fn holds(&self, on: bool) {
         self.hold.store(on, Ordering::SeqCst);
     }
@@ -697,7 +704,7 @@ fn who_leaves_is_skipped_and_forfeits_and_no_computer_takes_the_seat() {
     let drafting = seat(&party, 5);
     party.robots[5].holds(true);
     party.go(60, "picks", |p| !p.robots[0].now().pool.is_empty());
-    party.robots[5].client.leave();
+    party.robots[5].quit();
     party.draft_out(120);
     let s = party.robots[0].now();
     assert!(s.people[drafting].left && !s.people[drafting].computer);
@@ -707,7 +714,7 @@ fn who_leaves_is_skipped_and_forfeits_and_no_computer_takes_the_seat() {
         r.ready().expect("ready");
     }
     assert_eq!(party.stage(), Stage::Build, "waits for the one who builds");
-    party.robots[4].client.leave();
+    party.robots[4].quit();
     assert!(party.wait(30, |p| p.played() == 1));
     let (rounds, _) = party.server.lock().event_rounds();
     assert!(rounds[0].matches.iter().all(|m| m.a != drafting && m.b != Some(drafting)));
@@ -716,7 +723,7 @@ fn who_leaves_is_skipped_and_forfeits_and_no_computer_takes_the_seat() {
     let playing = seat(&party, 3);
     party.robots[3].holds(true);
     let across = rounds[0].matches.iter().find_map(|m| m.against(playing)).flatten().expect("a foe");
-    party.robots[3].client.leave();
+    party.robots[3].quit();
     party.go(300, "the first round over", |p| p.server.lock().event_rounds().0[0].all_done());
     let m = party.server.lock().event_rounds().0[0].matches.iter().find(|m| m.against(across).is_some()).cloned();
     let m = m.unwrap();
@@ -724,7 +731,7 @@ fn who_leaves_is_skipped_and_forfeits_and_no_computer_takes_the_seat() {
     assert!(wins[0] == 2 && wins[1] < 2, "{m:?}");
     // between two rounds
     let between = seat(&party, 2);
-    party.robots[2].client.leave();
+    party.robots[2].quit();
     party.go(300, "the second round", |p| p.played() >= 2);
     let (rounds, _) = party.server.lock().event_rounds();
     assert!(rounds[1].matches.iter().all(|m| m.a != between && m.b != Some(between) && m.against(playing).is_none()));
@@ -743,7 +750,7 @@ fn the_event_ends_when_one_is_left() {
         return eprintln!("no cards here");
     }
     let party = Party::start(&Setup { seed: 8, ..Setup::default() });
-    party.robots[1].client.leave();
+    party.robots[1].quit();
     assert!(party.wait(20, |p| p.robots[0].now().stage == Stage::Over));
     assert!(party.robots[0].now().people[1].left);
     party.sound();
