@@ -32,7 +32,7 @@
 //                    player.
 //   reload           room_state answers the room (with `host`, `code`, `table`), limited_current the `limited` payload.
 //
-// `?menu&friends=start|online|room|guest|pick|waiting|build|readied|rounds|ready|change|next`, and `?f=two-006-t8-priority&friends=watch`.
+// `?menu&friends=start|online|room|guest|pick|waiting|build|readied|rounds|ready|change|next|over`, and `?f=two-006-t8-priority&friends=watch`.
 // `&seats=2..8`, `&long` (24-character names), `&sealed`, `&host` (the host's window), `&limit=60`, and `&commander`
 // (a Commander draft's picks and deck).
 "use strict";
@@ -111,6 +111,7 @@
     }
     if (mode === "ready") now.forEach((x) => { if (!x.done && x !== own) Object.assign(x, { done: true, watch: false, wins: [2, 1] }); });
     v.waiting = now.filter((x) => !x.done && x !== own).length;
+    if (mode === "over") return Object.assign(v, { over: true, waiting: 0 });
     if (!next) {
       const done = now.filter((x) => x.done || x.b == null).flatMap((x) => [x.a, x.b]).filter((s) => s > 0 && !v.left.includes(s));
       if (seats > 2) { v.away = [done.at(-1)]; done.pop(); }

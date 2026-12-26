@@ -647,3 +647,9 @@ button.kind.variant.armed { opacity: 1; color: #ffa63a; text-decoration: underli
 .dk-up-text { font-weight: 600; text-shadow: var(--shadow); }
 .dk-up-text.up { color: var(--gold); }
 .dk-up-text.down { color: var(--ember); }
+
+/* what came out of the check of an online match: on a dark plate, whatever lies under it */
+.checked { background: rgba(8, 9, 11, .72); color: #d8d2c4; text-shadow: 0 2px 4px #000; }
+.checked.late { background: rgba(8, 9, 11, .92); }
+.checked.bad .checked-head { color: #ff9d4d; }
+.checked.bad .checked-head::before { -webkit-text-fill-color: #000; text-shadow: none; }

@@ -828,7 +828,10 @@ window.Limited = (() => {
     layer.append(el("div", "engraved lm-me", { left: "232px", top: "600px" }, ORDINAL[place] ?? `${place}th`));
     layer.append(word(`of ${v.seats.length}`, 236, 676, "lm-note big"));
     layer.append(link("Keep your deck", 230, 730, 24, { click: keep }));
-    layer.append(billet("Done", 1120, 660, 280, 78, back));
+    // (with friends, who has left is said beside the standings)
+    layer.append(v.online ? billet("Done", 1160, 660, 240, 78, back) : billet("Done", 1120, 660, 280, 78, back));
+    const checked = v.online && host.checkedMark(true);
+    if (checked) { checked.classList.add("of-event"); layer.append(checked); }
   }
 
   function standings(layer, v) {

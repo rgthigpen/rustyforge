@@ -195,6 +195,10 @@ if (params.get("click")) {
 if (params.get("text")) {
   params.get("text").split(",").forEach((t, i) => setTimeout(() => [...document.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith(t))?.click(), 700 + i * 400));
 }
+// ?checked=fine|deck|unknown|bad: what came out of the check of an online match (with ?f=ask-23-won, ?friends=over or on
+// any other screen); &ended: the game on the table is over
+if (params.has("ended")) shot.then((a) => setTimeout(() => window.__listen.over({ payload: { text: "Ann wins on turn 9.", won: false, view: a.board, match: { over: true, games: 3, names: ["You", "Ann"], wins: [1, 2] } } }), 800));
+if (params.get("checked")) setTimeout(() => window.__listen.checked({ payload: { fine: { fine: 1 }, deck: { fine: 1, illegal: ["Bo"] }, unknown: { unknown: 1 }, bad: { wrong: ["What you were shown on turn 6 isn't what happened."] } }[params.get("checked")] }), 3500);
 if (params.get("scroll")) setTimeout(() => { const p = document.querySelector(".spane"); if (p) p.scrollTop = +params.get("scroll"); }, 1500);
 </script>
 </body>

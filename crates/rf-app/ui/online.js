@@ -143,7 +143,18 @@
     return at === "room" || (fresh && at !== "elsewhere") ? "follow" : "none";
   }
 
-  const api = { backs, eventStep, LEN, normalize, pasted, written, heat, whole, clock, tracker, fits, persons, sitting, waitingFor, nextWaiting, seatKind, goBack, goneWords, leaveText, refusal };
+  // what this computer found when it played a match again, or all those of an event (src/online/witness.rs)
+  function checkedWords(c, event) {
+    const wrong = c.wrong ?? [], illegal = c.illegal ?? [];
+    const kind = wrong.length ? "bad" : illegal.length || c.unknown ? "odd" : "fine";
+    const checked = event ? "Matches checked" : "Match checked";
+    const head = kind === "bad" ? `${event ? "A" : "This"} match doesn't add up`
+      : c.unknown ? `Couldn't check ${event ? "every" : "the"} match` : checked;
+    const lines = [...wrong, ...illegal.map((n) => `${n}'s deck isn't legal in this format.`)];
+    return { kind, head, lines: lines.length > 3 ? [...lines.slice(0, 2), `And ${lines.length - 2} more.`] : lines };
+  }
+
+  const api = { checkedWords, backs, eventStep, LEN, normalize, pasted, written, heat, whole, clock, tracker, fits, persons, sitting, waitingFor, nextWaiting, seatKind, goBack, goneWords, leaveText, refusal };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else window.Online = api;
 })();

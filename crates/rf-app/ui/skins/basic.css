@@ -100,7 +100,7 @@ body { background: var(--room); color: var(--ink); font-family: var(--face); }
 #stage button.way:is(:hover, .is-hover, :focus-visible) { background: var(--ink) !important; color: var(--table); text-decoration: none; }
 .step { font-family: var(--narrow); font-stretch: 75%; gap: 5px !important; }
 .step > span:last-child { -webkit-text-stroke: 6px var(--table); paint-order: stroke fill; }
-.whose { font-family: var(--narrow); font-stretch: 80%; color: var(--ink); font-weight: 700 !important; font-size: 27px !important; }
+.whose:not(.banner) { font-family: var(--narrow); font-stretch: 80%; color: var(--ink); font-weight: 700 !important; font-size: 27px !important; }
 .pip { color: #14120d; box-shadow: var(--pool-glow); }
 .pip.cold { box-shadow: var(--cold-glow); }
 .card .mark.used { color: var(--ember); font-family: var(--face); font-weight: 800; }
@@ -487,3 +487,9 @@ button.kind.variant.armed { opacity: 1; font-weight: 700; text-decoration: under
 .dk-up-text.down { color: var(--ember); }
 /* a word that lies over cards keeps an edge of the table's colour */
 .word { -webkit-text-stroke: 6px var(--table); paint-order: stroke fill; }
+
+/* what came out of the check of an online match: on a dark plate, whatever lies under it */
+.checked { background: rgba(8, 9, 11, .72); color: #d8d2c4; text-shadow: 0 2px 4px #000; }
+.checked.late { background: rgba(8, 9, 11, .92); }
+.checked.bad .checked-head { color: #ff9d4d; }
+.checked.bad .checked-head::before { -webkit-text-fill-color: #000; text-shadow: none; }

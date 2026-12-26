@@ -166,3 +166,13 @@ body { --tt: 100ms; }
 .watch-word { font-size: 18px; }
 .watch-name { max-width: 280px; overflow: hidden; text-overflow: ellipsis; font-size: 28px; font-weight: 700; }
 .watch-back { border: 0; padding: 0 4px; background: none; font: inherit; font-size: 25px; font-weight: 600; cursor: pointer; }
+
+/* what came out of the check of an online match */
+.checked { position: absolute; left: 50%; width: max-content; max-width: 800px; transform: translateX(-50%); top: 500px; padding: 8px 22px; border-radius: 6px; text-align: center; white-space: normal; pointer-events: none; font-size: 22px; line-height: 1.35; }
+.checked-head::before { content: ""; display: inline-block; width: .55em; height: .28em; margin-right: .5em; border: solid currentColor; border-width: 0 0 3px 3px; transform: translateY(-.25em) rotate(-45deg); }
+.checked.odd .checked-head::before { width: .5em; height: .5em; border-width: 3px; border-radius: 50%; transform: none; }
+.checked.bad .checked-head::before { content: "!"; width: 1.2em; height: 1.2em; line-height: 1.2em; border: 0; border-radius: 50%; background: currentColor; transform: none; }
+.checked.bad .checked-head { font-size: 30px; font-weight: 700; }
+.checked.late { top: 24px; pointer-events: auto; cursor: pointer; }
+.checked.of-event { box-sizing: border-box; left: 392px; top: 606px; width: 436px; transform: none; font-size: 20px; }
+.checked.of-event.bad .checked-head { font-size: 24px; }

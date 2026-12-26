@@ -1547,7 +1547,7 @@
 
   // what the menus need of the window
   const host = {
-    invoke, ui, draw: () => draw(), picture: ui.picture, look,
+    invoke, ui, draw: () => draw(), picture: ui.picture, look, checkedMark,
     stopWatching: () => stopWatching(),
     back: () => { ui.screen = null; draw(); },
     // a new match: the table is cleared first, since its first question can come before the answer does
@@ -1581,6 +1581,30 @@
     ui.status = "Shuffling…";
     draw();
     invoke("next_game").then(() => { ui.status = ""; draw(); }).catch((e) => { ui.status = String(e); draw(); });
+  }
+
+  // what came out of the check of an online match, under the banner or where a draft ends; `event`: of all its matches
+  function checkedMark(event) {
+    if (!ui.checked) return null;
+    ui.checked.seen = true;
+    return checkedBox(event);
+  }
+
+  function checkedBox(event) {
+    const { kind, head, lines } = window.Online.checkedWords(ui.checked, event);
+    const box = el("div", `checked ${kind}`, { zIndex: 1700 });
+    box.setAttribute("role", "status");
+    box.append(el("div", "checked-head", null, head), ...lines.map((l) => el("div", "checked-line", null, l)));
+    return box;
+  }
+
+  // a match that doesn't add up is said wherever the player is by then, until it is clicked away
+  function checkedLate() {
+    if (!ui.checked?.wrong?.length || ui.checked.seen || ui.gone || ui.link === "away") return null;
+    const box = checkedBox(ui.checked.event);
+    box.classList.add("late");
+    box.onclick = () => { ui.checked = null; draw(); };
+    return box;
   }
 
   // who has won how many games of the match, under the banner
@@ -1635,6 +1659,8 @@
 
   function draw() {
     drawScreen();
+    const late = checkedLate();
+    if (late) stage.append(late);
     // a question over the table or the menus, and the veil over all of it
     if (ui.question) {
       const q = ui.question;
@@ -1665,6 +1691,8 @@
       stage.append(el("div", "banner whose" + (ui.won ? " won" : ""), { zIndex: 1700 }, ui.over.replace(/\.$/, "")));
       const sc = score();
       if (sc) stage.append(sc);
+      const ck = checkedMark(ui.checked?.event);
+      if (ck) stage.append(ck);
     }
     if (ui.log) { stage.append(logPanel()); placeLog(); }
     else if (settings().log === "beside" && ui.logs.length) stage.append(besideLog());
@@ -1689,14 +1717,21 @@
     setAway(w.away);
     // a match of the others, watched: both hands are face down and nothing is yours
     ui.watching = w.watching ?? null;
+    if (!ui.watching) checkedPast();
     ui.board = { ...(ui.watching ? window.Online.backs(w.board) : w.board), watching: !!ui.watching, waiting: who == null ? null : away ? `${who} is away` : `Waiting for ${who}` };
     ui.status = "";
     draw();
   }
 
+  // another game has begun: the check of the match before is done with, unless nobody has seen what is wrong
+  function checkedPast() {
+    if (ui.checked && (ui.checked.seen || !ui.checked.wrong?.length)) ui.checked = null;
+  }
+
   // a new question: what combat starts from
   function asked(a) {
     ui.watching = null;
+    checkedPast();
     setAway(a.away);
     ui.ask = a;
     ui.board = a.board;
@@ -1743,6 +1778,11 @@
     // a match of the others: its table in place of the rounds
     if (e.payload.watching && !ui.watching) { clearTable(); ui.screen = null; }
     watching(e.payload);
+  });
+  // the match, or all those of an event, played again on this computer
+  listen("checked", (e) => {
+    ui.checked = { ...e.payload, event: window.Menus.room.event() };
+    draw();
   });
   // entries of the log that a room's host sent
   listen("log", (e) => gotLog(e.payload));

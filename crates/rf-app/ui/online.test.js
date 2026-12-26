@@ -115,3 +115,12 @@ assert.strictEqual(step({}, "elsewhere"), "none");
 assert.strictEqual(step({}, "elsewhere", true), "none");
 
 console.log("ok");
+
+// what came out of the check of a match
+const said = (c, event) => { const w = O.checkedWords(c, event); return [w.kind, w.head, ...w.lines]; };
+assert.deepStrictEqual(said({ fine: 2, wrong: [], unknown: 0, illegal: [] }), ["fine", "Match checked"]);
+assert.deepStrictEqual(said({ fine: 9, wrong: [], unknown: 0, illegal: [] }, true), ["fine", "Matches checked"]);
+assert.deepStrictEqual(said({ fine: 1, wrong: [], unknown: 0, illegal: ["Bo"] }), ["odd", "Match checked", "Bo's deck isn't legal in this format."]);
+assert.deepStrictEqual(said({ fine: 1, wrong: [], unknown: 1, illegal: [] }), ["odd", "Couldn't check the match"]);
+assert.deepStrictEqual(said({ fine: 0, wrong: ["One."], unknown: 1, illegal: [] }), ["bad", "This match doesn't add up", "One."]);
+assert.deepStrictEqual(said({ wrong: ["1", "2", "3", "4"] }, true), ["bad", "A match doesn't add up", "1", "2", "And 2 more."]);

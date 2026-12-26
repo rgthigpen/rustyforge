@@ -584,3 +584,8 @@ body { background: var(--black); color: var(--ink); font-family: var(--face); -w
 #stage .step, #stage .whose:not(.banner), #stage .stopline, #stage .stack-word, #stage .lm-pname { text-shadow: 2px 0 0 var(--black), -2px 0 0 var(--black), 0 2px 0 var(--black), 0 -2px 0 var(--black), 2px 2px 0 var(--black) !important; }
 /* the search box no taller than the query needs (decks.js says when it takes more than a line) */
 .dk-qwell:not(.pool, .long):not(:has(~ .dk-query:focus)) { height: 52px !important; }
+/* what came out of the check of an online match: no round corners, no bold (it smears) */
+.checked, .checked.late { border-radius: 0; background: var(--black); color: #d8d2c4; text-shadow: none; }
+.checked.bad .checked-head { font-weight: 400; color: #ff9d4d; }
+.checked.bad .checked-head::before { -webkit-text-fill-color: #000; }
+.checked .checked-head::before { border-radius: 0 !important; }
