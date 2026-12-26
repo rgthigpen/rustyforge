@@ -6,6 +6,7 @@ use std::sync::Mutex;
 
 use regex::Regex;
 use rf_app::online::table::Spy;
+use rf_app::view::NOBODY;
 use rf_app::world::World;
 use rf_engine::log::Part;
 use rf_engine::rules::Zone;
@@ -44,6 +45,8 @@ struct State {
 
 pub struct Watchdog {
     seats: Vec<bool>,
+    /// Also checks what those who watch are sent, as one more who owns nothing: its seat is the number of players.
+    watched: bool,
     oracle: HashMap<String, String>,
     keywords: HashMap<String, String>,
     state: Mutex<State>,
@@ -68,9 +71,58 @@ impl Watchdog {
     pub fn new(world: &World, persons: Vec<bool>) -> Self {
         let oracle = world.cards.all.iter().map(|c| (c.name.clone(), c.oracle.clone())).collect();
         let keywords = world.cards.all.iter().map(|c| (c.name.clone(), c.keywords.join(" "))).collect();
-        let n = persons.len();
+        let n = persons.len() + 1;
         let state = State { known: vec![HashSet::new(); n], numbers: vec![HashMap::new(); n], ..State::default() };
-        Self { seats: persons, oracle, keywords, state: Mutex::new(state) }
+        Self { seats: persons, watched: false, oracle, keywords, state: Mutex::new(state) }
+    }
+
+    /// The same for a match that somebody watches.
+    pub fn watched(world: &World, persons: Vec<bool>) -> Self {
+        Self { watched: true, ..Self::new(world, persons) }
+    }
+
+    fn who(&self, seat: usize) -> PlayerId {
+        if seat == self.seats.len() { NOBODY } else { PlayerId(seat as u8) }
+    }
+
+    /// What no name in a board could show: a hand, or anything told apart for one player, or a face that is down.
+    fn outsiders(&self, g: &Game, board: &Value) -> Vec<String> {
+        let mut bad = Vec::new();
+        let shown = g.shown_to(NOBODY);
+        if !board["me"].is_null() {
+            bad.push("an outsider is somebody".to_owned());
+        }
+        for (i, p) in board["players"].as_array().into_iter().flatten().enumerate() {
+            let q = PlayerId(i as u8);
+            if p["me"] != false {
+                bad.push("a player is the outsider".to_owned());
+            }
+            for list in ["hand_cards", "seen"] {
+                if !p[list].as_array().is_some_and(Vec::is_empty) {
+                    bad.push(format!("an outsider got {list}: {}", p[list]));
+                }
+            }
+            let in_hand = g.player(q).hand.iter().filter(|id| shown.binary_search(id).is_ok()).count();
+            if p["shown"].as_array().map_or(0, Vec::len) != in_hand {
+                bad.push(format!("an outsider got cards of a hand: {}", p["shown"]));
+            }
+            if !p["top"].is_null() && !g.player(q).library.first().is_some_and(|id| shown.binary_search(id).is_ok()) {
+                bad.push(format!("an outsider got the top of a library: {}", p["top"]));
+            }
+            let battlefield: Vec<CardId> =
+                g.battlefield.iter().copied().filter(|id| g.card(*id).controller == q).collect();
+            let exile = g.player(q).exile.clone();
+            for (list, ids) in [("battlefield", battlefield), ("exile", exile)] {
+                for (card, id) in p[list].as_array().into_iter().flatten().zip(ids) {
+                    let down = g.card(id).face.is_down();
+                    if down && shown.binary_search(&id).is_err() && (card["hidden"] != true || !card["name"].is_null())
+                    {
+                        bad.push(format!("an outsider got a face-down card: {card}"));
+                    }
+                }
+            }
+        }
+        bad
     }
 
     pub fn bad(&self) -> Vec<String> {
@@ -213,11 +265,11 @@ fn walk(v: &Value, out: &mut Vec<(u32, String)>, path: String) {
 impl Spy for Watchdog {
     fn look(&self, g: &Game) {
         let mut st = self.state.lock().unwrap();
-        for p in 0..self.seats.len() {
-            if !self.seats[p] {
+        for p in 0..self.seats.len() + usize::from(self.watched) {
+            if !self.seats.get(p).copied().unwrap_or(true) {
                 continue;
             }
-            let me = PlayerId(p as u8);
+            let me = self.who(p);
             let shown = g.shown_to(me);
             for i in 0..g.cards.len() {
                 let id = CardId(i as u32);
@@ -307,6 +359,21 @@ impl Spy for Watchdog {
         self.sent(seat, g, &serde_json::json!({ "log": scanned }), "log");
     }
 
+    fn outsider(&self, g: &Game, message: &Value) {
+        if !self.watched {
+            return;
+        }
+        let bad = self.outsiders(g, &message["board"]);
+        self.state.lock().unwrap().bad.extend(bad);
+        self.sent(self.seats.len(), g, message, "watch");
+    }
+
+    fn outsider_told(&self, g: &Game, entries: &[Value]) {
+        if self.watched {
+            self.told(self.seats.len(), g, entries);
+        }
+    }
+
     fn sent(&self, seat: usize, g: &Game, message: &Value, kind: &str) {
         // while an action is tried the question is about a copy of the game, in which it is done: that is no look at
         // the game itself, and its numbers are those of the game
@@ -314,7 +381,7 @@ impl Spy for Watchdog {
         if !trial {
             self.look(g);
         }
-        let me = PlayerId(seat as u8);
+        let me = self.who(seat);
         // a list of creature types, counters or colors is no list of cards, although a card may be called "Manticore"
         let mut scanned = message.clone();
         // and a spellbook is printed on the card that drafts from it
@@ -363,6 +430,7 @@ impl Spy for Watchdog {
         allowed.extend([rf_engine::decide::PAY_AUTO, rf_engine::decide::PAY_CANCEL, rf_engine::decide::PAY_LIFE]);
         // somebody who decides for another player (a turn that is taken over) is shown that player's side of the table
         let mut eyes = vec![me];
+        let outsider = me == NOBODY;
         if let Some(other) = message["board"]["me"].as_u64().filter(|o| *o as usize != seat) {
             eyes.push(PlayerId(other as u8));
         }
@@ -370,7 +438,9 @@ impl Spy for Watchdog {
             let shown = g.shown_to(who);
             for (i, c) in g.cards.iter().enumerate() {
                 let id = CardId(i as u32);
-                if c.token || c.owner == who || identified(g, who, id, &shown) || g.knows_card(who, id) {
+                // (what the engine calls known to an outsider is every card outside hands, libraries and exile, face
+                // down or not: no measure here)
+                if c.token || c.owner == who || identified(g, who, id, &shown) || !outsider && g.knows_card(who, id) {
                     allowed.insert(c.whole.name.as_str());
                     allowed.insert(c.rules.name.as_str());
                     allowed.extend(c.whole.faces.iter().map(|f| f.name.as_str()));

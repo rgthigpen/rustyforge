@@ -376,3 +376,122 @@ impl Raw {
         None
     }
 }
+
+/// A friend in a room that plays sets of matches: played by a brain, and keeps what it was told. Unlike [`drive`] it
+/// stays when a match of its is over, so that it can watch.
+pub struct Friend {
+    pub client: Arc<rf_app::online::client::Client>,
+    pub link: Arc<rf_app::online::net::MemLink>,
+    pub got: Arc<Mutex<Got>>,
+    /// Answers nothing while set, which makes its match wait.
+    pub hold: Arc<std::sync::atomic::AtomicBool>,
+    /// Does not say it is ready for a next game while set.
+    pub unready: Arc<std::sync::atomic::AtomicBool>,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+}
+
+#[derive(Default)]
+pub struct Got {
+    pub room: Option<rf_app::online::proto::RoomView>,
+    pub matches: Vec<rf_app::online::proto::MatchView>,
+    pub asks: u32,
+    pub watches: u32,
+    pub overs: Vec<serde_json::Value>,
+    pub audience: Vec<u32>,
+    pub spectating: Vec<(u32, bool, Option<String>)>,
+    pub spectated: Vec<serde_json::Value>,
+    pub logs: Vec<serde_json::Value>,
+    pub gone: Option<String>,
+}
+
+impl Drop for Friend {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl Friend {
+    pub fn join(server: &Server, name: &str, seed: u64) -> Self {
+        use rf_app::online::client::Event;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let Raw { client, events, link } = raw(server, name);
+        let client = Arc::new(client);
+        let got = shared(Got::default());
+        let (hold, unready, stop) =
+            (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let (c, g, h, u, s) =
+            (Arc::clone(&client), Arc::clone(&got), Arc::clone(&hold), Arc::clone(&unready), Arc::clone(&stop));
+        std::thread::spawn(move || {
+            let mut brain = rf_app::online::robot::Brain::new(seed);
+            let mut pending: Option<serde_json::Value> = None;
+            let mut said = 0;
+            while !s.load(Ordering::SeqCst) {
+                let ev = events.recv_timeout(Duration::from_millis(50)).ok();
+                let mut got = g.lock().unwrap();
+                match ev {
+                    Some(Event::Ask(ask)) => {
+                        got.asks += 1;
+                        pending = Some(ask);
+                    }
+                    Some(Event::Watch(_)) => got.watches += 1,
+                    Some(Event::Room(r)) => got.room = Some(r),
+                    Some(Event::Matches(m)) => got.matches = m,
+                    Some(Event::Over(o)) => {
+                        pending = None;
+                        got.overs.push(o);
+                    }
+                    Some(Event::Audience(n)) => got.audience.push(n),
+                    Some(Event::Spectating { id, on, why }) => got.spectating.push((id, on, why)),
+                    Some(Event::Spectated(v)) => got.spectated.push(v),
+                    Some(Event::Log(l)) => got.logs.push(l),
+                    Some(Event::Gone(why)) => got.gone = Some(why),
+                    _ => {}
+                }
+                if !h.load(Ordering::SeqCst)
+                    && let Some(ask) = pending.take()
+                {
+                    c.answer(ask["q"].as_u64().unwrap_or(0), brain.answer(&ask));
+                }
+                // ready for the next game of a match, once for each game that was played
+                let between = got.room.as_ref().is_some_and(|r| {
+                    r.phase == "between" && r.you.and_then(|i| r.seats.get(i)).is_some_and(|s| !s.ready && s.deck_ok)
+                });
+                if between && !u.load(Ordering::SeqCst) && got.overs.len() > said {
+                    said = got.overs.len();
+                    c.ready(true);
+                }
+            }
+        });
+        Self { client, link, got, hold, unready, stop }
+    }
+
+    pub fn see<T>(&self, look: impl FnOnce(&Got) -> T) -> T {
+        look(&self.got.lock().unwrap())
+    }
+
+    pub fn holds(&self, on: bool) {
+        self.hold.store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+pub fn wait_for(secs: u64, mut ok: impl FnMut() -> bool) -> bool {
+    let end = std::time::Instant::now() + Duration::from_secs(secs);
+    while std::time::Instant::now() < end {
+        if ok() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    false
+}
+
+/// Nothing in a board for an outsider is one player's: no hand, nothing seen by one, nobody is "me".
+pub fn outsiders_board(view: &serde_json::Value) {
+    let board = &view["board"];
+    assert!(board["me"].is_null(), "{board}");
+    for p in board["players"].as_array().expect("players") {
+        assert_eq!(p["me"], false, "{p}");
+        assert!(p["hand_cards"].as_array().is_some_and(Vec::is_empty), "a hand: {p}");
+        assert!(p["seen"].as_array().is_some_and(Vec::is_empty), "seen: {p}");
+    }
+}

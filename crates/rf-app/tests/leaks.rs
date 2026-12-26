@@ -211,3 +211,99 @@ fn nothing_hidden_is_sent_while_taking_back_and_paying_by_hand() {
     let shown: Vec<_> = bad.iter().take(25).collect();
     assert!(bad.is_empty(), "{} problems, such as {shown:#?}", bad.len());
 }
+
+/// The same for those who watch: matches of a set, each with somebody who sits out and watches it. What the watcher is
+/// sent is checked as a player's messages are, and nobody's hidden cards are allowed. `LEAK_WATCHED` games, 32 by
+/// default; every fourth a table of four.
+#[test]
+fn nothing_hidden_is_sent_to_a_watcher() {
+    let Some(world) = world() else { return eprintln!("no cards here") };
+    let games: usize = std::env::var("LEAK_WATCHED").ok().and_then(|v| v.parse().ok()).unwrap_or(32);
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let found = shared((Vec::<String>::new(), BTreeMap::<String, (u64, u64)>::new(), 0usize));
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                loop {
+                    let g = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    if g >= games {
+                        break;
+                    }
+                    let (bad, messages, boards) = watched_game(&world, g);
+                    let mut f = found.lock().unwrap();
+                    f.0.extend(bad.into_iter().map(|b| format!("watched game {g}: {b}")));
+                    for (k, (n, b)) in messages {
+                        let e = f.1.entry(k).or_default();
+                        e.0 += n;
+                        e.1 += b;
+                    }
+                    f.2 += boards;
+                }
+            });
+        }
+    });
+    let f = found.lock().unwrap();
+    eprintln!("{games} watched games, {} boards reached the watchers", f.2);
+    for (k, (m, b)) in &f.1 {
+        eprintln!("  {k}: {m} messages, {b} bytes");
+    }
+    let shown: Vec<_> = f.0.iter().take(25).collect();
+    assert!(f.0.is_empty(), "{} problems, such as {shown:#?}", f.0.len());
+}
+
+/// One match of a set with a watcher: the problems, the messages that were checked, and the boards the watcher got.
+fn watched_game(world: &Arc<rf_app::world::World>, g: usize) -> (Vec<String>, BTreeMap<String, (u64, u64)>, usize) {
+    let four = g % 4 == 3;
+    let kind = if four { Kind::Commander } else { Kind::Duel };
+    let n = if four { 4 } else { 2 };
+    let seed = 70_000 + g as i64;
+    let dog = Arc::new(Watchdog::watched(world, vec![true; n]));
+    let mut cfg = config(Kind::Duel, 2, &[], 1, Some(dog.clone()));
+    let mut key = [7u8; 32];
+    key[..8].copy_from_slice(&seed.to_le_bytes());
+    cfg.key = Some(key);
+    let server = rf_app::online::room::Server::start(Arc::clone(world), None, cfg, None).expect("a room");
+    server.lock().gather(n + 1).expect("seats");
+    let friends: Vec<Friend> = ["Ann", "Bo", "Cy", "Di", "Ed"]
+        .iter()
+        .take(n + 1)
+        .enumerate()
+        .map(|(i, name)| Friend::join(&server, name, (seed * 7) as u64 + i as u64))
+        .collect();
+    assert!(wait_for(10, || server.lock().people() == n + 1));
+    let seats = (0..n)
+        .map(|i| {
+            let usual = || rf_app::decks::Deck::parse(&deck_text(world, kind, seed * 100 + i as i64), "Deck");
+            if four {
+                return (i, Some(usual()));
+            }
+            let themed = rf_app::decks::Deck::parse(&themed_deck(world, (seed as u64) * 4 + i as u64), "Themed");
+            (i, Some(if world.problem(kind, None, &themed).is_none() { themed } else { usual() }))
+        })
+        .collect();
+    let plan = rf_app::online::room::MatchPlan { seats, kind, games: 1 };
+    let ids = server.lock().start_matches(vec![plan]).expect("a match");
+    let watcher = &friends[n];
+    watcher.client.spectate(ids[0]);
+    let mut results = Vec::new();
+    let ended = wait_for(600, || {
+        results.extend(server.lock().take_results());
+        !results.is_empty()
+    });
+    let mut bad = dog.bad();
+    if !ended || results[0].error.is_some() {
+        bad.push(format!("the match did not end well: {results:?}"));
+    }
+    if !wait_for(20, || watcher.see(|got| got.spectating.iter().any(|s| !s.1))) {
+        bad.push("the watcher was not told of the end".into());
+    }
+    let boards = watcher.see(|got| {
+        got.spectated.iter().for_each(outsiders_board);
+        if got.asks + got.watches > 0 {
+            bad.push("the watcher got a player's messages".into());
+        }
+        got.spectated.len()
+    });
+    (bad, dog.messages(), boards)
+}
