@@ -13,7 +13,7 @@
 //                    anything changes; the window asks limited_open for the view. `begins`: your match has started and
 //                    the table takes over. `watch_over`: the match you watched is over.
 //                    limited_remove { id, seat }: the host takes somebody who is away out.
-//   build data       as offline, plus `you`, `people: [{ name, ready, away, left }]`, `ready` (you said so).
+//   build data       as offline, plus `you`, `host`, `people: [{ name, ready, away, left }]`, `ready` (you said so).
 //                    limited_ready answers the same event still in `phase: "build"` with `people` until all are ready,
 //                    then the rounds. limited_unready { id } takes it back.
 //   rounds view      as offline, plus `online: true`, `you`, `host`, `left: [seats]`, `away: [seats]`, `ready` (you),
@@ -142,7 +142,7 @@
       const people = v.seats.map((name, i) => ({ name, ready: v.readySeats.includes(i), away: v.away.includes(i), left: v.left.includes(i) }));
       return Object.assign(r, { you: 0, people, ready: false, between: true });
     }
-    if (cmd === "limited_build") return Object.assign(r, { you: 0, people: builders(false), ready: false });
+    if (cmd === "limited_build") return Object.assign(r, { you: 0, host: hostSide(), people: builders(false), ready: false });
     if (cmd === "limited_ready") return { phase: "build", people: builders(true) };
     if (cmd === "limited_pick" && r?.phase === "draft") return draftPeople(r);
     return r;

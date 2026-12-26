@@ -74,6 +74,7 @@
 .fr-name { overflow: hidden; text-overflow: ellipsis; line-height: 22px; }
 .fr-state { font-size: 16px; line-height: 22px; white-space: nowrap; }
 .fr-remove { position: absolute; height: 30px; font-size: 17px; line-height: 30px; }
+.fr-remove.low { height: 23px; line-height: 23px; }
 .fr-packs { position: absolute; width: 17px; height: 25px; pointer-events: none; }
 .fr-packs > svg { display: block; width: 100%; height: 100%; overflow: visible; }
 .fr-count { font-size: 22px; }

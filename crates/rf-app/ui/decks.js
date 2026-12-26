@@ -2290,16 +2290,23 @@ window.Decks = (() => {
       stud.setAttribute("role", "img");
       stud.setAttribute("aria-label", p.ready ? "ready" : "not ready");
       const state = p.left ? "left" : p.away ? "away" : "";
-      const name = el("div", "lm-word lm-seat fr-name" + (me ? " me" : "") + (state ? " gone" : ""), { left: "1214px", top: px(y), width: px(state ? 168 : 216) }, me ? "You" : p.name);
+      const remove = p.away && !p.left && l.host;
+      const name = el("div", "lm-word lm-seat fr-name" + (me ? " me" : "") + (state ? " gone" : ""), { left: "1214px", top: px(y), width: px(remove ? 98 : state ? 168 : 216) }, me ? "You" : p.name);
       name.title = p.name;
       L.append(stud, name);
-      if (state) L.append(el("div", "lm-word ember fr-state", { left: "1388px", top: px(y) }, state));
+      if (state) L.append(el("div", "lm-word ember fr-state", { left: px(remove ? 1318 : 1388), top: px(y) }, state));
+      if (remove) {
+        const b = el("button", "underlined fr-remove low", { left: "auto", right: "14px", top: px(y - 1) }, "Remove");
+        b.setAttribute("aria-label", `Remove ${p.name} from the game`);
+        b.onclick = () => host.invoke("limited_remove", { id: l.id, seat: i }).catch((e) => { s.status = String(e); paintPanel(); });
+        L.append(b);
+      }
     });
   }
 
   // you said you are ready: who is waited for, and the way to take it back
   function waitingReady(L) {
-    const late = s.lim.people.find((p, i) => i !== s.lim.you && !p.ready && !p.left);
+    const late = s.lim.people.find((p, i) => i !== s.lim.you && (!p.ready || p.away) && !p.left);
     if (late) L.append(el("div", "lm-word lm-note wait fr-right", { right: "14px", top: "732px" }, `waiting for ${late.name}`));
     const b = el("button", "underlined fr-right", { right: "18px", top: "772px" }, "Not ready");
     b.onclick = () => host.invoke("limited_unready", { id: s.lim.id }).then((r) => {
@@ -2469,7 +2476,7 @@ window.Decks = (() => {
     host = h;
     window.Menus.state.screen = "decks";
     clearScreen();
-    s.lim = { kind: "build", id: data.id, event: data.name, api, lands: data.lands ?? [], timer: 0, commander: !!data.commander, people: data.people ?? null, you: data.you ?? 0, readied: !!data.ready, between: !!(data.people && data.between) };
+    s.lim = { kind: "build", id: data.id, event: data.name, api, lands: data.lands ?? [], timer: 0, commander: !!data.commander, people: data.people ?? null, you: data.you ?? 0, host: !!data.host, readied: !!data.ready, between: !!(data.people && data.between) };
     s.draft = data.draft;
     s.draft.limited = true;
     s.browse = !!window.Menus.state.settings?.browse;
