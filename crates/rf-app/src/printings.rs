@@ -175,7 +175,10 @@ impl Printings {
         let released = |p: &&Printing| self.editions[p.edition].date.as_str() <= self.today.as_str();
         let regular = |p: &&Printing| {
             let e = &self.editions[p.edition];
-            rule.any_set || (p.main && REGULAR.contains(&e.kind.as_str()) && !NOT_REGULAR.contains(&e.code.as_str()))
+            // one with another name on it is not what the card's name brings to mind
+            p.flavor.is_none()
+                && (rule.any_set
+                    || p.main && REGULAR.contains(&e.kind.as_str()) && !NOT_REGULAR.contains(&e.code.as_str()))
         };
         let ordered: Vec<&Printing> = if rule.original { all.iter().rev().collect() } else { all.iter().collect() };
         ordered

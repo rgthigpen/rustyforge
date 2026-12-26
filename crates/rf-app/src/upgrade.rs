@@ -20,8 +20,8 @@ use crate::world::World;
 
 /// Where the site is.
 pub const SITE: &str = "https://strictly-better.com";
-/// How long the site has to answer one request.
-const WAIT: Duration = Duration::from_secs(15);
+/// How long the site has to answer one request: it takes about 15 seconds for a Commander deck.
+const WAIT: Duration = Duration::from_secs(60);
 /// The most the site's answers may be, in bytes: far more than a deck of 250 cards makes.
 const MOST: u64 = 8 << 20;
 /// What the site shows for a card at most, as it does.
