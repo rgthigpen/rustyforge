@@ -9,12 +9,12 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
+use rf_app::decks::Deck;
 use rf_app::formats::Kind;
 use rf_app::online::runner::{Entry, Person, Plan, Who, play};
 use rf_app::seat::{Answer, Ctl, Line, Over, Reply};
-use rf_app::setup::{self, Settings};
+use rf_app::setup::Settings;
 use rf_app::stops::GameStops;
-use rf_engine::rng::JavaRandom;
 use serde_json::Value;
 
 fn policy(ask: &Value) -> Reply {
@@ -84,11 +84,8 @@ fn fnv(text: &str) -> u64 {
 fn a_local_game_asks_what_it_asked() {
     let Some(world) = support::world() else { return eprintln!("no cards here") };
     let seed: i64 = 4242;
-    let rng = JavaRandom::new(seed);
-    let setup = setup::Setup::default();
-    let seat = setup::Seat { deck: "random:colors".into(), ..setup::Seat::default() };
-    let d1 = world.deck(&setup, &seat, false, &rng).unwrap();
-    let d2 = world.deck(&setup, &seat, true, &rng).unwrap();
+    let deck = |cards: &str, name: &str| Deck::parse(&format!("[Main]\n{cards}"), name);
+    let (d1, d2) = (deck(YOURS, "Yours"), deck(ADAS, "Ada's"));
     // only what was asked before: not the stops for what an opponent casts, nor paying by hand, which came later
     let settings = Settings {
         try_first: false,
@@ -163,3 +160,52 @@ fn a_local_game_asks_what_it_asked() {
 /// (only how many entries there are), which changed the hash once. Words changed it again: what is paid to stop an effect
 /// is named, and choices start with a capital.
 const BEFORE: (usize, u64) = (83, 0xe9c2_208b_251e_ef3d);
+
+/// The decks of the recorded game: random ones of that time, kept so that a change to how random decks are made does not
+/// change the game.
+const YOURS: &str = "\
+3 Tidebinder Mage
+2 Hedron Scrabbler
+2 Wonderscape Sage
+1 Piranha Fly
+3 Floodgate
+3 Reito Sentinel
+2 T'Pol, Vulcan Representative
+2 Copper-Leaf Angel
+2 Gearseeker Serpent
+2 Broken Ambitions
+3 Birthday Escape
+1 Nagging Thoughts
+4 Mirage Mirror
+1 Mirror Room // Fractured Realm
+1 Mind Control
+2 Eagle Vision
+2 Spirit Away
+24 Island";
+const ADAS: &str = "\
+3 Olivia's Bloodsworn
+2 Jace's Phantasm
+3 Duskrider Falcon
+1 Frogkin Kidnapper
+1 Collective Drone
+2 Chosen of Markov
+2 Endrek Sahr, Master Breeder
+3 Mystic of the Hidden Way
+2 Hotshot Investigators
+1 Auriok Survivors
+2 Martial Coup
+3 Smash to Smithereens
+2 Locked in the Cemetery
+3 Contagion Dispenser
+2 Ancestral Memories
+2 Shadow of the Enemy
+1 Graypelt Refuge
+1 Foreboding Ruins
+1 Sacred Peaks
+1 Balamb Garden, SeeD Academy
+1 Suburban Sanctuary
+1 Botanical Plaza
+8 Island
+2 Mountain
+4 Plains
+6 Swamp";

@@ -234,29 +234,55 @@ impl World {
             .then(|| ("Can't be played yet".to_owned(), format!("the engine can't play {}", missing.join(", "))))
     }
 
-    /// A deck by its id, or a new random one.
+    /// Whether a deck keeps to every rule of this kind of game: its size, its copies and colours, and that each of its
+    /// cards is allowed and can be played. Stricter than `problem`, which like Forge does not look for the banned cards
+    /// of a chosen Commander deck.
+    pub fn legal(&self, kind: Kind, format: Option<&Format>, deck: &Deck) -> bool {
+        let rules = kind.rules();
+        formats::check(kind, format, deck, &self.cards, &self.formats).is_none()
+            && deck.all().all(|l| {
+                self.can_play(&l.name)
+                    && self.cards.get(&l.name).is_some_and(|c| match format.filter(|_| !kind.commander()) {
+                        Some(f) => f.allows(&self.cards, &c.name),
+                        None => rules.legal_card(c, &self.cards, &self.formats),
+                    })
+            })
+    }
+
+    /// A deck by its id, or a new random one, which is always legal.
     pub fn deck(&self, setup: &Setup, seat: &Seat, for_ai: bool, rng: &JavaRandom) -> Result<Deck, String> {
         let kind = setup.kind();
         if let Some(how) = seat.deck.strip_prefix("random:") {
-            let playable = |name: &str| self.can_play(name);
-            let pool = Pool { cards: &self.cards, formats: &self.formats, playable: &playable, for_ai };
-            return match (kind.commander(), how) {
-                (false, _) => Ok(deckgen::color_deck(&pool, self.format(&setup.format), rng)),
-                (true, "cardbased") => {
-                    let how = Leading::CardBased;
-                    deckgen::commander_deck(&pool, kind, how, self.matrix(), &self.brackets, seat.bracket, rng)
-                        .ok_or_else(|| "No commander deck could be made".to_owned())
-                }
-                (true, _) => {
-                    let empty = Matrix::new();
-                    deckgen::commander_deck(&pool, kind, Leading::Random, &empty, &self.brackets, seat.bracket, rng)
-                        .ok_or_else(|| "No commander deck could be made".to_owned())
-                }
-            };
+            let format = self.format(&setup.format);
+            // what the generators make is legal but for rare cases (points, a colour rule of a commander): try again
+            return (0..20)
+                .filter_map(|_| self.random_deck(kind, format, how, seat.bracket, for_ai, rng))
+                .find(|d| self.legal(kind, format, d))
+                .ok_or_else(|| "No legal random deck could be made".to_owned());
         }
         let (source, path) = seat.deck.split_once(':').ok_or("Choose a deck first.")?;
         let source = Source::from_key(source).ok_or("Choose a deck first.")?;
         self.folders.read(source, path)
+    }
+
+    fn random_deck(
+        &self,
+        kind: Kind,
+        format: Option<&Format>,
+        how: &str,
+        bracket: u8,
+        for_ai: bool,
+        rng: &JavaRandom,
+    ) -> Option<Deck> {
+        let playable = |name: &str| self.can_play(name);
+        let pool = Pool { cards: &self.cards, formats: &self.formats, playable: &playable, for_ai };
+        if !kind.commander() {
+            return Some(deckgen::color_deck(&pool, format, rng));
+        }
+        let empty = Matrix::new();
+        let (how, matrix) =
+            if how == "cardbased" { (Leading::CardBased, self.matrix()) } else { (Leading::Random, &empty) };
+        deckgen::commander_deck(&pool, kind, how, matrix, &self.brackets, bracket, rng)
     }
 }
 

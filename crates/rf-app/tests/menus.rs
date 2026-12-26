@@ -222,3 +222,46 @@ fn random_decks_in_a_format_and_a_bracket() {
         assert!(w.brackets.bracket(&names) <= 2, "{how}: {}", d.name);
     }
 }
+
+#[test]
+fn random_decks_are_legal() {
+    let Some(w) = world() else { return };
+    // joke cards, playtest cards and cards made for Arena
+    let allows = |format: &str, name: &str| w.format(format).is_some_and(|f| f.allows(&w.cards, name));
+    for format in ["Commander", "Oathbreaker", "Duel Commander", "Pauper", "Legacy", "Vintage"] {
+        for name in ["Mine, Mine, Mine!", "Chicken Egg", "Yawgmoth's Testament", "Geist of Regret"] {
+            assert!(!allows(format, name), "{name} in {format}");
+        }
+    }
+    // cards of Unfinity that are legal, a card first printed online, and Arena's cards where they belong
+    assert!(allows("Commander", "Comet, Stellar Pup") && allows("Commander", "Saw in Half"));
+    assert!(allows("Commander", "Sol Ring") && allows("Commander", "Steamflogger Boss"));
+    assert!(allows("Historic", "Geist of Regret") && !allows("Historic", "Mine, Mine, Mine!"));
+    assert!(!Kind::TinyLeaders.rules().legal_card(w.cards.get("Chicken Egg").expect("it"), &w.cards, &w.formats));
+
+    let rng = JavaRandom::new(12);
+    let kinds = Kind::ALL.into_iter().filter(|k| k.commander());
+    let mut setups: Vec<(Kind, &str, &str)> =
+        kinds.flat_map(|k| [(k, "Any", "random:commander"), (k, "Any", "random:cardbased")]).collect();
+    for f in ["Any", "Standard", "Modern", "Legacy", "Vintage", "Pauper", "Historic", "Canadian Highlander"] {
+        setups.push((Kind::Duel, f, "random:colors"));
+    }
+    for (kind, format, how) in setups {
+        let s = Setup { kind: kind.key().into(), format: format.into(), ..Setup::default() };
+        let seat = Seat { deck: how.into(), ..Seat::default() };
+        for i in 0..25 {
+            let d = w.deck(&s, &seat, i % 2 == 0, &rng).unwrap_or_else(|e| panic!("{kind:?} {format} {how}: {e}"));
+            // said again here, not with `World::legal`, which made the deck pass
+            for l in d.all() {
+                let c = w.cards.get(&l.name).expect("a card");
+                assert!(w.cards.real(&c.name), "{kind:?} {format} {how}: {}", l.name);
+                let arena = kind == Kind::Brawl || format == "Historic";
+                assert!(arena || w.cards.on_paper(&c.name), "{kind:?} {format} {how}: {}", l.name);
+                let rules = kind.rules().format.or(Some(format)).and_then(|f| w.format(f));
+                assert!(rules.is_none_or(|f| !f.banned.contains(&c.name)), "{kind:?} {format}: {} is banned", l.name);
+                assert!(rules.is_none_or(|f| l.count == 1 || !f.restricted.contains(&c.name)), "{}", l.name);
+            }
+            assert_eq!(verdict(&w, kind, format, &d), None, "{}", d.name);
+        }
+    }
+}

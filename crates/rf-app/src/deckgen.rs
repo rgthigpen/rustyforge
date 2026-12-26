@@ -75,7 +75,7 @@ pub fn color_deck(pool: &Pool<'_>, format: Option<&Format>, rng: &JavaRandom) ->
     let counts: &[usize] = if format.is_some() { &[1, 2, 3] } else { &[1, 2, 3, 5] };
     let n = counts[rng.below(counts.len())];
     let mut g = Generator::new(pool, format, n, rng);
-    g.build(60);
+    g.build(format.map_or(60, |f| f.min_main.max(60)));
     let name = format!("Random deck: {}", crate::decks::letters(g.colors));
     Deck { name, main: g.lines(), ..Deck::default() }
 }
@@ -98,12 +98,13 @@ struct Generator<'p, 'a> {
     deck: Vec<Arc<Card>>,
     counts: HashMap<String, usize>,
     max: usize,
+    format: Option<&'p Format>,
 }
 
 impl<'p, 'a> Generator<'p, 'a> {
-    fn new(pool: &'p Pool<'a>, format: Option<&Format>, n: usize, rng: &'p JavaRandom) -> Self {
-        let cards =
-            pool.cards.all.iter().filter(|c| format.is_none_or(|f| f.allows(pool.cards, &c.name))).cloned().collect();
+    fn new(pool: &'p Pool<'a>, format: Option<&'p Format>, n: usize, rng: &'p JavaRandom) -> Self {
+        let allowed = |c: &Card| format.map_or_else(|| pool.cards.on_paper(&c.name), |f| f.allows(pool.cards, &c.name));
+        let cards = pool.cards.all.iter().filter(|c| allowed(c)).cloned().collect();
         let colors = match n {
             1 => Colors(1 << rng.below(5)),
             2 => {
@@ -118,7 +119,14 @@ impl<'p, 'a> Generator<'p, 'a> {
             }
             _ => Colors::ALL,
         };
-        Self { pool, rng, cards, colors, n, deck: Vec::new(), counts: HashMap::new(), max: 4 }
+        let max = if format.is_some_and(|f| f.singleton) { 1 } else { 4 };
+        Self { pool, rng, cards, colors, n, deck: Vec::new(), counts: HashMap::new(), max, format }
+    }
+
+    /// How many of a card the deck may have.
+    fn most(&self, c: &Card) -> usize {
+        let one = |f: &Format| f.restricted.contains(&c.name) || f.restricted_legendary && c.legendary();
+        if self.format.is_some_and(one) { 1 } else { self.max.min(c.deck_limit().unwrap_or(self.max)) }
     }
 
     /// Land, creature and spell shares and the mana curve. Java: each generator's percentages and `cmcLevels`.
@@ -145,12 +153,13 @@ impl<'p, 'a> Generator<'p, 'a> {
             let i = self.rng.below(source.len());
             let c = Arc::clone(&source[i]);
             let count = self.counts.get(&c.name).copied().unwrap_or(0) + 1;
-            if count <= self.max {
+            let most = self.most(&c);
+            if count <= most {
                 self.deck.push(Arc::clone(&c));
                 self.counts.insert(c.name.clone(), count);
                 added += 1;
             }
-            if count >= self.max {
+            if count >= most {
                 source.remove(i);
             }
         }
@@ -269,6 +278,12 @@ impl<'p, 'a> Generator<'p, 'a> {
         }
         self.add_basics(lands);
         self.adjust(size);
+        // where no card may be there twice, there may be too few of them
+        let first = (0..5).find(|i| self.colors.0 & (1 << i) != 0).unwrap_or(0);
+        if let Some(basic) = self.pool.cards.get(BASICS[first]) {
+            let short = size.saturating_sub(self.deck.len());
+            self.deck.extend(std::iter::repeat_n(Arc::clone(basic), short));
+        }
     }
 
     fn lines(&self) -> Vec<Line> {

@@ -276,6 +276,15 @@ pub struct Cards {
     prints: HashMap<String, Vec<Print>>,
     /// Names that an edition lists as rebalanced (`A-` cards of Alchemy).
     rebalanced: HashSet<String>,
+    /// What each card was printed as, by lower-case name: see `Cards::real` and `Cards::on_paper`.
+    printed: HashMap<String, Printed>,
+}
+
+/// Whether a card has a printing that tournaments know, and whether it has one on paper.
+#[derive(Clone, Copy, Default)]
+struct Printed {
+    real: bool,
+    paper: bool,
 }
 
 impl Cards {
@@ -291,8 +300,8 @@ impl Cards {
             by_name.insert(card.name.to_lowercase(), Arc::clone(&card));
             all.push(card);
         }
-        let (prints, rebalanced) = editions(res);
-        Self { by_name, all, prints, rebalanced }
+        let (prints, rebalanced, printed) = editions(res);
+        Self { by_name, all, prints, rebalanced, printed }
     }
 
     pub fn get(&self, name: &str) -> Option<&Arc<Card>> {
@@ -304,6 +313,23 @@ impl Cards {
         let key = name.to_lowercase();
         let found = self.prints.get(&key).or_else(|| self.prints.get(key.split(" // ").next()?));
         found.map_or(&[], Vec::as_slice)
+    }
+
+    fn printed(&self, name: &str) -> Printed {
+        let key = name.to_lowercase();
+        let found = self.printed.get(&key).or_else(|| self.printed.get(key.split(" // ").next()?));
+        found.copied().unwrap_or_default()
+    }
+
+    /// Whether it is a card of the game proper: no joke, playtest or gift card, which no format allows although no
+    /// list of banned cards names them. The cards of Unfinity that are legal are listed apart (`[eternal]`).
+    pub fn real(&self, name: &str) -> bool {
+        self.printed(name).real
+    }
+
+    /// A real card that was printed on paper, not only made for Arena.
+    pub fn on_paper(&self, name: &str) -> bool {
+        self.printed(name).paper
     }
 
     /// Java: `StaticData.isRebalanced`.
@@ -337,14 +363,18 @@ const SECTIONS: [&str; 20] = [
     "printsheets",
 ];
 
+type Editions = (HashMap<String, Vec<Print>>, HashSet<String>, HashMap<String, Printed>);
+
 /// Every printing listed by the editions, by lower-case name. Java: `CardEdition.Reader`.
-fn editions(res: &Path) -> (HashMap<String, Vec<Print>>, HashSet<String>) {
+fn editions(res: &Path) -> Editions {
     let mut prints: HashMap<String, Vec<Print>> = HashMap::new();
     let mut rebalanced = HashSet::new();
-    let Ok(dir) = std::fs::read_dir(res.join("editions")) else { return (prints, rebalanced) };
+    let mut printed: HashMap<String, Printed> = HashMap::new();
+    let Ok(dir) = std::fs::read_dir(res.join("editions")) else { return (prints, rebalanced, printed) };
     for entry in dir.flatten() {
         let Ok(text) = std::fs::read_to_string(entry.path()) else { continue };
         let (mut code, mut section, mut cards) = (String::new(), String::new(), Vec::new());
+        let mut kind = String::new();
         for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
             if let Some(name) = line.strip_prefix('[') {
                 section = name.trim_end_matches(']').to_ascii_lowercase();
@@ -353,6 +383,8 @@ fn editions(res: &Path) -> (HashMap<String, Vec<Print>>, HashSet<String>) {
             if section == "metadata" {
                 if let Some(value) = line.strip_prefix("Code=") {
                     code = value.trim().to_owned();
+                } else if let Some(value) = line.strip_prefix("Type=") {
+                    kind = value.trim().to_owned();
                 }
             } else if SECTIONS.contains(&section.as_str())
                 && let Some((rarity, name)) = card_line(line)
@@ -360,21 +392,27 @@ fn editions(res: &Path) -> (HashMap<String, Vec<Print>>, HashSet<String>) {
                 if section == "rebalanced" {
                     rebalanced.insert(name.to_lowercase());
                 }
-                cards.push((rarity, name.to_lowercase()));
+                cards.push((rarity, name.to_lowercase(), section == "eternal"));
             }
         }
         if code.is_empty() {
             continue;
         }
+        // Forge files the paper promos of Gatherer with the online sets
+        let paper = kind != "Online" || code == "MBP";
         let set: Arc<str> = code.into();
-        for (rarity, name) in cards {
+        for (rarity, name, eternal) in cards {
+            let real = kind != "Funny" || eternal;
+            let p = printed.entry(name.clone()).or_default();
+            p.real |= real;
+            p.paper |= real && paper;
             let list = prints.entry(name).or_default();
             if !list.iter().any(|p| p.set == set && p.rarity == rarity) {
                 list.push(Print { set: Arc::clone(&set), rarity });
             }
         }
     }
-    (prints, rebalanced)
+    (prints, rebalanced, printed)
 }
 
 /// The rarity and name in a line such as `123 C Name @Artist $...`. Java: `CardEdition.CARD_PATTERN`.

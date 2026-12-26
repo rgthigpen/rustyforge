@@ -125,7 +125,8 @@ impl Format {
     }
 
     /// Whether a card may be in a deck of this format. Java: `GameFormat.buildFilter`, with `wasPrintedInSets` and
-    /// `wasPrintedAtRarity`, which look at every printing.
+    /// `wasPrintedAtRarity`, which look at every printing. Unlike there, joke cards are never allowed, and cards made
+    /// for Arena only where the format is Arena's or names its sets.
     pub fn allows(&self, cards: &Cards, name: &str) -> bool {
         if self.additional.contains(name) {
             return true;
@@ -139,6 +140,9 @@ impl Format {
                 return false;
             }
         } else if cards.rebalanced(name) {
+            return false;
+        }
+        if !cards.real(name) || self.sets.is_empty() && !self.arena && !cards.on_paper(name) {
             return false;
         }
         let prints = cards.prints(name);
@@ -492,9 +496,13 @@ impl DeckRules {
         }
     }
 
-    /// Whether a card may be in such a deck. Java: `DeckFormat.isLegalCard`.
+    /// Whether a card may be in such a deck. Java: `DeckFormat.isLegalCard`. Without a format: any real paper card.
     pub fn legal_card(&self, card: &Card, cards: &Cards, formats: &Formats) -> bool {
-        self.pool_filter(card) && self.format.and_then(|f| formats.get(f)).is_none_or(|f| f.allows(cards, &card.name))
+        self.pool_filter(card)
+            && match self.format.and_then(|f| formats.get(f)) {
+                Some(f) => f.allows(cards, &card.name),
+                None => cards.on_paper(&card.name),
+            }
     }
 
     /// What is wrong with a deck for this kind of game, if anything. Java: `DeckFormat.getDeckConformanceProblem`;
