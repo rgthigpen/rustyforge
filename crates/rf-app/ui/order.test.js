@@ -3,7 +3,7 @@
 const assert = require("assert");
 globalThis.window = { Table: { el: () => ({}), px: (n) => n + "px" } };
 require("./order.js");
-const { geometry, slotAt, moved, answer } = window.Order;
+const { words, geometry, slotAt, moved, answer } = window.Order;
 
 // what the engine does with the answer: the first goes on the stack first, so the last one resolves first
 const resolves = (placed, triggers) => placed.map((i) => triggers[i]).reverse();
@@ -34,4 +34,26 @@ assert.strictEqual(slotAt(9999, g.step, 4), 3);
 
 // the stack always fits in the window, however many there are
 for (let n = 2; n <= 12; n++) assert.ok(geometry(n, true).total <= 1100.001, `n=${n}`);
+// where the cards go, as the question says it: a title, then what the first and the last choice end up as
+const arrange = (about) => words({ asks: "Arrange", about });
+const top = arrange("Order on top of your library\nBottom\nTop");
+assert.deepStrictEqual([top.heading, top.first, top.last, top.turned], ["Order on top of your library", "Top", "Bottom", true]);
+const grave = arrange("Order in your graveyard\nBottom\nTop");
+assert.deepStrictEqual([grave.heading, grave.first, grave.last, grave.turned], ["Order in your graveyard", "Top", "Bottom", true]);
+const under = arrange("Order for the bottom of Ana's library\nTop\nBottom");
+assert.deepStrictEqual([under.heading, under.first, under.last, under.turned], ["Order for the bottom of Ana's library", "Top", "Bottom", false]);
+// only the order of doing things
+const doing = arrange(undefined);
+assert.deepStrictEqual([doing.first, doing.last, doing.turned], ["First", "Last", false]);
+// what a replacement says it is about is not words for an order
+assert.strictEqual(words({ asks: "OrderTriggers", about: "a\nb\nTop" }).turned, false);
+
+// drawn the other way round, the answer is still in the engine's order: untouched it is the one that was offered
+const offered = [0, 1, 2];
+assert.deepStrictEqual(answer(offered, true), [2, 1, 0]);
+assert.deepStrictEqual(answer(answer(offered, true), true), offered);
+// the card dragged to the left end, under "Top", is sent last: the engine moves it last, so it ends up on top
+const shown = moved(answer(offered, true), 2, 0);
+assert.deepStrictEqual(shown, [0, 2, 1]);
+assert.deepStrictEqual(answer(shown, true), [1, 2, 0]);
 console.log("ok");

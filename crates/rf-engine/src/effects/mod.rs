@@ -1096,19 +1096,52 @@ impl Game {
         out
     }
 
-    /// Players put their own cards into a library in the order they like.
+    /// Words for the player who is asked `p` about the order of cards that are moved to this zone one after the
+    /// other: a title, then what the first and what the last of the choices end up as. Nothing where it is only the
+    /// order in which things are done. `position` is where in a library they go, as in [`Arrival::position`].
+    pub(crate) fn order_words(&self, p: PlayerId, ids: &[CardId], to: Zone, position: i32) -> Option<String> {
+        let owner = self.card(*ids.first()?).owner;
+        let one = ids.iter().all(|id| self.card(*id).owner == owner);
+        let whose = match one {
+            true if usize::from(owner.0) == self.who_decides(p) => "your".to_owned(),
+            true => format!("{}'s", self.player(owner).name),
+            false => "their owners'".to_owned(),
+        };
+        let library = if one { "library" } else { "libraries" };
+        match to {
+            // the last one moved is on top of a graveyard
+            Zone::Graveyard => {
+                let graveyard = if one { "graveyard" } else { "graveyards" };
+                Some(format!("Order in {whose} {graveyard}\nBottom\nTop"))
+            }
+            Zone::Library => Some(match usize::try_from(position) {
+                // each goes on top of the one before
+                Ok(0) => format!("Order on top of {whose} {library}\nBottom\nTop"),
+                // or in at the same depth, above the one before
+                Ok(1) => format!("Order in {whose} {library}, below the top card\nBottom\nTop"),
+                Ok(n) => format!("Order in {whose} {library}, below the top {n} cards\nBottom\nTop"),
+                // or under it
+                Err(_) => format!("Order for the bottom of {whose} {library}\nTop\nBottom"),
+            }),
+            _ => None,
+        }
+    }
+
+    /// Players put their own cards into a library in the order they like. `position` is where in it they go; nothing
+    /// if the library is shuffled afterwards.
     pub(crate) fn in_owners_order(
         &self,
         io: Io<'_, '_>,
         ids: &[CardId],
         source: Option<CardId>,
+        position: Option<i32>,
     ) -> Result<Vec<CardId>, Stop> {
         let mut out = Vec::new();
         for p in self.alive() {
             let own: Vec<_> = ids.iter().copied().filter(|id| self.card(*id).owner == p).collect();
             if own.len() > 1 {
-                let choices = own.iter().copied().map(Choice::Card).collect();
-                out.extend(self.ask_cards(io, p, Question::Arrange, source, choices, own.len(), own.len())?);
+                let words = position.and_then(|at| self.order_words(p, &own, Zone::Library, at));
+                out.extend(self.in_order_of(io, p, own, source, words)?);
             } else {
                 out.extend(own);
             }

@@ -784,15 +784,17 @@
   function spreadView() {
     const a = ui.ask;
     const s = shape(a);
-    if (s === "stack" || ui.ordering) {
-      const back = ui.ordering ? () => { ui.ordering = null; draw(); } : null;
-      return window.Order.view({ ask: ui.ordering ?? a, board: ui.board, picture: ui.picture, faceOf, reply, redraw: draw, back });
-    }
-    if (!SPREAD.includes(s)) return null;
+    const ordering = s === "stack" || ui.ordering;
+    if (!ordering && !SPREAD.includes(s)) return null;
     if (ui.peek) {
       const back = el("button", "second peek", { zIndex: 1300 }, "Back to the choice");
       back.onclick = () => { ui.peek = false; draw(); };
       return back;
+    }
+    const look = () => { ui.peek = true; draw(); };
+    if (ordering) {
+      const back = ui.ordering ? () => { ui.ordering = null; draw(); } : null;
+      return window.Order.view({ ask: ui.ordering ?? a, board: ui.board, picture: ui.picture, faceOf, reply, redraw: draw, back, peek: look });
     }
     const veil = el("div", "overlay veil spread", { zIndex: 1300 });
     const inner = el("div", "inner");
@@ -804,7 +806,7 @@
     inner.append(title);
     if (where) inner.append(el("div", "spread-where", null, where));
     const peek = el("button", "second spread-peek", null, "Table");
-    peek.onclick = () => { ui.peek = true; draw(); };
+    peek.onclick = look;
     inner.append(peek);
     if (s === "spread") pickCards(a, inner, ctx);
     else if (s === "scry") twoPlaces(a, inner, ctx);
@@ -1834,7 +1836,7 @@
     } else if (does("log")) {
       ui.log = !ui.log; draw();
     } else if (does("peek")) {
-      if (ui.ask && shape(ui.ask) === "spread") { ui.peek = !ui.peek; draw(); }
+      if (ui.ask && (ui.ordering || ["spread", "stack"].includes(shape(ui.ask)))) { ui.peek = !ui.peek; draw(); }
     } else if (does("concede")) {
       e.preventDefault();
       if (ui.over) return;

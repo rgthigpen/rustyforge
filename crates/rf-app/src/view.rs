@@ -854,8 +854,9 @@ fn ask_in(eyes: &Eyes, d: &Decision, refusal: Option<String>) -> Value {
         "source": d.source.map(|id| eyes.any(id)),
         "board": board_in(eyes, Some(d.player)),
     });
-    // which event a replacement effect would change; the engine words it for this player, hidden cards unnamed
-    if let (Question::Replacement, Some(about)) = (&d.question, &d.about) {
+    // which event a replacement effect would change; the engine words it for this player, hidden cards unnamed. Or
+    // where the cards of an order go
+    if let (Question::Replacement | Question::Arrange, Some(about)) = (&d.question, &d.about) {
         extra.insert("about".into(), json!(about));
     }
     if let Value::Object(m) = &mut out {

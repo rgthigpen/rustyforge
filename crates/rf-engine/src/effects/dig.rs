@@ -381,7 +381,7 @@ impl Act for Dig {
             }
             taken.reverse();
             if self.to.0 == Zone::Library {
-                taken = g.in_owners_order(io, &taken, source)?;
+                taken = g.in_owners_order(io, &taken, source, Some(self.to.1))?;
             }
             let counters = self.counters.as_ref().map(|(kind, n)| (kind.clone(), g.amount(n, ctx, steps)));
             let with = g.exiling(ctx, Zone::Exile);
@@ -438,7 +438,10 @@ impl Act for Dig {
             match self.rest_to.0 {
                 Zone::Library | Zone::Graveyard if self.rest_random => rest = g.in_random_order(io, p, rest),
                 Zone::Library | Zone::Graveyard if self.keep_order => {}
-                Zone::Library => rest = g.in_order_of(io, chooser, rest, source)?,
+                Zone::Library => {
+                    let words = g.order_words(chooser, &rest, Zone::Library, self.rest_to.1);
+                    rest = g.in_order_of(io, chooser, rest, source, words)?;
+                }
                 Zone::Graveyard => rest = g.in_graveyard_order(io, &rest),
                 _ => {}
             }
@@ -667,7 +670,10 @@ impl DigUntil {
                 revealed = g.in_random_order(io, p, revealed);
             }
             match to {
-                Zone::Library if !shuffle && !self.rest_random => revealed = g.in_order_of(io, p, revealed, source)?,
+                Zone::Library if !shuffle && !self.rest_random => {
+                    let words = g.order_words(p, &revealed, Zone::Library, position);
+                    revealed = g.in_order_of(io, p, revealed, source, words)?;
+                }
                 Zone::Graveyard => revealed = g.in_graveyard_order(io, &revealed),
                 _ => {}
             }

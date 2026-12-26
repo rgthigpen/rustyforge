@@ -73,6 +73,8 @@ struct Landing {
     /// Whether a spell that is moved is taken off the stack. Java: `ChangeZoneEffect` only does that
     /// for cards in known zones. One that is moved by a search still resolves.
     ends_spell: bool,
+    /// Whether the libraries they go to are shuffled afterwards, so that an order in them does not last.
+    shuffles: bool,
     /// The card that made the effect is what it is exiled with.
     with_effect_source: bool,
     /// The player that an Aura is attached to.
@@ -348,6 +350,7 @@ impl Landing {
                 }
             },
             ends_spell: true,
+            shuffles: false,
             with_effect_source: r.flag("ExiledWithEffectSource")?,
             attach_to_player: r.get("AttachedToPlayer").map(|d| l.defined(d)).transpose()?,
             other,
@@ -563,7 +566,7 @@ impl Landing {
                 g.enter_blocking(o.id, attacker);
             }
             self.hides.hide(g, *o, ctx.you);
-            g.arrange_parts(io, o.id, position)?;
+            g.arrange_parts(io, o.id, position, self.shuffles)?;
             let parts = g.other_parts(*o);
             for part in &parts {
                 for kind in &self.counters {
@@ -812,7 +815,7 @@ fn known(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<Op> {
             Some("Command") if l.in_effect && r.get("Defined") == Some("Self") => vec![Zone::Command],
             Some(origin) => zones(origin)?,
         },
-        landing: Landing::read(l, r)?,
+        landing: Landing { shuffles: shuffle, ..Landing::read(l, r)? },
         optional: r.get("Optional").is_some(),
         chooser: r.get("Chooser").map(|d| l.defined(d)).transpose()?,
         shuffle,
@@ -865,7 +868,8 @@ fn search(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<Op> {
     let of_a_kind =
         what.is_none() && landing.to != Zone::Battlefield && !matches!(r.get("ChangeType"), None | Some("" | "Card"));
     let reveals = (of_a_kind || r.peek("Reveal").is_some()) && r.peek("NoReveal").is_none();
-    let landing = Landing { ends_spell: false, hidden: true, reveals, ..landing };
+    let shuffles = r.peek("Shuffle") == Some("True");
+    let landing = Landing { ends_spell: false, hidden: true, reveals, shuffles, ..landing };
     let nowhere = r.get("Destination").is_none();
     if !landing.counters.is_empty() && !matches!(landing.to, Zone::Battlefield | Zone::Exile) {
         return Err("param ChangeZone WithCountersType".to_owned());
@@ -920,7 +924,7 @@ fn move_all(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
     r.get("Hidden");
     // what stands for a number in the filter, which is read as one anyway
     r.get("AbilityCount");
-    let landing = Landing::read(l, r)?;
+    let landing = Landing { shuffles: r.flag("Shuffle")?, ..Landing::read(l, r)? };
     if landing.other.is_some() || landing.attach_to.is_some() || landing.attacking.is_some() {
         return Err("param ChangeZoneAll with more than a destination".to_owned());
     }
@@ -994,9 +998,10 @@ impl Act for Known {
             let order = if self.random_order {
                 g.in_random_order(io, ctx.you, ids)
             } else if self.chooser.is_some() {
-                g.in_order_of(io, chooser, ids, source)?
+                let words = g.order_words(chooser, &ids, Zone::Library, place.1);
+                g.in_order_of(io, chooser, ids, source, words)?
             } else {
-                g.in_owners_order(io, &ids, source)?
+                g.in_owners_order(io, &ids, source, Some(place.1))?
             };
             cards = order.into_iter().map(|id| g.obj(id)).collect();
         }
@@ -1284,7 +1289,16 @@ impl Search {
         if search && place.0 == Zone::Library {
             g.shuffle(io, p);
         }
-        let ids = if self.reorder && ids.len() > 1 { g.in_order_of(io, decider, ids, source)? } else { ids };
+        let shuffle = search && place.0 != Zone::Library || self.shuffle == Some(true);
+        let ids = if self.reorder && ids.len() > 1 {
+            // in a library that is shuffled afterwards, the order is only that of moving them
+            let words = (!(shuffle && place.0 == Zone::Library))
+                .then(|| g.order_words(decider, &ids, place.0, place.1))
+                .flatten();
+            g.in_order_of(io, decider, ids, source, words)?
+        } else {
+            ids
+        };
         if self.exactly && ids.len() < n {
             return Ok(None);
         }
@@ -1292,7 +1306,6 @@ impl Search {
         if self.landing.reveals {
             g.reveal_cards(&ids);
         }
-        let shuffle = search && place.0 != Zone::Library || self.shuffle == Some(true);
         Ok(Some(Found { whose: p, ids, place, shuffle, searched: looks && top.is_some() }))
     }
 
@@ -1433,7 +1446,8 @@ impl Act for MoveAll {
                 g.in_random_order(io, ctx.you, ids)
             } else {
                 let p = g.defined_players(&self.orderer, ctx, steps).first().copied().unwrap_or(ctx.you);
-                g.in_order_of(io, p, ids, source)?
+                let words = g.order_words(p, &ids, Zone::Library, position);
+                g.in_order_of(io, p, ids, source, words)?
             };
         } else if to != Zone::Library && !self.random_order && !self.shuffle {
             ids = match &self.landing.control {
@@ -1503,19 +1517,21 @@ impl Game {
         if ids.len() > 1 { self.at_random(io, p, &ids, ids.len()) } else { ids }
     }
 
-    /// One player decides in which order the cards are moved.
+    /// One player decides in which order the cards are moved. `words` say where to, see [`Game::order_words`].
     pub(super) fn in_order_of(
         &self,
         io: Io<'_, '_>,
         p: PlayerId,
         ids: Vec<CardId>,
         source: Option<CardId>,
+        words: Option<String>,
     ) -> Result<Vec<CardId>, Stop> {
         if ids.len() < 2 {
             return Ok(ids);
         }
         let choices = ids.iter().copied().map(Choice::Card).collect();
-        self.ask_cards(io, p, Question::Arrange, source, choices, ids.len(), ids.len())
+        let picked = self.ask_about(io, p, Question::Arrange, source, choices, ids.len(), ids.len(), words)?;
+        Ok(picked.into_iter().map(|i| ids[i]).collect())
     }
 
     /// You choose one of these players, if there are several.

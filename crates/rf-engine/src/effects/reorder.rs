@@ -39,7 +39,8 @@ impl Act for Reorder {
                 }
                 ids
             } else {
-                g.in_order_of(io, p, ids, Some(ctx.source.obj.id))?
+                let words = g.order_words(p, &ids, Zone::Graveyard, 0);
+                g.in_order_of(io, p, ids, Some(ctx.source.obj.id), words)?
             };
             g.player_mut(p).graveyard = order;
         }
