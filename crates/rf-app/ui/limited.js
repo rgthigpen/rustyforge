@@ -84,6 +84,7 @@ window.Limited = (() => {
   }
 
   function back() {
+    if (window.Menus.room.event()) { leaveEvent(); return; }
     window.Menus.state.screen = "limited";
     m.screen = "start";
     m.others = false;
@@ -91,6 +92,76 @@ window.Limited = (() => {
     host.draw();
     refresh();
   }
+
+  // ---- an event with friends ---------------------------------------------------------------------------------------
+
+  // what the app said of it last (the `limited` event), and whether its screen is being fetched
+  let live = null;
+  let following = false;
+
+  // to the screen of the event as it is now: the draft, the deck or the rounds
+  function follow(h) {
+    host = h;
+    if (!live || following) return;
+    following = true;
+    host.invoke("limited_open", { id: live.id }).then((view) => {
+      following = false;
+      if (!live) return;
+      host.ui.screen = "main";
+      if (view.phase !== "draft" && view.phase !== "build") window.Menus.state.screen = "limited";
+      go(view);
+    }).catch((e) => { following = false; m.status = String(e); host.draw(); });
+  }
+
+  // out of the event, asked first: it is out of the room
+  function leaveEvent() {
+    const isHost = window.Menus.room.host();
+    const leave = () => { live = null; window.Menus.room.leave(); };
+    if (live?.phase === "over" && !isHost) { leave(); return; }
+    const stay = () => { if (window.Menus.state.screen === "decks" && !window.Decks.limited()) follow(host); else host.draw(); };
+    host.ui.question = { text: window.Online.leaveText(isHost), yes: isHost ? "Close it" : "Leave it", no: "Stay", go: leave, nogo: stay };
+    host.draw();
+  }
+
+  function where(h, id) {
+    const screen = window.Menus.state.screen;
+    if (h.ui.watching) return "watching";
+    if (!h.ui.screen) return "table";
+    if (screen === "decks") return window.Decks.limited() === id ? "deck" : "elsewhere";
+    if (screen === "limited") return m.screen === "rounds" && m.rounds?.id === id ? "rounds" : "room";
+    return screen === "setup" || screen === "online" ? "room" : "elsewhere";
+  }
+
+  // the app says something of an event: of one with friends, or that a match between computers is in
+  function pushed(h, p) {
+    if (!p?.online) { updated(); return; }
+    host = h;
+    const fresh = live?.id !== p.id;
+    if (!p.watch_over) live = p;
+    switch (window.Online.eventStep(p, where(h, p.id), fresh)) {
+      case "unwatch": h.stopWatching(); break;
+      // a match of yours has begun: the table takes over
+      case "match":
+        window.Decks.closeLimited();
+        h.ui.question = null;
+        h.ui.watching = null;
+        m.screen = "rounds";
+        m.rounds = null;
+        window.Menus.state.screen = "limited";
+        h.play(p.id).catch((e) => { m.status = String(e); h.draw(); });
+        break;
+      // nothing to wait for at an empty table
+      case "table":
+        if (!p.playing && !h.ui.board && !h.ui.over) { h.ui.screen = "main"; toRounds(h, p.id); } else h.draw();
+        break;
+      case "deck": host.invoke("limited_open", { id: p.id }).then((view) => window.Decks.pushed(view)).catch(() => {}); break;
+      case "rounds": updated(); break;
+      case "follow": follow(h); break;
+      default: break;
+    }
+  }
+
+  function forget() { live = null; }
 
   // an event as the app says it is: its draft, its deck, or its rounds
   function go(view) {
@@ -497,7 +568,7 @@ window.Limited = (() => {
   // the same three rounds; a match is two lines, so that two names of any length fit over each other
   function drawFriends(stage) {
     const v = m.rounds, you = v.you ?? 0;
-    slab(stage, crackPts(470, 40), v.over ? 1500 : COLUMNS[Math.min(2, v.round - 1)] + 200);
+    slab(stage, crackPts(470, 40), v.over ? 1500 : COLUMNS[Math.max(0, Math.min(2, v.round - 1))] + 200);
     const layer = el("div", "layer menus lm");
     stage.append(layer);
     layer.append(el("h2", "engraved lm-heading lm-start", { left: "50px", top: "34px" }, full(v)));
@@ -508,9 +579,6 @@ window.Limited = (() => {
     });
     const nameOf = (seat) => (seat === you ? "You" : v.seats[seat]);
     const has = (list, seat) => (list ?? []).includes(seat);
-    const playing = (seat) => v.rounds[v.round - 1].matches.some((mt) => !mt.done && mt.b != null && (mt.a === seat || mt.b === seat));
-    // between two rounds: who is ready for the next one, and why somebody is not
-    const stateOf = (seat) => has(v.left, seat) ? "left" : has(v.away, seat) ? "away" : v.over ? "" : playing(seat) ? "playing" : has(v.readySeats, seat) ? "ready" : "";
     v.rounds.forEach((r, i) => {
       const x = COLUMNS[i];
       r.matches.forEach((mt, k) => {
@@ -538,15 +606,10 @@ window.Limited = (() => {
     const x = v.over ? 850 : 770;
     layer.append(word("standings", x - 2, 588, "lm-note"));
     v.standings.forEach((s, i) => {
-      const me = s.seat === you ? " me" : "", y = px(618 + i * 27), state = stateOf(s.seat);
+      const me = s.seat === you ? " me" : "", y = px(618 + i * 27);
       layer.append(el("div", "mword lm-stand fr-stand" + me, { left: px(x), top: y }, nameOf(s.seat)));
       layer.append(el("div", "mword lm-stand rec" + me, { left: px(x + 208), top: y }, rec(s)));
-      if (state) layer.append(el("div", `fr-gone ${state === "ready" ? "status gold" : state === "playing" ? "mword small lm-note" : "mword ember small"}`, { left: px(x + 264), top: y }, state));
-      if (state === "away" && v.host) {
-        const b = link("Remove", x + 318, 621 + i * 27, 17, { click: () => host.invoke("limited_remove", { id: v.id, seat: s.seat }).catch(() => {}) });
-        b.setAttribute("aria-label", `Remove ${v.seats[s.seat]} from the game`);
-        layer.append(b);
-      }
+      standing(layer, v, s.seat, x, 618 + i * 27);
     });
     layer.append(button("Leave", 22, 838, "corner", back));
     if (m.status) layer.append(word(m.status, 260, 846, "ember small"));
@@ -576,19 +639,44 @@ window.Limited = (() => {
       const [a, b] = mine.wins;
       if (mine.done) layer.append(word(`${a > b ? "won" : a < b ? "lost" : "drawn"} ${a}\u2013${b}`, 442, 724, "lm-note big"));
     }
-    if (between) {
-      const text = v.waiting > 0 ? `waiting for ${v.waiting} ${v.waiting === 1 ? "match" : "matches"}` : v.ready ? `waiting for ${v.waitingName}` : "";
-      if (text) layer.append(el("div", "mword lm-note wait fr-right", { right: "40px", top: "772px" }, text));
-      if (!v.ready) layer.append(billet("Ready", 1180, 660, 220, 66, nextRound));
-      else {
-        const b = link("Not ready", 0, 690, 24, { click: notReady });
-        b.classList.add("fr-right");
-        b.style.right = "40px";
-        layer.append(b);
-      }
-    } else layer.append(billet("Play", 1140, 660, 260, 78, play));
+    if (between) readiness(layer, v, "match", "matches");
+    else layer.append(billet("Play", 1140, 660, 260, 78, play));
   }
 
+  // whether a seat of an event with friends still has its match or table of this round
+  function atPlay(v, seat) {
+    const round = v.rounds[v.round - 1];
+    if (!round) return false;
+    return v.pods ? round.tables.some((t) => !t.done && t.seats.includes(seat))
+      : round.matches.some((mt) => !mt.done && mt.b != null && (mt.a === seat || mt.b === seat));
+  }
+
+  // in the standings, after a name: who is ready for the next round, and why somebody is not
+  function standing(layer, v, seat, x, top) {
+    const has = (list) => (list ?? []).includes(seat);
+    const state = has(v.left) ? "left" : has(v.away) ? "away" : v.over ? "" : atPlay(v, seat) ? "playing" : has(v.readySeats) ? "ready" : "";
+    if (state) layer.append(el("div", `fr-gone ${state === "ready" ? "status gold" : state === "playing" ? "mword small lm-note" : "mword ember small"}`, { left: px(x + 264), top: px(top) }, state));
+    if (state === "away" && v.host) {
+      const b = link("Remove", x + 318, top + 3, 17, { click: () => host.invoke("limited_remove", { id: v.id, seat }).catch(() => {}) });
+      b.setAttribute("aria-label", `Remove ${v.seats[seat]} from the game`);
+      layer.append(b);
+    }
+  }
+
+  // your own game of the round is over: who is waited for, and saying that you are ready for the next
+  function readiness(layer, v, one, many) {
+    const text = v.waiting > 0 ? `waiting for ${v.waiting} ${v.waiting === 1 ? one : many}` : v.ready ? `waiting for ${v.waitingName}` : "";
+    if (text) layer.append(el("div", "mword lm-note wait fr-right", { right: "40px", top: "772px" }, text));
+    if (!v.ready) layer.append(billet("Ready", 1180, 660, 220, 66, nextRound));
+    else {
+      const b = link("Not ready", 0, 690, 24, { click: notReady });
+      b.classList.add("fr-right");
+      b.style.right = "40px";
+      layer.append(b);
+    }
+  }
+
+  // a match (`a` against `b`) or a table of the others
   function watch(mt) {
     host.invoke("limited_watch", { id: m.rounds.id, a: mt.a, b: mt.b }).catch((e) => { m.status = String(e); host.draw(); });
   }
@@ -597,8 +685,9 @@ window.Limited = (() => {
 
   // the three rounds along the crack, the tables of each over it, your table under it, and the points
   function drawTables(stage) {
-    const v = m.rounds;
-    slab(stage, crackPts(470, 40), v.over ? 1500 : COLUMNS[Math.min(2, v.round - 1)] + 200);
+    const v = m.rounds, you = v.you ?? 0;
+    const nameOf = (seat) => (v.online && seat === you ? "You" : v.seats[seat]);
+    slab(stage, crackPts(470, 40), v.over ? 1500 : COLUMNS[Math.max(0, Math.min(2, v.round - 1))] + 200);
     const layer = el("div", "layer menus lm");
     stage.append(layer);
     layer.append(el("h2", "engraved lm-heading lm-start", { left: "50px", top: "34px" }, full(v)));
@@ -612,7 +701,7 @@ window.Limited = (() => {
       let y = 116;
       for (const t of r.tables) {
         t.seats.forEach((seat, k) => {
-          layer.append(el("div", "mword lm-seatname" + (seat === 0 ? " me won" : t.done ? " won" : ""), { left: px(COLUMNS[i]), top: px(y) }, v.seats[seat]));
+          layer.append(el("div", "mword lm-seatname" + (seat === you ? " me won" : t.done ? " won" : ""), { left: px(COLUMNS[i]), top: px(y), ...(v.online ? { width: t.done ? "142px" : "200px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } : {}) }, nameOf(seat)));
           if (t.done) {
             const hot = window.Lead.lit(t, k);
             const d = el("div", "lm-stud pts" + (hot ? " hot" : ""), { left: px(COLUMNS[i] + 150), top: px(y + 2), width: "26px", height: "26px", lineHeight: "26px" }, String(t.points[k]));
@@ -622,37 +711,52 @@ window.Limited = (() => {
           }
           y += 36;
         });
+        if (t.watch) {
+          const b = link("Watch", COLUMNS[i] + 210, y - t.seats.length * 36 + 4, 22, { click: () => watch({ a: t.seats[0], b: t.seats[1] }) });
+          b.setAttribute("aria-label", `Watch the table of ${t.seats.map((s) => v.seats[s]).join(", ")}`);
+          layer.append(b);
+        }
         y += 22;
       }
     });
     if (v.over) finish(layer, v); else yourTable(layer, v);
     // where everybody stands
-    layer.append(word("points", 930, 560, "lm-note"));
+    // with friends the names are longer and who is ready stands beside them: further left, and closer together
+    const x = v.online ? (v.over ? 850 : 640) : 932, top = v.online ? 578 : 590, step = v.online ? 27 : 30;
+    layer.append(word("points", x - 2, top - 30, "lm-note"));
     v.standings.forEach((s, i) => {
-      layer.append(el("div", "mword lm-stand" + (s.seat === 0 ? " me" : ""), { left: "932px", top: px(590 + i * 30) }, s.name));
-      layer.append(el("div", "mword lm-stand rec" + (s.seat === 0 ? " me" : ""), { left: "1030px", top: px(590 + i * 30) }, String(s.points)));
+      const me = s.seat === you ? " me" : "", y = px(top + i * step);
+      layer.append(el("div", "mword lm-stand" + (v.online ? " fr-stand" : "") + me, { left: px(x), top: y }, v.online ? nameOf(s.seat) : s.name));
+      layer.append(el("div", "mword lm-stand rec" + me, { left: px(x + (v.online ? 208 : 98)), top: y }, String(s.points)));
+      if (v.online) standing(layer, v, s.seat, x, top + i * step);
     });
-    layer.append(button("Back", 22, 838, "corner", back));
+    layer.append(button(v.online ? "Leave" : "Back", 22, 838, "corner", back));
     if (m.status) layer.append(word(m.status, 260, 846, "ember small"));
   }
 
   // the table that you play: everybody at it with the commander or two of their deck, and their points so far
   function yourTable(layer, v) {
-    const mine = v.mine, t = mine && v.rounds[v.round - 1]?.tables[mine.table];
-    if (!t) return;
+    const mine = v.mine, t = mine && v.rounds[v.round - 1]?.tables[mine.table], you = v.you ?? 0;
+    if (!t) { if (v.online) readiness(layer, v, "table", "tables"); return; }
     layer.append(word("your table", 64, 548, "lm-note"));
-    const step = t.seats.length > 3 ? 214 : 280;
+    const step = v.online ? 140 : t.seats.length > 3 ? 214 : 280;
     t.seats.forEach((seat, i) => {
-      const x = 70 + i * step, me = seat === 0;
+      const x = 70 + i * step, me = seat === you;
       (v.commanders[seat] ?? []).forEach((c, j) => {
         const e = window.Table.card({ name: c.name, cost: c.cost, types: c.types, colors: c.colors, img: c.img }, 112, { x: x + j * 34, y: 576 + j * 14, turn: j ? 5 : -3, upright: true, bare: true }, ctxOf(layer));
         e.classList.add("dk-card");
       });
-      layer.append(el("div", me ? "engraved lm-tablename" : "mword lm-tablename", { left: px(x), top: "752px" }, v.seats[seat]));
+      layer.append(el("div", me ? "engraved lm-tablename" : "mword lm-tablename", { left: px(x), top: "752px", ...(v.online ? { width: "134px", overflow: "hidden", textOverflow: "ellipsis" } : {}) }, v.online && me ? "You" : v.seats[seat]));
       layer.append(word(window.Lead.points(v.standings.find((s) => s.seat === seat)?.points ?? 0), x + 2, 800, "lm-note"));
     });
     const wait = v.waiting > 0;
-    if (mine.done) {
+    if (v.online) {
+      // the deck is fixed while the game is on
+      if (mine.done) {
+        layer.append(link("Change deck", 1186, 612, 24, { click: () => build(v.id, true) }));
+        readiness(layer, v, "table", "tables");
+      } else layer.append(billet("Play", 1140, 660, 260, 78, play));
+    } else if (mine.done) {
       if (wait) layer.append(word(`waiting for ${v.waiting} ${v.waiting === 1 ? "table" : "tables"}`, 1160, 800, "lm-note wait"));
       const b = billet("Next round", 1120, 660, 280, 66, nextRound);
       if (wait) { b.disabled = true; b.classList.add("not-yet"); }
@@ -698,7 +802,7 @@ window.Limited = (() => {
 
   // all three are played: where you came, and the deck to keep
   function finish(layer, v) {
-    const place = v.standings.findIndex((s) => s.seat === 0) + 1;
+    const place = v.standings.findIndex((s) => s.seat === (v.you ?? 0)) + 1;
     layer.append(el("div", "engraved lm-me", { left: "232px", top: "600px" }, ORDINAL[place] ?? `${place}th`));
     layer.append(word(`of ${v.seats.length}`, 236, 676, "lm-note big"));
     layer.append(link("Keep your deck", 230, 730, 24, { click: keep }));
@@ -715,7 +819,8 @@ window.Limited = (() => {
 
   function play() {
     const v = m.rounds;
-    if (v.paused) { host.back(); return; }
+    // with friends the match is on already: only the way back to its table
+    if (v.paused || v.online) { host.back(); return; }
     host.play(v.id).catch((e) => { m.status = String(e); window.Menus.state.screen = "limited"; host.draw(); });
   }
 
@@ -763,5 +868,5 @@ window.Limited = (() => {
     return b;
   }
 
-  return { open, draw, key, updated, toRounds, state: m, back, enter: go, face };
+  return { open, draw, key, updated, toRounds, state: m, back, enter: go, face, pushed, follow, forget };
 })();

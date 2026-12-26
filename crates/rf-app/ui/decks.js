@@ -2259,8 +2259,11 @@ window.Decks = (() => {
     }
     // the time for this pick, where there is a limit
     if (ev.timeLeft != null && ev.pack.length) {
-      s.lim.until = Date.now() + ev.timeLeft * 1000;
-      const clock = el("div", "lm-word lm-title fr-clock" + (ev.timeLeft <= 10 ? " ember" : ""), { right: "1124px", top: "126px" }, window.Online.clock(ev.timeLeft * 1000));
+      // counted from when the view came, however often it is drawn again
+      ev.until ??= Date.now() + ev.timeLeft * 1000;
+      s.lim.until = ev.until;
+      const left = Math.ceil(Math.max(0, ev.until - Date.now()) / 1000);
+      const clock = el("div", "lm-word lm-title fr-clock" + (left <= 10 ? " ember" : ""), { right: "1124px", top: "126px" }, window.Online.clock(left * 1000));
       clock.setAttribute("role", "timer");
       L.append(clock);
     }
@@ -2388,6 +2391,54 @@ window.Decks = (() => {
     const side = next.direction === "left" ? 1 : -1;
     window.Motion.go(nodes.results, [{ transform: `translateX(${side * 150}px)`, opacity: 0 }, { transform: "none", opacity: 1 }], 200, { kind: "pack" });
   }
+
+  // with friends: the event goes on while its draft or deck is in front of you. `view` is what the app says of it now;
+  // what you are doing (a half-built deck, a card looked at closely, how far it is scrolled) stays
+  function pushed(view) {
+    const l = s.lim;
+    if (!l || l.id !== view.id) return;
+    if (l.kind === "draft") {
+      // a pick on its way is answered by itself
+      if (l.busy) return;
+      if (view.phase !== "draft") { l.api.over(view); return; }
+      if (view.picks.length < l.ev.picks.length) return;
+      if (view.picks.length !== l.ev.picks.length || view.pack.length !== l.ev.pack.length) {
+        // another pack: what was looked at closely in the old one is gone
+        if (s.look) closeLook();
+        acceptPack(view);
+        return;
+      }
+      const waited = l.ev.waitingFor !== view.waitingFor;
+      l.ev = view;
+      paintPanel();
+      if (waited) paintResults();
+      return;
+    }
+    if (view.phase === "draft") return;
+    // the first round began without you at a table
+    if (view.phase !== "build" && !l.between) {
+      s.lim = null;
+      s.draft = null;
+      l.api.ready(view);
+      return;
+    }
+    const people = view.people ?? l.people;
+    if (JSON.stringify(people) === JSON.stringify(l.people) && !!view.ready === l.readied) return;
+    Object.assign(l, { people, readied: !!view.ready });
+    paintDeck();
+  }
+
+  // the table takes over: what was drafted or built is with the host
+  function closeLimited() {
+    if (!s.lim) return;
+    clearTimeout(s.lim.timer);
+    s.lim = null;
+    s.draft = null;
+    s.look = null;
+    s.ask = null;
+  }
+
+  const limited = () => s.lim?.id ?? null;
 
   // a cube to edit (cube.js): `draft` is what the app made of it (src/limited/own.rs); `api` is what limited.js does when it is
   // left (`leave`, given the cube's id if it has one) and when a draft of it is opened (`draft`)
@@ -2659,5 +2710,5 @@ window.Decks = (() => {
     statsPlate, tally, dirty, strip, G, GLYPH, DIGIT,
   });
 
-  return { open, openDraft, openBuild, openCube, draw, key, dropped, state: s };
+  return { open, openDraft, openBuild, openCube, draw, key, dropped, pushed, closeLimited, limited, state: s };
 })();

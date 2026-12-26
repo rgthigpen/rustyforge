@@ -88,4 +88,28 @@ assert.strictEqual(O.goneWords({ why: "The host is gone." }), "The host is gone"
 assert.ok(O.leaveText(true).includes("everybody") && !O.leaveText(false).includes("everybody"));
 assert.strictEqual(O.refusal("The table is full"), "The table is full");
 assert.strictEqual(O.refusal(new Error("x")), "No connection");
+// a watched board has only the number of each hand: that many cards, face down, and each with an id of its own
+const watched = O.backs({ me: 1, players: [{ hand: 2, hand_cards: [] }, { hand: 3 }, { hand: 0, hand_cards: [] }] });
+assert.deepStrictEqual(watched.players.map((p) => p.hand_cards.length), [2, 3, 0]);
+assert.ok(watched.players.every((p) => p.hand_cards.every((c) => c.hidden && Object.keys(c).length === 2)));
+assert.strictEqual(new Set(watched.players.flatMap((p) => p.hand_cards.map((c) => c.id))).size, 5);
+assert.strictEqual(watched.me, 1);
+// cards that are told are left as they are
+assert.deepStrictEqual(O.backs({ players: [{ hand: 1, hand_cards: [{ id: 7 }] }] }).players[0].hand_cards, [{ id: 7 }]);
+
+// what a window does when a draft or sealed event with friends changes
+const step = (p, at, fresh = false) => O.eventStep(p, at, fresh);
+assert.strictEqual(step({ begins: true }, "deck"), "match");
+assert.strictEqual(step({ begins: true }, "watching"), "match");
+assert.strictEqual(step({ begins: true }, "elsewhere"), "match");
+assert.strictEqual(step({ watch_over: true }, "watching"), "unwatch");
+assert.strictEqual(step({ watch_over: true }, "rounds"), "none");
+assert.strictEqual(step({}, "watching"), "none");
+assert.strictEqual(step({}, "table"), "table");
+assert.strictEqual(step({}, "deck"), "deck");
+assert.strictEqual(step({}, "rounds"), "rounds");
+assert.strictEqual(step({}, "room"), "follow");
+assert.strictEqual(step({}, "elsewhere"), "none");
+assert.strictEqual(step({}, "elsewhere", true), "none");
+
 console.log("ok");

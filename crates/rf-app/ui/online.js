@@ -120,7 +120,29 @@
   // the words of a join that failed (the app says them already); anything else is no connection
   const refusal = (e) => (typeof e === "string" && e.length < 60 ? e : "No connection");
 
-  const api = { LEN, normalize, pasted, written, heat, whole, clock, tracker, fits, persons, sitting, waitingFor, nextWaiting, seatKind, goBack, goneWords, leaveText, refusal };
+  // a board that is watched has only the number of each hand: as many cards as that, face down
+  const backs = (board) => ({
+    ...board,
+    players: board.players.map((p, i) => ({
+      ...p,
+      hand_cards: p.hand_cards?.length ? p.hand_cards : Array.from({ length: p.hand ?? 0 }, (_, k) => ({ id: 90000000 + i * 1000 + k, hidden: true })),
+    })),
+  });
+
+  // what a window does when the app says how a draft or sealed event with friends is now (`p`, the `limited` event).
+  // `at` is where the window is: `watching` a match, on the `table`, building or drafting the event's `deck`, on its
+  // `rounds`, at the `room` or the start screen before it, or `elsewhere` in the menus. `fresh`: not heard of before
+  function eventStep(p, at, fresh) {
+    if (p.watch_over) return at === "watching" ? "unwatch" : "none";
+    if (p.begins) return "match";
+    if (at === "watching") return "none";
+    if (at === "table") return "table";
+    if (at === "deck") return "deck";
+    if (at === "rounds") return "rounds";
+    return at === "room" || (fresh && at !== "elsewhere") ? "follow" : "none";
+  }
+
+  const api = { backs, eventStep, LEN, normalize, pasted, written, heat, whole, clock, tracker, fits, persons, sitting, waitingFor, nextWaiting, seatKind, goBack, goneWords, leaveText, refusal };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else window.Online = api;
 })();

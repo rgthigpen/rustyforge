@@ -169,9 +169,12 @@ window.Menus = (() => {
   // the same question for another screen: `go` runs on yes
   const ask = (text, yes, no, go) => { m.ask = { text, yes, no, go }; host.draw(); };
 
+  // whether the window is in a draft or sealed event with friends that has begun
+  const inEvent = () => !!m.room?.view?.limited?.started;
+
   function leaveFirst(text, go) {
     // a game in a room is a forfeit, and a host who leaves closes the table for everybody
-    const online = !!m.room && (inGame() || m.room.view?.phase === "between");
+    const online = !!m.room && (inGame() || inEvent() || m.room.view?.phase === "between");
     if (!online && !inGame()) return go();
     if (online) {
       const closing = m.room.host;
@@ -202,7 +205,7 @@ window.Menus = (() => {
     layer.append(title);
     if (inGame()) paused(layer);
     layer.append(billet("Play", 92, 404, 420, 112, () => leaveFirst("Leave the game in progress?", openSetup)));
-    const items = [["Settings", true, 262, () => { m.screen = "settings"; host.draw(); }], ["Decks", true, 468, openDecks], ["Draft and Sealed", true, 628, () => window.Limited.open(host)], ["Online with friends", true, 1022, () => leaveFirst("Leave the game in progress?", openOnline)]];
+    const items = [["Settings", true, 262, () => { m.screen = "settings"; host.draw(); }], ["Decks", true, 468, openDecks], ["Draft and Sealed", true, 628, () => (inEvent() ? window.Limited.follow(host) : window.Limited.open(host))], ["Online with friends", true, 1022, () => (inEvent() ? window.Limited.follow(host) : leaveFirst("Leave the game in progress?", openOnline))]];
     for (const [name, live, x, go] of items) {
       const b = button(name, x, crackAt(x) + (live ? 12 : 22), live ? "item" : "item later", go);
       b.disabled = !live;
@@ -296,6 +299,8 @@ window.Menus = (() => {
       return;
     }
     const view = R?.view;
+    // an event that has begun has its own screens
+    if (view?.limited?.started) { stage.append(layer); setTimeout(() => window.Limited.follow(host)); return; }
     if (view?.limited) { draftRoom(layer, stage); return; }
     const between = view?.phase === "between";
     // the host picks the game while the table is not playing; everybody else only reads it
@@ -814,6 +819,7 @@ window.Menus = (() => {
   }
 
   function exitRoom() {
+    window.Limited.forget();
     m.room = null;
     if (m.keptSetup) { m.setup = m.keptSetup; m.keptSetup = null; refresh(); }
   }
@@ -968,6 +974,12 @@ window.Menus = (() => {
     R.view = view;
     window.Avatar.names(Object.fromEntries(view.seats.filter((x) => x.name).map((x) => [x.name, x.avatar ?? ""])));
     if (first) Object.assign(m.online, { busy: null, saved: null, code: "" });
+    // an event that has begun moves between its screens by what the app says of it (limited.js)
+    if (view.limited?.started) {
+      if (host.ui.screen === "main" && (m.screen === "setup" || m.screen === "online")) window.Limited.follow(host);
+      host.draw();
+      return;
+    }
     m.setup.kind = view.kind;
     m.setup.format = view.format;
     m.setup.games = view.games;
@@ -1013,6 +1025,7 @@ window.Menus = (() => {
     },
     host: () => !!m.room?.host,
     in: () => !!m.room,
+    event: inEvent,
     playing: () => m.room?.view?.phase === "playing",
     // a window that is reloaded: where the room was
     resume: (view, o = {}) => {

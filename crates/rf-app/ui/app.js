@@ -829,7 +829,12 @@
     panel.id = "ask";
     if (!a) {
       // the game is over: the next game of the match, or back to the menu
-      if (ui.over && window.Menus.room.in()) {
+      if (ui.over && window.Menus.room.event()) {
+        const id = ui.match?.limited;
+        // the next game of the match, on this table; or the match is over: back to the rounds
+        if (ui.match && !ui.match.over) panel.append(act("Next game", nextOnline), second("Menu", () => { openMenu(); }));
+        else panel.append(act("Continue", () => { clearTable(); openRounds(id); }), second("Menu", () => { openMenu(); }));
+      } else if (ui.over && window.Menus.room.in()) {
         // the friends are still there: the next game, or another match
         const go = (ready) => { clearTable(); window.Menus.room.show(ready); };
         if (ui.match && !ui.match.over) panel.append(act("Next game", () => go(true)), second("Change deck", () => go(false)));
@@ -1285,6 +1290,7 @@
     ui.board = null;
     ui.over = null;
     ui.screen = "main";
+    clearTable();
     invoke("limited_unwatch", { id: w.id }).catch(() => {});
     window.Limited.toRounds(host, w.id);
   }
@@ -1542,6 +1548,7 @@
   // what the menus need of the window
   const host = {
     invoke, ui, draw: () => draw(), picture: ui.picture, look,
+    stopWatching: () => stopWatching(),
     back: () => { ui.screen = null; draw(); },
     // a new match: the table is cleared first, since its first question can come before the answer does
     start: (setup) => {
@@ -1559,6 +1566,14 @@
   function clearTable() {
     ui.board = null; ui.stopWin = null; ui.ask = null; ui.over = null; ui.status = ""; ui.logs = []; ui.logTotal = 0; ui.logSeen = 0; ui.logFollow = true;
     ui.lastAt.clear();
+  }
+
+  // the next game of a match with friends begins when its own people say so
+  function nextOnline() {
+    clearTable();
+    ui.status = "Waiting for the next game…";
+    draw();
+    invoke("online_ready", { ready: true }).catch((e) => { ui.status = String(e); draw(); });
   }
 
   function nextGame() {
@@ -1674,7 +1689,7 @@
     setAway(w.away);
     // a match of the others, watched: both hands are face down and nothing is yours
     ui.watching = w.watching ?? null;
-    ui.board = { ...w.board, watching: !!ui.watching, waiting: who == null ? null : away ? `${who} is away` : `Waiting for ${who}` };
+    ui.board = { ...(ui.watching ? window.Online.backs(w.board) : w.board), watching: !!ui.watching, waiting: who == null ? null : away ? `${who} is away` : `Waiting for ${who}` };
     ui.status = "";
     draw();
   }
@@ -1725,6 +1740,8 @@
   // while somebody else is asked: the board as it is, and who is waited for where whose turn it is is said
   listen("watch", (e) => {
     if (window.Menus.room.playing() && window.Menus.state.screen === "setup") ui.screen = null;
+    // a match of the others: its table in place of the rounds
+    if (e.payload.watching && !ui.watching) { clearTable(); ui.screen = null; }
     watching(e.payload);
   });
   // entries of the log that a room's host sent
@@ -1755,7 +1772,8 @@
     if (ui.screen && window.Menus.state.screen === "decks") window.Decks.dropped(e.payload?.paths);
   });
   // a match between computers of a draft or sealed event is in
-  listen("limited", () => window.Limited.updated());
+  // (and, of an event with friends, everything that goes on in it)
+  listen("limited", (e) => window.Limited.pushed(host, e.payload));
   // a newer version was downloaded in the background
   listen("update", (e) => window.Menus.updated(e.payload));
   // where the look for a newer version is: checking, downloading, up to date
@@ -1912,5 +1930,18 @@
       draw();
     } else if (a?.watch) { watching(a.watch); ui.screen = null; }
     else if (a) { asked(a); ui.screen = null; draw(); }
+    resumeEvent();
   });
+
+  // a window that is reloaded in a draft or sealed event with friends finds its way back to it
+  async function resumeEvent() {
+    const view = await invoke("room_state").catch(() => null);
+    if (!view?.limited) return;
+    window.Menus.room.resume(view, view);
+    const p = await invoke("limited_current").catch(() => null);
+    if (!p) return;
+    // at its match, what `current` answered is on the table already
+    if (p.playing || ui.watching) { ui.screen = null; draw(); }
+    window.Limited.pushed(host, { ...p, begins: false });
+  }
 })();

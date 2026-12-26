@@ -8,7 +8,10 @@
 //                    nobody, open), room_remove, room_start, room_pick_time { seconds }; guests: online_ready.
 //   draft view       as offline, plus `you`, `host`, `people: [{ name, packs (waiting in front of them), away, left }]`,
 //                    `timeLeft` (seconds for this pick, null without a limit), and with an empty `pack` `waitingFor`
-//                    (the seat whose pick you wait for). The app pushes a new view when the others pick or go.
+//                    (the seat whose pick you wait for).
+//   limited (event)  `{ online: true, id, phase: "draft"|"build"|"rounds"|"over", playing, begins, watch_over }`: sent when
+//                    anything changes; the window asks limited_open for the view. `begins`: your match has started and
+//                    the table takes over. `watch_over`: the match you watched is over.
 //                    limited_remove { id, seat }: the host takes somebody who is away out.
 //   build data       as offline, plus `you`, `people: [{ name, ready, away, left }]`, `ready` (you said so).
 //                    limited_ready answers the same event still in `phase: "build"` with `people` until all are ready,
@@ -25,7 +28,9 @@
 //                    left is ready. Nobody is skipped: the host can take out somebody who is away. The deck is fixed
 //                    from then until the match is over.
 //   watch (event)    `{ board, waiting: null, watching: { id } }`: the board with seat `board.me` at the bottom, every
-//                    hand `hand_cards` hidden (`{ id, hidden: true }`), no `me` on any player.
+//                    hand only its number (`hand`, `hand_cards` empty; the window draws that many backs), no `me` on any
+//                    player.
+//   reload           room_state answers the room (with `host`, `code`, `table`), limited_current the `limited` payload.
 //
 // `?menu&friends=start|online|room|guest|pick|waiting|build|readied|rounds|ready|change|next`, and `?f=two-006-t8-priority&friends=watch`.
 // `&seats=2..8`, `&long` (24-character names), `&sealed`, `&host` (the host's window), `&limit=60`, and `&commander`

@@ -71,6 +71,8 @@ impl Inbox {
         let begins = playing && held.seen != (state.serial, round);
         if begins {
             held.seen = (state.serial, round);
+            // the room stopped showing what was watched
+            held.watching = None;
         }
         let push = json!({
             "online": true, "id": id_of(&state), "phase": phase_word(&state), "round": round,
