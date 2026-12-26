@@ -381,7 +381,7 @@ window.Decks = (() => {
     if (!drafting()) buildHead(layer);
     if (!drafting() && !cubing()) buildHandle(layer);
     const corner = el("div", "dk-corner", { left: "14px", top: "838px" });
-    const buttons = s.lim ? [["Leave", leave], ["Stats", toggleStats]] : [["Back", leave], ["Import", () => openImport("import")], ["Export", () => openImport("export")], ["Stats", toggleStats]];
+    const buttons = s.lim ? [[s.lim.between ? "Back" : "Leave", leave], ["Stats", toggleStats]] : [["Back", leave], ["Import", () => openImport("import")], ["Export", () => openImport("export")], ["Stats", toggleStats]];
     for (const [text, go] of buttons) {
       const b = el("button", "corner", null, text);
       b.onclick = go;
@@ -2413,7 +2413,7 @@ window.Decks = (() => {
     host = h;
     window.Menus.state.screen = "decks";
     clearScreen();
-    s.lim = { kind: "build", id: data.id, event: data.name, api, lands: data.lands ?? [], timer: 0, commander: !!data.commander, people: data.people ?? null, you: data.you ?? 0, readied: !!data.ready };
+    s.lim = { kind: "build", id: data.id, event: data.name, api, lands: data.lands ?? [], timer: 0, commander: !!data.commander, people: data.people ?? null, you: data.you ?? 0, readied: !!data.ready, between: !!(data.people && data.between) };
     s.draft = data.draft;
     s.draft.limited = true;
     s.browse = !!window.Menus.state.settings?.browse;

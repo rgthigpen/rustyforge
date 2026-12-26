@@ -507,7 +507,10 @@ window.Limited = (() => {
       layer.append(el("div", "mword lm-round" + (now ? " now" : past ? " past" : ""), { left: px(x), top: px(at(x) + (now ? 20 : 26)), fontSize: px(now ? 54 : 34), transform: `rotate(${-1.6 * window.Skin.lines.lean}deg)` }, `Round ${r}`));
     });
     const nameOf = (seat) => (seat === you ? "You" : v.seats[seat]);
-    const gone = (seat) => (v.left ?? []).includes(seat) ? "left" : (v.away ?? []).includes(seat) ? "away" : "";
+    const has = (list, seat) => (list ?? []).includes(seat);
+    const playing = (seat) => v.rounds[v.round - 1].matches.some((mt) => !mt.done && mt.b != null && (mt.a === seat || mt.b === seat));
+    // between two rounds: who is ready for the next one, and why somebody is not
+    const stateOf = (seat) => has(v.left, seat) ? "left" : has(v.away, seat) ? "away" : v.over ? "" : playing(seat) ? "playing" : has(v.readySeats, seat) ? "ready" : "";
     v.rounds.forEach((r, i) => {
       const x = COLUMNS[i];
       r.matches.forEach((mt, k) => {
@@ -522,9 +525,6 @@ window.Limited = (() => {
             layer.append(d);
           }
           layer.append(el("div", "mword lm-seatname fr-match" + (seat === you ? " me" : "") + (won || seat === you ? " won" : ""), { left: px(x + 52), top: px(y + side * 30) }, nameOf(seat)));
-          // who is away or gone is said at the round that is played, not at those that are over
-          const why = i === v.round - 1 ? gone(seat) : "";
-          if (why) layer.append(el("div", "mword ember small fr-gone", { left: px(x + 344), top: px(y + side * 30) }, why));
         });
         if (mt.b == null) layer.append(el("div", "mword lm-seatname bye", { left: px(x + 52), top: px(y + 34) }, "bye"));
         if (mt.watch) {
@@ -535,11 +535,18 @@ window.Limited = (() => {
       });
     });
     if (v.over) finish(layer, v); else friendMatch(layer, v);
-    layer.append(word("standings", 848, 588, "lm-note"));
+    const x = v.over ? 850 : 770;
+    layer.append(word("standings", x - 2, 588, "lm-note"));
     v.standings.forEach((s, i) => {
-      const me = s.seat === you ? " me" : "";
-      layer.append(el("div", "mword lm-stand fr-stand" + me, { left: "850px", top: px(618 + i * 27) }, nameOf(s.seat)));
-      layer.append(el("div", "mword lm-stand rec" + me, { left: "1058px", top: px(618 + i * 27) }, rec(s)));
+      const me = s.seat === you ? " me" : "", y = px(618 + i * 27), state = stateOf(s.seat);
+      layer.append(el("div", "mword lm-stand fr-stand" + me, { left: px(x), top: y }, nameOf(s.seat)));
+      layer.append(el("div", "mword lm-stand rec" + me, { left: px(x + 208), top: y }, rec(s)));
+      if (state) layer.append(el("div", `fr-gone ${state === "ready" ? "status gold" : state === "playing" ? "mword small lm-note" : "mword ember small"}`, { left: px(x + 264), top: y }, state));
+      if (state === "away" && v.host) {
+        const b = link("Remove", x + 318, 621 + i * 27, 17, { click: () => host.invoke("limited_remove", { id: v.id, seat: s.seat }).catch(() => {}) });
+        b.setAttribute("aria-label", `Remove ${v.seats[s.seat]} from the game`);
+        layer.append(b);
+      }
     });
     layer.append(button("Leave", 22, 838, "corner", back));
     if (m.status) layer.append(word(m.status, 260, 846, "ember small"));
@@ -558,7 +565,9 @@ window.Limited = (() => {
       Object.assign(p.style, { position: "absolute", left: px(220 + i * 40), top: "676px" });
       layer.append(p);
     });
-    layer.append(link("Change deck", 214, 730, 24, { click: () => build(v.id, true) }));
+    // the deck can be changed as soon as your match is over. Whoever opens it is no longer ready
+    const between = !mine || mine.done || mine.bye;
+    if (between) layer.append(link("Change deck", 214, 730, 24, { click: () => build(v.id, true) }));
     if (mine?.bye) layer.append(word("a bye this round", 440, 660, "lm-note big"));
     else if (mine) {
       const name = v.seats[mine.foe];
@@ -567,14 +576,15 @@ window.Limited = (() => {
       const [a, b] = mine.wins;
       if (mine.done) layer.append(word(`${a > b ? "won" : a < b ? "lost" : "drawn"} ${a}\u2013${b}`, 442, 724, "lm-note big"));
     }
-    if (!mine || mine.done || mine.bye) {
-      const wait = v.waiting > 0;
-      const text = wait ? `waiting for ${v.waiting} ${v.waiting === 1 ? "match" : "matches"}` : v.ready ? `waiting for ${v.waitingName}` : "";
-      if (text) layer.append(el("div", "mword lm-note wait fr-right", { right: "40px", top: "792px" }, text));
-      if (!v.ready) {
-        const next = billet("Next round", 1140, 660, 260, 60, nextRound);
-        if (wait) { next.disabled = true; next.classList.add("not-yet"); }
-        layer.append(next);
+    if (between) {
+      const text = v.waiting > 0 ? `waiting for ${v.waiting} ${v.waiting === 1 ? "match" : "matches"}` : v.ready ? `waiting for ${v.waitingName}` : "";
+      if (text) layer.append(el("div", "mword lm-note wait fr-right", { right: "40px", top: "772px" }, text));
+      if (!v.ready) layer.append(billet("Ready", 1180, 660, 220, 66, nextRound));
+      else {
+        const b = link("Not ready", 0, 690, 24, { click: notReady });
+        b.classList.add("fr-right");
+        b.style.right = "40px";
+        layer.append(b);
       }
     } else layer.append(billet("Play", 1140, 660, 260, 78, play));
   }
@@ -711,6 +721,10 @@ window.Limited = (() => {
 
   function nextRound() {
     host.invoke("limited_next", { id: m.rounds.id }).then((view) => { m.rounds = view; host.draw(); }).catch((e) => { m.status = String(e); host.draw(); });
+  }
+
+  function notReady() {
+    host.invoke("limited_unready", { id: m.rounds.id }).then((view) => { m.rounds = view; host.draw(); }).catch((e) => { m.status = String(e); host.draw(); });
   }
 
   function keep() {

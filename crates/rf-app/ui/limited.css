@@ -65,6 +65,7 @@
 .fr-pack:disabled { cursor: default; }
 .fr-match { font-size: 22px; max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
 .fr-gone { line-height: 22px; }
+.fr-gone.status { position: absolute; font-size: 18px; line-height: 22px; }
 .fr-stand { max-width: 196px; overflow: hidden; text-overflow: ellipsis; }
 .fr-right { left: auto; text-align: right; }
 .fr-seat { max-width: 316px; overflow: hidden; text-overflow: ellipsis; }

@@ -13,14 +13,21 @@
 //   build data       as offline, plus `you`, `people: [{ name, ready, away, left }]`, `ready` (you said so).
 //                    limited_ready answers the same event still in `phase: "build"` with `people` until all are ready,
 //                    then the rounds. limited_unready { id } takes it back.
-//   rounds view      as offline, plus `online: true`, `you`, `left: [seats]`, `away: [seats]`, `ready` and
-//                    `waitingName` (you pressed Next round, somebody else not yet); each match may have `watch: true`;
+//   rounds view      as offline, plus `online: true`, `you`, `host`, `left: [seats]`, `away: [seats]`, `ready` (you),
+//                    `readySeats: [seats]` (computers as soon as they are done) and `waitingName` (somebody who is not
+//                    ready); each match may have `watch: true`;
 //                    `mine.foe` is a seat, `mine.wins` is [yours, theirs], `waiting` counts the matches still played.
 //                    limited_watch { id, a, b }, limited_unwatch { id }.
+//   between rounds   `between: true` in the build data. Whoever is done with their match may change the deck and say Ready, also while others still play.
+//                    limited_next (Ready here) and limited_ready (Ready in the deck) both answer the rounds view;
+//                    limited_unready answers it too. The app takes the readiness back when limited_build opens the deck.
+//                    The next round starts, and its matches open, once every match is over and every seat that has not
+//                    left is ready. Nobody is skipped: the host can take out somebody who is away. The deck is fixed
+//                    from then until the match is over.
 //   watch (event)    `{ board, waiting: null, watching: { id } }`: the board with seat `board.me` at the bottom, every
 //                    hand `hand_cards` hidden (`{ id, hidden: true }`), no `me` on any player.
 //
-// `?menu&friends=start|online|room|guest|pick|waiting|build|readied|rounds|next`, and `?f=two-006-t8-priority&friends=watch`.
+// `?menu&friends=start|online|room|guest|pick|waiting|build|readied|rounds|ready|change|next`, and `?f=two-006-t8-priority&friends=watch`.
 // `&seats=2..8`, `&long` (24-character names), `&sealed`, `&host` (the host's window), `&limit=60`, and `&commander`
 // (a Commander draft's picks and deck).
 "use strict";
@@ -82,7 +89,7 @@
     const seats = v.seats.length;
     v.seats = v.seats.map((n, i) => NAMES[i] ?? n);
     v.standings.forEach((s) => { s.name = v.seats[s.seat]; });
-    Object.assign(v, { online: true, you: 0, away: [], left: [], ready: false, waitingName: "" });
+    Object.assign(v, { online: true, you: 0, away: [], left: [], ready: false, waitingName: "", host: hostSide(), readySeats: [] });
     const now = v.rounds[v.round - 1].matches;
     const own = now.find((x) => x.a === 0 || x.b === 0);
     now.forEach((x, k) => {
@@ -97,7 +104,14 @@
       Object.assign(own, { done: true, wins: flip ? [1, 2] : [2, 1] });
       Object.assign(v.mine, { done: true, wins: [2, 1] });
     }
+    if (mode === "ready") now.forEach((x) => { if (!x.done && x !== own) Object.assign(x, { done: true, watch: false, wins: [2, 1] }); });
     v.waiting = now.filter((x) => !x.done && x !== own).length;
+    if (!next) {
+      const done = now.filter((x) => x.done || x.b == null).flatMap((x) => [x.a, x.b]).filter((s) => s > 0 && !v.left.includes(s));
+      if (seats > 2) { v.away = [done.at(-1)]; done.pop(); }
+      v.readySeats = done.filter((s) => s !== 1);
+      if (mode === "ready") Object.assign(v, { ready: true, readySeats: [0, ...v.readySeats], waitingName: v.seats[1] });
+    }
     return v;
   }
 
@@ -107,9 +121,22 @@
     if (cmd === "limited_watch") { watch(); return null; }
     if (cmd === "limited_unwatch") return null;
     if (cmd === "limited_rounds") return rounds(mode === "next");
-    if (cmd === "limited_next") return Object.assign(await rounds(false), { ready: true, waitingName: NAMES[1], waiting: 0 });
+    const between = ["rounds", "ready", "change"].includes(mode);
+    if (cmd === "limited_next" || (between && cmd === "limited_ready")) {
+      const v = await rounds(false);
+      return Object.assign(v, { ready: true, readySeats: [...new Set([0, ...v.readySeats])], waitingName: NAMES[1] });
+    }
+    if (cmd === "limited_unready" && between) {
+      const v = await rounds(false);
+      return Object.assign(v, { ready: false, readySeats: v.readySeats.filter((s) => s !== 0) });
+    }
     if (cmd === "limited_unready") return { people: builders(false) };
     const r = await offline(cmd, args);
+    if (cmd === "limited_build" && between) {
+      const v = await rounds(false);
+      const people = v.seats.map((name, i) => ({ name, ready: v.readySeats.includes(i), away: v.away.includes(i), left: v.left.includes(i) }));
+      return Object.assign(r, { you: 0, people, ready: false, between: true });
+    }
     if (cmd === "limited_build") return Object.assign(r, { you: 0, people: builders(false), ready: false });
     if (cmd === "limited_ready") return { phase: "build", people: builders(true) };
     if (cmd === "limited_pick" && r?.phase === "draft") return draftPeople(r);
@@ -164,6 +191,9 @@
       await sleep(300);
       click("Build it for me");
       if (mode === "readied") { await sleep(900); click("Ready"); }
-    } else window.Limited.enter(await rounds(mode === "next"));
+    } else {
+      window.Limited.enter(await rounds(mode === "next"));
+      if (mode === "change") { await sleep(300); [...document.querySelectorAll("#stage button")].find((b) => b.textContent.trim() === "Change deck")?.click(); await sleep(900); [...document.querySelectorAll("#stage button")].find((b) => b.textContent.trim() === "Build it for me")?.click(); }
+    }
   })();
 })();
