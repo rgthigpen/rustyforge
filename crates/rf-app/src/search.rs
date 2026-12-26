@@ -96,6 +96,8 @@ pub struct Item {
     pub name: String,
     /// Every face's name, lower case; the first is the whole name.
     names: Vec<String>,
+    /// The names that only some printings have, each also as `plain`, with the newest of those printings.
+    others: Vec<(String, String, Option<usize>)>,
     /// Without punctuation, for bare words.
     plain: String,
     pub types: String,
@@ -171,6 +173,8 @@ struct OtherName {
 #[derive(Debug, Default)]
 pub struct Found {
     pub cards: Vec<usize>,
+    /// The cards found only by a name that some printings have: the printing, in `Item::printings`.
+    pub named: HashMap<usize, usize>,
     pub bad: Vec<String>,
     pub order: String,
 }
@@ -416,6 +420,7 @@ impl Index {
             let item = Item {
                 plain: plain(&names[0]),
                 names,
+                others: Vec::new(),
                 types: rules.types.clone(),
                 ltypes,
                 oracle,
@@ -462,6 +467,10 @@ impl Index {
         items.sort_by_key(|a| a.name.to_lowercase());
         let by_name = items.iter().enumerate().map(|(i, it)| (it.name.to_lowercase(), i)).collect();
         let other_names = other_names(&items, &by_name, scripted);
+        for (key, o) in &other_names {
+            items[o.item].others.push((key.clone(), plain(key), o.printing));
+        }
+        items.iter_mut().for_each(|it| it.others.sort());
         Self { items, by_name, other_names, formats: fmts, printings, last: Mutex::new(None) }
     }
 
@@ -572,7 +581,8 @@ impl Index {
             let o = by(&self.items[*a], &self.items[*b]);
             if flip { o.reverse() } else { o }.then(a.cmp(b))
         });
-        Found { cards, bad: parsed.bad, order: order.word().to_owned() }
+        let named = cards.iter().filter_map(|i| Some((*i, parsed.tree.other_name(&self.items[*i])?))).collect();
+        Found { cards, named, bad: parsed.bad, order: order.word().to_owned() }
     }
 
     /// Which of a card's printings a new deck line gets, by the rule of the settings.
@@ -581,6 +591,12 @@ impl Index {
             .default_of(&item.name)
             .and_then(|d| item.printings.iter().position(|p| p == d))
             .unwrap_or(item.default)
+    }
+
+    /// A card that a search found, as the window shows it: one found by the name of a printing in that printing.
+    pub fn found_json(&self, found: &Found, i: usize) -> Value {
+        let item = &self.items[i];
+        self.card_json(item, found.named.get(&i).and_then(|p| item.printings.get(*p)))
     }
 
     /// What the window shows of a card in a list: `print` is the printing to show, else the default one.
@@ -842,6 +858,28 @@ impl Node {
         }
     }
 
+    /// The words that have to be there, without those that must not.
+    fn wanted<'a>(&'a self, out: &mut Vec<&'a Term>) {
+        match self {
+            Self::All(list) | Self::Any(list) => list.iter().for_each(|n| n.wanted(out)),
+            Self::Not(_) => {}
+            Self::Term(t) => out.push(t),
+        }
+    }
+
+    /// The printing whose name was asked for, if the card's own name is not what was.
+    fn other_name(&self, it: &Item) -> Option<usize> {
+        if it.others.is_empty() {
+            return None;
+        }
+        let mut terms = Vec::new();
+        self.wanted(&mut terms);
+        terms.retain(|t| t.own_name(it) == Some(false));
+        let all = |name: &str, plain: &str| terms.iter().all(|t| t.is_name(name, plain) == Some(true));
+        let found = it.others.iter().find(|(name, plain, _)| !terms.is_empty() && all(name, plain));
+        found.and_then(|(_, _, printing)| *printing)
+    }
+
     /// A query that names a type of extra card, or a set, shows such cards. Scryfall: "Extra Cards".
     fn mentions_extras(&self) -> bool {
         let mut terms = Vec::new();
@@ -906,12 +944,33 @@ fn colors_match(have: u8, identity: bool, cmp: Cmp, val: &ColorVal) -> bool {
 }
 
 impl Term {
-    fn test(&self, it: &Item, ix: &Index) -> bool {
+    /// Whether a name is what the term asks for; `None` if it does not ask for a name.
+    fn is_name(&self, name: &str, plain: &str) -> Option<bool> {
         match self {
-            Self::Word(w, p) => it.names[0].contains(w.as_str()) || it.plain.contains(p.as_str()),
-            Self::Exact(n) => it.names.iter().any(|x| x == n),
+            Self::Word(w, p) => Some(name.contains(w.as_str()) || plain.contains(p.as_str())),
+            Self::Exact(n) => Some(name == n),
+            Self::Text(Field::Name, pat) => Some(pat.is_match(name)),
+            _ => None,
+        }
+    }
+
+    /// The same for the names a card has on every printing.
+    fn own_name(&self, it: &Item) -> Option<bool> {
+        match self {
+            Self::Word(..) => self.is_name(&it.names[0], &it.plain),
+            _ => it.names.iter().map(|n| self.is_name(n, "")).reduce(|a, b| a.max(b))?,
+        }
+    }
+
+    fn test(&self, it: &Item, ix: &Index) -> bool {
+        if let Some(own) = self.own_name(it) {
+            return own || it.others.iter().any(|(name, plain, _)| self.is_name(name, plain) == Some(true));
+        }
+        match self {
+            // answered above
+            Self::Word(..) | Self::Exact(_) => false,
             Self::Text(field, pat) => match field {
-                Field::Name => it.names.iter().any(|n| pat.is_match(n)),
+                Field::Name => false,
                 Field::Type => pat.is_match(&it.ltypes),
                 Field::Oracle => {
                     let named = match pat {

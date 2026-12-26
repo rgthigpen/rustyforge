@@ -402,6 +402,10 @@ window.Decks = (() => {
     q.onkeydown = (e) => {
       if (e.key === "Enter") { e.preventDefault(); clearTimeout(typing); s.page = 0; search(); }
     };
+    // a click into the box takes all that is there, so that typing starts anew; one more click puts the caret
+    let entered = false;
+    q.onmousedown = () => { entered = document.activeElement !== q; };
+    q.onclick = () => { if (entered && q.selectionStart === q.selectionEnd) q.select(); entered = false; };
     layer.append(q);
     nodes.query = q;
   }
@@ -533,6 +537,8 @@ window.Decks = (() => {
     const lead = building() && s.lim.commander ? s.view?.lead : null;
     // a cube may have cards that cannot be played yet
     const later = !cubing() && !c.playable;
+    // the close look opens on the printing that was found
+    const hint = !building() && c.set ? { set: c.set, art: `[${c.number}]` } : null;
     card(L, c, size, x, y, TILT[i % TILT.length], {
       op: full ? 0.42 : lead?.lead.length && lead.outside.includes(c.name) ? 0.5 : 1, look: later ? "dim" : s.armed != null ? "usable" : undefined,
       title: c.name + (later ? "\ncan't be played yet" : ""),
@@ -540,11 +546,11 @@ window.Decks = (() => {
       // zone waits for its card, one click chooses it
       onclick: (ev) => {
         const e = ev.currentTarget, at = window.Motion.on() ? window.Motion.rect(e) : null;
-        if (later) lookAt(c.name, e);
+        if (later) lookAt(c.name, e, null, hint);
         else if (s.armed != null) pick(c, e, at);
-        else lookOr(`result ${c.name}`, c.name, () => pick(c, e, at), ev);
+        else lookOr(`result ${c.name}`, c.name, () => pick(c, e, at), ev, { hint });
       },
-      look2: () => lookAt(c.name),
+      look2: () => lookAt(c.name, null, null, hint),
     });
     if (building() ? inDeck > 1 : inDeck) badge(L, inDeck, x - 9, y + Math.round(size * 1.4) - 29);
     if (lead?.leads.includes(c.name)) crown(L, c.name, x + 90, y - 18);
@@ -1404,12 +1410,13 @@ window.Decks = (() => {
   }
 
   function really() {
+    const id = s.draft?.id;
     s.ask = null;
     s.lim = null;
     s.draft = null;
     s.imp = null;
-    window.Menus.state.screen = "main";
-    host.draw();
+    // back to the decks, with this one picked
+    window.Menus.toDecks(id);
   }
 
   function paintAsk() {

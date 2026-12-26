@@ -983,6 +983,18 @@ window.Menus = (() => {
     host.draw();
   }
 
+  // back from the builder: the decks as they were left, with the deck that was open picked
+  function toDecks(id) {
+    const was = m.picked, d = deckById(id);
+    m.picked = null;
+    m.screen = "picker";
+    m.pick = { who: -1, edit: true, tab: "yours", q: "", scroll: 0, ...was, picked: d ? id : null };
+    // a new deck, or a copy of one of Forge's, is among yours, and may be of another format than the one chosen
+    if (d && m.pick.tab !== (d.yours ? "yours" : "forge")) Object.assign(m.pick, { tab: d.yours ? "yours" : "forge", q: "", scroll: 0 });
+    if (d && m.pick.fmt && m.pick.fmt !== "All" && m.pick.fmt !== d.format) m.pick.fmt = "All";
+    host.draw();
+  }
+
   // a deck from the builder is tried: the setup table, with it as yours
   function tryDeck(id, kind, format) {
     const s = m.setup;
@@ -1020,6 +1032,7 @@ window.Menus = (() => {
     if (m.pick.edit) {
       const id = m.pick.picked;
       if (!id) return;
+      m.picked = m.pick;
       m.pick = null;
       window.Decks.open(host, id);
       return;
@@ -1176,11 +1189,11 @@ window.Menus = (() => {
         }
       }
     };
-    box.onscroll = () => { m.pick.scroll = box.scrollTop; lay(); };
+    box.onscroll = () => { if (m.pick) { m.pick.scroll = box.scrollTop; lay(); } };
     layer.append(box);
     box.scrollTop = m.pick.scroll;
     lay();
-    setTimeout(() => { box.scrollTop = m.pick.scroll; lay(); }, 0);
+    setTimeout(() => { if (m.pick) { box.scrollTop = m.pick.scroll; lay(); } }, 0);
     if (!list.length) layer.append(word(m.pick.q ? `Nothing called ${m.pick.q.trim()}` : "No decks here yet", 64, 200, "dim big-word"));
     if (m.pick.tab === "random" && commander) {
       const sec = el("section", "chance", { left: "650px", top: "196px" });
@@ -1328,5 +1341,5 @@ window.Menus = (() => {
   // where the look for a newer version is (`update_state`)
   const updating = (s) => { m.updating = s; host?.draw(); };
 
-  return { draw, key, load, updated, updating, ask, questionLayer, room: roomApi, state: m, openSetup, tryDeck, build, host: () => host, limited: () => window.Limited.open(host) };
+  return { draw, key, load, updated, updating, ask, questionLayer, room: roomApi, state: m, openSetup, tryDeck, toDecks, build, host: () => host, limited: () => window.Limited.open(host) };
 })();

@@ -304,6 +304,30 @@ fn imports_know_the_other_names_of_cards() {
 }
 
 #[test]
+fn a_search_finds_the_other_names_of_cards() {
+    let Some(w) = world() else { return };
+    let ix = w.index();
+    // the card as it is shown: its name, and the set of the picture
+    let shown = |q: &str| -> Vec<(String, String)> {
+        let f = ix.search(q);
+        let word = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_owned();
+        f.cards.iter().map(|i| ix.found_json(&f, *i)).map(|c| (word(&c["name"]), word(&c["set"]))).collect()
+    };
+    let rhys = |set: &str| ("Rhys the Redeemed".to_owned(), set.to_owned());
+    for q in ["zuko redeemed", "!\"Zuko, Redeemed\"", "name:\"zuko, red\"", "f:commander zuko t:elf"] {
+        assert!(shown(q).contains(&rhys("TLE")), "{q}: {:?}", shown(q));
+    }
+    // by its own name it is shown as always
+    let usual = ix.card_json(ix.get("Rhys the Redeemed").expect("it"), None)["set"].as_str().unwrap_or("").to_owned();
+    assert_ne!(usual, "TLE");
+    assert_eq!(shown("!\"Rhys the Redeemed\""), [rhys(&usual)]);
+    assert!(shown("redeemed").contains(&rhys(&usual)));
+    assert!(found(ix, "stitcher's wings").contains(&"Rocket-Powered Goblin Glider".to_owned()));
+    // the card with the name itself is there too
+    assert!(found(ix, "zuko").iter().any(|n| n.starts_with("Zuko")));
+}
+
+#[test]
 fn exports_read_back() {
     let Some(w) = world() else { return };
     let ix = w.index();

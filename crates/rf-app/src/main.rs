@@ -1232,7 +1232,7 @@ fn search_cards(
     let per = per.clamp(1, 60);
     let pages = all.len().div_ceil(per).max(1);
     let page = page % pages;
-    let cards: Vec<Value> = all.iter().skip(page * per).take(per).map(|i| ix.card_json(&ix.items[*i], None)).collect();
+    let cards: Vec<Value> = all.iter().skip(page * per).take(per).map(|i| ix.found_json(&found, *i)).collect();
     Ok(
         json!({ "count": all.len(), "cards": cards, "bad": found.bad, "order": found.order, "page": page, "pages": pages, "ms": ms }),
     )
