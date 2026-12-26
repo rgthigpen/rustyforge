@@ -346,7 +346,7 @@ window.Limited = (() => {
     layer.append(less, el("div", "mword lm-pod", { left: px(pod > 9 ? 380 : 390), top: "640px" }, String(pod)), more);
     // what waits: the newest unfinished event
     const ev = m.home?.events?.[0];
-    if (mixing()) places(layer);
+    if (mixing()) mixPlaces(layer);
     else if (ev) {
       const ctx = ctxOf(layer);
       ev.recent.forEach((c, i) => {
@@ -367,7 +367,7 @@ window.Limited = (() => {
   }
 
   // a mix: a hollow in the steel for each pack, and the pack that is opened from it; one is lit, where the next goes
-  function places(layer) {
+  function mixPlaces(layer) {
     const packs = m.mix[m.kind], many = packs.length > 3;
     const w = many ? 82 : 128, step = many ? 104 : 168, x0 = many ? 494 : 560, y = many ? 626 : 600, h = Math.round(w * 1.55);
     packs.forEach((code, i) => {
