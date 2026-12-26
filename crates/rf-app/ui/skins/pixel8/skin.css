@@ -57,6 +57,7 @@
 .dk-count-n, .dk-bracket-n { font-size: 32px !important; }
 .dk-bracket-n { margin-top: 6px; }
 .dk-format, .dk-found, .dk-next { font-family: var(--face); }
+.sbox { font-family: var(--face); font-size: 24px !important; }
 .many .many-n, .many .step-button { font-family: var(--gothic); font-size: 56px !important; }
 .way { font-size: 30px !important; }
 .tag { font-size: 24px !important; }

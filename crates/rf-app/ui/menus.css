@@ -111,16 +111,19 @@
 .sheading { margin: 0; font-size: 42px; line-height: 52px; white-space: nowrap; }
 button.sheading { height: 52px; display: flex; align-items: center; gap: 10px; text-align: left; }
 .sheading .chev { font-size: 30px; }
+.shead { display: flex; align-items: center; gap: 26px; white-space: nowrap; }
+.shead .sheading { position: static; }
 .srow { height: 44px; display: flex; align-items: center; gap: 10px; white-space: nowrap; }
 .slabel { font-size: 19px; line-height: 44px; flex: none; white-space: nowrap; }
 .menus > .slabel, .menus > .snote { pointer-events: none; }
 .menus > .slabel { height: 44px; }
+.menus > .slabel.two { height: 48px; display: grid; line-height: 24px; }
 .sopt { height: 44px; padding: 0 3px !important; font-size: 22px; line-height: 44px; white-space: nowrap; }
 .sopt.on { font-weight: 700; }
 .snote { font-size: 17px; line-height: 44px; white-space: nowrap; }
 .menus > .snote { height: 44px; }
 .spath { font-size: 22px; line-height: 44px; white-space: nowrap; }
-.sbox { box-sizing: border-box; padding: 0 !important; text-align: center !important; }
+.sbox { box-sizing: border-box; padding: 0 !important; text-align: center !important; white-space: nowrap; }
 .keyrow { height: 44px; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
 .caps { display: flex; align-items: center; gap: 6px; height: 44px; }
 .cap { min-width: 40px; height: 36px; box-sizing: border-box; padding: 0 9px; border-radius: 5px; font-size: 19px; font-weight: 700; line-height: 36px; text-align: center; }

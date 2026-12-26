@@ -75,13 +75,16 @@ window.Settings = (() => {
     return h;
   };
 
-  // a group's name, which opens the group
-  function head(layer, text, x, y, go) {
-    const b = el("button", "engraved sheading open", { left: px(x), top: px(y) });
+  // a group's name, which opens the group, and a few words about what comes under it
+  function head(layer, text, x, y, go, about) {
+    const h = el("div", "shead", { left: px(x), top: px(y) });
+    const b = el("button", "engraved sheading open");
     b.append(el("span", null, null, text), el("span", "chev", null, "›"));
     b.setAttribute("aria-label", `${text}: open it`);
     b.onclick = go;
-    layer.append(b);
+    h.append(b);
+    if (about) h.append(small(about));
+    layer.append(h);
   }
 
   // a setting: its label, then its choices, the chosen one molten
@@ -89,7 +92,8 @@ window.Settings = (() => {
     const r = el("div", "srow", { left: px(x), top: px(y) });
     r.setAttribute("role", "group");
     r.setAttribute("aria-label", label);
-    r.append(el("span", "slabel", { width: px(lw) }, label));
+    // a label that is wider than its column pushes its choices along
+    r.append(el("span", "slabel", { minWidth: px(lw) }, label));
     for (const [text, on, click, dis] of opts) {
       const b = el("button", "sopt" + (on ? " on" : "") + (dis ? " off" : ""), null, text);
       b.setAttribute("aria-pressed", !!on);
@@ -119,7 +123,7 @@ window.Settings = (() => {
     b.onclick = () => { av = av ? null : { q: "", found: [] }; api.host.draw(); };
     layer.append(b);
     if (!av) return;
-    const find = el("input", "find", { left: px(x + d + 14), top: px(y - 4), width: "260px", height: "44px", fontSize: "28px" });
+    const find = el("input", "find", { left: px(x + d + 14), top: px(y - 4), width: "220px", height: "44px", fontSize: "28px" });
     find.setAttribute("aria-label", "Card name");
     find.setAttribute("autocomplete", "off");
     find.spellcheck = false;
@@ -165,18 +169,10 @@ window.Settings = (() => {
     return b;
   }
 
-  // the skins there are, side by side, each in the colours it says it has; the one in use is lit. More than three go
-  // in rows of three, set about the middle of where one row would be
+  // the skins there are, three to a row, each in the colours it says it has; the one in use is lit
   function skins(layer, x, y, w, h, font) {
-    const all = window.Skins.list, now = window.Skins.id;
-    const many = all.length > 3;
-    const rows = many ? Math.ceil(all.length / 3) : 1;
-    const wide = many ? w : Math.min(w, Math.floor((all.length > 2 ? 3 * w : 4 * w) / all.length - 12));
-    const tall = many ? Math.round(h * 0.66) : h;
-    const top = y - Math.floor((rows * (tall + 8) - 8 - h) / 2);
-    all.forEach((k, i) => {
-      const at = many ? [i % 3, Math.floor(i / 3)] : [i, 0];
-      const b = box(layer, x + at[0] * (wide + 8), top + at[1] * (tall + 8), wide, tall, { on: k.id === now, label: `${k.name} skin`, text: k.name, size: many || wide < w ? Math.round(font * 0.7) : font, click: () => change({ skin: k.id }) });
+    window.Skins.list.forEach((k, i) => {
+      const b = box(layer, x + (i % 3) * (w + 8), y + Math.floor(i / 3) * (h + 8), w, h, { on: k.id === window.Skins.id, label: `${k.name} skin`, text: k.name, size: font, click: () => change({ skin: k.id }) });
       Object.assign(b.style, k.look);
     });
   }
@@ -197,6 +193,8 @@ window.Settings = (() => {
   // a stud: a hole in the steel, or a drop of molten metal in it where play stops
   const stud = (on, d) => el("span", "stud" + (on ? " on" : ""), { width: px(d), height: px(d) });
 
+  const STOPS = "play stops at the steps you choose, so that you can act";
+
   // the twelve steps of a turn by name, as two lines of choices, each molten when it is a stop: click to toggle
   function stopNames(layer, x, y, key, label, who, lw) {
     const set = api.state.settings[key];
@@ -216,7 +214,10 @@ window.Settings = (() => {
       }
       layer.append(r);
     });
-    layer.append(el("span", "slabel", { left: px(x), top: px(y) }, label));
+    // one label for both lines, half way between them
+    const l = el("span", "slabel two", { left: px(x), top: px(y + 20) });
+    l.append(el("span", null, null, "stops on"), el("span", null, null, label));
+    layer.append(l);
   }
 
   // the path of a folder as a few words: the home folder is ~, and the middle is left out
@@ -272,21 +273,21 @@ window.Settings = (() => {
     name.value = s.name;
     name.onchange = () => change({ name: name.value.trim() || "You" });
     layer.append(name);
-    layer.append(el("span", "slabel", { left: "44px", top: "246px" }, "avatar"));
-    avatarPicker(layer, 164, 232, 52);
-    layer.append(el("span", "slabel", { left: "44px", top: "326px" }, "skin"));
-    skins(layer, 164, 306, 96, 62, 24);
+    layer.append(el("span", "slabel", { left: "44px", top: "230px" }, "avatar"));
+    avatarPicker(layer, 130, 226, 52);
+    layer.append(el("span", "slabel", { left: "44px", top: "278px" }, "skin"));
+    skins(layer, 44, 320, 120, 40, 18);
 
     // opponents and decks
     title(layer, "Opponents", 510, 26);
-    row(layer, "pace", 510, 134, 110, pick(["at once", "quick", "slow"], s.pace, "pace"));
-    row(layer, "planning", 510, 180, 110, [["on", s.planning !== false, () => change({ planning: true })], ["off", s.planning === false, () => change({ planning: false })]], small("plans its turn meanwhile"));
-    title(layer, "Decks", 510, 240);
+    row(layer, "pace", 510, 88, 110, pick(["at once", "quick", "slow"], s.pace, "pace"));
+    row(layer, "planning", 510, 134, 110, [["on", s.planning !== false, () => change({ planning: true })], ["off", s.planning === false, () => change({ planning: false })]], small("plans its turn meanwhile"));
+    title(layer, "Decks", 510, 206);
     const own = el("span", "spath", null, shorten(cat?.own));
     own.title = cat?.own ?? "";
-    row(layer, "yours", 510, 302, 110, [], [own, moveButton()]);
-    row(layer, "Forge's", 510, 348, 110, [["listed", s.forge_decks, () => change({ forge_decks: true })], ["hidden", !s.forge_decks, () => change({ forge_decks: false })]], small("only read"));
-    row(layer, "illegal", 510, 394, 110, [["can't play", !s.illegal_play, () => change({ illegal_play: false })], ["may play", s.illegal_play, () => change({ illegal_play: true })]]);
+    row(layer, "yours", 510, 268, 110, [], [own, moveButton()]);
+    row(layer, "Forge's", 510, 314, 110, [["listed", s.forge_decks, () => change({ forge_decks: true })], ["hidden", !s.forge_decks, () => change({ forge_decks: false })]], small("only read"));
+    row(layer, "illegal", 510, 360, 110, [["can't play", !s.illegal_play, () => change({ illegal_play: false })], ["may play", s.illegal_play, () => change({ illegal_play: true })]]);
 
     // cards
     title(layer, "Cards", 1012, 26);
@@ -300,10 +301,10 @@ window.Settings = (() => {
     row(layer, "updates", 1012, 338, 120, [["by itself", s.auto_update !== false, () => change({ auto_update: true })], ["never", s.auto_update === false, () => change({ auto_update: false })]]);
 
     // playing: the default stops by name, then how priority passes
-    head(layer, "Playing", 40, 482, () => { api.state.screen = "settings-playing"; api.host.draw(); });
+    head(layer, "Playing", 40, 482, () => { api.state.screen = "settings-playing"; api.host.draw(); }, STOPS);
     stopNames(layer, 40, 540, "stops_yours", "your turns", "your turns", 130);
     stopNames(layer, 40, 640, "stops_theirs", "their turns", "your opponents' turns", 130);
-    priority(layer, 40, 744, 520, 744, 160, 140);
+    priority(layer, 40, 744, 520, 744, 180, 140);
     row(layer, "keys", 520, 886, 140, [], keyPreview());
 
     // the table
@@ -364,9 +365,9 @@ window.Settings = (() => {
     row(layer, "passing a spell", x2, y2, lw2, [["ask first", s.ask_pass, () => change({ ask_pass: true })], ["just pass", !s.ask_pass, () => change({ ask_pass: false })]]);
     // only on the Playing page, where there is room beside the first column
     const stackStop = s.stack_stop !== false;
-    if (full) row(layer, "their spells", x + 380, y, 140, [["stop", stackStop, () => change({ stack_stop: true })], ["pass", !stackStop, () => change({ stack_stop: false })]]);
+    if (full) row(layer, "their spells", x + 405, y, 140, [["stop", stackStop, () => change({ stack_stop: true })], ["pass", !stackStop, () => change({ stack_stop: false })]]);
     const byHand = s.pay_by_hand !== false;
-    if (full) row(layer, "paying mana", x + 380, y + 46, 140, [["tap", byHand, () => change({ pay_by_hand: true })], ["auto", !byHand, () => change({ pay_by_hand: false })]]);
+    if (full) row(layer, "paying mana", x + 405, y + 46, 140, [["tap", byHand, () => change({ pay_by_hand: true })], ["auto", !byHand, () => change({ pay_by_hand: false })]]);
     row(layer, "try first", x2, y2 + 46, lw2, [["yes", s.try_first, () => change({ try_first: true })], ["no", !s.try_first, () => change({ try_first: false })]]);
     const rule = ["london", "vancouver", "paris", "original", "houston"].includes(s.mulligan) ? s.mulligan : "london";
     row(layer, "mulligan", x2, y2 + 92, lw2, pick(["london", "vancouver", "paris", "original", "houston"].map((m) => [m, m[0].toUpperCase() + m.slice(1)]), rule, "mulligan"));
@@ -421,6 +422,7 @@ window.Settings = (() => {
       white: hot.map((p) => between(p, p[0][0] + 14, p[p.length - 1][0] - 14)),
     });
     layer.append(el("h1", "engraved screen-title", { left: "40px", top: "26px" }, "Playing"));
+    layer.append(el("span", "snote", { left: "44px", top: "96px" }, STOPS));
     layer.append(...made.children);
     const rot = lean(56);
     layer.append(el("div", "turnword mine", { left: "30px", top: px(yAt(A, 30) - 58), transform: `rotate(${rot}deg)` }, "Your turns"));
@@ -492,7 +494,7 @@ window.Settings = (() => {
     row(layer, "moves", 790, 470, 120, pick(["at once", "quick", "slow"], s.moves, "moves"));
     row(layer, "log", 790, 516, 120, pick(["hidden", "beside"], s.log, "log"));
     layer.append(el("span", "slabel", { left: "790px", top: "696px" }, "skin"));
-    skins(layer, 910, 676, 150, 94, 32);
+    skins(layer, 910, 657, 150, 62, 22);
     layer.append(api.button("Back", 24, 838, "corner", () => { api.state.screen = "settings"; api.host.draw(); }));
   }
 
