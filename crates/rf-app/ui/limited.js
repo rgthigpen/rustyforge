@@ -98,19 +98,31 @@ window.Limited = (() => {
   // what the app said of it last (the `limited` event), and whether its screen is being fetched
   let live = null;
   let following = false;
+  let stale = false;
 
   // to the screen of the event as it is now: the draft, the deck or the rounds
   function follow(h) {
     host = h;
-    if (!live || following) return;
+    if (!live) return;
+    // it changed while its screen was fetched: fetched again
+    if (following) { stale = true; return; }
     following = true;
+    stale = false;
     host.invoke("limited_open", { id: live.id }).then((view) => {
       following = false;
       if (!live) return;
+      if (stale) { follow(host); return; }
       host.ui.screen = "main";
       if (view.phase !== "draft" && view.phase !== "build") window.Menus.state.screen = "limited";
       go(view);
     }).catch((e) => { following = false; m.status = String(e); host.draw(); });
+  }
+
+  // what is in front of you, as it is now. Answers can overtake each other: only the last one asked for counts
+  let asked = 0;
+  function look(id) {
+    const n = ++asked;
+    host.invoke("limited_open", { id }).then((view) => { if (n === asked) window.Decks.pushed(view); }).catch(() => {});
   }
 
   // out of the event, asked first: it is out of the room
@@ -154,7 +166,7 @@ window.Limited = (() => {
       case "table":
         if (!p.playing && !h.ui.board && !h.ui.over) { h.ui.screen = "main"; toRounds(h, p.id); } else h.draw();
         break;
-      case "deck": host.invoke("limited_open", { id: p.id }).then((view) => window.Decks.pushed(view)).catch(() => {}); break;
+      case "deck": look(p.id); break;
       case "rounds": updated(); break;
       case "follow": follow(h); break;
       default: break;
@@ -166,7 +178,7 @@ window.Limited = (() => {
   // an event as the app says it is: its draft, its deck, or its rounds
   function go(view) {
     m.status = "";
-    if (view.phase === "draft") window.Decks.openDraft(host, view, { over: go, leave: back });
+    if (view.phase === "draft") window.Decks.openDraft(host, view, { over: go, leave: back, again: () => look(view.id) });
     else if (view.phase === "build") build(view.id, false);
     else showRounds(view);
   }
@@ -214,7 +226,8 @@ window.Limited = (() => {
   // the app says a match between computers is in
   function updated() {
     if (!host || window.Menus.state.screen !== "limited" || m.screen !== "rounds" || !m.rounds) return;
-    host.invoke("limited_rounds", { id: m.rounds.id }).then((view) => { m.rounds = view; if (m.screen === "rounds" && window.Menus.state.screen === "limited") host.draw(); }).catch(() => {});
+    const n = ++asked;
+    host.invoke("limited_rounds", { id: m.rounds.id }).then((view) => { if (n !== asked) return; m.rounds = view; if (m.screen === "rounds" && window.Menus.state.screen === "limited") host.draw(); }).catch(() => {});
   }
 
   // ---- small pieces ------------------------------------------------------------------------------------------------

@@ -112,14 +112,36 @@ pub fn next_round(drafters: usize, rounds: &[PodRound]) -> PodRound {
     seat_tables(&order)
 }
 
-/// The next round of an event with friends: the people sit together as far as the tables allow, then by points. Who
-/// left does not sit (`playing`); `computer` says which of all seats are computers.
+/// The next round of an event with friends: the people sit together as far as the tables allow, by points, and nobody
+/// sits alone among computers if two or more play. Who left does not sit (`playing`); `computer` says which of all
+/// seats are computers.
 pub fn people_first(playing: &[usize], computer: &[bool], rounds: &[PodRound]) -> PodRound {
-    let mut order: Vec<usize> =
-        standings(computer.len(), rounds).into_iter().map(|s| s.seat).filter(|s| playing.contains(s)).collect();
-    // a sort that keeps the order of the points among the people and among the computers
-    order.sort_by_key(|s| computer[*s]);
-    seat_tables(&order)
+    let order = standings(computer.len(), rounds).into_iter().map(|s| s.seat).filter(|s| playing.contains(s));
+    let (computers, people): (Vec<usize>, Vec<usize>) = order.partition(|s| computer[*s]);
+    let sizes = split(playing.len());
+    // how many people sit at each table: full ones first, and then somebody moves over to whoever is left alone
+    let mut left = people.len();
+    let mut seated: Vec<usize> = sizes
+        .iter()
+        .map(|size| {
+            let n = left.min(*size);
+            left -= n;
+            n
+        })
+        .collect();
+    for i in 1..seated.len() {
+        if seated[i] == 1 && seated[i - 1] > 2 {
+            seated[i - 1] -= 1;
+            seated[i] += 1;
+        }
+    }
+    let (mut people, mut computers) = (people.into_iter(), computers.into_iter());
+    let tables = sizes
+        .iter()
+        .zip(seated)
+        .map(|(size, n)| Table::new(people.by_ref().take(n).chain(computers.by_ref().take(size - n)).collect()))
+        .collect();
+    PodRound { tables }
 }
 
 /// The points of each player of a game from when they lost: `None` is a player who has not. A player has a point for

@@ -2354,12 +2354,15 @@ window.Decks = (() => {
       const to = nodes.deck.querySelector(`:scope > .card[data-k="main|${c.name.replace(/"/g, '\\"')}"]`);
       if (to) M.flight(from, at, M.place(to), { time: 200 });
     }
-    host.invoke("limited_pick", { id: l.id, index: c.i }).then((next) => {
+    const seen = ev.picks.length - 1;
+    host.invoke("limited_pick", { id: l.id, index: c.i, seen }).then((next) => {
       l.busy = false;
       if (s.lim !== l) return;
       if (next.phase === "draft") acceptPack(next); else l.api.over(next);
+      // something came while this pick was on its way: how it is now
+      if (l.missed) { l.missed = false; l.api.again?.(); }
     }).catch((e) => {
-      l.busy = false;
+      l.busy = l.missed = false;
       s.status = String(e);
       host.invoke("limited_open", { id: l.id }).then((v) => { if (s.lim === l && v.phase === "draft") acceptPack(v); }).catch(() => {});
     });
@@ -2398,8 +2401,8 @@ window.Decks = (() => {
     const l = s.lim;
     if (!l || l.id !== view.id) return;
     if (l.kind === "draft") {
-      // a pick on its way is answered by itself
-      if (l.busy) return;
+      // a pick on its way is answered first
+      if (l.busy) { l.missed = true; return; }
       if (view.phase !== "draft") { l.api.over(view); return; }
       if (view.picks.length < l.ev.picks.length) return;
       if (view.picks.length !== l.ev.picks.length || view.pack.length !== l.ev.pack.length) {

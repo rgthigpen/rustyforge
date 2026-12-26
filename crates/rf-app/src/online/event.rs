@@ -88,6 +88,9 @@ pub struct OnlineEvent {
     land_set: Option<String>,
     rounds: Vec<Round>,
     pods: Vec<PodRound>,
+    /// The commander or two of every seat as they are at the tables of this round: one that is changed for the next
+    /// round is nobody else's to know until it begins.
+    shown: Vec<Vec<Card>>,
     /// The matches of this round that are not over: the room's number, and which pairing or table.
     live: Vec<(u32, usize)>,
     /// The kind of the product's pack, as the room's screen draws it.
@@ -199,6 +202,7 @@ impl OnlineEvent {
         self.draft = draft;
         self.rounds.clear();
         self.pods.clear();
+        self.shown.clear();
         self.live.clear();
         self.stage = Some(if self.spec.draft { Stage::Draft } else { Stage::Build });
         Ok(())
@@ -422,6 +426,7 @@ impl OnlineEvent {
         let mut plans = Vec::new();
         self.live.clear();
         if self.commander {
+            self.shown = self.seats.iter().map(|s| s.own.seats[0].deck.commanders.clone()).collect();
             let mut round = pods::people_first(&playing, &computers, &self.pods);
             for (i, t) in round.tables.iter_mut().enumerate() {
                 if t.seats.len() < 2 {
@@ -554,7 +559,7 @@ impl OnlineEvent {
             table.rounds = self.rounds.clone();
             table.pods = self.pods.clone();
             if self.commander {
-                table.commanders = self.seats.iter().map(|s| s.own.seats[0].deck.commanders.clone()).collect();
+                table.commanders = self.shown.clone();
             }
             for (id, _) in &self.live {
                 let Some((_, seats, games)) = wins.iter().find(|w| w.0 == *id) else { continue };
@@ -589,11 +594,7 @@ impl OnlineEvent {
     fn truth(&self, seat: usize) -> Truth {
         let own = &self.seats[seat].own.seats[0];
         let view = self.draft.as_ref().and_then(|d| d.view(seat).ok());
-        let public = if self.played() > 0 && self.commander {
-            self.seats.iter().flat_map(|s| s.own.seats[0].deck.commanders.clone()).collect()
-        } else {
-            Vec::new()
-        };
+        let public = self.shown.concat();
         match view {
             Some(v) => Truth { pack: v.pack, pool: v.picks, public },
             None => Truth { pack: Vec::new(), pool: own.pool.clone(), public },
@@ -663,6 +664,7 @@ impl Room {
             land_set: None,
             rounds: Vec::new(),
             pods: Vec::new(),
+            shown: Vec::new(),
             live: Vec::new(),
             pack,
         }));

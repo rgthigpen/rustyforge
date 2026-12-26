@@ -287,10 +287,11 @@ impl Screens<'_> {
         Ok(self.view(&self.inbox.of(id)?))
     }
 
-    /// `limited_pick`: a pick that comes too late is not an error, and is answered with what is there now.
-    pub fn pick(&self, id: &str, index: usize) -> Result<Value, String> {
-        let s = self.inbox.of(id)?;
-        let pick = u32::try_from(s.pool.len()).unwrap_or(u32::MAX);
+    /// `limited_pick`: a pick that comes too late is not an error, and is answered with what is there now. `seen` is how
+    /// many cards the person had on the screen where they clicked: the pack may have changed since.
+    pub fn pick(&self, id: &str, index: usize, seen: usize) -> Result<Value, String> {
+        self.inbox.of(id)?;
+        let pick = u32::try_from(seen).unwrap_or(u32::MAX);
         let index = u32::try_from(index).unwrap_or(u32::MAX);
         Ok(self.view(&self.act(Act::Pick { pick, index })?))
     }

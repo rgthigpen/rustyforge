@@ -303,7 +303,7 @@ impl Robot {
         }
         let at = self.rng.below(n);
         let id = event_client::id_of(&s);
-        self.screens(|x| x.pick(&id, at)).expect("a pick");
+        self.screens(|x| x.pick(&id, at, s.pool.len())).expect("a pick");
         true
     }
 
@@ -675,6 +675,37 @@ fn a_commander_draft_of_six_plays_at_tables() {
     let computer: Vec<bool> = party.robots[0].now().people.iter().map(|p| p.computer).collect();
     let sizes: Vec<usize> = pods[0].tables.iter().map(|t| t.seats.iter().filter(|s| !computer[**s]).count()).collect();
     assert_eq!(sizes, [3, 2]);
+    // a commander that is changed for the next round is nobody else's to know before it begins
+    let you = party.robots[0].me();
+    party.go(600, "their own game", |p| !event_client::playing(&p.robots[0].now()));
+    party.robots[0].holds(true);
+    let named = |cards: &[Card]| cards.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
+    let old = named(&party.robots[0].now().deck_commanders);
+    let pool = party.robots[0].now().pool;
+    let r = &party.robots[0];
+    let id = r.id();
+    let changed = base.limited.commander_choices(&pool).leaders.iter().any(|other| {
+        if old.contains(&other.card.name) {
+            return false;
+        }
+        let deck = r.screens(|x| x.suggest(&id)).expect("a deck");
+        let led = r.screens(|x| x.lead(&id, &other.card.name, Some(&deck))).expect("another leads");
+        let led: rf_app::builder::Draft = serde_json::from_value(led).expect("a deck");
+        r.screens(|x| x.save_deck(&id, &led)).expect("saved");
+        r.screens(|x| x.build(&id)).expect("the deck");
+        named(&r.now().deck_commanders) != old
+    });
+    assert!(changed, "a pool of three packs has another commander");
+    let new = named(&party.robots[0].now().deck_commanders);
+    std::thread::sleep(Duration::from_millis(600));
+    for r in &party.robots {
+        assert_eq!(named(&r.now().table.commanders[you]), old, "{}", r.me());
+    }
+    let deck = party.robots[0].screens(|x| x.suggest(&id)).expect("a deck round the new one");
+    party.robots[0].screens(|x| x.ready(&id, &deck)).expect("ready with it");
+    party.robots[0].holds(false);
+    party.go(900, "the second round", |p| p.played() == 2);
+    assert!(party.wait(10, |p| p.robots.iter().all(|r| named(&r.now().table.commanders[you]) == new)), "{new:?}");
     party.go(1500, "the end", |p| p.everybody_sees(Stage::Over));
     party.results_fit();
     party.sound();
@@ -829,6 +860,10 @@ fn with_a_time_limit_the_game_picks_for_who_does_not() {
     r.client.send(&ToHost::Event { seq, act: Act::Pick { pick: before as u32, index: 0 } });
     let after = r.inbox.answered(seq).expect("an answer");
     assert_eq!(after.pool.len(), got);
+    // the same from a window that still shows the old pack
+    let id = r.id();
+    r.screens(|x| x.pick(&id, 0, before)).expect("no error");
+    assert_eq!(r.now().pool.len(), got);
     assert!(party.server.lock().people() == 3);
     // and the draft ends without the two
     party.draft_out(120);
@@ -1234,4 +1269,15 @@ fn people_sit_at_the_same_table_of_a_commander_draft() {
     let next = pods::people_first(&[0, 1, 2, 3, 5], &computer, std::slice::from_ref(&first));
     assert_eq!(next.tables.iter().map(|t| t.seats.len()).collect::<Vec<_>>(), [3, 2]);
     assert_eq!(people(&next.tables[0]), 2);
+    // nobody sits alone among computers, however many people and seats there are
+    for seats in 2..=8 {
+        for n in 2..=seats {
+            let computer: Vec<bool> = (0..seats).map(|i| i >= n).collect();
+            let round = pods::people_first(&(0..seats).collect::<Vec<_>>(), &computer, &[]);
+            let at: Vec<usize> =
+                round.tables.iter().map(|t| t.seats.iter().filter(|s| !computer[**s]).count()).collect();
+            assert!(at.iter().sum::<usize>() == n && !at.contains(&1), "{n} of {seats}: {at:?}");
+            assert_eq!(round.tables.iter().map(|t| t.seats.len()).collect::<Vec<_>>(), pods::split(seats));
+        }
+    }
 }

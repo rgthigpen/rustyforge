@@ -1194,9 +1194,15 @@ fn limited_open(app: AppHandle, table: State<'_, Table>, id: String) -> Result<V
 }
 
 #[tauri::command(async)]
-fn limited_pick(app: AppHandle, table: State<'_, Table>, id: String, index: usize) -> Result<Value, String> {
+fn limited_pick(
+    app: AppHandle,
+    table: State<'_, Table>,
+    id: String,
+    index: usize,
+    seen: usize,
+) -> Result<Value, String> {
     if event_client::is_online(&id) {
-        return with_friends(&app, &table, |s| s.pick(&id, index));
+        return with_friends(&app, &table, |s| s.pick(&id, index, seen));
     }
     hub(&app, &table)?.pick(&id, index)
 }
