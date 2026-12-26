@@ -322,7 +322,7 @@ impl Hub {
     }
 
     /// What a draft or a sealed pool of `product` opens, and for how many of the `pod` that were asked for.
-    pub(crate) fn opening(
+    pub fn opening(
         &self,
         draft: bool,
         product_id: &str,

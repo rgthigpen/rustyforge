@@ -21,6 +21,9 @@ use rf_app::limited::hub::Hub;
 use rf_app::limited::pods;
 use rf_app::online::chance;
 use rf_app::online::client::{self, Client, Event};
+use rf_app::online::event;
+use rf_app::online::event_client::{self, Inbox, Screens};
+use rf_app::online::proto::ToHost;
 use rf_app::online::rejoin;
 use rf_app::online::room::{Config, Server};
 use rf_app::online::runner::{self, Entry, Person, Plan, Who};
@@ -58,6 +61,8 @@ struct Table {
     /// The last state of the room, and what is kept for going back to it.
     room: Arc<Mutex<Option<Value>>>,
     saved: Arc<Mutex<Option<rejoin::Saved>>>,
+    /// What the host of a draft or sealed event with friends said last.
+    event: Arc<Inbox>,
     /// What the player at this window was told of the log of the game here, which stays until the next game begins.
     book: Arc<Mutex<Arc<Book>>>,
 }
@@ -204,6 +209,7 @@ fn catalog(table: State<'_, Table>) -> Result<Value, String> {
     out["version"] = json!(env!("CARGO_PKG_VERSION"));
     let file = setup::setup_file();
     out["setup"] = if file.exists() { json!(setup::load::<Setup>(&file)) } else { json!(Setup::default()) };
+    out["draftOnline"] = json!(true);
     out["own"] = json!(world.folders.own().display().to_string());
     out["forge"] = json!(world.folders.forge_user.as_ref().map(|p| p.display().to_string()));
     Ok(out)
@@ -508,7 +514,11 @@ fn undo_vote(table: State<'_, Table>, allow: bool) -> Result<bool, String> {
 #[tauri::command]
 fn game_log(table: State<'_, Table>, from: u32) -> Result<Option<Value>, String> {
     if let Some(j) = table.joined.lock().map_err(error)?.as_ref() {
-        return if j.client.log(from) { Ok(None) } else { Err("The host can't be reached.".to_owned()) };
+        let sent = match table.event.watching() {
+            Some((id, _)) => j.client.watched_log(id, from),
+            None => j.client.log(from),
+        };
+        return if sent { Ok(None) } else { Err("The host can't be reached.".to_owned()) };
     }
     let book = Arc::clone(&*table.book.lock().map_err(error)?);
     Ok(Some(book.chunk(from as usize)))
@@ -539,6 +549,7 @@ fn leave(table: State<'_, Table>) {
             *s = None;
         }
         j.client.leave();
+        table.event.clear();
     }
     if let Some(running) = table.game.lock().ok().and_then(|mut g| g.take()) {
         running.stop.store(true, Ordering::SeqCst);
@@ -605,7 +616,11 @@ fn page_gets(app: &AppHandle, asked: &Arc<Mutex<Option<Value>>>, ctx: &Ctx, ev: 
             keep(json!({ "watch": w }));
             let _ = app.emit("watch", w);
         }
-        Event::Over(o) => {
+        Event::Over(mut o) => {
+            // a match of a draft or sealed event leads back to its rounds
+            if let Some(state) = app.state::<Table>().event.state() {
+                o["match"]["limited"] = json!(event_client::id_of(&state));
+            }
             keep(json!({ "over": o["text"], "won": o["won"], "board": o["view"], "match": o["match"] }));
             let _ =
                 app.emit("over", json!({ "text": o["text"], "won": o["won"], "view": o["view"], "match": o["match"] }));
@@ -646,10 +661,46 @@ fn page_gets(app: &AppHandle, asked: &Arc<Mutex<Option<Value>>>, ctx: &Ctx, ev: 
             let _ = app.emit("matches", m);
         }
         Event::Spectating { id, on, why } => {
+            let table = app.state::<Table>();
+            // the watched match of an event is over: back to the rounds
+            if !on
+                && table.event.watching().is_some_and(|w| w.0 == id)
+                && table.event.unwatched()
+                && let Some(state) = table.event.state()
+            {
+                if let Ok(mut a) = asked.lock() {
+                    *a = None;
+                }
+                let over = json!({ "online": true, "id": event_client::id_of(&state), "watch_over": true });
+                let _ = app.emit("limited", over);
+            }
             let _ = app.emit("spectating", json!({ "id": id, "on": on, "why": why }));
         }
         Event::Spectated(v) => {
-            let _ = app.emit("spectated", v);
+            let table = app.state::<Table>();
+            match (table.event.watching(), table.event.state()) {
+                (Some((id, seat)), Some(state)) if v["id"].as_u64() == Some(u64::from(id)) => {
+                    let w = json!({
+                        "board": event_client::watched_board(&state, seat, &v), "waiting": v["waiting"],
+                        "away": v["away"], "watching": { "id": event_client::id_of(&state) },
+                    });
+                    keep(json!({ "watch": w }));
+                    let _ = app.emit("watch", w);
+                }
+                _ => {
+                    let _ = app.emit("spectated", v);
+                }
+            }
+        }
+        Event::Limited(state) => {
+            let push = app.state::<Table>().event.receive(*state);
+            // the question of the match before is not to come back with a reload
+            if push["begins"] == true
+                && let Ok(mut a) = asked.lock()
+            {
+                *a = None;
+            }
+            let _ = app.emit("limited", push);
         }
         Event::Audience(n) => {
             let _ = app.emit("audience", n);
@@ -662,6 +713,7 @@ fn page_gets(app: &AppHandle, asked: &Arc<Mutex<Option<Value>>>, ctx: &Ctx, ev: 
         }
         Event::Gone(why) | Event::Closed(why) => {
             let table = app.state::<Table>();
+            table.event.close();
             let name = table.saved.lock().ok().and_then(|s| s.as_ref().map(|s| s.table.clone())).unwrap_or_default();
             forget_table(app);
             let _ = app.emit("gone", json!({ "why": why, "table": name }));
@@ -735,6 +787,7 @@ fn client_of(
     if let Ok(mut r) = table.room.lock() {
         *r = None;
     }
+    table.event.clear();
     let (pages, asked) = (app.clone(), Arc::clone(&table.asked));
     Client::start_as(link, token, move |ev, _| page_gets(&pages, &asked, &ctx, ev))
         .ok_or_else(|| "No connection".to_owned())
@@ -838,6 +891,107 @@ fn online_host(
     Ok(code)
 }
 
+/// Opens a room for a draft or a sealed event of `pod` seats, and sits down in it. The code comes with it.
+#[tauri::command(async)]
+fn online_host_limited(
+    app: AppHandle,
+    table: State<'_, Table>,
+    draft: bool,
+    product: String,
+    packs: Option<Vec<Option<String>>>,
+    pod: usize,
+) -> Result<String, String> {
+    leave(table.clone());
+    let world = world(&table)?;
+    let settings: Settings = setup::load(&setup::settings_file());
+    world.apply(&settings);
+    let hub = hub(&app, &table)?;
+    let (product, plan, pod) = hub.opening(draft, &product, packs.as_deref(), pod, fresh_seed())?;
+    let cfg = Config {
+        kind: Kind::Duel,
+        format: "Any".to_owned(),
+        games: 3,
+        planechase: false.into(),
+        people: 2,
+        computers: Vec::new(),
+        settings: settings.clone(),
+        spy: None,
+        key: None,
+    };
+    let net = client::open_host(pod - 1, false)?;
+    let server = Server::start(world, Some(net), cfg, None)?;
+    let spec = event::Spec { draft, product, plan, pick_seconds: 0 };
+    server.lock().host_event(Arc::clone(&hub.limited), spec, pod)?;
+    let code = server.code().unwrap_or_default();
+    let link = server.join_host(&name_of(&settings));
+    let ctx = Ctx { host: true, code: code.clone() };
+    let c = client_of(&app, &table, link, None, ctx)?;
+    *table.joined.lock().map_err(error)? = Some(Joined { client: c, server: Some(server) });
+    Ok(code)
+}
+
+/// The time for a pick of the draft that is about to start, in seconds; 0 for none.
+#[tauri::command]
+fn room_pick_time(table: State<'_, Table>, seconds: u64) -> Result<(), String> {
+    if !event::PICK_TIMES.contains(&seconds) {
+        return Err("No such time.".into());
+    }
+    hosting(&table, |r| r.set_pick_time(seconds))
+}
+
+/// Answers a command of a draft or sealed event with friends (`online/event_client.rs`).
+fn with_friends<T>(app: &AppHandle, table: &Table, f: impl FnOnce(&Screens) -> Result<T, String>) -> Result<T, String> {
+    let hub = hub(app, table)?;
+    // the room is not held while the host's answer is waited for
+    let send = |m: &ToHost| table.joined.lock().is_ok_and(|j| j.as_ref().is_some_and(|j| j.client.send(m)));
+    f(&Screens { hub: &hub, inbox: &table.event, send: &send })
+}
+
+/// Takes the deck back from being ready (events with friends).
+#[tauri::command(async)]
+fn limited_unready(app: AppHandle, table: State<'_, Table>, id: String) -> Result<Value, String> {
+    with_friends(&app, &table, |s| s.unready(&id))
+}
+
+/// The host takes somebody who is away out of the event: their seat of the event's table.
+#[tauri::command]
+fn limited_remove(table: State<'_, Table>, id: String, seat: usize) -> Result<(), String> {
+    table.event.of(&id)?;
+    hosting(&table, |r| r.remove_event_person(seat))
+}
+
+/// Watches the match or table that the seat `a` plays, with their side at the bottom.
+#[tauri::command(async)]
+fn limited_watch(app: AppHandle, table: State<'_, Table>, id: String, a: usize) -> Result<(), String> {
+    with_friends(&app, &table, |s| s.watch(&id, a))
+}
+
+#[tauri::command(async)]
+fn limited_unwatch(app: AppHandle, table: State<'_, Table>) -> Result<(), String> {
+    if let Ok(mut asked) = table.asked.lock() {
+        *asked = None;
+    }
+    with_friends(&app, &table, |s| {
+        s.unwatch();
+        Ok(())
+    })
+}
+
+/// Where the event with friends is, for a page that was reloaded: as the `limited` event says it.
+#[tauri::command]
+fn limited_current(table: State<'_, Table>) -> Option<Value> {
+    let s = table.event.state()?;
+    let phase = match s.stage {
+        rf_app::online::event_msg::Stage::Draft => "draft",
+        rf_app::online::event_msg::Stage::Build => "build",
+        rf_app::online::event_msg::Stage::Rounds => "rounds",
+        rf_app::online::event_msg::Stage::Over => "over",
+    };
+    Some(json!({
+        "online": true, "id": event_client::id_of(&s), "phase": phase, "playing": event_client::playing(&s),
+    }))
+}
+
 /// The deck of this window's player for the room, from the page's setup: the room judges it and says so (`verdict`).
 #[tauri::command(async)]
 fn online_deck(
@@ -868,7 +1022,13 @@ fn online_ready(table: State<'_, Table>, ready: bool) -> Result<(), String> {
 /// The room's last state, for a page that was reloaded.
 #[tauri::command]
 fn room_state(table: State<'_, Table>) -> Option<Value> {
-    table.room.lock().ok()?.clone()
+    let mut view = table.room.lock().ok()?.clone()?;
+    let joined = table.joined.lock().ok()?;
+    let server = joined.as_ref()?.server.as_ref();
+    view["host"] = json!(server.is_some());
+    view["code"] = json!(server.and_then(Server::code));
+    view["table"] = json!(table.saved.lock().ok()?.as_ref().map(|s| s.table.clone()));
+    Some(view)
 }
 
 /// Runs what the host's window may do to its room. A guest's window has no room of its own, so it can do none of it.
@@ -1027,39 +1187,61 @@ fn limited_start(
 /// An event as it is: its draft, deck or rounds.
 #[tauri::command(async)]
 fn limited_open(app: AppHandle, table: State<'_, Table>, id: String) -> Result<Value, String> {
+    if event_client::is_online(&id) {
+        return with_friends(&app, &table, |s| s.open(&id));
+    }
     hub(&app, &table)?.open(&id)
 }
 
 #[tauri::command(async)]
 fn limited_pick(app: AppHandle, table: State<'_, Table>, id: String, index: usize) -> Result<Value, String> {
+    if event_client::is_online(&id) {
+        return with_friends(&app, &table, |s| s.pick(&id, index));
+    }
     hub(&app, &table)?.pick(&id, index)
 }
 
 #[tauri::command(async)]
 fn limited_delete(app: AppHandle, table: State<'_, Table>, id: String) -> Result<(), String> {
+    // nothing of an event with friends is written down
+    if event_client::is_online(&id) {
+        return Ok(());
+    }
     hub(&app, &table)?.delete(&id)
 }
 
 /// The deck to build from the pool of an event.
 #[tauri::command(async)]
 fn limited_build(app: AppHandle, table: State<'_, Table>, id: String) -> Result<Value, String> {
+    if event_client::is_online(&id) {
+        return with_friends(&app, &table, |s| s.build(&id));
+    }
     hub(&app, &table)?.build(&id)
 }
 
 #[tauri::command(async)]
 fn limited_suggest(app: AppHandle, table: State<'_, Table>, id: String) -> Result<Draft, String> {
+    if event_client::is_online(&id) {
+        return with_friends(&app, &table, |s| s.suggest(&id));
+    }
     hub(&app, &table)?.suggest(&id)
 }
 
 /// Keeps the deck as it is while it is built.
 #[tauri::command(async)]
 fn limited_deck(app: AppHandle, table: State<'_, Table>, id: String, draft: Draft) -> Result<(), String> {
+    if event_client::is_online(&id) {
+        return with_friends(&app, &table, |s| s.save_deck(&id, &draft));
+    }
     hub(&app, &table)?.save_deck(&id, &draft)
 }
 
 /// The deck is chosen; the rounds begin (or go on).
 #[tauri::command(async)]
 fn limited_ready(app: AppHandle, table: State<'_, Table>, id: String, draft: Draft) -> Result<Value, String> {
+    if event_client::is_online(&id) {
+        return with_friends(&app, &table, |s| s.ready(&id, &draft));
+    }
     let view = hub(&app, &table)?.ready(&id, &draft)?;
     Ok(with_pause(&table, view))
 }
@@ -1078,6 +1260,9 @@ fn with_pause(table: &Table, mut view: Value) -> Value {
 
 #[tauri::command(async)]
 fn limited_rounds(app: AppHandle, table: State<'_, Table>, id: String) -> Result<Value, String> {
+    if event_client::is_online(&id) {
+        return with_friends(&app, &table, |s| s.rounds(&id));
+    }
     let view = hub(&app, &table)?.rounds(&id)?;
     Ok(with_pause(&table, view))
 }
@@ -1085,6 +1270,9 @@ fn limited_rounds(app: AppHandle, table: State<'_, Table>, id: String) -> Result
 /// Pairs the next round, once the other matches are in.
 #[tauri::command(async)]
 fn limited_next(app: AppHandle, table: State<'_, Table>, id: String) -> Result<Value, String> {
+    if event_client::is_online(&id) {
+        return with_friends(&app, &table, |s| s.next(&id));
+    }
     let view = hub(&app, &table)?.next_round(&id)?;
     Ok(with_pause(&table, view))
 }
@@ -1093,6 +1281,10 @@ fn limited_next(app: AppHandle, table: State<'_, Table>, id: String) -> Result<V
 /// is over leaves it at the table as any game is; a match that is not finished is played again from its start.
 #[tauri::command(async)]
 fn limited_play(app: AppHandle, table: State<'_, Table>, id: String) -> Result<(), String> {
+    // the matches of an event with friends open by themselves: there is only the way back to the table
+    if event_client::is_online(&id) {
+        return Ok(());
+    }
     leave(table.clone());
     let hub = hub(&app, &table)?;
     let world = world(&table)?;
@@ -1166,18 +1358,28 @@ fn limited_lead(
     name: String,
     deck: Option<Draft>,
 ) -> Result<Value, String> {
+    if event_client::is_online(&id) {
+        return with_friends(&app, &table, |s| s.lead(&id, &name, deck.as_ref()));
+    }
     hub(&app, &table)?.lead(&id, &name, deck.as_ref())
 }
 
 /// A deck of a Commander draft as it is checked: with its commander, their colours and what is wrong with it.
 #[tauri::command(async)]
 fn limited_check(app: AppHandle, table: State<'_, Table>, id: String, draft: Draft) -> Result<Value, String> {
+    if event_client::is_online(&id) {
+        return with_friends(&app, &table, |s| s.check(&id, &draft));
+    }
     hub(&app, &table)?.check(&id, &draft)
 }
 
 /// Saves the deck of an event among the person's own decks.
 #[tauri::command(async)]
 fn limited_keep(app: AppHandle, table: State<'_, Table>, id: String) -> Result<String, String> {
+    if event_client::is_online(&id) {
+        let deck = with_friends(&app, &table, |s| s.kept(&id))?;
+        return builder::save(&*world(&table)?, &deck);
+    }
     hub(&app, &table)?.keep(&id)
 }
 
@@ -1491,6 +1693,7 @@ fn main() {
                 room: Arc::default(),
                 saved: Arc::default(),
                 book: Arc::default(),
+                event: Arc::default(),
             });
             Ok(())
         })
@@ -1525,6 +1728,7 @@ fn main() {
             online_saved,
             online_rejoin,
             online_host,
+            online_host_limited,
             online_deck,
             online_ready,
             room_state,
@@ -1537,6 +1741,7 @@ fn main() {
             room_remove,
             room_remove_player,
             room_start,
+            room_pick_time,
             concede,
             current,
             search_cards,
@@ -1574,7 +1779,12 @@ fn main() {
             limited_concede,
             limited_keep,
             limited_lead,
-            limited_check
+            limited_check,
+            limited_unready,
+            limited_remove,
+            limited_watch,
+            limited_unwatch,
+            limited_current
         ])
         .run(context)
         .expect("the window could not be opened");

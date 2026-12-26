@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::event_msg::{DeckSent, Stack, Stage, State};
+use super::event_msg::{Act, DeckSent, Stack, Stage, State};
+use super::proto::ToHost;
 use crate::builder::Draft;
 use crate::decks::Line;
 use crate::limited::events::{Event, EventKind};
@@ -42,6 +43,8 @@ struct Held {
     seen: (u32, usize),
     /// The room is over for this person.
     closed: bool,
+    /// The match that is watched: its number in the room, and the seat of the event whose side is at the bottom.
+    watching: Option<(u32, usize)>,
 }
 
 /// The last that the host said, and those who wait for it to answer.
@@ -82,12 +85,23 @@ impl Inbox {
     pub fn clear(&self) {
         let mut held = self.held();
         (held.state, held.until, held.seq, held.seen, held.closed) = (None, None, 0, (0, 0), false);
+        held.watching = None;
         self.came.notify_all();
     }
 
     pub fn close(&self) {
         self.held().closed = true;
         self.came.notify_all();
+    }
+
+    /// The match that is watched, if one is.
+    pub fn watching(&self) -> Option<(u32, usize)> {
+        self.held().watching
+    }
+
+    /// Nothing is watched any more: whether something was.
+    pub fn unwatched(&self) -> bool {
+        self.held().watching.take().is_some()
     }
 
     pub fn state(&self) -> Option<State> {
@@ -239,6 +253,135 @@ fn me(s: &State) -> bool {
     s.people.get(s.you as usize).is_some_and(|p| p.ready)
 }
 
+/// The window's commands for an event with friends, as the person at it: what they ask is answered from what the host
+/// said, and what they do is sent with `send`. `main.rs` makes one of the joined client, the tests of a robot's.
+pub struct Screens<'a> {
+    pub hub: &'a Hub,
+    pub inbox: &'a Inbox,
+    pub send: &'a dyn Fn(&ToHost) -> bool,
+}
+
+impl Screens<'_> {
+    fn tell(&self, act: Act) -> Result<u32, String> {
+        let seq = self.inbox.next_seq();
+        if (self.send)(&ToHost::Event { seq, act }) { Ok(seq) } else { Err("The host can't be reached.".to_owned()) }
+    }
+
+    /// Sends what the person does, and waits for how the event is then.
+    fn act(&self, act: Act) -> Result<State, String> {
+        let state = self.inbox.answered(self.tell(act)?)?;
+        match &state.refused {
+            Some(why) => Err(why.clone()),
+            None => Ok(state),
+        }
+    }
+
+    fn view(&self, s: &State) -> Value {
+        open(self.hub, s, self.inbox.time_left())
+    }
+
+    /// `limited_open`.
+    pub fn open(&self, id: &str) -> Result<Value, String> {
+        Ok(self.view(&self.inbox.of(id)?))
+    }
+
+    /// `limited_pick`: a pick that comes too late is not an error, and is answered with what is there now.
+    pub fn pick(&self, id: &str, index: usize) -> Result<Value, String> {
+        let s = self.inbox.of(id)?;
+        let pick = u32::try_from(s.pool.len()).unwrap_or(u32::MAX);
+        let index = u32::try_from(index).unwrap_or(u32::MAX);
+        Ok(self.view(&self.act(Act::Pick { pick, index })?))
+    }
+
+    /// `limited_lead`: in the draft the host keeps who leads; in the deck it is part of the deck.
+    pub fn lead(&self, id: &str, name: &str, deck: Option<&Draft>) -> Result<Value, String> {
+        let s = self.inbox.of(id)?;
+        if s.stage == Stage::Draft {
+            let pick = u32::try_from(s.pool.len()).unwrap_or(u32::MAX);
+            return Ok(self.view(&self.act(Act::Lead { pick, name: name.to_owned() })?));
+        }
+        lead_in_deck(self.hub, &s, name, deck.ok_or("There is no deck")?)
+    }
+
+    /// `limited_build`: opening the deck takes the readiness back.
+    pub fn build(&self, id: &str) -> Result<Value, String> {
+        let mut s = self.inbox.of(id)?;
+        match s.stage {
+            Stage::Draft => return Err("The draft is not over.".to_owned()),
+            Stage::Over => {}
+            Stage::Build | Stage::Rounds => s = self.act(Act::Open)?,
+        }
+        Ok(build(self.hub, &s))
+    }
+
+    /// `limited_deck`: the deck as it is now, ready or not. Nothing is waited for.
+    pub fn save_deck(&self, id: &str, deck: &Draft) -> Result<(), String> {
+        let s = self.inbox.of(id)?;
+        if matches!(s.stage, Stage::Build | Stage::Rounds) && !playing(&s) {
+            self.tell(Act::Deck { deck: deck_sent(deck), ready: false })?;
+        }
+        Ok(())
+    }
+
+    /// `limited_ready`: the deck is chosen.
+    pub fn ready(&self, id: &str, deck: &Draft) -> Result<Value, String> {
+        self.inbox.of(id)?;
+        Ok(self.view(&self.act(Act::Deck { deck: deck_sent(deck), ready: true })?))
+    }
+
+    /// `limited_next`: ready with the deck as it is.
+    pub fn next(&self, id: &str) -> Result<Value, String> {
+        self.inbox.of(id)?;
+        Ok(self.view(&self.act(Act::Ready)?))
+    }
+
+    /// `limited_unready`.
+    pub fn unready(&self, id: &str) -> Result<Value, String> {
+        self.inbox.of(id)?;
+        Ok(self.view(&self.act(Act::NotReady)?))
+    }
+
+    /// `limited_rounds`.
+    pub fn rounds(&self, id: &str) -> Result<Value, String> {
+        Ok(rounds(self.hub, &self.inbox.of(id)?))
+    }
+
+    /// `limited_suggest`.
+    pub fn suggest(&self, id: &str) -> Result<Draft, String> {
+        suggest(self.hub, &self.inbox.of(id)?)
+    }
+
+    /// `limited_check`.
+    pub fn check(&self, id: &str, deck: &Draft) -> Result<Value, String> {
+        Ok(check(self.hub, &self.inbox.of(id)?, deck))
+    }
+
+    /// `limited_keep`: the deck to save among the person's own.
+    pub fn kept(&self, id: &str) -> Result<Draft, String> {
+        Ok(kept(self.hub, &self.inbox.of(id)?))
+    }
+
+    /// `limited_watch`: the match or table of the seats `a` and `b`, with the side of `a` at the bottom.
+    pub fn watch(&self, id: &str, a: usize) -> Result<(), String> {
+        let s = self.inbox.of(id)?;
+        let live = s.table.live.iter().find(|l| l.seats.iter().any(|x| *x as usize == a));
+        let live = live.ok_or("That match is over.")?;
+        self.inbox.held().watching = Some((live.id, a));
+        if (self.send)(&ToHost::Spectate { id: live.id }) {
+            Ok(())
+        } else {
+            Err("The host can't be reached.".to_owned())
+        }
+    }
+
+    /// `limited_unwatch`.
+    pub fn unwatch(&self) {
+        if self.inbox.unwatched() {
+            (self.send)(&ToHost::StopSpectating);
+        }
+    }
+}
+
 /// The event as `limited_open` answers it: the draft, the deck to build, or the rounds.
 pub fn open(hub: &Hub, s: &State, time_left: Option<u64>) -> Value {
     match s.stage {
@@ -303,8 +446,8 @@ pub fn rounds(hub: &Hub, s: &State) -> Value {
             let Some(live) = s.table.live.iter().find(|l| l.seats.first().map(|x| *x as usize) == Some(m.a)) else {
                 continue;
             };
-            for side in 0..2 {
-                m.wins[side] = live.wins.get(side).map_or(0, |w| u8::try_from(*w).unwrap_or(0));
+            for (side, wins) in m.wins.iter_mut().enumerate() {
+                *wins = live.wins.get(side).map_or(0, |w| u8::try_from(*w).unwrap_or(0));
             }
         }
     }
@@ -349,6 +492,7 @@ pub fn rounds(hub: &Hub, s: &State) -> Value {
     v["readySeats"] = json!(seats(&ready));
     v["waitingName"] = json!(late.map(|(_, p)| p.name.clone()).unwrap_or_default());
     v["playing"] = json!(playing);
+    v["people"] = people(s);
     v
 }
 

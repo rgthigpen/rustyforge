@@ -271,9 +271,9 @@ impl OnlineEvent {
             return true;
         }
         let s = &mut self.seats[seat];
-        let before = (s.own.seats[0].deck.main.clone(), s.own.seats[0].deck.commanders.clone());
+        let before = cards_of(&s.own);
         self.hub.keep_deck(&mut s.own, &deck);
-        if before != (s.own.seats[0].deck.main.clone(), s.own.seats[0].deck.commanders.clone()) {
+        if before != cards_of(&s.own) {
             s.ready = false;
         }
         if ready {
@@ -601,6 +601,16 @@ impl OnlineEvent {
     }
 }
 
+/// The cards of a deck whatever their order: only a deck that is changed takes the readiness back.
+fn cards_of(own: &Event) -> (Vec<String>, Vec<String>) {
+    let sorted = |cards: &[Card]| {
+        let mut all: Vec<String> = cards.iter().map(|c| format!("{}|{}|{}", c.name, c.set, c.number)).collect();
+        all.sort();
+        all
+    };
+    (sorted(&own.seats[0].deck.main), sorted(&own.seats[0].deck.commanders))
+}
+
 /// A deck as its builder has it, if what was sent is within the bounds.
 fn builder_deck(sent: &DeckSent) -> Option<Builder> {
     let lines = |stacks: &[Stack]| -> Option<Vec<Line>> {
@@ -724,6 +734,12 @@ impl Room {
         self.broadcast();
         self.event_step();
         Ok(())
+    }
+
+    /// The host takes the person in this seat of the event out of it.
+    pub fn remove_event_person(&mut self, seat: usize) -> Result<(), String> {
+        let room_seat = self.event.as_ref().and_then(|e| e.order.get(seat)).copied().ok_or("Nobody sits there.")?;
+        self.remove_person(room_seat)
     }
 
     /// The event's seat of this person.
