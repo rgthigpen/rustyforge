@@ -1937,7 +1937,7 @@ fn spell_costs(listed: &CardRules, rules: &CardRules, way: Way, extras: Extras, 
     rules.one_of.iter().map(|(_, more)| cost.and(more)).collect()
 }
 
-/// With everything on the list that makes a spell cost less.
+/// What a cost is, in words for people. `None` if there are none for it.
 fn said_cost(cost: &Cost) -> Option<String> {
     crate::describe::cost_words(cost, &|_| None)
 }
@@ -1947,6 +1947,7 @@ fn lines<'a>(costs: impl Iterator<Item = &'a Cost>) -> Option<String> {
     Some(costs.map(|c| said_cost(c).unwrap_or_default()).collect::<Vec<_>>().join("\n"))
 }
 
+/// With everything on the list that makes a spell cost less.
 fn all_discounts(extras: Extras, list: &[(Extra, Cost)]) -> Extras {
     let less = list.iter().filter(|(e, _)| matches!(e, Extra::Reduce(_)));
     less.fold(extras, |all, (e, _)| all.with(*e, all.get(*e) + 1))

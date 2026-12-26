@@ -475,11 +475,11 @@ fn may_question(text: &str) -> String {
     }
 }
 
-/// Paying so that something does not happen, or so that it does.
 /// `Decision.about` of riot's question, which is asked as paying to stop something: yes is the +1/+1 counter, no is haste.
 /// Nothing is paid, so the window words it as a choice of the two.
 pub const RIOT: &str = "riot";
 
+/// Paying so that something does not happen, or so that it does.
 fn unless_question(text: &str, paid: bool, switched: bool, cost: Option<&str>) -> String {
     let cost = cost.filter(|c| *c != RIOT);
     // what paying does to the effect
