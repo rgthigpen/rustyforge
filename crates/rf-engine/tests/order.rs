@@ -19,9 +19,10 @@ fn names(p: &Position, who: PlayerId, zone: Zone) -> Vec<String> {
     list.iter().map(|id| p.game.name(*id).to_owned()).collect()
 }
 
+/// Puts these on top of the library, the first on top. Nobody draws in the first turn of a game of two.
 fn stacked(p: &mut Position, who: PlayerId, cards: &[&str]) {
-    p.game.player_mut(who).library.clear();
     p.put(who, Zone::Library, cards);
+    p.game.player_mut(who).library.rotate_right(cards.len());
 }
 
 const SPELLS: [&str; 3] = ["Shock", "Giant Growth", "Grizzly Bears"];
@@ -31,7 +32,7 @@ fn the_last_of_them_is_on_top_of_a_library() {
     let mut p = Position::new();
     p.field(ME, &["Island"]);
     p.hand(ME, &["Index"]);
-    stacked(&mut p, ME, &["Forest", "Shock", "Giant Growth", "Grizzly Bears", "Island", "Mountain", "Forest"]);
+    stacked(&mut p, ME, &["Shock", "Giant Growth", "Grizzly Bears", "Island", "Mountain"]);
     let order = ["cast Index", "then Mountain", "then Grizzly Bears", "then Shock", "then Island", "then Giant Growth"];
     p.moves(ME, &order);
     p.run(1);
@@ -46,7 +47,7 @@ fn another_players_library_is_said_to_be_theirs() {
     let mut p = Position::new();
     p.field(ME, &["Island"]);
     p.hand(ME, &["Portent"]);
-    stacked(&mut p, YOU, &["Shock", "Giant Growth", "Grizzly Bears", "Forest"]);
+    stacked(&mut p, YOU, &SPELLS);
     p.moves(ME, &["cast Portent", "then you", "then Grizzly Bears", "then Shock", "then Giant Growth", "no"]);
     p.run(1);
     assert_eq!(said(), ["Order on top of you's library\nBottom\nTop"], "{}", p.log());
@@ -58,15 +59,13 @@ fn the_first_of_them_is_uppermost_at_the_bottom_of_a_library() {
     let mut p = Position::new();
     p.field(ME, &["Island", "Island"]);
     p.hand(ME, &["Anticipate"]);
-    let mut cards = vec!["Forest"];
-    cards.extend(SPELLS);
-    cards.push("Island");
-    stacked(&mut p, ME, &cards);
+    stacked(&mut p, ME, &SPELLS);
     p.moves(ME, &["cast Anticipate", "then Giant Growth", "then Grizzly Bears", "then Shock"]);
     p.run(1);
     assert_eq!(said(), ["Order for the bottom of your library\nTop\nBottom"], "{}", p.log());
     // "Bottom" is the last of them: the very bottom card
-    assert_eq!(names(&p, ME, Zone::Library), ["Island", "Grizzly Bears", "Shock"], "{}", p.log());
+    let mine = names(&p, ME, Zone::Library);
+    assert_eq!(mine[mine.len() - 2..], ["Grizzly Bears", "Shock"], "{}", p.log());
 }
 
 #[test]
