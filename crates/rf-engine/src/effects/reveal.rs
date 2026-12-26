@@ -290,7 +290,8 @@ impl Act for Rearrange {
             let top: Vec<_> = g.player(p).library.iter().take(n).copied().collect();
             g.look_at(by, &top);
             // each goes on top of the one before
-            let order = g.in_order_of(io, by, top, source)?;
+            let words = g.order_words(by, &top, Zone::Library, 0);
+            let order = g.in_order_of(io, by, top, source, words)?;
             g.move_cards_with(io, &order, Zone::Library, &Arrival::default())?;
             let question = Question::May("shuffle the library".to_owned());
             if self.may_shuffle && g.ask_yes(io, by, question, source)? {

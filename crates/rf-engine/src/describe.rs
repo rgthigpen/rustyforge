@@ -590,7 +590,11 @@ pub fn question(game: &Game, d: &Decision) -> String {
         Question::ScryBottom => "Scry. Put on the bottom (the rest stay on top):".to_owned(),
         Question::ScryTop => "Order on top of your library, the first on top:".to_owned(),
         Question::AttachTo => "Attach to:".to_owned(),
-        Question::Arrange => "Put these away in which order?".to_owned(),
+        // where the cards go to comes with the question, if it is more than the order of doing things
+        Question::Arrange => match d.about.as_deref().and_then(|a| a.lines().next()) {
+            Some(title) => format!("{title}:"),
+            None => "Put these in which order?".to_owned(),
+        },
         Question::ManaColor => "Which mana?".to_owned(),
         Question::Choose(_) => "Choose".to_owned(),
         Question::Source => "Choose a source:".to_owned(),

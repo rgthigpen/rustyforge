@@ -210,14 +210,20 @@ impl Game {
 
     /// CR 729.3c: its owner chooses the order in which the cards of a merged permanent are put into a
     /// library.
-    pub(crate) fn arrange_parts(&mut self, io: Io<'_, '_>, id: CardId, position: i32) -> Result<(), Stop> {
+    pub(crate) fn arrange_parts(
+        &mut self,
+        io: Io<'_, '_>,
+        id: CardId,
+        position: i32,
+        shuffles: bool,
+    ) -> Result<(), Stop> {
         let parts = self.card(id).parts.clone();
         if parts.len() < 2 || self.card(id).zone != Zone::Library {
             return Ok(());
         }
         let owner = self.card(id).owner;
-        let choices = parts.iter().copied().map(Choice::Card).collect();
-        let order = self.ask_cards(io, owner, Question::Arrange, Some(id), choices, parts.len(), parts.len())?;
+        let words = (!shuffles).then(|| self.order_words(owner, &parts, Zone::Library, position)).flatten();
+        let order = self.in_order_of(io, owner, parts, Some(id), words)?;
         for part in order {
             let Some(list) = self.zone_list(self.card(part).owner, Zone::Library) else { continue };
             if let Some(at) = list.iter().position(|c| *c == part) {

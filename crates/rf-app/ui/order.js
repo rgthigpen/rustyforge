@@ -3,14 +3,15 @@
 // dark scrim, with the effects or cards as their cards, fanned like a stack. They are dragged (or moved with the arrow
 // keys) into their order; replacements are only clicked.
 //
-// The order is kept as a list of the choices' numbers, left to right, and that list is the answer. What the left end is
-// differs from question to question (`ENDS`):
+// The order is kept as a list of the choices' numbers, left to right, and that list is the answer, turned round where
+// the page draws it the other way round from the engine's (`words`). What the left end is differs from question to
+// question (`ENDS`):
 //   OrderTriggers, OrderCopies  the order they go on the stack: the left one resolves last
 //   ScryTop                     the order on top of the library: the left one is the top card
 //   Bottom                      they go under the library one after the other: the right one is the bottom card
 //   OpeningHand                 the order they are used in
-//   Arrange                     the order they are moved in; where to is not said by the question (top or bottom of a
-//                               library, a graveyard, or only the order things are done in), so the ends say no more
+//   Arrange                     where the question says where the cards go (the top or bottom of a library, a
+//                               graveyard): the left one ends up on top. Else the order things are done in
 window.Order = (() => {
   const { el, px } = window.Table;
   const W = 1440, PLATE = { x: 90, y: 90, w: 1260, h: 720 }, AREA = 1100, SIZE = 220;
@@ -35,8 +36,8 @@ window.Order = (() => {
     return out;
   }
 
-  // what is sent to the engine for an order on the screen: the numbers of the choices, left to right
-  const answer = (list) => list.slice();
+  // what is sent to the engine for an order on the screen: the numbers of the choices in the engine's order
+  const answer = (list, turned) => (turned ? list.slice().reverse() : list.slice());
 
   // for each question: the title, what the ends are, and the button
   const ENDS = {
@@ -45,8 +46,19 @@ window.Order = (() => {
     ScryTop: ["Order the top of your library", "Top", "Bottom", "Done"],
     Bottom: ["Order for the bottom", "Top", "Bottom", "Bottom them"],
     OpeningHand: ["Order of use", "First", "Last", "Use them"],
-    Arrange: ["Put away in order", "First", "Last", "Done"],
+    Arrange: ["Put in order", "First", "Last", "Done"],
   };
+
+  // the words of a question's window. An `Arrange` that says where the cards go brings them: a title, then what the
+  // first and what the last of the choices end up as. Where the last ends up on top, the page draws the list turned
+  // round, so that "Top" is on the left
+  function words(a) {
+    const [heading, first, last, done] = ENDS[a.asks] ?? ["Which applies first"];
+    if (a.asks !== "Arrange" || !a.about) return { heading, first, last, done, turned: false };
+    const [title, from, to] = a.about.split("\n");
+    const turned = to === "Top";
+    return { heading: title, first: turned ? to : from, last: turned ? from : to, done, turned };
+  }
 
   // ---- the window -----------------------------------------------------------------------------------------------
 
@@ -58,9 +70,10 @@ window.Order = (() => {
   function view(o) {
     const a = o.ask;
     const pick = a.asks === "Replacement";
-    if (kept.ask !== a) Object.assign(kept, { ask: a, list: a.choices.map((c) => c.i), focus: null });
+    const { heading, first, last, done, turned } = words(a);
+    // the list as it is drawn, left to right
+    if (kept.ask !== a) Object.assign(kept, { ask: a, list: answer(a.choices.map((c) => c.i), turned), focus: null });
     const n = a.choices.length;
-    const [heading, first, last, done] = ENDS[a.asks] ?? ["Which applies first"];
     const choice = (i) => a.choices.find((c) => c.i === i);
     const G = geometry(n, !pick);
     const x0 = PLATE.x + (PLATE.w - G.total) / 2, y0 = PLATE.y + 180;
@@ -75,7 +88,7 @@ window.Order = (() => {
     const inner = el("div", "inner", { position: "absolute", left: "0px", top: "0px", width: px(W), height: "900px" });
     veil.append(inner);
     const from = a.source?.name ? ` (${a.source.name})` : "";
-    inner.append(el("h2", "dk-adv-title", { position: "absolute", left: px(PLATE.x + 44), top: px(PLATE.y + 24), margin: "0", fontSize: "50px" }, heading + from));
+    inner.append(el("h2", "dk-adv-title", { position: "absolute", left: px(PLATE.x + 44), top: px(PLATE.y + 24), margin: "0", fontSize: heading.length + from.length > 48 ? "36px" : "50px", whiteSpace: "nowrap" }, heading + from));
 
     // which event the replacement effects are about, engraved over the cards
     if (pick && a.about) {
@@ -203,7 +216,7 @@ window.Order = (() => {
       go.append(el("span", null, null, done));
       // Enter presses it for the cards of a library or a hand; the stack is only stacked by the button itself
       if (!["OrderTriggers", "OrderCopies"].includes(a.asks)) go.classList.add("enter");
-      go.onclick = () => o.reply(answer(kept.list));
+      go.onclick = () => o.reply(answer(kept.list, turned));
       inner.append(go);
       if (o.back) {
         const back = el("button", "second", { position: "absolute", left: px(PLATE.x + 44), top: px(PLATE.y + PLATE.h - 80), right: "auto", bottom: "auto", width: "auto" }, "Back");
@@ -211,8 +224,12 @@ window.Order = (() => {
         inner.append(back);
       }
     }
+    // the table can be looked at before deciding; the order dragged so far is kept
+    const peek = el("button", "second spread-peek", null, "Table");
+    peek.onclick = () => o.peek();
+    veil.append(peek);
     return veil;
   }
 
-  return { ENDS, view, geometry, slotAt, moved, answer };
+  return { ENDS, words, view, geometry, slotAt, moved, answer };
 })();

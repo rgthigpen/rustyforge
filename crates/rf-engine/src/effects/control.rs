@@ -387,7 +387,7 @@ impl Act for RepeatEach {
                 let cards_now = cards.iter().filter_map(|t| if let Target::Card(o) = t { Some(*o) } else { None });
                 let then: Vec<_> = cards_now.collect();
                 let ids = then.iter().map(|o| o.id).collect();
-                let order = g.in_order_of(io, *p, ids, Some(ctx.source.obj.id))?;
+                let order = g.in_order_of(io, *p, ids, Some(ctx.source.obj.id), None)?;
                 let was = |id: CardId| then.iter().copied().find(|o| o.id == id);
                 cards = order.into_iter().filter_map(was).map(Target::Card).collect();
             }
