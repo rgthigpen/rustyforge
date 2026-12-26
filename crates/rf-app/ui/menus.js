@@ -296,6 +296,7 @@ window.Menus = (() => {
       return;
     }
     const view = R?.view;
+    if (view?.limited) { draftRoom(layer, stage); return; }
     const between = view?.phase === "between";
     // the host picks the game while the table is not playing; everybody else only reads it
     const control = !R || (R.host && !between);
@@ -669,6 +670,96 @@ window.Menus = (() => {
     roomDo("room_seat", { seat: i, what: "computer", ai: c.ai, deck: c.deck, kind: m.setup.kind, format: m.setup.format });
   }
 
+  // ---- the room of a draft or sealed table: up to eight seats, what is opened, the time for a pick -----------------
+
+  const LIMITS = [0, 30, 60, 90];
+
+  // one of the others: the name, the back of the cards to come, what they do, what the host can do with the seat
+  function draftSeat(layer, seat, i, x, y) {
+    const R = m.room;
+    const open = seat.who === "open", nobody = seat.who === "nobody", empty = open || nobody;
+    const title = open ? "Open" : nobody ? "Nobody" : seat.name;
+    const size = Math.min(54, Math.max(26, Math.floor(336 / (0.48 * Math.max(1, [...title].length)))));
+    layer.append(word(title, x, y + Math.round((54 - size) / 2), "engraved seat-name fr-seat" + (empty || seat.away ? " empty" : ""), { fontSize: px(size) }));
+    const spot = { left: px(x + 4), top: px(y + 66), width: "88px", height: "123px", transform: `rotate(${window.Table.turned(i % 2 ? -2 : 1.5)}deg)` };
+    const tx = x + 108, say = (text, cls) => layer.append(word(text, tx + 4, y + 70, "status fr-status" + cls));
+    const act = (text, row, what, label) => {
+      const b = button(text, tx, y + 106 + row * 40, "underlined slim", () => roomDo(what[0], what[1]));
+      if (label) b.setAttribute("aria-label", label);
+      layer.append(b);
+    };
+    const seatTo = (what) => ["room_seat", { seat: i, what }];
+    if (empty) {
+      if (open) layer.append(el("div", "hollow still", spot));
+      if (!R.host) return;
+      if (open) { act("Computer", -1, seatTo("computer")); act("Nobody", 0, seatTo("nobody")); } else act("Open the seat", -1, seatTo("open"));
+      return;
+    }
+    layer.append(el("div", "pile", spot));
+    if (seat.who === "computer") {
+      say("computer", "");
+      if (R.host) act("Open the seat", 0, seatTo("open"), `Open the seat of ${seat.name}`);
+      return;
+    }
+    if (seat.away) say("away", " ember");
+    else if (seat.ready) { layer.append(el("div", "edge", spot)); say("ready", " gold"); } else say("not ready", "");
+    if (R.host) act("Remove from game", 0, ["room_remove", { seat: i }], `Remove ${seat.name} from the game`);
+  }
+
+  function draftRoom(layer, stage) {
+    const R = m.room, view = R.view, what = view.limited, me = view.seats[view.you];
+    const [c, k] = lines.crack(488, 0.028, 1440);
+    const along = alongWith((x) => c - x * k);
+    stage.append(window.Steel(window.Skin.slab({
+      crack: along(-20, 1460), glows: [{ pts: along(-20, 330), w: 40, o: 0.6 }],
+      warm: along(-20, 330), hot: along(40, 330), white: along(180, 320),
+    })));
+    stage.lastChild.classList.add("svg-layer");
+    stage.append(layer);
+    const others = view.seats.map((seat, i) => ({ seat, i })).filter((x) => x.i !== view.you);
+    // four to a row, a short row in the middle
+    others.forEach(({ seat, i }, n) => {
+      const row = Math.floor(n / 4), inRow = Math.min(4, others.length - row * 4);
+      draftSeat(layer, seat, i, 36 + (n % 4) * 356 + (4 - inRow) * 178, (others.length > 4 ? 20 : 120) + row * 220);
+    });
+    layer.append(el("div", "engraved you-name", { left: "22px", top: "522px" }, "You"));
+    const face = window.Limited.face(host, what.pack, 344, 536, 164, -2);
+    layer.append(face);
+    if (me.ready && !R.host) layer.append(el("div", "edge", { left: "344px", top: "536px", width: "164px", height: "254px", transform: face.style.transform }));
+    const size = Math.min(54, Math.max(28, Math.floor(390 / (0.47 * Math.max(1, [...what.name].length)))));
+    layer.append(word(what.name, 548, 534 + Math.round((54 - size) / 2), "deck-name big", { maxWidth: "392px", fontSize: px(size) }));
+    layer.append(word(what.kind === "draft" ? "Draft" : "Sealed", 552, 600, "engraved fr-kind"));
+    layer.append(word(`${{ 3: "three", 6: "six" }[what.packs] ?? what.packs} packs`, 554, 662, "from"));
+    if (what.kind === "draft") {
+      layer.append(word("time for a pick", 554, 698, "from"));
+      const value = what.pickSeconds ? `${what.pickSeconds} seconds` : "no limit";
+      if (R.host) layer.append(button(value, 552, 722, "underlined", () => roomDo("room_pick_time", { seconds: LIMITS[(LIMITS.indexOf(what.pickSeconds) + 1) % LIMITS.length] })));
+      else layer.append(word(value, 554, 726, "status"));
+    }
+    if (R.host) layer.append(button("Change packs", 552, 776, "underlined", () => window.Limited.open(host, true)));
+    if (R.host) {
+      layer.append(word("code", 972, 496, "from"));
+      layer.append(word(Online().written(R.code), 968, 524, "room-code"));
+      layer.append(button(R.copied ? "Copied" : "Copy", 968, 606, "underlined" + (R.copied ? " on" : ""), () => {
+        host.invoke("copy_code", { text: Online().written(R.code) }).then(() => {
+          R.copied = true;
+          host.draw();
+          setTimeout(() => { R.copied = false; if (m.room === R) host.draw(); }, 1600);
+        }).catch((e) => { m.status = String(e); host.draw(); });
+      }));
+      const w = Online().waitingFor(view, true);
+      if (w.start) layer.append(billet("Start", 1130, 690, 290, 66, roomEnter));
+      else if (w.text) layer.append(word(w.text, 0, 742, "waiting fr-right", { left: "auto", right: "28px" }));
+    } else if (!me.ready) {
+      layer.append(billet("Ready", 1130, 690, 290, 66, roomEnter));
+    } else {
+      if (R.table) layer.append(word(`waiting for ${R.table}`, 0, 742, "waiting fr-right", { left: "auto", right: "28px" }));
+      layer.append(button("Not ready", 1126, 786, "underlined slim", () => roomDo("online_ready", { ready: false })));
+    }
+    layer.append(button(R.host ? "Close the table" : "Leave", 24, 838, "corner", () => leaveAsk()));
+    if (m.status) layer.append(word(m.status, 560, 846, "ember small wrap"));
+  }
+
   // the right of the table: the code and the length of the match (the host's), who is waited for, and the molten button
   function roomControls(layer, R, me, fault) {
     const view = R.view, between = view.phase === "between", ok = !!me?.deck_ok;
@@ -774,6 +865,8 @@ window.Menus = (() => {
     });
   }
 
+  // a table for a draft or sealed: `what` is what the start screen chose
+  const hostDraft = (what) => { m.screen = "online"; return goTo("online_host_limited", what, true); };
   const join = () => goTo("online_join", { code: m.online.code }, false);
   const hostIt = () => goTo("online_host", { kind: m.setup.kind, format: m.setup.format, games: m.setup.games, planechase: !!m.setup.planechase, communal: !!m.setup.communal }, true);
   const goBack = () => goTo("online_rejoin", {}, false);
@@ -840,6 +933,8 @@ window.Menus = (() => {
       layer.append(billet("Join", 1168, 186, 250, 72, join));
       layer.append(button("Host", 1226, 742, "item-link", hostIt));
     } else layer.append(billet("Host", 1150, 700, 268, 76, hostIt));
+    // draft and sealed with friends, once the app can do it: what is opened is chosen on its own screen first
+    if (!o.busy && m.catalog?.draftOnline) layer.append(button("Draft or sealed", 1166, 832, "underlined", () => window.Limited.open(host, true), { width: "252px", textAlign: "right" }));
     layer.append(button("Back", 24, 838, "corner", () => { o.attempt += 1; if (o.busy) { host.invoke("leave").catch(() => {}); exitRoom(); } o.busy = null; m.screen = "main"; host.draw(); }));
   }
 
@@ -856,6 +951,8 @@ window.Menus = (() => {
     const R = m.room;
     if (!R.host) return;
     R.view.seats.forEach((seat, i) => {
+      // the computers of a draft bring no deck and have no settings
+      if (R.view.limited) return;
       if (seat.who !== "computer") { delete R.comp[i]; return; }
       const c = (R.comp[i] ??= { ai: seat.ai ?? "Default", deck: kindOf().commander ? "random:commander" : "random:colors", bracket: 5, seated: true });
       c.name = seat.name;
@@ -880,7 +977,8 @@ window.Menus = (() => {
     const before = m.setup.you.deck;
     fitDecks();
     refresh();
-    if (first || m.setup.you.deck !== before) sendDeck();
+    // a draft has no deck to bring
+    if (!view.limited && (first || m.setup.you.deck !== before)) sendDeck();
     // a game that has just ended stays on the table until the player goes on
     const ended = host.ui.over && !host.ui.screen;
     if (view.phase === "lobby" || view.phase === "between") { if (!ended) { host.ui.screen = "main"; m.screen = "setup"; } }
@@ -893,6 +991,7 @@ window.Menus = (() => {
     welcome: (w) => { if (m.room) { m.room.table = w.table || w.name; host.draw(); } },
     verdict: (v) => { if (m.room) { m.room.verdict = v; host.draw(); } },
     room: gotRoom,
+    hostDraft,
     // turned away before the room said how it is: the screen of the code says why
     refused: (words) => {
       if (!m.room || m.room.view) return false;

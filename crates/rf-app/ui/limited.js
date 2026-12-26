@@ -26,6 +26,8 @@ window.Limited = (() => {
     home: null,
     tab: "sets", q: "", first: 0, pick: 0, kind: "draft", pod: 8,
     others: false, status: "", opening: false,
+    // the start screen chooses what a table with friends opens
+    hosting: false,
     // the packs of a mix: the code of a set, or null for a random one; and the place that the next one goes to
     mix: { draft: [null, null, null], sealed: [null, null, null, null, null, null] }, cur: 0,
     rounds: null,
@@ -38,10 +40,12 @@ window.Limited = (() => {
   // ---- going between the screens ------------------------------------------------------------------------------------
 
   // the first thing: what can be opened and what waits
-  function open(h) {
+  function open(h, hosting = false) {
     host = h;
     window.Menus.state.screen = "limited";
     m.screen = "start";
+    m.hosting = hosting;
+    m.opening = false;
     m.status = "";
     m.others = false;
     host.draw();
@@ -274,7 +278,7 @@ window.Limited = (() => {
     slab(stage, crackPts(560, 46), 400);
     const layer = el("div", "layer menus lm");
     stage.append(layer);
-    layer.append(el("h2", "engraved lm-heading lm-start", { left: "50px", top: "34px" }, "Draft and Sealed"));
+    layer.append(el("h2", "engraved lm-heading lm-start", { left: "50px", top: "34px" }, m.hosting ? "With friends" : "Draft and Sealed"));
     const tabs = el("div", "lm-tabs");
     for (const [k, t] of [["sets", "Sets"], ["commander", "Commander"], ["cubes", "Cubes"], ["chaos", "Chaos"], ["mix", "Mix"]]) {
       tabs.append(link(t, 0, 0, 25, { on: k === m.tab, click: () => { m.tab = k; m.first = 0; m.pick = 0; m.status = ""; host.draw(); } }));
@@ -339,7 +343,7 @@ window.Limited = (() => {
       const n = mixing() ? m.mix[m.kind].length : draft ? p.draftPacks : p.sealedPacks;
       layer.append(word(`${NUMBER[n] ?? n} ${n === 1 ? "pack" : "packs"}`, 64, 662, "lm-note"));
     }
-    layer.append(word("players", 250, 662, "lm-note"));
+    layer.append(word(m.hosting ? "seats" : "players", 250, 662, "lm-note"));
     const maxPod = mixing() ? Math.min(...m.mix[m.kind].map((c) => maxOf(setOf(c)))) : p ? maxOf(p) : 8;
     const pod = Math.max(2, Math.min(m.pod, maxPod));
     const less = link("−", 344, 628, 54, { goth: true, plain: true, label: "One less", click: () => { m.pod = Math.max(2, pod - 1); host.draw(); } });
@@ -350,7 +354,7 @@ window.Limited = (() => {
     if (pod >= maxPod) more.disabled = true;
     layer.append(less, el("div", "mword lm-pod", { left: px(pod > 9 ? 380 : 390), top: "640px" }, String(pod)), more);
     // what waits: the newest unfinished event
-    const ev = m.home?.events?.[0];
+    const ev = m.hosting ? null : m.home?.events?.[0];
     if (mixing()) mixPlaces(layer);
     else if (ev) {
       const ctx = ctxOf(layer);
@@ -364,11 +368,17 @@ window.Limited = (() => {
       if (m.home.events.length > 1) layer.append(link("others", 880, 722, 19, { plain: true, click: () => { m.others = !m.others; host.draw(); } }));
     }
     if (m.status && list.length) layer.append(word(m.status, 260, 846, "ember small"));
-    const open = billet("Open", 1120, 694, 280, 72, openIt);
+    const open = billet(m.hosting ? "Host" : "Open", 1120, 694, 280, 72, openIt);
     if (!(mixing() ? m.home : p && can(p)) || m.opening) { open.disabled = true; open.classList.add("not-yet"); }
     layer.append(open);
-    layer.append(button("Back", 22, 838, "corner", () => { window.Menus.state.screen = "main"; host.draw(); }));
+    layer.append(button("Back", 22, 838, "corner", leaveStart));
     if (m.others) others(layer);
+  }
+
+  function leaveStart() {
+    if (m.hosting) { m.hosting = false; window.Menus.room.open(); return; }
+    window.Menus.state.screen = "main";
+    host.draw();
   }
 
   // a mix: a hollow in the steel for each pack, and the pack that is opened from it; one is lit, where the next goes
@@ -427,6 +437,8 @@ window.Limited = (() => {
     if (!m.home || !p || !can(p) || m.opening) return;
     m.opening = true;
     const pod = packs ? Math.max(2, Math.min(m.pod, ...packs.map((c) => maxOf(setOf(c))))) : podOf(p);
+    // with friends: a table is opened, not the packs
+    if (m.hosting) { m.opening = false; window.Menus.room.hostDraft({ draft: kindNow() === "draft", product: packs ? "mix" : p.id, packs, pod }); return; }
     for (const node of document.querySelectorAll(packs ? "#stage .lm-place" : "#stage .lm-pack.on")) M.go(node, [{ transform: node.dataset.turn }, { transform: `${node.dataset.turn} translateY(-30px) scale(1.18)`, opacity: 0.1 }], 230, { kind: "tear" });
     host.invoke("limited_start", { draft: kindNow() === "draft", product: packs ? "mix" : p.id, packs, pod }).then((view) => { m.opening = false; go(view); }).catch((e) => { m.opening = false; m.status = String(e); host.draw(); });
   }
@@ -439,6 +451,7 @@ window.Limited = (() => {
   function drawRounds(stage) {
     const v = m.rounds;
     if (v?.pods) { drawTables(stage); return; }
+    if (v?.online) { drawFriends(stage); return; }
     slab(stage, crackPts(470, 40), v ? (v.over ? 1500 : COLUMNS[Math.min(2, v.round - 1)] + 200) : 0);
     const layer = el("div", "layer menus lm");
     stage.append(layer);
@@ -474,6 +487,100 @@ window.Limited = (() => {
     standings(layer, v);
     layer.append(button("Back", 22, 838, "corner", back));
     if (m.status) layer.append(word(m.status, 260, 846, "ember small"));
+  }
+
+  // ---- the rounds with friends --------------------------------------------------------------------------------------
+
+  // a long name in the big gothic letters: smaller, so that it stays in its place
+  const sized = (text, room, most) => Math.min(most, Math.floor(room / (0.5 * Math.max(1, [...text].length))));
+
+  // the same three rounds; a match is two lines, so that two names of any length fit over each other
+  function drawFriends(stage) {
+    const v = m.rounds, you = v.you ?? 0;
+    slab(stage, crackPts(470, 40), v.over ? 1500 : COLUMNS[Math.min(2, v.round - 1)] + 200);
+    const layer = el("div", "layer menus lm");
+    stage.append(layer);
+    layer.append(el("h2", "engraved lm-heading lm-start", { left: "50px", top: "34px" }, full(v)));
+    const at = (x) => { const [c, k] = window.Skin.lines.crack(470, 40 / 1440, 1440); return c - x * k; };
+    COLUMNS.forEach((x, i) => {
+      const r = i + 1, now = !v.over && r === v.round, past = r < v.round || (v.over && r <= v.round);
+      layer.append(el("div", "mword lm-round" + (now ? " now" : past ? " past" : ""), { left: px(x), top: px(at(x) + (now ? 20 : 26)), fontSize: px(now ? 54 : 34), transform: `rotate(${-1.6 * window.Skin.lines.lean}deg)` }, `Round ${r}`));
+    });
+    const nameOf = (seat) => (seat === you ? "You" : v.seats[seat]);
+    const gone = (seat) => (v.left ?? []).includes(seat) ? "left" : (v.away ?? []).includes(seat) ? "away" : "";
+    v.rounds.forEach((r, i) => {
+      const x = COLUMNS[i];
+      r.matches.forEach((mt, k) => {
+        const y = 118 + k * 72, seats = mt.b == null ? [mt.a] : [mt.a, mt.b];
+        seats.forEach((seat, side) => {
+          const won = mt.done && mt.wins[side] > mt.wins[1 - side];
+          if (mt.b != null) for (let g = 0; g < 2; g += 1) {
+            // the studs of a match won, as under a name in the room: every skin lights them
+            const d = el("div", "stud wins" + (g < mt.wins[side] ? " on" : ""), { left: px(x + g * 22), top: px(y + side * 30 + 4), width: "16px", height: "16px" });
+            d.setAttribute("role", "img");
+            d.setAttribute("aria-label", g < mt.wins[side] ? "a game won" : "no game");
+            layer.append(d);
+          }
+          layer.append(el("div", "mword lm-seatname fr-match" + (seat === you ? " me" : "") + (won || seat === you ? " won" : ""), { left: px(x + 52), top: px(y + side * 30) }, nameOf(seat)));
+          // who is away or gone is said at the round that is played, not at those that are over
+          const why = i === v.round - 1 ? gone(seat) : "";
+          if (why) layer.append(el("div", "mword ember small fr-gone", { left: px(x + 344), top: px(y + side * 30) }, why));
+        });
+        if (mt.b == null) layer.append(el("div", "mword lm-seatname bye", { left: px(x + 52), top: px(y + 34) }, "bye"));
+        if (mt.watch) {
+          const b = link("Watch", x + 342, y + 12, 22, { click: () => watch(mt) });
+          b.setAttribute("aria-label", `Watch ${v.seats[mt.a]} against ${v.seats[mt.b]}`);
+          layer.append(b);
+        }
+      });
+    });
+    if (v.over) finish(layer, v); else friendMatch(layer, v);
+    layer.append(word("standings", 848, 588, "lm-note"));
+    v.standings.forEach((s, i) => {
+      const me = s.seat === you ? " me" : "";
+      layer.append(el("div", "mword lm-stand fr-stand" + me, { left: "850px", top: px(618 + i * 27) }, nameOf(s.seat)));
+      layer.append(el("div", "mword lm-stand rec" + me, { left: "1058px", top: px(618 + i * 27) }, rec(s)));
+    });
+    layer.append(button("Leave", 22, 838, "corner", back));
+    if (m.status) layer.append(word(m.status, 260, 846, "ember small"));
+  }
+
+  // your own match of the round: to be played, or how it went; who you wait for
+  function friendMatch(layer, v) {
+    const mine = v.mine, top = v.deck.top;
+    if (top?.name) {
+      const e = window.Table.card({ name: top.name, cost: top.cost, types: top.types, colors: top.colors, img: top.img }, 130, { x: 58, y: 604, turn: -4, upright: true, bare: true }, ctxOf(layer));
+      e.classList.add("dk-card");
+    }
+    layer.append(el("div", "engraved lm-me", { left: "216px", top: "600px" }, "You"));
+    [...(v.deck.colors ?? "")].forEach((k, i) => {
+      const p = window.Table.pip(k, 30, "mpip");
+      Object.assign(p.style, { position: "absolute", left: px(220 + i * 40), top: "676px" });
+      layer.append(p);
+    });
+    layer.append(link("Change deck", 214, 730, 24, { click: () => build(v.id, true) }));
+    if (mine?.bye) layer.append(word("a bye this round", 440, 660, "lm-note big"));
+    else if (mine) {
+      const name = v.seats[mine.foe];
+      layer.append(word("against", 442, 612, "lm-note"));
+      layer.append(el("div", "engraved lm-me fr-foe", { left: "440px", top: "648px", fontSize: px(sized(name, 300, 60)) }, name));
+      const [a, b] = mine.wins;
+      if (mine.done) layer.append(word(`${a > b ? "won" : a < b ? "lost" : "drawn"} ${a}\u2013${b}`, 442, 724, "lm-note big"));
+    }
+    if (!mine || mine.done || mine.bye) {
+      const wait = v.waiting > 0;
+      const text = wait ? `waiting for ${v.waiting} ${v.waiting === 1 ? "match" : "matches"}` : v.ready ? `waiting for ${v.waitingName}` : "";
+      if (text) layer.append(el("div", "mword lm-note wait fr-right", { right: "40px", top: "792px" }, text));
+      if (!v.ready) {
+        const next = billet("Next round", 1140, 660, 260, 60, nextRound);
+        if (wait) { next.disabled = true; next.classList.add("not-yet"); }
+        layer.append(next);
+      }
+    } else layer.append(billet("Play", 1140, 660, 260, 78, play));
+  }
+
+  function watch(mt) {
+    host.invoke("limited_watch", { id: m.rounds.id, a: mt.a, b: mt.b }).catch((e) => { m.status = String(e); host.draw(); });
   }
 
   // ---- the tables of a Commander draft -------------------------------------------------------------------------------
@@ -622,7 +729,7 @@ window.Limited = (() => {
     if (e.key === "Escape") {
       if (typingIn && e.target.value) { e.target.value = ""; m.q = ""; m.first = 0; m.pick = 0; host.draw(); return true; }
       if (m.others) { m.others = false; host.draw(); return true; }
-      if (m.screen === "rounds") back(); else { window.Menus.state.screen = "main"; host.draw(); }
+      if (m.screen === "rounds") back(); else leaveStart();
       return true;
     }
     if (e.key === "Enter" && !typingIn) {
@@ -632,5 +739,15 @@ window.Limited = (() => {
     return false;
   }
 
-  return { open, draw, key, updated, toRounds, state: m, back, enter: go };
+  // the pack that a table with friends opens, lying there; nothing is done with it
+  function face(h, p, x, y, w, tilt) {
+    host = h;
+    const b = booster(p, x, y, w, tilt, false);
+    b.disabled = true;
+    b.classList.add("fr-pack");
+    b.removeAttribute("aria-pressed");
+    return b;
+  }
+
+  return { open, draw, key, updated, toRounds, state: m, back, enter: go, face };
 })();

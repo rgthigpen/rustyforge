@@ -1278,10 +1278,31 @@
     box.style.top = px(top);
   }
 
+  // out of a match that was watched: back to the rounds
+  function stopWatching() {
+    const w = ui.watching;
+    ui.watching = null;
+    ui.board = null;
+    ui.over = null;
+    ui.screen = "main";
+    invoke("limited_unwatch", { id: w.id }).catch(() => {});
+    window.Limited.toRounds(host, w.id);
+  }
+
+  // the watcher's corner, where the button of a player would be: that it is watched, whose side is at the bottom, back
+  function watchSign() {
+    const box = el("div", "watching", { right: "24px", bottom: "22px", zIndex: 1600 });
+    const back = el("button", "underlined watch-back", null, "Back");
+    back.onclick = stopWatching;
+    box.append(el("div", "word watch-word", { position: "static" }, "watching"), el("div", "word watch-name", { position: "static" }, ui.board.players[ui.board.me].name), back);
+    return box;
+  }
+
   function corner() {
     const out = [];
     const log = el("button", "corner word", { left: "24px", color: "var(--ink-soft)", zIndex: 1600 }, "Log");
     log.onclick = () => { ui.log = !ui.log; draw(); };
+    if (ui.watching) return [log, watchSign()];
     const menu = el("button", "corner word", { left: "86px", color: "var(--ink-soft)", zIndex: 1600 }, "Menu");
     menu.onclick = () => { openMenu(); };
     out.push(log, menu);
@@ -1651,13 +1672,16 @@
     const away = who != null && (w.away ?? []).includes(w.waiting.id);
     wantLog(w.board);
     setAway(w.away);
-    ui.board = { ...w.board, waiting: who == null ? null : away ? `${who} is away` : `Waiting for ${who}` };
+    // a match of the others, watched: both hands are face down and nothing is yours
+    ui.watching = w.watching ?? null;
+    ui.board = { ...w.board, watching: !!ui.watching, waiting: who == null ? null : away ? `${who} is away` : `Waiting for ${who}` };
     ui.status = "";
     draw();
   }
 
   // a new question: what combat starts from
   function asked(a) {
+    ui.watching = null;
     setAway(a.away);
     ui.ask = a;
     ui.board = a.board;
@@ -1829,6 +1853,7 @@
       else if (ui.zone != null) ui.closeZone();
       else if (ui.log) { ui.log = false; draw(); }
       else if (ui.ask?.trying) cancel();
+      else if (ui.watching) stopWatching();
       else { openMenu(); }
     } else if (does("undo")) {
       e.preventDefault();

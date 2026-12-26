@@ -42,6 +42,8 @@ async function catalogNow() {
   c.decks = [...own, ...c.decks].filter((d) => !goneDecks.has(d.id));
   // the skin that is loaded is the one that is saved
   c.settings.skin = window.Skins.id;
+  // ?friends=…: the app can do draft and sealed with friends (friends-mock.js)
+  c.draftOnline = params.has("friends");
   // the planes the engine can play (the app answers with all of them), and the setup table of Planechase:
   // ?planechase (&communal) turns it on, ?walks gives the first deck of yours cards that planeswalk, ?deckplanes a
   // [Planes] section, ?picks=N picks N planes for you
@@ -167,6 +169,7 @@ window.__TAURI__ = {
 <script src="../ui/limited.js"></script>
 <script src="limited-mock.js"></script>
 <script src="online-mock.js"></script>
+<script src="friends-mock.js"></script>
 <script src="../ui/log.js"></script>
 <script src="../ui/order.js"></script>
 <script src="../ui/mana.js"></script>

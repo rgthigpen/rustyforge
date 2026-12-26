@@ -1217,7 +1217,7 @@ window.Decks = (() => {
     const groups = groupsOf(v);
     const side = v.side.map((c, i) => ({ c, i, which: "side" })).sort((a, b) => (a.c.mv ?? 0) - (b.c.mv ?? 0) || a.c.name.localeCompare(b.c.name));
     if (!s.lim && (side.length || !cmd)) groups.push({ k: "side", es: side, total: side.reduce((n, e) => n + e.c.count, 0) });
-    const top = cmd ? 330 : 548, foot = cmd ? 322 : 540, bottom = 892, x0 = 384, x1 = cmd ? 1190 : 1180;
+    const top = cmd ? 330 : 548, foot = cmd ? 322 : 540, bottom = 892, x0 = 384, x1 = building() && s.lim.people ? 1170 : cmd ? 1190 : 1180;
     // the biggest cards that let every pile fit, long piles going on in a next column
     let size = cmd ? 100 : 118, cols = [];
     for (; size >= 60; size -= 4) {
@@ -2199,7 +2199,9 @@ window.Decks = (() => {
     const ev = s.lim.ev, n = ev.seats.length;
     L.append(el("div", "lm-word lm-title", { left: "26px", top: "30px" }, `Pack ${ev.round}`));
     L.append(el("div", "lm-word lm-sub", { left: "30px", top: "92px" }, ev.commander ? window.Lead.pickWords(ev) : `pick ${ev.pick} of ${ev.of}`));
-    ev.seats.forEach((name, i) => {
+    // with friends the table is read down the plate, so that any name fits (`peopleList`)
+    if (ev.people) peopleList(L, ev);
+    else ev.seats.forEach((name, i) => {
       const a = Math.PI / 2 + (i * 2 * Math.PI) / n, c = Math.cos(a), x = 172 + c * 108, y = 268 + Math.sin(a) * 92;
       const stud = el("div", "lm-stud" + (i === 0 ? " hot" : ""), { left: px(x - 17), top: px(y - 17), width: "34px", height: "34px", lineHeight: "34px" }, i === 0 ? "" : name[0]);
       stud.setAttribute("role", "img");
@@ -2209,8 +2211,10 @@ window.Decks = (() => {
     });
     // which way the packs go: an arrow at the middle of the table, pointing left or right
     const left = ev.direction === "left";
-    L.insertAdjacentHTML("beforeend", window.Skin.next(`left:150px;top:244px${left ? ";transform:rotate(180deg)" : ""}`));
-    L.append(el("div", "lm-word lm-note", { left: "122px", top: "292px" }, `passing ${ev.direction}`));
+    if (!ev.people) {
+      L.insertAdjacentHTML("beforeend", window.Skin.next(`left:150px;top:244px${left ? ";transform:rotate(180deg)" : ""}`));
+      L.append(el("div", "lm-word lm-note", { left: "122px", top: "292px" }, `passing ${ev.direction}`));
+    }
     const cmd = !!ev.commander, at = cmd ? 640 : 438, step = cmd ? 74 : 62;
     if (cmd) commanderPlate(L, ev.commander, 404, 28);
     L.append(el("div", "lm-word lm-note", { left: "28px", top: px(at) }, "your colors"));
@@ -2224,11 +2228,92 @@ window.Decks = (() => {
     });
   }
 
+  // ---- with friends ---------------------------------------------------------------------------------------------
+
+  // the people round the table, one under the other in the order of the seats: you first, then the one on your left.
+  // Before each how many packs wait there; after it, that somebody is away (the host can take them out) or has left
+  function peopleList(L, ev) {
+    const n = ev.people.length, you = ev.you ?? 0;
+    // "left" is the seat after yours: down the list
+    L.insertAdjacentHTML("beforeend", window.Skin.next(`left:28px;top:125px;transform:rotate(${ev.direction === "left" ? 90 : -90}deg)`));
+    L.append(el("div", "lm-word lm-note", { left: "70px", top: "132px" }, `passing ${ev.direction}`));
+    for (let k = 0; k < n; k++) {
+      const i = (you + k) % n, p = ev.people[i], y = 172 + k * 29, me = i === you;
+      if (p.packs) {
+        const pack = el("div", "fr-packs", { left: "26px", top: px(y) });
+        pack.insertAdjacentHTML("beforeend", window.Skin.pack(window.Skin.foil(null)));
+        L.append(pack, el("div", "lm-word lm-n fr-count", { left: "48px", top: px(y - 2) }, String(p.packs)));
+      }
+      const state = p.left ? "left" : p.away ? "away" : "";
+      const remove = p.away && !p.left && ev.host;
+      const name = el("div", "lm-word lm-seat fr-name" + (me ? " me" : "") + (state ? " gone" : ""), { left: "76px", top: px(y + 2), width: px(remove ? 118 : state ? 190 : 256) }, me ? "You" : p.name);
+      name.title = p.name;
+      L.append(name);
+      if (state) L.append(el("div", "lm-word ember fr-state", { left: px(remove ? 200 : 274), top: px(y + 2) }, state));
+      if (remove) {
+        const b = el("button", "underlined fr-remove", { left: "252px", top: px(y - 3) }, "Remove");
+        b.setAttribute("aria-label", `Remove ${p.name} from the game`);
+        b.onclick = () => host.invoke("limited_remove", { id: s.lim.id, seat: i }).catch(() => {});
+        L.append(b);
+      }
+    }
+    // the time for this pick, where there is a limit
+    if (ev.timeLeft != null && ev.pack.length) {
+      s.lim.until = Date.now() + ev.timeLeft * 1000;
+      const clock = el("div", "lm-word lm-title fr-clock" + (ev.timeLeft <= 10 ? " ember" : ""), { right: "1124px", top: "126px" }, window.Online.clock(ev.timeLeft * 1000));
+      clock.setAttribute("role", "timer");
+      L.append(clock);
+    }
+  }
+
+  // the clock runs on without anything being drawn again
+  setInterval(() => {
+    const e = s.lim?.until && document.querySelector("#stage .fr-clock");
+    if (!e) return;
+    const ms = Math.max(0, s.lim.until - Date.now()), text = window.Online.clock(Math.ceil(ms / 1000) * 1000);
+    if (e.textContent !== text) e.textContent = text;
+    e.classList.toggle("ember", ms <= 10000);
+  }, 250);
+
+  // while the deck is built: who is ready
+  function readyList(L) {
+    const l = s.lim;
+    L.append(el("div", "lm-word lm-note", { left: "1188px", top: "494px" }, "ready"));
+    l.people.forEach((p, i) => {
+      const y = 520 + i * 22, me = i === l.you;
+      const stud = el("div", "stud wins fr-mark" + (p.ready ? " on" : ""), { left: "1190px", top: px(y + 3), width: "14px", height: "14px" });
+      stud.setAttribute("role", "img");
+      stud.setAttribute("aria-label", p.ready ? "ready" : "not ready");
+      const state = p.left ? "left" : p.away ? "away" : "";
+      const name = el("div", "lm-word lm-seat fr-name" + (me ? " me" : "") + (state ? " gone" : ""), { left: "1214px", top: px(y), width: px(state ? 168 : 216) }, me ? "You" : p.name);
+      name.title = p.name;
+      L.append(stud, name);
+      if (state) L.append(el("div", "lm-word ember fr-state", { left: "1388px", top: px(y) }, state));
+    });
+  }
+
+  // you said you are ready: who is waited for, and the way to take it back
+  function waitingReady(L) {
+    const late = s.lim.people.find((p, i) => i !== s.lim.you && !p.ready && !p.left);
+    if (late) L.append(el("div", "lm-word lm-note wait fr-right", { right: "14px", top: "732px" }, `waiting for ${late.name}`));
+    const b = el("button", "underlined fr-right", { right: "18px", top: "772px" }, "Not ready");
+    b.onclick = () => host.invoke("limited_unready", { id: s.lim.id }).then((r) => {
+      Object.assign(s.lim, { people: r.people, readied: false });
+      paintDeck();
+    }).catch((e) => { s.status = String(e); paintPanel(); });
+    L.append(b);
+  }
+
   // the pack, over the crack
   function paintPack(L) {
     L.replaceChildren();
     const pack = s.lim.ev.pack, n = pack.length;
     const ev = s.lim.ev;
+    // you have picked faster than the others: no pack is in front of you
+    if (!n && ev.people && ev.waitingFor != null) {
+      L.append(el("div", "lm-word lm-sub fr-waiting", { left: "384px", top: "172px", width: "1010px" }, `waiting for ${ev.people[ev.waitingFor].name}`));
+      return;
+    }
     // a pack of a Commander draft has twenty cards, nine to a row; with all twenty the rows are smaller still
     const lay = ev.commander
       ? n > 18 ? { per: 9, size: 88, dx: 112, dy: 128, y0: 12 } : { per: 9, size: 104, dx: 116, dy: 164, y0: 22 }
@@ -2328,7 +2413,7 @@ window.Decks = (() => {
     host = h;
     window.Menus.state.screen = "decks";
     clearScreen();
-    s.lim = { kind: "build", id: data.id, event: data.name, api, lands: data.lands ?? [], timer: 0, commander: !!data.commander };
+    s.lim = { kind: "build", id: data.id, event: data.name, api, lands: data.lands ?? [], timer: 0, commander: !!data.commander, people: data.people ?? null, you: data.you ?? 0, readied: !!data.ready };
     s.draft = data.draft;
     s.draft.limited = true;
     s.browse = !!window.Menus.state.settings?.browse;
@@ -2455,11 +2540,13 @@ window.Decks = (() => {
     box.setAttribute("aria-label", `${n} of ${target} cards`);
     box.append(el("span", "dk-count-n", null, String(n)), el("span", "dk-count-of", null, `/ ${target}`));
     L.append(box);
-    if (!draft) {
+    if (!draft && s.lim.readied) waitingReady(L);
+    else if (!draft) {
       const b = billet("Ready", 1174, 706, 264, 60, ready);
       if (cmd ? wrong : n < 40) { b.disabled = true; b.classList.add("not-yet"); }
       L.append(b);
     }
+    if (!draft && s.lim.people) readyList(L);
     piles(L);
     if (s.stats.on) statsPlate(L);
     glide(L, was);
@@ -2492,6 +2579,12 @@ window.Decks = (() => {
     clearTimeout(l.timer);
     host.invoke("limited_ready", { id: l.id, draft: s.draft }).then((view) => {
       if (s.lim !== l) return;
+      // with friends the rounds begin when all are ready: the deck stays here until then
+      if (view.phase === "build") {
+        Object.assign(l, { people: view.people, readied: true });
+        paintDeck();
+        return;
+      }
       s.lim = null;
       s.draft = null;
       l.api.ready(view);

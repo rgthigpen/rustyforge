@@ -721,7 +721,7 @@ window.Table = (() => {
       const first = rolled === null;
       rolled = pl.last.n;
       if (!first) {
-        const who = pl.last.who === board.me ? "You" : board.players[pl.last.who]?.name ?? "";
+        const who = pl.last.who === board.me && !board.watching ? "You" : board.players[pl.last.who]?.name ?? "";
         const word = pl.last.result === "Planeswalk" ? "Planeswalk" : pl.last.result === "Chaos" ? "Chaos" : "Blank";
         const badge = el("div", "plane-result " + word.toLowerCase(), { left: px(x - 10), top: px(y - 70), zIndex: 980 });
         badge.append(document.createTextNode(`${who} `), el("b", null, null, word));
@@ -745,7 +745,7 @@ window.Table = (() => {
     // what is being resolved has left the stack: it lies on top of it, marked, while a question about it is asked
     const res = board.resolving;
     if (!items.length && !ghost && !res) return;
-    const name = (pid) => (pid === board.me ? "You" : board.players[pid]?.name ?? "");
+    const name = (pid) => (pid === board.me && !board.watching ? "You" : board.players[pid]?.name ?? "");
     const aimName = (t) => (t.player != null ? name(t.player) : t.item != null ? (board.stack[t.item]?.card?.name ?? "a spell") : t.name ?? "a hidden card");
     const first = g.multi ? 348 : 196;
     const n = items.length + (res ? 1 : 0) + (ghost ? 1 : 0);
@@ -801,7 +801,7 @@ window.Table = (() => {
       if (ghost.card) card(ghost.card, 150, { x: 1246, y, turn: 0, look: "target", z: 760, upright: true, still: true }, ctx);
       ctx.ghostAt = [1250, y + 60];
       const aims = (ghost.targets ?? []).map(aimName);
-      label(y, "You", aims.length ? "at " + aims.join(", ") : "");
+      label(y, board.watching ? board.players[board.me]?.name ?? "" : "You", aims.length ? "at " + aims.join(", ") : "");
       for (const t of ghost.targets ?? []) {
         const to = aimAt(ctx, t);
         if (to) ctx.arrows.push([ctx.ghostAt, to, 11, "hot"]);
@@ -816,6 +816,8 @@ window.Table = (() => {
 
   // an opponent's stops in words, small, under their life, and the way to change them
   function stopLine(ctx, p, x, y, w, o = {}) {
+    // somebody who only watches stops nowhere
+    if (ctx.watching) return;
     const set = ctx.stopsOf?.(p.id) ?? defaultStops(false);
     const named = STEPS.filter((_, i) => set[i]).map((st) => st[0]);
     const box = el("div", "stopline", { left: px(x), top: px(y), width: px(w), fontSize: px(o.size ?? 16), textAlign: o.align ?? "right", zIndex: 700 });
@@ -867,11 +869,12 @@ window.Table = (() => {
   function turn(ctx, g, board) {
     const rot = (Math.atan(-g.slope) * 180) / Math.PI;
     const active = board.players[board.active];
-    const whose = board.waiting ?? (active.id === board.me ? "Your turn" : `${active.name}'s turn`);
+    const mineTurn = active.id === board.me && !board.watching;
+    const whose = board.waiting ?? (mineTurn ? "Your turn" : `${active.name}'s turn`);
     const w = el("div", "whose", { left: "24px", top: px(g.crackY(24) + (g.multi && !window.Skin.lines.lean ? 52 : -68)), fontSize: "30px", fontWeight: 700, transform: `rotate(${rot}deg)`, zIndex: 20 }, whose);
     ctx.layer.append(w);
-    const set = ctx.stopsOf?.(active.id) ?? defaultStops(active.id === board.me);
-    const who = active.id === board.me ? "your turns" : `${active.name}'s turns`;
+    const set = board.watching ? [] : ctx.stopsOf?.(active.id) ?? defaultStops(active.id === board.me);
+    const who = mineTurn ? "your turns" : `${active.name}'s turns`;
     STEPS.forEach(([name, big, long], i) => {
       const x = g.starts[i];
       const now = i === g.now;
@@ -885,6 +888,7 @@ window.Table = (() => {
       e.setAttribute("aria-pressed", on);
       e.title = long;
       e.onclick = () => ctx.onStop?.(active.id, i, !on);
+      if (board.watching) e.disabled = true;
       ctx.layer.append(e);
     });
   }
@@ -1006,7 +1010,7 @@ window.Table = (() => {
     const inner = el("div", "inner");
     veil.append(inner);
     const sub = { ...ctx, layer: inner, at: new Map() };
-    const whose = p.id === board.me ? "Your" : `${p.name}'s`;
+    const whose = p.id === board.me && !board.watching ? "Your" : `${p.name}'s`;
     const size = 116, step = 146, per = 9;
     let y = 96;
     const section = (title, cards) => {
@@ -1068,7 +1072,7 @@ window.Table = (() => {
       layer, at: new Map(), boxes: new Map(), lives: new Map(), stackAt: [], arrows: [], laid: 0, ask: ui.ask, picture: ui.picture, openZone: ui.openZone,
       lit: play.lit ?? lights(ui.ask), marks: play.marks, litPlayers: play.litPlayers, playerTips: play.playerTips, onCard: play.onCard, onPlayer: play.onPlayer, ghost: play.ghost, tips: play.tips,
       extraArrows: play.arrows, arrowsSeen: ui.arrowsSeen, byId: cardsOf(board), onItem: play.onItem, litItems: play.litItems,
-      me: board?.me, awayText: ui.awayText, onRemove: ui.onRemove, stopsOf: ui.stopsOf, onStop: ui.onStop, onStopWindow: ui.openStops, scale: ui.scale ?? 1,
+      me: board?.me, watching: board?.watching, awayText: ui.awayText, onRemove: ui.onRemove, stopsOf: ui.stopsOf, onStop: ui.onStop, onStopWindow: ui.openStops, scale: ui.scale ?? 1,
     };
     if (board) {
       ({ on: ctx.under, hosted: ctx.hosted } = underneath(board));
