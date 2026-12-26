@@ -890,6 +890,9 @@ struct Hand {
     /// What there is to see of the game: if this is the same at the next hand, nobody did anything.
     state: Vec<i64>,
     alive: Vec<bool>,
+    /// A creature has dealt first-strike damage in this combat, so there are two combat damage steps (CR 510.4), which
+    /// the engine both calls `Phase::CombatDamage`.
+    first_strike: bool,
 }
 
 struct Order {
@@ -921,6 +924,7 @@ impl rf_app::online::table::Spy for Order {
             stack: game.stack.iter().map(|s| format!("{:?} {:?}", s.ctx.source.obj, s.spell)).collect(),
             state,
             alive: ids.iter().map(|p| !game.player(*p).lost).collect(),
+            first_strike: game.combat.as_ref().is_some_and(|c| !c.dealt_first_strike.is_empty()),
         };
         let mut hands = self.hands.lock().unwrap();
         let second = self.leave
@@ -958,6 +962,8 @@ fn priority_faults(hands: &[Hand]) -> Vec<String> {
     let mut faults = Vec::new();
     // the players who passed in a row before the last hand
     let mut run: Vec<usize> = Vec::new();
+    // whether the second combat damage step has been seen to begin
+    let mut second_damage = false;
     let count = |h: &Hand| h.alive.iter().filter(|x| **x).count();
     let first = |h: &Hand| after((h.active + h.alive.len() - 1) % h.alive.len(), &h.alive);
     for (k, h) in hands.iter().enumerate() {
@@ -979,6 +985,7 @@ fn priority_faults(hands: &[Hand]) -> Vec<String> {
                 faults.push(format!("a step began with {} and not the active player: {h:?}", h.seat));
             }
             run.clear();
+            second_damage = false;
         } else if h.seat == a.seat {
             // acted: the same player again. A pass always goes to the next player, so the same one twice in a row
             // took an action, and what it did need not show in `state`: a mana ability, or an action that could not
@@ -989,6 +996,17 @@ fn priority_faults(hands: &[Hand]) -> Vec<String> {
             if h.seat != first(h) {
                 faults.push(format!("after a resolution {} had priority and not the active player: {h:?}", h.seat));
             }
+            run.clear();
+        } else if a.first_strike
+            && !second_damage
+            && a.phase == rf_engine::rules::Phase::CombatDamage
+            && a.stack.is_empty()
+            && run.len() + 1 >= count(a)
+            && h.seat == first(h)
+        {
+            // all passed after first-strike damage, and the second damage step changed nothing that is in `state`,
+            // such as damage to a planeswalker
+            second_damage = true;
             run.clear();
         } else {
             // passed
@@ -1006,12 +1024,20 @@ fn priority_faults(hands: &[Hand]) -> Vec<String> {
     faults
 }
 
+/// The chance of the room's game: `ONLINE_KEY` (64 hex digits) if set, to play a game again, otherwise a fresh one.
+fn room_key() -> [u8; 32] {
+    let Ok(hex) = std::env::var("ONLINE_KEY") else { return rf_app::online::chance::key() };
+    std::array::from_fn(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).expect("hex"))
+}
+
 #[test]
 fn priority_goes_round_the_table_in_turn_order_in_a_game_of_three() {
     let Some(world) = world() else { return eprintln!("no cards here") };
     let order = Arc::new(Order { hands: Mutex::default(), leaver: usize::MAX.into(), leave: false });
     let spy: Arc<dyn rf_app::online::table::Spy> = order.clone();
-    let cfg = config(Kind::FreeForAll, 3, &[], 1, Some(spy));
+    let key = room_key();
+    eprintln!("key {}", key.iter().map(|b| format!("{b:02x}")).collect::<String>());
+    let cfg = rf_app::online::room::Config { key: Some(key), ..config(Kind::FreeForAll, 3, &[], 1, Some(spy)) };
     let (reports, _server) = play(&world, cfg, &["Ann", "Bo", "Cy"], 11, |_, _| {}, |_, _| {});
     for r in &reports {
         assert_eq!(r.ended, "the match is over", "{r:?}");
@@ -1075,7 +1101,30 @@ fn hand(seat: usize, phase: rf_engine::rules::Phase, stack: &[&str], n: i64, res
         stack: stack.iter().map(|s| (*s).to_owned()).collect(),
         state: vec![n, resolved],
         alive: vec![true, false, true],
+        first_strike: false,
     }
+}
+
+#[test]
+fn after_first_strike_damage_there_is_a_second_damage_step_with_priority_of_its_own() {
+    use rf_engine::rules::Phase::{CombatDamage, EndCombat};
+    // both pass in each of the two damage steps, and only a planeswalker's loyalty changes between them
+    let struck = |seat, phase| Hand { first_strike: true, ..hand(seat, phase, &[], 1, 0) };
+    let mut hands = vec![
+        struck(0, CombatDamage),
+        struck(2, CombatDamage),
+        struck(0, CombatDamage),
+        struck(2, CombatDamage),
+        struck(0, EndCombat),
+    ];
+    assert_eq!(priority_faults(&hands), Vec::<String>::new());
+    // there is no third one
+    hands.splice(4..4, [struck(0, CombatDamage), struck(2, CombatDamage)]);
+    assert!(!priority_faults(&hands).is_empty());
+    // and without first strike there is only one
+    hands.drain(4..6);
+    hands.iter_mut().for_each(|h| h.first_strike = false);
+    assert!(!priority_faults(&hands).is_empty());
 }
 
 #[test]
