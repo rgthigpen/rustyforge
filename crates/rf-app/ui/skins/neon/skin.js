@@ -266,7 +266,7 @@ ${rain.join("")}
   // the shape of the lines that part the screen, which the layout follows (see Anvil's): Neon's are straight and
   // level, at the height that the slanted line has in the middle (or at `at` of its way, 0 to 1)
   const lines = {
-    shape: "straight", lean: 0,
+    shape: "straight", lean: 0, tilt: 1, act: 52,
     crack: (c0, slope, span, at = 0.5) => [c0 - slope * span * at, 0],
     jag: () => 0,
     flat: (pts) => { const y = pts.reduce((n, q) => n + q[1], 0) / pts.length; return pts.map(([x]) => [x, y]); },

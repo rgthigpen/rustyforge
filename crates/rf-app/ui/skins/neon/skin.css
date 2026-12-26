@@ -635,6 +635,7 @@ h2.lm-start { color: #aebbe0; }
 .engraved { scale: .8; transform-origin: 0 90%; }
 .dk-found { scale: .82; transform-origin: 0 50%; }
 .dk-count-n, .dk-bracket-n { zoom: .78; }
+.dk-bracket-n { margin-top: 6px; }
 .life { letter-spacing: 0 !important; }
 .card .title { color: #0f0d1a; }
 .dk-shard-n { font-family: var(--face); font-weight: 700; }

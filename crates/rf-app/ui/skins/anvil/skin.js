@@ -192,7 +192,7 @@ window.Skin = (() => {
   // of the way along, which is the middle if not said); `jag(v)` is how far a point wanders from the
   // course; `flat(points)` is a list of points on the line; `lean` is 1 for lines that slant, 0 for level ones
   // (skin.css has the same in --lean)
-  const lines = { shape: "cracked", lean: 1, crack: (c0, slope) => [c0, slope], jag: (v) => v, flat: (pts) => pts };
+  const lines = { shape: "cracked", lean: 1, tilt: 1, crack: (c0, slope) => [c0, slope], jag: (v) => v, flat: (pts) => pts };
 
 
   // the planar die, a cube showing one of its sides on the right face: the walk, the chaos spiral, or blank

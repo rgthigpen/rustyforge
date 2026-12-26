@@ -420,6 +420,16 @@ window.Decks = (() => {
     nodes.query = q;
   }
 
+  // whether the query takes more than one line of its box (a skin may draw the box no higher than the query needs)
+  function fitSearch() {
+    const q = nodes.query, well = nodes.layer?.querySelector(".dk-qwell:not(.pool)");
+    if (!q || !well) return;
+    const was = q.style.height;
+    q.style.height = "0px";
+    well.classList.toggle("long", q.scrollHeight > 40);
+    q.style.height = was;
+  }
+
   // ---- the panel: marks and words that write the query, lit by what it says ---------------------------------------
 
   function paintPanel() {
@@ -431,6 +441,7 @@ window.Decks = (() => {
     const f = s.found;
     const bad = f?.bad ?? [];
     nodes.layer?.querySelector(".dk-qwell")?.classList.toggle("bad", bad.length > 0);
+    fitSearch();
     const n = f?.count;
     L.append(el("div", "dk-found", { left: "24px", top: "112px" }, n == null ? "" : `${n} ${n === 1 ? "card" : "cards"}`));
     const adv = el("button", "dk-advanced", { left: "172px", top: "116px" }, "Advanced Search");
@@ -1137,7 +1148,7 @@ window.Decks = (() => {
         });
         if (c.bad) ember(L, x + 4, y + 4, size - 8, Math.round(size * 1.4) - 8);
       } else {
-        const hollow = el("button", "hollow dk-slot" + (s.armed === i ? " on" : ""), { left: px(x), top: px(y), width: px(size), height: px(Math.round(size * 1.4)), transform: `rotate(${turn}deg)` }, "+");
+        const hollow = el("button", "hollow dk-slot" + (s.armed === i ? " on" : ""), { left: px(x), top: px(y), width: px(size), height: px(Math.round(size * 1.4)), transform: `rotate(${window.Table.turned(turn)}deg)` }, "+");
         hollow.setAttribute("aria-label", `Choose the ${what}`);
         hollow.onclick = () => (s.armed === i ? disarm() : arm(i, what));
         L.append(hollow);
@@ -1602,7 +1613,7 @@ window.Decks = (() => {
       const M = window.Motion;
       M.go(L, [{ opacity: 0 }, { opacity: 1 }], 140, { kind: "open" });
       if (opening.w) {
-        const k = opening.w / 300, t = "rotate(-1.5deg)";
+        const k = opening.w / 300, t = `rotate(${window.Table.turned(-1.5)}deg)`;
         M.go(e, [{ transform: `translate(${opening.x + opening.w / 2 - 210}px, ${opening.y + opening.h / 2 - 266}px) ${t} scale(${k})` }, { transform: `translate(0px, 0px) ${t} scale(1)` }], 200, { kind: "grow" });
       }
     }

@@ -221,7 +221,7 @@ window.Limited = (() => {
 
   function booster(p, x, y, w, tilt, on) {
     const h = Math.round(w * 1.55);
-    const turn = `rotate(${tilt}deg)`;
+    const turn = `rotate(${window.Table.turned(tilt)}deg)`;
     const b = el("button", "lm-pack" + (on ? " on" : ""), { left: px(x), top: px(y), width: px(w), height: px(h), transform: turn });
     b.dataset.turn = turn;
     b.setAttribute("aria-label", p.name);

@@ -165,12 +165,18 @@ window.Settings = (() => {
     return b;
   }
 
-  // the skins there are, side by side, each in the colours it says it has; the one in use is lit
+  // the skins there are, side by side, each in the colours it says it has; the one in use is lit. More than three go
+  // in rows of three, set about the middle of where one row would be
   function skins(layer, x, y, w, h, font) {
     const all = window.Skins.list, now = window.Skins.id;
-    const wide = Math.min(w, Math.floor((all.length > 2 ? 3 * w : 4 * w) / all.length - 12));
+    const many = all.length > 3;
+    const rows = many ? Math.ceil(all.length / 3) : 1;
+    const wide = many ? w : Math.min(w, Math.floor((all.length > 2 ? 3 * w : 4 * w) / all.length - 12));
+    const tall = many ? Math.round(h * 0.66) : h;
+    const top = y - Math.floor((rows * (tall + 8) - 8 - h) / 2);
     all.forEach((k, i) => {
-      const b = box(layer, x + i * (wide + 12), y, wide, h, { on: k.id === now, label: `${k.name} skin`, text: k.name, size: wide < w ? Math.round(font * 0.8) : font, click: () => change({ skin: k.id }) });
+      const at = many ? [i % 3, Math.floor(i / 3)] : [i, 0];
+      const b = box(layer, x + at[0] * (wide + 8), top + at[1] * (tall + 8), wide, tall, { on: k.id === now, label: `${k.name} skin`, text: k.name, size: many || wide < w ? Math.round(font * 0.7) : font, click: () => change({ skin: k.id }) });
       Object.assign(b.style, k.look);
     });
   }

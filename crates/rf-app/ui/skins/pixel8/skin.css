@@ -1,0 +1,73 @@
+/* 8-bit: its colours, faces and sizes. The rules are in ../pixel.css. */
+@font-face { font-family: "Jersey 10"; src: url(fonts/Jersey10-Regular.ttf) format("truetype"); font-display: block; }
+@font-face { font-family: "Press Start 2P"; src: url(fonts/PressStart2P-Regular.ttf) format("truetype"); font-display: block; }
+:root {
+  --emboss: rgba(0, 0, 0, 0);
+  --black: #000000; --white: #ffffff; --night: #181830; --shade: #40405c; --dim: #9c9cac; --blue: #2858d0; --blue-l: #68c8f8;
+  --red: #d82838; --orange: #f08020; --accent: #f8d848; --green: #38b048; --panel: #181830;
+  --ink: #ffffff; --ink-soft: #ffffff; --ink-dim: #9c9cac; --ink-faint: #9c9cac; --ink-other: #ffffff; --ink-life: #ffffff; --lost: #9c9cac;
+  --gold: #f8d848; --ember: #f08020; --done-step: #9c9cac; --now-step: #f8d848; --later-step: #ffffff; --later-minor: #9c9cac;
+  --face: "Jersey 10", monospace; --gothic: "Press Start 2P", monospace;
+  --frame-W: #ffffff; --frame-U: #68c8f8; --frame-B: #9c9cac; --frame-R: #d82838; --frame-G: #38b048; --frame-M: #f8d848; --frame-A: #9c9cac; --frame-L: #804020;
+  --pip-W: #ffffff; --pip-U: #68c8f8; --pip-B: #9c9cac; --pip-R: #d82838; --pip-G: #38b048; --pip-C: #9c9cac;
+  --pt-paper: #ffffff; --pt-up: #38b048; --pt-down: #d82838; --pip-ink: #000000; --thumb: #40405c; --cast-mark: #f8d848;
+  --energy: #68c8f8; --poison: #38b048; --lit-note: #f8d848; --veil: #000000; --steel: #000000; --closeup: #000000;
+  --pt-size: 19px; --lift: 2px;
+  --step-now: 40px; --step-now-y: 0px; --step-big: 24px; --step-small: 20px; --whose-size: 16px;
+  --k-light: #9c9cac;
+  /* what the layout asks of every skin; the rings round cards are pictures (pixel.js) */
+  --look-usable: 0 0 0 4px var(--blue-l); --look-target: 0 0 0 4px var(--red); --look-attack: 0 0 0 4px var(--orange); --look-block: 0 0 0 4px var(--blue);
+  --look-trigger: 0 0 0 4px var(--frame-U); --look-pay: 0 0 0 4px var(--accent); --look-normal: 4px 4px 0 var(--black);
+  --back: var(--panel); --back-rim: var(--shade); --pool-glow: 0 0 0 4px var(--black); --cold-glow: 0 0 0 4px var(--black); --whose-face: var(--gothic);
+  /* the colours of the rules in ../pixel.css */
+  --k0: #181830;
+  --k1: #ffffff;
+  --k2: #f08020;
+  --k3: #f8d848;
+  --k4: #f8d848;
+  --k5: #38b048;
+  --k6: #000000;
+  --k7: #9c9cac;
+  --k8: #9c9cac;
+  --k9: #ffffff;
+  --k10: #40405c;
+  --k11: #d82838;
+}
+#stage { font-size: 22px; }
+.step[data-size="44px"] { font-family: var(--face) !important; }
+.life[data-size="232px"], .life[data-size="200px"] { font-size: 96px !important; margin-top: 16px; }
+.life[data-size="150px"] { font-size: 80px !important; margin-top: 30px; }
+.life[data-size="96px"] { font-size: 48px !important; margin-top: 4px !important; }
+.count { font-family: var(--face) !important; font-size: 56px !important; margin-top: 4px; }
+/* power and toughness, and how many lie in a pile, in the narrow face */
+.card .pt { font-family: var(--face) !important; padding: 0 3px !important; line-height: 1 !important; min-width: 0 !important; border-width: 1px !important; }
+.word.times { font-family: var(--face) !important; font-size: 28px !important; margin-left: -10px; }
+/* the other player's life counts as much as yours */
+.life[style*="--ink-dim"]:not(.look-usable, .look-target) { color: var(--white) !important; }
+.pipglyph.digit { font-family: var(--face); }
+#stage .act, #stage .billet { font-size: 24px !important; }
+#stage .act.small { font-size: 16px !important; }
+
+.engraved:not(.title) { font-size: 40px !important; scale: none; }
+.item { font-size: 44px !important; }
+.spread-title, .dk-adv-title, .lg-turn { font-size: 24px !important; }
+.my-life { font-size: 80px !important; }
+.foe-life { font-size: 24px !important; }
+.lm-heading, .deck-name.big, .dk-name { font-size: 24px !important; }
+.dk-count-n, .dk-bracket-n { font-size: 32px !important; }
+.dk-bracket-n { margin-top: 6px; }
+.dk-format, .dk-found, .dk-next { font-family: var(--face); }
+.many .many-n, .many .step-button { font-family: var(--gothic); font-size: 56px !important; }
+.way { font-size: 30px !important; }
+.tag { font-size: 24px !important; }
+.pip.cold { font-family: var(--face) !important; }
+.plane-result, .banner { font-family: var(--gothic); }
+.banner { font-size: 64px !important; }
+.library { font-size: 16px !important; }
+.engraved.title { font-family: var(--gothic) !important; font-size: 64px !important; color: var(--accent); }
+/* our own symbols, at the code points of the Mana font: what is not drawn here still comes from it */
+@font-face { font-family: Mana; src: url(fonts/mana8.woff2) format("woff2"); unicode-range: U+E600-E61B, U+E61E-E624, U+E629-E62E, U+E904, U+E907, U+E948, U+E96C, U+E985, U+E9C6, U+E9D1; }
+#stage .pipglyph { text-shadow: none; }
+#stage .pipglyph, #stage .pip, #stage .dk-mark { filter: drop-shadow(2px 2px 0 var(--black)); }
+/* the deck builder's figures: the percentage is placed for digits this wide */
+.dk-st-n { font-size: 16px !important; }

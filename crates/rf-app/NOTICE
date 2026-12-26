@@ -8,8 +8,20 @@ Fonts, in ui/fonts/, each under the SIL Open Font License 1.1 (the licence texts
   ui/skins/neon/fonts/: ChakraPetch-Regular.ttf, ChakraPetch-SemiBold.ttf, ChakraPetch-Bold.ttf, ChakraPetch-OFL.txt
 - Orbitron, copyright 2018 The Orbitron Project Authors (https://github.com/theleagueof/orbitron), Reserved Font Name
   "Orbitron", in ui/skins/neon/fonts/: Orbitron.ttf (unmodified), Orbitron-OFL.txt
+- Nunito Sans, copyright 2016 The Nunito Sans Project Authors (https://github.com/Fonthausen/NunitoSans), in
+  ui/skins/basic/fonts/: NunitoSans.ttf (unmodified), NunitoSans-OFL.txt
+- Press Start 2P, copyright 2012 The Press Start 2P Project Authors (cody@zone38.net), Reserved Font Name
+  "Press Start 2P", in ui/skins/pixel8/fonts/: PressStart2P-Regular.ttf (unmodified), PressStart2P-OFL.txt
+- Jersey 10, Jersey 15 and Jersey 25, copyright 2023 The Soft Type Project Authors
+  (https://github.com/scfried/soft-type-jersey), unmodified: Jersey10-Regular.ttf and Jersey10-OFL.txt in
+  ui/skins/pixel8/fonts/; Jersey15-Regular.ttf, Jersey15-OFL.txt, Jersey25-Regular.ttf and Jersey25-OFL.txt in
+  ui/skins/pixel16/fonts/
 - Mana 1.18.0, by Andrew Gioia (https://github.com/andrewgioia/mana): mana.woff2, Mana-OFL.txt. The mana, tap and
   card type symbols it draws are copyright Wizards of the Coast. Its MPlantin font is not shipped.
+
+The two symbol fonts of the pixel skins, ui/skins/pixel8/fonts/mana8.woff2 and ui/skins/pixel16/fonts/mana16.woff2,
+were drawn for RustyForge (pixelfont/symbols.py). The mana, tap and card type symbols they stand for are copyright
+Wizards of the Coast.
 
 The card scripts, edition lists, formats and decks in the app's res folder are from Forge
 (https://github.com/Card-Forge/forge), GPL-3.0, at the commit named in FORGE_COMMIT. RustyForge is also GPL-3.0 (the

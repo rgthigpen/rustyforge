@@ -124,14 +124,14 @@ window.Menus = (() => {
   // a deck lying on the table: the pile, with its top card face up (or a "?" for one that is made at random)
   function deckPile(layer, d, x, y, size, turn, o = {}) {
     const h = Math.round(size * 1.4);
-    layer.append(el("div", "pile", { left: px(x + 8), top: px(y + 10), width: px(size), height: px(h), transform: `rotate(${turn + 2}deg)` }));
+    layer.append(el("div", "pile", { left: px(x + 8), top: px(y + 10), width: px(size), height: px(h), transform: `rotate(${window.Table.turned(turn + 2)}deg)` }));
     if (!d || !d.top) {
-      layer.append(el("div", "unknown", { left: px(x), top: px(y), width: px(size), height: px(h), lineHeight: px(h), fontSize: px(Math.round(size * 0.62)), transform: `rotate(${turn}deg)` }, "?"));
+      layer.append(el("div", "unknown", { left: px(x), top: px(y), width: px(size), height: px(h), lineHeight: px(h), fontSize: px(Math.round(size * 0.62)), transform: `rotate(${window.Table.turned(turn)}deg)` }, "?"));
     } else {
       const ctx = { layer, lit: new Map(), at: new Map(), picture: host.picture };
       window.Table.card({ ...d.top, id: undefined }, size, { x, y, turn, upright: true, bare: true, look: o.look }, ctx);
     }
-    const spot = el("button", "deck-spot" + (o.on ? " on" : ""), { left: px(x), top: px(y), width: px(size), height: px(h), transform: `rotate(${turn}deg)` });
+    const spot = el("button", "deck-spot" + (o.on ? " on" : ""), { left: px(x), top: px(y), width: px(size), height: px(h), transform: `rotate(${window.Table.turned(turn)}deg)` });
     spot.setAttribute("aria-label", o.label ?? "");
     if (o.onclick) spot.onclick = o.onclick;
     if (o.ondblclick) spot.ondblclick = o.ondblclick;
@@ -412,7 +412,7 @@ window.Menus = (() => {
     const d = deckById(mine);
     const me = R ? view.seats[view.you] : null;
     deckPile(layer, d, 330, 528, 180, -2, { label: "Your deck", onclick: () => openPicker(-1) });
-    if (me?.ready) layer.append(el("div", "edge", { left: "330px", top: "528px", width: "180px", height: "252px", transform: "rotate(-2deg)" }));
+    if (me?.ready) layer.append(el("div", "edge", { left: "330px", top: "528px", width: "180px", height: "252px", transform: `rotate(${window.Table.turned(-2)}deg)` }));
     if (s.planechase && (!R || !me?.ready || (R.host && !between))) planeButton(layer, -1, 336, 792);
     if (between) studs(layer, 150, 708, 24, 36, view, view.you);
     const name = d ? d.name : randomName(mine);
@@ -619,8 +619,8 @@ window.Menus = (() => {
     const R = m.room, view = R.view, between = view.phase === "between";
     const size = one ? 130 : 120, cx = one ? 300 : sx, cy = one ? 52 : 132, tx = one ? 466 : sx + 146, ty = one ? 64 : 136;
     const lean = [1.5, -2, 2.5][k], nameY = one ? 26 : 18;
-    const spot = { left: px(cx), top: px(cy), width: px(size), height: px(Math.round(size * 1.4)), transform: `rotate(${lean}deg)` };
-    const behind = { ...spot, left: px(cx + 8), top: px(cy + 10), transform: `rotate(${lean + 2}deg)` };
+    const spot = { left: px(cx), top: px(cy), width: px(size), height: px(Math.round(size * 1.4)), transform: `rotate(${window.Table.turned(lean)}deg)` };
+    const behind = { ...spot, left: px(cx + 8), top: px(cy + 10), transform: `rotate(${window.Table.turned(lean + 2)}deg)` };
     const kind = Online().seatKind(seat, R.host);
     const nobody = seat.who === "nobody", open = seat.who === "open";
     if (seat.who === "computer" && R.host) {
@@ -830,7 +830,7 @@ window.Menus = (() => {
     // a table that was left in the middle of a game, and can be gone back to
     const back = Online().goBack(o.saved, m.catalog?.kinds);
     if (back) {
-      for (const [i, turn] of [-6, 4].entries()) layer.append(el("div", "pile", { left: px(600 + i * 50), top: px(612 - i * 4), width: "96px", height: "134px", transform: `rotate(${turn}deg)` }));
+      for (const [i, turn] of [-6, 4].entries()) layer.append(el("div", "pile", { left: px(600 + i * 50), top: px(612 - i * 4), width: "96px", height: "134px", transform: `rotate(${window.Table.turned(turn)}deg)` }));
       layer.append(word(back.title, 784, 626, "engraved goback-title"));
       if (back.line) layer.append(word(back.line, 786, 668, "from"));
       layer.append(button("Go back", 782, 696, "underlined", goBack));
@@ -1169,7 +1169,7 @@ window.Menus = (() => {
           const on = d.id === m.pick.picked;
           const bad = m.pick.edit ? null : m.problems[d.id];
           if (d.hollow) {
-            const hollow = el("button", "hollow", { left: px(x), top: px(y), width: "130px", height: "182px", transform: `rotate(${t}deg)` }, "+");
+            const hollow = el("button", "hollow", { left: px(x), top: px(y), width: "130px", height: "182px", transform: `rotate(${window.Table.turned(t)}deg)` }, "+");
             hollow.setAttribute("aria-label", d.name);
             // there is nothing to look at first: a new deck opens at once
             hollow.onclick = () => { m.pick.picked = d.id; choose(); };

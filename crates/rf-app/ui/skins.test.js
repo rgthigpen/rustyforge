@@ -1,6 +1,7 @@
 "use strict";
 // Run by tests/skins.rs: node ui/skins.test.js
-// Every folder in ui/skins is a skin, and every skin must give the UI all that it asks of one: the custom properties
+// Every folder in ui/skins is a skin. A skin is its skin.css and skin.js; one that skins.js gives `shared` is its
+// skin.css (colours only) with the shared .css and .js beside skins.js. Every skin must give the UI all that it asks of one: the custom properties
 // that the layout and the other skin files use, the members of `window.Skin` that the layout calls. The layout files
 // (ui/*.js and ui/*.css) have no colour, shadow, filter or font of their own and draw no pictures.
 const assert = require("assert");
@@ -42,7 +43,12 @@ function loadList(saved) {
   assert.strictEqual(Skins.want("no-such-skin"), false, "a skin that is not listed is not wanted");
   assert.strictEqual(Skins.want(Skins.id), false, "the skin that is loaded is not loaded again");
   for (const id of ids.slice(1)) {
-    assert.strictEqual(loadList(id).Skins.id, id, "the saved skin is the one that is loaded");
+    const loaded = loadList(id);
+    assert.strictEqual(loaded.Skins.id, id, "the saved skin is the one that is loaded");
+    const { shared, theme } = Skins.list.find((s) => s.id === id);
+    for (const f of [`skins/${id}/skin.css`].concat(!shared || theme ? `skins/${id}/skin.js` : [], shared ? [`skins/${shared}.css`, `skins/${shared}.js`] : [])) {
+      assert.ok(loaded.written.join("").includes(f), `the skin ${id} loads ${f}`);
+    }
     assert.strictEqual(Skins.want(id), true);
     assert.strictEqual(store["rustyforge.skin"], id);
   }
@@ -56,7 +62,13 @@ for (const page of ["index.html", "../dev/dev.html"]) {
 
 // ---- what the layout uses of a skin -----------------------------------------------------------------------------
 
-const skinFiles = (id) => ["skin.css", "skin.js"].map((f) => path.join(skinsDir, id, f));
+const LIST = loadList(null).Skins.list;
+const sharedBy = (id) => LIST.find((s) => s.id === id)?.shared;
+// a skin with a script of its own beside the shared one
+const themed = (id) => !!LIST.find((s) => s.id === id)?.theme;
+const cssOf = (id) => (sharedBy(id) ? [path.join(skinsDir, `${sharedBy(id)}.css`)] : []).concat(path.join(skinsDir, id, "skin.css"));
+const jsOf = (id) => (!sharedBy(id) || themed(id) ? [path.join(skinsDir, id, "skin.js")] : []).concat(sharedBy(id) ? path.join(skinsDir, `${sharedBy(id)}.js`) : []);
+const skinFiles = (id) => [...cssOf(id), ...jsOf(id)];
 const texts = new Map();
 for (const f of [...layout, ...folders.flatMap(skinFiles)]) {
   if (!fs.existsSync(f)) { fail(`${rel(f)} is missing`); continue; }
@@ -65,8 +77,10 @@ for (const f of [...layout, ...folders.flatMap(skinFiles)]) {
 const layoutTexts = layout.map((f) => [f, texts.get(f)]);
 
 // custom properties: used (var(--x)) anywhere; those that the layout or the page itself sets are not the skin's
-const used = new Set();
-for (const t of texts.values()) for (const m of t.matchAll(/var\(\s*(--[\w-]+)/g)) used.add(m[1]);
+// the layout's and those of the skins that stand alone are asked of every skin; those of a shared style or script are
+// asked of the skins that share it
+const varsOf = (files) => files.flatMap((f) => [...(texts.get(f) ?? "").matchAll(/var\(\s*(--[\w-]+)/g)].map((m) => m[1]));
+const used = new Set(varsOf([...layout, ...folders.filter((id) => !sharedBy(id)).flatMap(skinFiles)]));
 // names that are built at run time (`var(--pip-${c})`): the whole set that they can take
 const DYNAMIC = { "--pip-": "WUBRGC", "--frame-": "WUBRGMAL" };
 for (const name of [...used]) {
@@ -80,16 +94,31 @@ for (const [, t] of layoutTexts) {
   for (const m of t.matchAll(/setProperty\(\s*["'`](--[\w-]+)/g)) runtime.add(m[1]);
   for (const m of t.matchAll(/(--[\w-]+)\s*:/g)) runtime.add(m[1]);
 }
-const jsOfSkin = (id) => texts.get(path.join(skinsDir, id, "skin.js")) ?? "";
 for (const m of Object.values([...texts.entries()].filter(([f]) => f.includes(`${path.sep}skins${path.sep}`) && f.endsWith(".js")))) for (const x of m[1].matchAll(/setProperty\(\s*["'`](--[\w-]+)/g)) runtime.add(x[1]);
 
+const cssText = (id) => cssOf(id).map((f) => texts.get(f) ?? "").join("\n");
 for (const id of folders) {
-  const css = texts.get(path.join(skinsDir, id, "skin.css")) ?? "";
+  const css = cssText(id);
   const defined = new Set([...css.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]));
-  const missing = [...used].filter((n) => !defined.has(n) && !runtime.has(n)).sort();
+  const wants = new Set([...used, ...(sharedBy(id) ? varsOf(skinFiles(id)) : [])]);
+  const missing = [...wants].filter((n) => !n.endsWith("-") && !defined.has(n) && !runtime.has(n)).sort();
   if (missing.length) fail(`skins/${id}/skin.css does not define ${missing.join(" ")}`);
-  for (const m of css.matchAll(/url\(\s*["']?([^)"']+)/g)) {
-    if (!/^(data:|https?:)/.test(m[1]) && !fs.existsSync(path.join(skinsDir, id, m[1]))) fail(`skins/${id}/skin.css: ${m[1]} is not there`);
+  for (const f of cssOf(id)) {
+    for (const m of (texts.get(f) ?? "").matchAll(/url\(\s*["']?([^)"']+)/g)) {
+      if (!/^(data:|https?:|var\()/.test(m[1]) && !fs.existsSync(path.join(path.dirname(f), m[1]))) fail(`${rel(f)}: ${m[1]} is not there`);
+    }
+  }
+}
+// skins that share have only colours of their own: nothing but custom properties on :root, the same ones in each
+for (const shared of new Set(LIST.filter((s) => !s.theme).map((s) => s.shared).filter(Boolean))) {
+  let first = null;
+  for (const s of LIST.filter((x) => x.shared === shared)) {
+    const own = (texts.get(path.join(skinsDir, s.id, "skin.css")) ?? "").trim();
+    const body = /^:root\s*\{([^{}]*)\}$/.exec(own)?.[1];
+    if (body === undefined || body.split(";").some((d) => d.trim() && !/^--[\w-]+\s*:/.test(d.trim()))) { fail(`skins/${s.id}/skin.css shares ${shared}: it may only set custom properties on :root`); continue; }
+    const names = [...body.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]).sort().join(" ");
+    if (first === null) first = names;
+    else if (names !== first) fail(`skins/${s.id}/skin.css does not set the same properties as the other skins that share ${shared}`);
   }
 }
 for (const [f, t] of layoutTexts.filter(([f]) => f.endsWith(".css"))) {
@@ -99,7 +128,11 @@ for (const [f, t] of layoutTexts.filter(([f]) => f.endsWith(".css"))) {
 // members of window.Skin: called anywhere in the layout, there in every skin
 const wanted = new Set();
 for (const [, t] of layoutTexts) for (const m of t.matchAll(/\bSkin\.(\w+)/g)) wanted.add(m[1]);
-const fakeDocument = { createElement: () => ({ getContext: () => ({ measureText: (s) => ({ width: String(s).length * 10 }) }) }) };
+const fakeDocument = {
+  createElement: () => ({ getContext: () => ({ measureText: (s) => ({ width: String(s).length * 10 }) }) }),
+  documentElement: { style: { setProperty() {} } }, head: { append() {} },
+};
+class FakeObserver { observe() {} }
 // what to call a member with, to see that it draws: [arguments], by name
 const SAMPLES = {
   fit: [["Start", 40]], billet: [[], [100, 50]], arrow: [[[0, 0], [20, 10], [300, 200], 11, "hot"], [[0, 0], [20, 10], [300, 200], 11, "steel"]],
@@ -112,16 +145,20 @@ const draws = (v) => (typeof v === "string" && v.includes("<")) || (v && typeof 
 for (const id of folders) {
   const window = {};
   try {
-    vm.runInNewContext(read(path.join(skinsDir, id, "skin.js")), { window, document: fakeDocument, Math, Array, Object, String, Number, JSON });
+    const context = vm.createContext({ window, document: fakeDocument, MutationObserver: FakeObserver, getComputedStyle: () => ({ getPropertyValue: () => "#000" }), Math, Array, Object, String, Number, JSON });
+    window.addEventListener = () => {};
+    for (const f of jsOf(id)) vm.runInContext(read(f), context);
   } catch (e) { fail(`skins/${id}/skin.js does not load: ${e.message}`); continue; }
   const skin = window.Skin;
   if (!skin) { fail(`skins/${id}/skin.js does not set window.Skin`); continue; }
-  if (skin.name !== id) fail(`skins/${id}/skin.js: Skin.name is ${JSON.stringify(skin.name)}, not ${JSON.stringify(id)}`);
+  const name = themed(id) ? id : sharedBy(id) ?? id;
+  if (skin.name !== name) fail(`skins/${id}: Skin.name is ${JSON.stringify(skin.name)}, not ${JSON.stringify(name)}`);
   // the shape of the lines that part the screen: declared, and what the layout asks of it works
   const L = skin.lines;
   if (!L || !["cracked", "straight"].includes(L.shape)) fail(`skins/${id}/skin.js: Skin.lines.shape is ${JSON.stringify(L?.shape)}, not "cracked" or "straight"`);
   else {
-    const css = texts.get(path.join(skinsDir, id, "skin.css")) ?? "";
+    const css = cssText(id);
+    if (L.tilt !== 0 && L.tilt !== 1) fail(`skins/${id}: Skin.lines.tilt says whether cards lie turned: 1 or 0, not ${JSON.stringify(L.tilt)}`);
     const lean = Number(/--lean\s*:\s*([\d.]+)/.exec(css)?.[1]);
     if (L.lean !== lean) fail(`skins/${id}: Skin.lines.lean is ${L.lean} but --lean in skin.css is ${lean}`);
     const [c0, slope] = L.crack(400, 0.1, 1000);

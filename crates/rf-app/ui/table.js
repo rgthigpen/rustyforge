@@ -161,13 +161,30 @@ window.Table = (() => {
     if (c.damage && !o.apart) e.append(el("span", "damage", { fontSize: px(Math.max(14, size * 0.24)) }, String(c.damage)));
   }
 
+  // how far a thing lies turned: not at all in a skin whose cards lie straight
+  const turned = (deg) => deg * window.Skin.lines.tilt;
+
   // a card at a place: `o` has x, y (top left before turning), turn (degrees), look, and more
   function card(c, size, o, ctx) {
     // a plane lies on its side: `size` is its short side
     const wide = !!c.wide;
     const h = wide ? size : Math.round(size * 1.4), w = wide ? Math.round(size * 1.4) : size;
+    // a skin that is drawn on a grid (pixel art) lays the cards on it
+    const grid = window.Skin.lines.grid ?? 1, on = (n) => Math.round(n / grid) * grid;
+    // The engine rounds left and top to a pixel of the unscaled table, which is a fraction of one in the window; what
+    // that would take from a place on the grid goes into `translate`, which is not rounded.
+    const dpr = window.Skin.lines.grid ? window.devicePixelRatio || 1 : 0;
+    const whole = (v) => (dpr ? Math.floor(v * dpr) / dpr : v);
+    const at = { x: on(o.x), y: on(o.y) };
     const e = el("div", "card" + (wide ? " wide" : ""), { left: px(o.x), top: px(o.y), width: px(w), height: px(h), zIndex: o.z ?? "" });
-    e.style.transform = `rotate(${(c.tapped && !o.upright ? 90 : 0) + (o.turn ?? 0)}deg)`;
+    // (px() rounds to whole table units, which on a grid would be off it)
+    if (dpr) Object.assign(e.style, { left: whole(at.x) + "px", top: whole(at.y) + "px", width: on(w) + "px", height: on(h) + "px", translate: `${at.x - whole(at.x)}px ${at.y - whole(at.y)}px` });
+    // its size in art pixels, for what is drawn round it at that size
+    if (dpr) {
+      e.style.setProperty("--cw", Math.round(w / grid));
+      e.style.setProperty("--ch", Math.round(h / grid));
+    }
+    e.style.transform = `rotate(${(c.tapped && !o.upright ? 90 : 0) + turned(o.turn ?? 0)}deg)`;
     if (c.id != null) e.dataset.id = c.id;
     // what it is, for a right click that looks at it closely, and for dragging it (app.js)
     e.card = c;
@@ -347,7 +364,7 @@ window.Table = (() => {
           const e = el("div", "count", { left: px(cx - size / 2 - 30), top: px(y + h / 2 - fig / 2), width: px(size + 60), fontSize: px(fig), zIndex: z + 9 }, String(n));
           ctx.layer.append(e);
         } else {
-          const e = el("div", "word", { left: px(cx + (c.tapped ? h : size) / 2 - 4), top: px(y + (c.tapped ? (h - size) / 2 : 0) - 10), fontFamily: "var(--gothic)", fontSize: px(Math.max(22, size * 0.42)), fontWeight: 600, color: "var(--ink)", zIndex: z + 9 }, "×" + n);
+          const e = el("div", "word times", { left: px(cx + (c.tapped ? h : size) / 2 - 4), top: px(y + (c.tapped ? (h - size) / 2 : 0) - 10), fontFamily: "var(--gothic)", fontSize: px(Math.max(22, size * 0.42)), fontWeight: 600, color: "var(--ink)", zIndex: z + 9 }, "×" + n);
           ctx.layer.append(e);
         }
       }
@@ -441,7 +458,7 @@ window.Table = (() => {
   }
 
   function library(ctx, p, x, y, w, turn) {
-    const e = el("div", "library", { left: px(x), top: px(y), width: px(w), height: px(w * 1.4), fontSize: px(w * 0.52), transform: `rotate(${turn}deg)`, zIndex: 50 }, String(p.library));
+    const e = el("div", "library", { left: px(x), top: px(y), width: px(w), height: px(w * 1.4), fontSize: px(w * 0.52), transform: `rotate(${turned(turn)}deg)`, zIndex: 50 }, String(p.library));
     e.setAttribute("role", "img");
     e.setAttribute("aria-label", `${p.me ? "Your" : p.name + "'s"} library, ${p.library} cards`);
     // where a card that is drawn from it, or put on the table from it, comes from (motion.js)
@@ -508,7 +525,7 @@ window.Table = (() => {
     const shown = Math.min(n, 9);
     const mid = (shown - 1) / 2;
     for (let i = 0; i < shown; i++) {
-      const e = el("div", "back", { left: px(x + i * spread), top: px(y + Math.abs(i - mid) * 3), width: px(w), height: px(w * 1.4), transform: `rotate(${(mid - i) * tilt}deg)`, zIndex: 40 + i });
+      const e = el("div", "back", { left: px(x + i * spread), top: px(y + turned(Math.abs(i - mid) * 3)), width: px(w), height: px(w * 1.4), transform: `rotate(${turned((mid - i) * tilt)}deg)`, zIndex: 40 + i });
       // where what this player plays comes from (motion.js): the middle of the hand, whichever card it was
       if (i === Math.floor(mid)) e.dataset.hand = pid;
       ctx.layer.append(e);
@@ -596,7 +613,7 @@ window.Table = (() => {
   function mine(ctx, g, p, board) {
     const open = () => ctx.openZone(p.id);
     const multi = g.multi;
-    const life = el("div", "life", { left: px(22), top: px(multi ? 474 : 452), fontSize: px(multi ? 200 : 232), fontWeight: 800, letterSpacing: "-5px", color: p.lost ? "var(--lost)" : "var(--ink-life)", zIndex: 30 }, String(p.life));
+    const life = el("div", "life mine", { left: px(22), top: px(multi ? 474 : 452), fontSize: px(multi ? 200 : 232), fontWeight: 800, letterSpacing: "-5px", color: p.lost ? "var(--lost)" : "var(--ink-life)", zIndex: 30 }, String(p.life));
     ctx.layer.append(lifeTotal(ctx, life, p.id));
     ctx.lives.set(p.id, [110, multi ? 570 : 560]);
     const face = window.Avatar.of(p.name);
@@ -664,9 +681,14 @@ window.Table = (() => {
     cards.forEach((c, i) => {
       const lit = ctx.lit.get(c.id);
       const look = lit ?? (choosing ? "dim" : undefined);
+      // a fan sinks towards its ends, unless the skin's cards lie straight (`card` sees to the turn); the rows are
+      // straight already
+      const y = rows === 1 ? HAND.top + turned(at[i].y - HAND.top) : at[i].y;
       // what can be used or is picked stands out of the hand: less far in rows, where it would cover the row above
       const up = lit === "target" ? (rows > 1 ? 14 : 52) : lit === "usable" ? (rows > 1 ? 0 : 22) : 0;
-      card(c, size, { x: W / 2 - size / 2 + at[i].x, y: at[i].y - up, turn: at[i].turn, look, z: lit === "target" && rows === 1 ? 690 : 600 + i }, ctx);
+      const e = card(c, size, { x: W / 2 - size / 2 + at[i].x, y: y - up, turn: at[i].turn, look, z: lit === "target" && rows === 1 ? 690 : 600 + i }, ctx);
+      // in rows only a strip of each card shows: a skin may draw its ring thinner there
+      if (rows > 1) e.classList.add("rowed");
     });
     void board;
   }
@@ -856,6 +878,8 @@ window.Table = (() => {
       const on = !!set[i];
       const fg = i < g.now ? "var(--done-step)" : now ? "var(--now-step)" : big ? "var(--later-step)" : "var(--later-minor)";
       const e = el("button", "step", { left: px(x), top: px(g.crackY(x) + (now ? 4 : big ? 8 : 12)), color: fg, fontSize: px(stepSize(i, g.now)), fontWeight: now ? 700 : big ? 500 : 600, transform: `rotate(${rot}deg)`, zIndex: now ? 460 : 40 });
+      // over the arrows (900) where no card of the stack lies, at the right
+      if (window.Skin.lines.stepsOnTop && !(ctx.stacked && g.starts[i] + stepWidth(i, g.now) > 1236)) e.style.zIndex = 905;
       e.append(stud(on, big || now ? 15 : 10), el("span", null, null, name));
       e.setAttribute("aria-label", `${on ? "Stop" : "No stop"} at ${long.toLowerCase()} on ${who}`);
       e.setAttribute("aria-pressed", on);
@@ -904,7 +928,10 @@ window.Table = (() => {
     for (const { to, from } of attacks.values()) {
       const list = [...from.values()];
       if (list.length <= 3) {
-        for (const f of list) ctx.arrows.push([f.at, to, thick(15, f.n), "hot"]);
+        // a skin may have their heads end side by side rather than on one spot
+        const apart = window.Skin.lines.spread ?? 0;
+        if (apart) list.sort((a, b) => a.at[0] - b.at[0]);
+        for (const [i, f] of list.entries()) ctx.arrows.push([f.at, [to[0] + (i - (list.length - 1) / 2) * apart, to[1]], thick(15, f.n), "hot"]);
         continue;
       }
       const n = list.reduce((s, f) => s + f.n, 0);
@@ -967,7 +994,7 @@ window.Table = (() => {
     }
     for (const [pid, by] of play.lifeTags ?? []) {
       const at = ctx.lives.get(pid);
-      if (at) ctx.layer.append(el("div", "tag " + (by < 0 ? "loss" : "gain"), { left: px(at[0] - 10), top: px(at[1] - 74), zIndex: 950 }, (by < 0 ? "−" : "+") + Math.abs(by)));
+      if (at) ctx.layer.append(el("div", "tag life-tag " + (by < 0 ? "loss" : "gain") + (pid === ctx.me ? " mine" : " theirs") + (ctx.lives.size > 2 ? " multi" : ""), { left: px(at[0] - 10), top: px(at[1] - 74), zIndex: 950 }, (by < 0 ? "−" : "+") + Math.abs(by)));
     }
   }
 
@@ -1060,5 +1087,5 @@ window.Table = (() => {
     return ctx;
   }
 
-  return { draw, rich, pip, card, symbols, GLYPH, el, px, pileKey, cardsOf, handPlaces, STEPS, SPELLED, defaultStops };
+  return { draw, rich, pip, card, turned, symbols, GLYPH, el, px, pileKey, cardsOf, handPlaces, STEPS, SPELLED, defaultStops };
 })();

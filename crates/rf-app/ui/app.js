@@ -93,7 +93,9 @@
 
   function fit() {
     const scale = Math.min(window.innerWidth / 1440, window.innerHeight / 900);
-    stage.style.transform = `translate(${(window.innerWidth - 1440 * scale) / 2}px, ${(window.innerHeight - 900 * scale) / 2}px) scale(${scale})`;
+    // a skin drawn on a grid needs the table's corner on a whole device pixel
+    const dpr = window.devicePixelRatio || 1, on = (n) => (window.Skin.lines.grid ? Math.round(n * dpr) / dpr : n);
+    stage.style.transform = `translate(${on((window.innerWidth - 1440 * scale) / 2)}px, ${on((window.innerHeight - 900 * scale) / 2)}px) scale(${scale})`;
   }
 
   // the question is answered: nothing is asked until the game asks again
@@ -524,8 +526,10 @@
     // a mana symbol takes the room of one letter or so
     const seen = text.replace(/\{[^}]*\}/g, "●");
     const small = seen.length > 7;
-    const f = window.Skin.fit(seen, small ? 44 : 60);
-    const b = el("button", "act" + (small ? " small" : ""), { width: px(f.w), height: px(f.h), lineHeight: px(f.h) });
+    // a skin with a wide face has a smaller one, so that the button stays beside a hand of any size
+    const size = small ? 44 : window.Skin.lines.act ?? 60;
+    const f = window.Skin.fit(seen, size);
+    const b = el("button", "act" + (small ? " small" : ""), { width: px(f.w), height: px(f.h), lineHeight: px(f.h), ...(!small && { fontSize: px(size) }) });
     b.insertAdjacentHTML("beforeend", window.Skin.billet(f.w, f.h));
     const words = el("span");
     words.append(text === seen ? text : rich(text, small ? 22 : 30));

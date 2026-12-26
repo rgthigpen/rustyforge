@@ -69,6 +69,8 @@ window.Steel = (() => {
     const box = document.createElement("div");
     box.className = "steel";
     Object.assign(box.style, { width: d.W + "px", height: d.H + "px" });
+    // a skin that draws its own canvases (pixel art) puts them in the box itself
+    if (d.paint) { d.paint(box); return box; }
     const at = (c) => Object.assign(c.style, { left: -px + "px", top: -py + "px", width: w + "px", height: h + "px" });
     if (d.base) at(place(box, picture(d.base, w, h)));
     if (d.over) {
