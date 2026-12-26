@@ -497,6 +497,10 @@ impl Party {
                         if ["ask", "watch", "over", "log", "spectated", "absent", "undo"].contains(&t.as_str()) {
                             continue;
                         }
+                        // a computer's avatar is a card's art, which everybody sees
+                        for seat in v.pointer_mut("/room/seats").and_then(Value::as_array_mut).into_iter().flatten() {
+                            seat["avatar"] = Value::Null;
+                        }
                         // the picture on the pack that is opened may be a card's
                         if let Some(l) = v.pointer_mut("/room/limited") {
                             l["pack"] = Value::Null;
@@ -802,7 +806,9 @@ fn with_a_time_limit_the_game_picks_for_who_does_not() {
     assert!(party.server.lock().people() == 3);
     // and the draft ends without the two
     party.go(120, "the draft over", |p| p.stage() == Stage::Build);
-    assert!(party.wait(10, |p| p.robots[2].now().pool.len() == 14));
+    assert!(party.wait(10, |p| p.robots[2].now().stage == Stage::Build), "{:?}", party.summary());
+    let pool = party.robots[2].now().pool.len();
+    assert_eq!(pool, party.robots[0].now().pool.len());
     party.sound();
 }
 
