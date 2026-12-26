@@ -44,7 +44,8 @@ impl Act for Keep {
         let you = ctx.you;
         let bill =
             Bill { ctx, payer: you, of: if self.cumulative { Of::Upkeep } else { Of::Effect }, steps: Some(steps) };
-        let text = || Question::PayUnless { text: format!("keep {}", ctx.source.rules.name), paid: false };
+        let text =
+            || Question::PayUnless { text: format!("keep {}", ctx.source.rules.name), paid: false, switched: false };
         let free = !self.cumulative
             && g.is_odd(Quirk::FreeEcho, None, Some(you))
             && g.ask_yes(io, you, Question::May("pay {0} for echo".to_owned()), Some(o.id))?;

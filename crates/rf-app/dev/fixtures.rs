@@ -882,7 +882,8 @@ fn choosing(library: &Library, out: &Path) -> Vec<String> {
     write("ask-13-name", ask(&game, Question::Choose(Wanted::Name), None, name_choices, 1, 1));
     // yes or no, and paying unless
     write("ask-14-may", ask(&game, Question::May("Draw a card.".into()), seer, vec![Choice::Yes, Choice::No], 1, 1));
-    let unless = Question::PayUnless { text: "Counter it unless its controller pays {3}.".into(), paid: false };
+    let unless =
+        Question::PayUnless { text: "Counter it unless its controller pays {3}.".into(), paid: false, switched: false };
     write("ask-15-pay-unless", ask(&game, unless, None, vec![Choice::Yes, Choice::No], 1, 1));
     // the order of triggers, which shows what resolves first
     let field: Vec<_> = game.battlefield.iter().copied().filter(|id| game.card(*id).controller == me).collect();

@@ -118,6 +118,8 @@ pub enum Question {
         text: String,
         /// Somebody else has paid already, which is enough.
         paid: bool,
+        /// Paying makes the effect happen, where it usually stops it. Java: `UnlessSwitched`.
+        switched: bool,
     },
     /// Whether to pay for what a triggered ability does, if that has a cost.
     PayTrigger(String),

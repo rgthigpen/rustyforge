@@ -935,7 +935,7 @@ pub fn choose(g: &Game, d: &Decision, mem: &mut Memory) -> Option<Vec<usize>> {
         }
         Question::Gift => Vec::new(),
         Question::May(text) => vec![may(g, d, text)],
-        Question::PayUnless { text, paid } => vec![pay_unless(g, d, text, *paid)],
+        Question::PayUnless { text, paid, .. } => vec![pay_unless(g, d, text, *paid)],
         Question::PayAttack(_) => vec![0],
         Question::Enlist(_) => enlist(g, d),
         Question::Assist

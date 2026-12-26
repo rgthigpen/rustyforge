@@ -91,7 +91,8 @@ impl Act for Enters {
         if matches!(self, Self::Riot) {
             let Some(Target::Card(o)) = ctx.attempt.as_ref().map(|a| a.affected) else { return Ok(()) };
             let text = "Riot: haste unless you put a +1/+1 counter on it".to_owned();
-            let counter = g.ask_yes(io, ctx.you, Question::PayUnless { text, paid: false }, Some(o.id))?;
+            let counter =
+                g.ask_yes(io, ctx.you, Question::PayUnless { text, paid: false, switched: false }, Some(o.id))?;
             if !counter {
                 // it still has it once it is there
                 let haste = AbilityChange::keywords(KwSet::EMPTY.with(Kw::Haste));

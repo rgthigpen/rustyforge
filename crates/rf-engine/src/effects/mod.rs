@@ -635,7 +635,7 @@ impl Game {
                     let bill = Bill { ctx: &own, payer: p, of: Of::Effect, steps: Some(steps) };
                     // the others may pay as well, for nothing
                     if self.can_pay(&unless.cost, &bill) {
-                        let question = Question::PayUnless { text: text.to_owned(), paid };
+                        let question = Question::PayUnless { text: text.to_owned(), paid, switched: unless.switched };
                         let words = crate::describe::cost_words(&unless.cost, &|a| Some(self.amount(a, ctx, steps)));
                         let source = Some(ctx.source.obj.id);
                         if (unless.cost.mandatory || self.ask_yes_about(io, p, question, source, words)?)

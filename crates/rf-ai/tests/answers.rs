@@ -258,9 +258,9 @@ fn protects_from_the_color_that_the_opponent_plays() {
 fn does_not_pay_with_life_it_cannot_spare() {
     let mut p = Position::new();
     p.game.player_mut(ME).life = 3;
-    let q = Question::PayUnless { text: "pay 2 life".to_owned(), paid: false };
+    let q = Question::PayUnless { text: "pay 2 life".to_owned(), paid: false, switched: false };
     assert_eq!(ask(&p, q, yes_no(), 1, 1), vec![NO]);
-    let q = Question::PayUnless { text: "pay {2}".to_owned(), paid: false };
+    let q = Question::PayUnless { text: "pay {2}".to_owned(), paid: false, switched: false };
     assert_eq!(ask(&p, q, yes_no(), 1, 1), vec![YES]);
 }
 

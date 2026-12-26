@@ -476,12 +476,14 @@ fn may_question(text: &str) -> String {
 }
 
 /// Paying so that something does not happen, or so that it does.
-fn unless_question(text: &str, paid: bool, cost: Option<&str>) -> String {
+fn unless_question(text: &str, paid: bool, switched: bool, cost: Option<&str>) -> String {
+    // what paying does to the effect
+    let does = if switched { "do" } else { "prevent" };
     match (cost, paid) {
-        (None, false) => format!("Pay to prevent this? {text}"),
+        (None, false) => format!("Pay to {does} this? {text}"),
         (None, true) => format!("Pay as well, although somebody has? {text}"),
         (Some(cost), false) if text.chars().next().is_some_and(char::is_lowercase) => format!("{cost} to {text}?"),
-        (Some(cost), false) => format!("{cost} to prevent this? {text}"),
+        (Some(cost), false) => format!("{cost} to {does} this? {text}"),
         (Some(cost), true) => format!("{cost} as well, although somebody has? {text}"),
     }
 }
@@ -551,7 +553,7 @@ pub fn question(game: &Game, d: &Decision) -> String {
         Question::OrderCopies => "Order of the copies with these targets (the last one resolves first):".to_owned(),
         Question::OrderTriggers => "Order of your triggers (the last one resolves first):".to_owned(),
         Question::May(text) => may_question(text),
-        Question::PayUnless { text, paid } => unless_question(text, *paid, d.about.as_deref()),
+        Question::PayUnless { text, paid, switched } => unless_question(text, *paid, *switched, d.about.as_deref()),
         Question::Draft => "Draft a card:".to_owned(),
         Question::OpeningHand => "Use from your opening hand, in this order:".to_owned(),
         Question::PayTrigger(text) => format!("Pay for this? {text}"),
