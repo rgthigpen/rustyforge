@@ -651,12 +651,11 @@ fn too_many_messages_that_cannot_be_used_drop_a_person() {
 #[test]
 fn a_duel_over_forge_net_on_this_computer() {
     use rf_app::online::bot;
-    use rf_app::online::client::version;
     use rf_app::online::net::Link;
     use rf_app::online::room::Server;
     let Some(world) = world() else { return eprintln!("no cards here") };
     let opts = |name: &str, direct: Vec<std::net::SocketAddr>| rf_net::Options {
-        version: version(),
+        version: world.version(),
         name: name.to_owned(),
         players: 2,
         relay: rf_net::RelayMode::Off,

@@ -8,6 +8,8 @@ use std::time::Duration;
 
 use rf_app::online::bot::{self, Options};
 use rf_app::online::client::dial;
+use rf_app::stamp::version;
+use rf_app::world::find_res;
 
 fn usage() -> ! {
     eprintln!(
@@ -37,7 +39,13 @@ fn main() {
         eprintln!("{deck}: {e}");
         std::process::exit(1);
     });
-    let link = dial(&code, &name).unwrap_or_else(|e| {
+    // the host only takes who has its cards
+    let from_env = std::env::var_os("FORGE_RES").map(std::path::PathBuf::from);
+    let Some(res) = find_res(from_env, None, "../forge/forge-gui/res".into(), |p| p.exists()) else {
+        eprintln!("No cards: FORGE_RES is not set.");
+        std::process::exit(1);
+    };
+    let link = dial(&code, &name, version(&res)).unwrap_or_else(|e| {
         eprintln!("{e}");
         std::process::exit(1);
     });

@@ -11,8 +11,9 @@ use serde_json::Value;
 
 use super::event_msg;
 use super::net::Link;
-use super::proto::{self, MatchView, PROTOCOL, Prefs, RoomView, ToClient, ToHost};
+use super::proto::{self, MatchView, Prefs, RoomView, ToClient, ToHost};
 use crate::seat::Reply;
+use crate::stamp;
 
 /// What a joiner is told.
 #[derive(Clone, Debug)]
@@ -66,11 +67,6 @@ pub enum Event {
 pub struct Client {
     link: Arc<dyn Link>,
     stopped: Arc<AtomicBool>,
-}
-
-/// The version that host and joiner compare: the program's and the messages'.
-pub fn version() -> String {
-    format!("{}+{PROTOCOL}", env!("CARGO_PKG_VERSION"))
 }
 
 impl Client {
@@ -211,27 +207,18 @@ pub fn join_words(e: &rf_net::Error) -> String {
         Error::BadCode(_) | Error::NobodyHosting => "No table has that code",
         Error::Full => "The table is full",
         Error::OtherProtocol => "You play a newer version",
-        Error::OtherVersion { host, you } => {
-            let n = |v: &str| -> Vec<u64> {
-                v.split(|c: char| !c.is_ascii_digit()).filter_map(|p| p.parse().ok()).collect()
-            };
-            match n(host).cmp(&n(you)) {
-                std::cmp::Ordering::Greater => "The host plays a newer version",
-                std::cmp::Ordering::Less => "You play a newer version",
-                std::cmp::Ordering::Equal => "The versions differ",
-            }
-        }
+        Error::OtherVersion { host, you } => stamp::difference(host, you),
         Error::UnknownSession | Error::Closed | Error::Ended => "That table is gone",
         _ => "No connection",
     }
     .to_owned()
 }
 
-/// Joins a room on the internet by its code, as `name`. Blocks while it connects: not for a window's own thread.
-pub fn dial(code: &str, name: &str) -> Result<Arc<dyn Link>, String> {
+/// Joins a room on the internet by its code, as `name`, if the host has the same `version` (`crate::stamp::version`). Blocks while it connects: not for a window's own thread.
+pub fn dial(code: &str, name: &str, version: String) -> Result<Arc<dyn Link>, String> {
     let code = code.parse::<rf_net::Code>().map_err(|e| join_words(&rf_net::Error::BadCode(e)))?;
     let opts = rf_net::Options {
-        version: version(),
+        version,
         name: name.to_owned(),
         connect_timeout: Duration::from_secs(12),
         ..rf_net::Options::default()
@@ -244,10 +231,11 @@ pub fn dial(code: &str, name: &str) -> Result<Arc<dyn Link>, String> {
 /// counts, and somebody who is turned away by the room itself (which says why).
 pub const SLACK: usize = 4;
 
-/// Opens a room on the internet for this many people besides the host's own player.
-pub fn open_host(others: usize, relay_only: bool) -> Result<rf_net::Host, String> {
+/// Opens a room on the internet for this many people besides the host's own player. Who joins must have the
+/// same `version` (`crate::stamp::version`).
+pub fn open_host(others: usize, relay_only: bool, version: String) -> Result<rf_net::Host, String> {
     let opts = rf_net::Options {
-        version: version(),
+        version,
         name: "Host".into(),
         players: others.max(1) + SLACK,
         relay: if relay_only { rf_net::RelayMode::Only } else { rf_net::RelayMode::Default },

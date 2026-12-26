@@ -103,8 +103,11 @@ impl fmt::Debug for Resume {
 /// Answer of the host.
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Reply {
-    /// `received`: how many messages of the joiner the host has.
+    /// `received`: how many messages of the joiner the host has. `version`: the host's, so that the joiner checks it too;
+    /// empty from a host that does not say.
     Welcome {
+        #[serde(default)]
+        version: String,
         session: String,
         received: u64,
     },

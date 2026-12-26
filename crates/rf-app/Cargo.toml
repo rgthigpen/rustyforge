@@ -45,6 +45,8 @@ path = "dev/limited.rs"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [], optional = true }
+# the fingerprint of the source, and of the cards (src/filehash.rs)
+sha2 = "0.11"
 
 [dependencies]
 rf-ai = { path = "../rf-ai" }
@@ -66,6 +68,8 @@ arboard = { version = "3", default-features = false, optional = true }
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 # the system's secure random numbers, for the chance of games over the internet
 getrandom = "0.4"
+# the fingerprint of the cards
+sha2 = "0.11"
 # a deleted deck or cube goes to the system's Trash
 trash = "5"
 

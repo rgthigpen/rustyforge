@@ -57,6 +57,19 @@ fn unpack(pack: &str) -> io::Result<Vec<(PathBuf, Text<'_>)>> {
         .collect()
 }
 
+/// Files of `blockdata` that are read: the blocks, the print sheets, and the special packs (`limited`).
+pub const BLOCKDATA: [&str; 4] = ["blocks.txt", "printsheets.txt", "boosters-special.txt", "starters.txt"];
+
+/// Files of `lists` that are read: the type lists (`rf-cards`) and those of the Commander brackets (`deckgen.rs`).
+pub const LISTS: [&str; 6] = [
+    "TypeLists.txt",
+    "commander-bracket-combos.txt",
+    "gamechangers.txt",
+    "mass-land-denial.txt",
+    "extra-turns.txt",
+    "chained-extra-turns.txt",
+];
+
 /// The scripts of `folder` in one text, for the file `<folder>.pack` that [`CardDb::load`] reads in place of the folder:
 /// for each script, in the order they load, a line of [`HEADER`] and its path (with `/`), then its text as it is.
 pub fn pack(res: &Path, folder: &str) -> io::Result<String> {

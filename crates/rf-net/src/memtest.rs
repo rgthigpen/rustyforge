@@ -92,7 +92,7 @@ async fn greet(core: &Arc<HostCore>, h: &Hello) -> (DuplexStream, tokio::task::J
 
 fn welcome(r: Reply) -> (String, u64) {
     match r {
-        Reply::Welcome { session, received } => (session, received),
+        Reply::Welcome { session, received, .. } => (session, received),
         other => panic!("expected a welcome, got {other:?}"),
     }
 }
@@ -535,6 +535,45 @@ async fn nothing_lost_or_doubled_over_cut_connections() {
     let (first, runs) = seeds();
     for seed in first..first + runs {
         lossless_once(seed).await;
+    }
+}
+
+/// A host that was changed to let anybody in still says what it is, and the joiner does not play it.
+#[tokio::test]
+async fn the_joiner_leaves_a_host_of_another_version() {
+    for (says, plays) in [("v1", true), ("v2", false), ("", false)] {
+        let (ctx, _crx) = mpsc::channel();
+        let client =
+            ClientCore::new("ann".into(), "v1".into(), Box::new(|b| b.to_vec()), Duration::from_millis(2), ctx);
+        let dial: Dial = Box::new(move || {
+            Box::pin(async move {
+                let (c, mut h) = duplex(64 * 1024);
+                tokio::spawn(async move {
+                    let _ = read_frame(&mut h, 4096).await;
+                    let welcome = Reply::Welcome { version: says.into(), session: "s".into(), received: 0 };
+                    let _ = write_frame(&mut h, &encode_json(&welcome)).await;
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                });
+                let (r, w) = tokio::io::split(c);
+                Ok(Dialed {
+                    r: Box::new(r),
+                    w: Box::new(w),
+                    binding: BIND.to_vec(),
+                    path: Arc::new(|| None),
+                    close: Box::new(|_| Box::pin(async {})),
+                })
+            })
+        });
+        let (first, answer) = mpsc::channel();
+        tokio::spawn(async move { client.run(dial, first, Duration::from_secs(5)).await });
+        let expect = if plays { Ok(()) } else { Err(Error::OtherVersion { host: says.into(), you: "v1".into() }) };
+        let got = loop {
+            match answer.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => tokio::time::sleep(Duration::from_millis(5)).await,
+                got => break got.unwrap(),
+            }
+        };
+        assert_eq!(got, expect, "{says}");
     }
 }
 

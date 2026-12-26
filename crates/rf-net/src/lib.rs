@@ -13,7 +13,7 @@
 //! - Greeting: the joiner sends `Hello { protocol, version, name, resume, proof }`. The proof
 //!   is a signature, made with the key derived from the code, over keying material of this
 //!   very connection: it shows the joiner has the code, not only the public address. The
-//!   host answers `Welcome { session, received }` or `Refused(why)`. `session` is 128 random
+//!   host answers `Welcome { version, session, received }` or `Refused(why)`. `session` is 128 random
 //!   bits, secret between the host and that player, compared in constant time.
 //! - After the greeting, frames are `Data { seq, ack, payload }`, `Ack` and `Bye`. Each
 //!   direction numbers its messages from 1 and keeps them until the other side acknowledges

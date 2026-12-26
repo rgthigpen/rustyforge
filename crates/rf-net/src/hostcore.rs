@@ -275,7 +275,7 @@ impl HostCore {
         let Ok(have) = began else {
             return Self::refuse(&mut w, Why::UnknownSession).await;
         };
-        let welcome = Reply::Welcome { session: secret, received: have };
+        let welcome = Reply::Welcome { version: self.version.clone(), session: secret, received: have };
         if write_frame(&mut w, &encode_json(&welcome)).await.is_err() || w.flush().await.is_err() {
             self.went_away(key, &shared, epoch);
             return Served::Ended(End::Cut);

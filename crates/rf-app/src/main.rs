@@ -800,7 +800,7 @@ fn online_join(app: AppHandle, table: State<'_, Table>, code: String) -> Result<
     leave(table.clone());
     let settings: Settings = setup::load(&setup::settings_file());
     let parsed = code.parse::<rf_net::Code>().map_err(|_| "No table has that code".to_owned())?;
-    let link = client::dial(&code, &name_of(&settings))?;
+    let link = client::dial(&code, &name_of(&settings), world(&table)?.version())?;
     let ctx = Ctx { host: false, code: parsed.to_string() };
     let c = client_of(&app, &table, link, None, ctx.clone())?;
     *table.joined.lock().map_err(error)? = Some(Joined { client: c, server: None });
@@ -832,7 +832,7 @@ fn online_rejoin(app: AppHandle, table: State<'_, Table>) -> Result<(), String> 
     leave_quietly(&table);
     let saved = rejoin::load(&setup::online_file()).ok_or("That table is gone")?;
     let settings: Settings = setup::load(&setup::settings_file());
-    let link = match client::dial(&saved.code, &name_of(&settings)) {
+    let link = match client::dial(&saved.code, &name_of(&settings), world(&table)?.version()) {
         Ok(l) => l,
         Err(e) => {
             // a table that does not answer to its own code is gone; no connection is not the same
@@ -881,7 +881,7 @@ fn online_host(
         spy: None,
         key: None,
     };
-    let net = client::open_host(seats - 1, false)?;
+    let net = client::open_host(seats - 1, false, world.version())?;
     let server = Server::start(world, Some(net), cfg, None)?;
     server.lock().auto_next = true;
     let code = server.code().unwrap_or_default();
@@ -919,7 +919,7 @@ fn online_host_limited(
         spy: None,
         key: None,
     };
-    let net = client::open_host(pod - 1, false)?;
+    let net = client::open_host(pod - 1, false, world.version())?;
     let server = Server::start(world, Some(net), cfg, None)?;
     let spec = event::Spec { draft, product, plan, pick_seconds: 0 };
     server.lock().host_event(Arc::clone(&hub.limited), spec, pod)?;
@@ -1662,6 +1662,7 @@ fn main() {
             );
             w.playable();
             w.index();
+            w.version();
         }
     });
     if let Err(e) = spawned {

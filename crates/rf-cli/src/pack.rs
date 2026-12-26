@@ -6,7 +6,7 @@ use std::io;
 use std::path::Path;
 use std::process::ExitCode;
 
-use rf_cards::db::pack;
+use rf_cards::db::{BLOCKDATA, LISTS, pack};
 
 /// Folders the app reads from `res`, copied as they are (the card scripts are packed): editions and formats
 /// (`rf-app`'s printings, pictures and formats), Forge's decks (`decks.rs`).
@@ -19,19 +19,6 @@ const FOLDERS: [&str; 7] = [
     // booster draft and sealed (`rf-app`'s `limited`): the cubes, the drafts that name them, and the rankings of the AI drafters
     "cube",
     "draft",
-];
-
-/// Files of `blockdata` that are read: the blocks, the print sheets, and the special packs (`limited`).
-const BLOCKDATA: [&str; 4] = ["blocks.txt", "printsheets.txt", "boosters-special.txt", "starters.txt"];
-
-/// Files of `lists` that are read: the type lists (`rf-cards`) and those of the Commander brackets (`deckgen.rs`).
-const LISTS: [&str; 6] = [
-    "TypeLists.txt",
-    "commander-bracket-combos.txt",
-    "gamechangers.txt",
-    "mass-land-denial.txt",
-    "extra-turns.txt",
-    "chained-extra-turns.txt",
 ];
 
 /// Writes the folder to ship into `out`, which must be empty or not there yet. The same `res` gives the same bytes.

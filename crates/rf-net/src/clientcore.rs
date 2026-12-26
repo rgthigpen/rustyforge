@@ -214,7 +214,18 @@ impl ClientCore {
                     }
                     return;
                 }
-                Some(Reply::Welcome { session, received }) => {
+                // a host that let in somebody who plays another version: the joiner does not play it
+                Some(Reply::Welcome { version, .. }) if version != self.version => {
+                    let error = Error::OtherVersion { host: version, you: self.version.clone() };
+                    (conn.close)(true).await;
+                    if reported {
+                        self.over(error.to_string());
+                    } else {
+                        let _ = first.send(Err(error));
+                    }
+                    return;
+                }
+                Some(Reply::Welcome { session, received, .. }) => {
                     let mut id = self.session_id.lock().unwrap_or_else(|e| e.into_inner());
                     let same = id.as_ref().is_none_or(|s| *s == session);
                     if same {

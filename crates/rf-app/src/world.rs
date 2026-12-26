@@ -52,6 +52,8 @@ pub struct World {
     /// From the settings: Forge's own decks are listed, and decks that are not legal may be played.
     forge_decks: AtomicBool,
     illegal_play: AtomicBool,
+    /// What is compared with the other side of an online game (`crate::stamp`).
+    version: OnceLock<String>,
 }
 
 /// The formats that the setup table names; the others are under "more…".
@@ -74,9 +76,16 @@ impl World {
             index: OnceLock::new(),
             forge_decks: AtomicBool::new(true),
             illegal_play: AtomicBool::new(false),
+            version: OnceLock::new(),
         };
         world.read_decks();
         Ok(world)
+    }
+
+    /// The version, the build and the cards, as two programs compare them before they play each other. Slow the first
+    /// time: it reads the card files.
+    pub fn version(&self) -> String {
+        self.version.get_or_init(|| crate::stamp::version(&self.folders.res)).clone()
     }
 
     /// Takes what the settings say about decks and printings.
