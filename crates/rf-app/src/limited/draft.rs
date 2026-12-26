@@ -536,6 +536,8 @@ impl Draft {
         if self.people.iter().all(|s| self.seats[*s].left) {
             self.over = true;
             self.abandoned = true;
+            // nobody is to get what was still going round
+            self.seats.iter_mut().for_each(|s| s.queue.clear());
             return;
         }
         loop {
