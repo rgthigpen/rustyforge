@@ -42,7 +42,7 @@ impl Line {
 }
 
 /// A deck as its file says.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Deck {
     pub name: String,
     pub main: Vec<Line>,

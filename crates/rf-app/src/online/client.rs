@@ -1,9 +1,9 @@
 //! The joiner's side: reads what the host sends and passes it on, and sends what the person does. The window of the app
 //! and the robot are both made on this.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rf_net::ClientEvent;
@@ -12,8 +12,10 @@ use serde_json::Value;
 use super::event_msg;
 use super::net::Link;
 use super::proto::{self, MatchView, Prefs, RoomView, ToClient, ToHost};
+use super::witness::{self, Checked, Witness};
 use crate::seat::Reply;
 use crate::stamp;
+use crate::world::World;
 
 /// What a joiner is told.
 #[derive(Clone, Debug)]
@@ -56,6 +58,8 @@ pub enum Event {
     Audience(u32),
     /// The draft or sealed event, as this person may see it.
     Limited(Box<event_msg::State>),
+    /// The games of a match that is over were played again here, and this is what came out.
+    Checked(Checked),
     /// The connection is cut, and is being restored.
     Away,
     Back,
@@ -66,6 +70,7 @@ pub enum Event {
 /// A person in somebody's room.
 pub struct Client {
     link: Arc<dyn Link>,
+    witness: Arc<Mutex<Witness>>,
     stopped: Arc<AtomicBool>,
 }
 
@@ -80,6 +85,17 @@ impl Client {
     pub fn start_as(
         link: Arc<dyn Link>,
         token: Option<String>,
+        sink: impl FnMut(Event, usize) + Send + 'static,
+    ) -> Option<Self> {
+        Self::start_checking(link, token, None, sink)
+    }
+
+    /// As `start_as`; with a world, the games of each match are played again when it is over (`super::witness`), and what
+    /// came out of it is told as `Event::Checked`.
+    pub fn start_checking(
+        link: Arc<dyn Link>,
+        token: Option<String>,
+        world: Option<Arc<World>>,
         mut sink: impl FnMut(Event, usize) + Send + 'static,
     ) -> Option<Self> {
         let events = link.events()?;
@@ -88,12 +104,24 @@ impl Client {
             return None;
         }
         let stopped = Arc::new(AtomicBool::new(false));
-        let stop = Arc::clone(&stopped);
-        std::thread::Builder::new().name("client".into()).spawn(move || read(&events, &stop, &mut sink)).ok()?;
-        Some(Self { link, stopped })
+        let witness = Arc::new(Mutex::new(Witness::default()));
+        let reader = Reader {
+            link: Arc::clone(&link),
+            stop: Arc::clone(&stopped),
+            witness: Arc::clone(&witness),
+            world,
+            checks: mpsc::channel(),
+            running: 0,
+        };
+        std::thread::Builder::new().name("client".into()).spawn(move || reader.read(&events, &mut sink)).ok()?;
+        Some(Self { link, witness, stopped })
     }
 
     pub fn send(&self, message: &ToHost) -> bool {
+        // before it goes, so that the next question finds it there
+        if let Ok(mut w) = self.witness.lock() {
+            w.says(message);
+        }
         self.link.send(&proto::write(message))
     }
 
@@ -159,44 +187,107 @@ impl Drop for Client {
     }
 }
 
-fn read(events: &Receiver<ClientEvent>, stop: &AtomicBool, sink: &mut dyn FnMut(Event, usize)) {
-    while !stop.load(Ordering::SeqCst) {
-        let ev = match events.recv_timeout(Duration::from_millis(200)) {
-            Ok(ev) => ev,
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(_) => return,
-        };
-        let mut size = 0;
-        let out = match ev {
-            ClientEvent::Away => Event::Away,
-            ClientEvent::Back => Event::Back,
-            ClientEvent::Closed(why) => {
-                sink(Event::Closed(why), 0);
-                return;
+/// The thread that reads what the host sends.
+struct Reader {
+    link: Arc<dyn Link>,
+    stop: Arc<AtomicBool>,
+    witness: Arc<Mutex<Witness>>,
+    world: Option<Arc<World>>,
+    checks: (Sender<Checked>, Receiver<Checked>),
+    /// Checks that go on.
+    running: usize,
+}
+
+impl Reader {
+    /// Plays the games of a match again if it is time, on a thread of its own.
+    fn check(&mut self, last: bool) {
+        let case = self.witness.lock().ok().and_then(|mut w| w.ready(last));
+        let (Some(case), Some(world)) = (case, self.world.clone()) else { return };
+        let tx = self.checks.0.clone();
+        let spawned = std::thread::Builder::new().name("check".into()).stack_size(witness::STACK).spawn(move || {
+            let _ = tx.send(witness::check_all(&world, case));
+        });
+        self.running += usize::from(spawned.is_ok());
+    }
+
+    fn linked(&self, up: bool) {
+        if let Ok(mut w) = self.witness.lock() {
+            w.linked(up);
+        }
+    }
+
+    fn read(mut self, events: &Receiver<ClientEvent>, sink: &mut dyn FnMut(Event, usize)) {
+        while !self.stop.load(Ordering::SeqCst) {
+            for checked in self.checks.1.try_iter() {
+                self.running -= 1;
+                sink(Event::Checked(checked), 0);
             }
-            ClientEvent::Message(bytes) => {
-                size = bytes.len();
-                match serde_json::from_slice::<ToClient>(&bytes) {
-                    Ok(ToClient::Welcome { name, token, table, .. }) => Event::Welcome { name, token, table },
-                    Ok(ToClient::Room(r)) => Event::Room(r),
-                    Ok(ToClient::Ask { ask }) => Event::Ask(ask),
-                    Ok(ToClient::Watch { watch }) => Event::Watch(watch),
-                    Ok(ToClient::Absent { away }) => Event::Absent(away),
-                    Ok(ToClient::Undo { by }) => Event::Undo(by),
-                    Ok(ToClient::Over { over }) => Event::Over(over),
-                    Ok(ToClient::Log { log }) => Event::Log(log),
-                    Ok(ToClient::Verdict { ok, short, long }) => Event::Verdict { ok, short, long },
-                    Ok(ToClient::Gone { why }) => Event::Gone(why),
-                    Ok(ToClient::Matches { matches }) => Event::Matches(matches),
-                    Ok(ToClient::Spectating { id, on, why }) => Event::Spectating { id, on, why },
-                    Ok(ToClient::Spectated { spectated }) => Event::Spectated(spectated),
-                    Ok(ToClient::Audience { n }) => Event::Audience(n),
-                    Ok(ToClient::Event { event }) => Event::Limited(event),
-                    Err(_) => continue,
+            self.check(false);
+            let ev = match events.recv_timeout(Duration::from_millis(200)) {
+                Ok(ev) => ev,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(_) => break,
+            };
+            let mut size = 0;
+            let out = match ev {
+                ClientEvent::Away => {
+                    self.linked(false);
+                    Event::Away
                 }
+                ClientEvent::Back => {
+                    self.linked(true);
+                    Event::Back
+                }
+                ClientEvent::Closed(why) => {
+                    if let Ok(mut w) = self.witness.lock() {
+                        w.lost();
+                    }
+                    self.check(false);
+                    sink(Event::Closed(why), 0);
+                    break;
+                }
+                ClientEvent::Message(bytes) => {
+                    size = bytes.len();
+                    let Ok(message) = serde_json::from_slice::<ToClient>(&bytes) else { continue };
+                    let (reply, only) = self.witness.lock().map_or((None, false), |mut w| w.hears(&message));
+                    if let Some(reply) = reply {
+                        self.link.send(&proto::write(&reply));
+                    }
+                    if let ToClient::Proof { last: true, .. } = &message {
+                        self.check(true);
+                    }
+                    if only {
+                        continue;
+                    }
+                    match message {
+                        ToClient::Welcome { name, token, table, .. } => Event::Welcome { name, token, table },
+                        ToClient::Room(r) => Event::Room(r),
+                        ToClient::Ask { ask } => Event::Ask(ask),
+                        ToClient::Watch { watch } => Event::Watch(watch),
+                        ToClient::Absent { away } => Event::Absent(away),
+                        ToClient::Undo { by } => Event::Undo(by),
+                        ToClient::Over { over } => Event::Over(over),
+                        ToClient::Log { log } => Event::Log(log),
+                        ToClient::Verdict { ok, short, long } => Event::Verdict { ok, short, long },
+                        ToClient::Gone { why } => Event::Gone(why),
+                        ToClient::Matches { matches } => Event::Matches(matches),
+                        ToClient::Spectating { id, on, why } => Event::Spectating { id, on, why },
+                        ToClient::Spectated { spectated } => Event::Spectated(spectated),
+                        ToClient::Audience { n } => Event::Audience(n),
+                        ToClient::Event { event } => Event::Limited(event),
+                        ToClient::Deal { .. } | ToClient::Seals { .. } | ToClient::Proof { .. } => continue,
+                    }
+                }
+            };
+            sink(out, size);
+        }
+        // who has left the table still gets to know how it was
+        while self.running > 0 {
+            if let Ok(checked) = self.checks.1.recv_timeout(Duration::from_millis(200)) {
+                self.running -= 1;
+                sink(Event::Checked(checked), 0);
             }
-        };
-        sink(out, size);
+        }
     }
 }
 

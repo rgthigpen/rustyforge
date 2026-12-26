@@ -286,6 +286,9 @@ impl Seat {
             }
         }
         self.table.spied(usize::from(self.me.0), game, &ask, "ask");
+        if let Some(at) = self.table.place() {
+            ask["at"] = json!(at);
+        }
         self.line.ask(ask);
     }
 

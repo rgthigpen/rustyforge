@@ -125,6 +125,7 @@ fn a_local_game_asks_what_it_asked() {
         stop,
         spy: None,
         key: None,
+        mulligan: None,
     };
     let big = std::thread::Builder::new().stack_size(64 << 20).spawn(move || {
         let _ = play(&world, plan);

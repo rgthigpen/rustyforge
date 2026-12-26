@@ -14,6 +14,8 @@ use crate::wire::{Frame, FrameError, MAX_AFTER_GREETING, read_frame, write_frame
 
 /// An acknowledgement with nothing else to send waits this long, hoping to travel with a message.
 pub const ACK_DELAY: Duration = Duration::from_millis(40);
+/// How long the messages before a goodbye may take.
+const BYE_AFTER: Duration = Duration::from_secs(2);
 
 /// The state of one player's session, kept across connections.
 pub struct Shared {
@@ -127,6 +129,7 @@ where
 
     let writer = async {
         let mut ack_since: Option<Instant> = None;
+        let mut leaving: Option<Instant> = None;
         loop {
             enum Next {
                 Send(Vec<u8>),
@@ -138,14 +141,21 @@ where
                 let mut g = shared.lock();
                 if std::mem::take(&mut g.cut) {
                     return End::Cut;
-                } else if let Some(reason) = g.bye.take() {
-                    Next::Bye(reason)
                 } else {
+                    // whatever was said before the goodbye goes first, unless the other side doesn't take it
+                    if g.bye.is_some() {
+                        leaving.get_or_insert_with(Instant::now);
+                    }
+                    let late = leaving.is_some_and(|t| t.elapsed() >= BYE_AFTER);
                     let ack = g.session.received();
-                    if let Some((seq, payload)) = g.session.next_to_send() {
+                    if late && let Some(reason) = g.bye.take() {
+                        Next::Bye(reason)
+                    } else if let Some((seq, payload)) = g.session.next_to_send() {
                         let frame = Frame::Data { seq, ack, payload: payload.to_vec() }.encode();
                         g.session.take_ack();
                         Next::Send(frame)
+                    } else if let Some(reason) = g.bye.take() {
+                        Next::Bye(reason)
                     } else if g.session.ack_urgent()
                         || (g.session.ack_pending() && ack_since.is_some_and(|t| t.elapsed() >= ACK_DELAY))
                     {
@@ -161,7 +171,12 @@ where
             match next {
                 Next::Send(frame) => {
                     ack_since = None;
-                    if write_frame(&mut w, &frame).await.is_err() {
+                    let sent = write_frame(&mut w, &frame);
+                    let sent = match leaving {
+                        Some(t) => tokio::time::timeout_at(t + BYE_AFTER, sent).await.is_ok_and(|r| r.is_ok()),
+                        None => sent.await.is_ok(),
+                    };
+                    if !sent {
                         return End::Cut;
                     }
                 }

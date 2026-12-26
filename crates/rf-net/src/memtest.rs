@@ -271,6 +271,36 @@ async fn a_message_of_the_largest_size_arrives() {
     assert_eq!(got, payload);
 }
 
+/// What was sent before the host closes, or before a player is dropped, arrives before the goodbye.
+#[tokio::test]
+async fn the_last_messages_come_before_the_goodbye() {
+    let (core, _rx) = host(4);
+    let (mut c, _task, reply) = greet(&core, &hello("a", None)).await;
+    welcome(reply);
+    for n in 0..5u8 {
+        core.send(PlayerKey(1), vec![n; 300_000]).unwrap();
+    }
+    core.close();
+    for n in 0..5u8 {
+        let f = Frame::decode(&read_frame(&mut c, MAX_AFTER_GREETING).await.unwrap()).unwrap();
+        assert!(matches!(&f, Frame::Data { payload, .. } if *payload == vec![n; 300_000]), "message {n}");
+    }
+    let f = Frame::decode(&read_frame(&mut c, MAX_AFTER_GREETING).await.unwrap()).unwrap();
+    assert!(matches!(f, Frame::Bye { .. }), "{f:?}");
+}
+
+/// Somebody who doesn't read what is sent doesn't hold up their own goodbye for ever.
+#[tokio::test]
+async fn who_does_not_read_is_let_go_all_the_same() {
+    let (core, _rx) = host(4);
+    let (_c, task, reply) = greet(&core, &hello("a", None)).await;
+    welcome(reply);
+    // all of it is there at once, with the goodbye: the writer first runs when this waits
+    core.send(PlayerKey(1), vec![0; 3_000_000]).unwrap();
+    core.drop_player(PlayerKey(1), "away with you");
+    tokio::time::timeout(Duration::from_secs(5), task).await.expect("the connection ends").unwrap();
+}
+
 #[tokio::test]
 async fn replaced_by_the_players_own_newer_connection() {
     let (core, rx) = host(4);

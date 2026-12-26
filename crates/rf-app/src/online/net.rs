@@ -298,11 +298,14 @@ pub struct Remote {
     net: Arc<dyn Net>,
     ctl: Arc<Ctl>,
     last: Mutex<Option<Vec<u8>>>,
+    /// For each question and board of this game, in order: where in the game's journal it belongs. The person is only
+    /// told how many there were (`n`): the place would tell them how often the others had something to decide.
+    marks: Mutex<Vec<usize>>,
 }
 
 impl Remote {
     pub fn new(key: Key, net: Arc<dyn Net>, ctl: Arc<Ctl>) -> Self {
-        Self { key: AtomicU64::new(key), net, ctl, last: Mutex::new(None) }
+        Self { key: AtomicU64::new(key), net, ctl, last: Mutex::new(None), marks: Mutex::default() }
     }
 
     /// The person comes back on another connection: what is sent from now on goes there.
@@ -337,6 +340,23 @@ impl Remote {
         if let Ok(mut l) = self.last.lock() {
             *l = None;
         }
+        self.marks();
+    }
+
+    /// Where the questions and boards of this game belong, which are forgotten here.
+    pub fn marks(&self) -> Vec<usize> {
+        self.marks.lock().map(|mut m| std::mem::take(&mut *m)).unwrap_or_default()
+    }
+
+    fn numbered(&self, mut message: Value) -> Value {
+        if let Some(o) = message.as_object_mut()
+            && let Some(at) = o.remove("at").and_then(|at| at.as_u64())
+            && let Ok(mut marks) = self.marks.lock()
+        {
+            o.insert("n".into(), marks.len().into());
+            marks.push(at as usize);
+        }
+        message
     }
 
     fn keep(&self, message: &ToClient) {
@@ -352,11 +372,11 @@ impl Remote {
 
 impl Line for Remote {
     fn ask(&self, ask: Value) {
-        self.keep(&ToClient::Ask { ask });
+        self.keep(&ToClient::Ask { ask: self.numbered(ask) });
     }
 
     fn watch(&self, watch: Value) {
-        self.keep(&ToClient::Watch { watch });
+        self.keep(&ToClient::Watch { watch: self.numbered(watch) });
     }
 
     fn away(&self, away: Vec<usize>) {

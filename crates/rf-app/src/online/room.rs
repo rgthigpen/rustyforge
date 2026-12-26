@@ -16,9 +16,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use super::deal::{Place, Proof, Terms, commit, hex, unhex};
 use super::event::OnlineEvent;
 use super::gallery::Gallery;
-use super::matches::{Done, Match};
+use super::matches::{Dealing, Done, Match};
 pub use super::matches::{MatchPlan, MatchResult};
 use super::net::{Gateway, Key, Net, NetEvent, Remote};
 use super::proto::{
@@ -151,6 +152,8 @@ pub(super) struct Person {
 
 /// The most seats of a room that plays a set of matches.
 pub const MOST_SEATS: usize = 8;
+/// The longest record of a game that is sent: a message has 4 MiB at the most (`rf_net`).
+const MOST_RECORD: usize = 3 << 20;
 /// The shortest time between two asks to watch or to stop, save a few.
 const SPECTATE_EVERY: Duration = Duration::from_millis(100);
 /// The most answers that wait for the game to take them, per person.
@@ -192,6 +195,10 @@ pub struct Room {
     /// For a room with a window: the first game waits for the host, the next ones of a match start when everybody said
     /// they are ready, and after a match the room is as before it.
     pub auto_next: bool,
+    /// How many games were dealt.
+    deals: u32,
+    /// The records of the matches of an event, until it is over: by the room's seat of the person they are for.
+    held: Vec<(usize, Proof)>,
 }
 
 /// Somebody who does not say who they are within this time is dropped.
@@ -206,10 +213,6 @@ pub fn same_token(a: &[u8], b: &[u8]) -> bool {
         diff |= usize::from(a.get(i).copied().unwrap_or(0) ^ b.get(i).copied().unwrap_or(1));
     }
     diff == 0
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// A name that is fit for the table: no control characters, one space between words, at most `MOST_NAME` characters,
@@ -286,6 +289,8 @@ impl Room {
             notes,
             auto: false,
             auto_next: false,
+            deals: 0,
+            held: Vec::new(),
             cfg,
         })
     }
@@ -552,6 +557,7 @@ impl Room {
         if let Some(p) = self.people.get(&new) {
             self.tell_room(p);
         }
+        self.deal_again(new);
         // the last question, and how long the log is: the window reads what it lacks
         line.again();
         line.tell(&ToClient::Log { log: book.chunk(usize::MAX) });
@@ -760,6 +766,8 @@ impl Room {
                 };
                 p.line.tell(&ToClient::Log { log });
             }
+            ToHost::Seal { deal, seal } => self.seal(key, deal, &seal),
+            ToHost::Share { deal, share } => self.share(key, deal, &share),
             ToHost::Concede => {
                 let playing = self.match_of(key).is_some_and(|i| self.matches[i].phase == Phase::Playing);
                 let Some(p) = self.people.get(&key) else { return };
@@ -1365,6 +1373,7 @@ impl Room {
         if !matches!(self.main().phase, Phase::Over | Phase::Between) {
             return Err("The match is not over.".into());
         }
+        self.prove(0);
         self.matches[0].phase = Phase::Lobby;
         self.matches[0].reset();
         for p in self.people.values_mut() {
@@ -1553,6 +1562,13 @@ impl Room {
                 p.ready = false;
             }
         }
+        let mulligan = runner::rule_of(&self.live);
+        let seats = entries.iter().map(|e| Place {
+            name: e.name.clone(),
+            person: matches!(e.who, Who::Person(_)),
+            deck: e.deck.clone(),
+        });
+        let terms = Terms::new(m.kind, planechase, mulligan, seats.collect()).text();
         let plan = Plan {
             kind: m.kind,
             entries,
@@ -1563,30 +1579,234 @@ impl Room {
             live: Arc::clone(&self.live),
             stop: Arc::clone(&m.stop),
             spy: self.cfg.spy.clone(),
-            key: self.cfg.key,
+            key: None,
+            mulligan: Some(mulligan),
         };
-        let (world, done, wake) = (Arc::clone(&self.world), Arc::clone(&m.done), self.wake.clone());
-        let gallery = m.gallery.clone();
-        let before = std::mem::replace(&mut m.phase, Phase::Playing);
-        let spawned = std::thread::Builder::new().name("game".into()).stack_size(64 << 20).spawn(move || {
-            // a game that panics (a bug) ends that game, not the host
-            let result =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| runner::play_watched(&world, plan, gallery)))
-                    .unwrap_or_else(|_| Err("The game stopped: something went wrong inside it.".to_owned()));
-            if let Ok(mut d) = done.lock() {
-                *d = Some(result);
-            }
-            let _ = wake.send(NetEvent::Wake);
-        });
-        if let Err(e) = spawned {
-            self.matches[i].phase = before;
-            return Err(e.to_string());
-        }
+        self.deals += 1;
+        let secret = super::chance::key();
+        let none = vec![None; plan.entries.len()];
+        let dealing =
+            Dealing { deal: self.deals, secret, terms, seals: none.clone(), sealed: false, shares: none, plan };
+        m.dealing = Some(Box::new(dealing));
+        m.phase = Phase::Playing;
+        self.tell_deal(i, None);
         // for a set, whoever calls says it to everybody, once for all
         if !self.set {
             self.broadcast();
         }
         Ok(())
+    }
+
+    // ---- the shuffle and the record (`deal.rs`) ---------------------------------------------------------------------
+
+    /// Somebody's program is new here: if a game is being dealt, it has to know of it.
+    fn deal_again(&mut self, key: Key) {
+        let seat = self.people.get(&key).and_then(|p| p.seat);
+        let Some(i) = self.match_of(key) else { return };
+        let m = &self.matches[i];
+        let Some(at) = m.playing.iter().position(|o| Some(*o) == seat) else { return };
+        let Some(d) = &m.dealing else { return };
+        if d.seals[at].is_none() {
+            self.tell_deal(i, Some(key));
+        } else if d.shares[at].is_none() {
+            // the number went with the program that had it
+            self.deal_anew(i);
+        }
+    }
+
+    /// Tells everybody at the table, or only this person, of the deal.
+    fn tell_deal(&self, i: usize, only: Option<Key>) {
+        let m = &self.matches[i];
+        let Some(d) = &m.dealing else { return };
+        let message = ToClient::Deal { deal: d.deal, commit: hex(&commit(&d.secret, &d.terms)) };
+        self.tell_table(i, only, &message);
+    }
+
+    fn tell_table(&self, i: usize, only: Option<Key>, message: &ToClient) {
+        for seat in &self.matches[i].playing {
+            if let Slot::Person(k) = self.seats[*seat]
+                && only.is_none_or(|o| o == k)
+                && let Some(p) = self.people.get(&k)
+            {
+                p.line.tell(message);
+            }
+        }
+    }
+
+    /// The same game is dealt again, with another secret and other numbers.
+    fn deal_anew(&mut self, i: usize) {
+        let Some(d) = &mut self.matches[i].dealing else { return };
+        self.deals += 1;
+        let n = d.shares.len();
+        (d.deal, d.secret, d.sealed) = (self.deals, super::chance::key(), false);
+        (d.seals, d.shares) = (vec![None; n], vec![None; n]);
+        self.tell_deal(i, None);
+    }
+
+    /// The deal of that number that is going on at this person's table, and their seat in the game.
+    fn dealing_of(&mut self, key: Key, deal: u32) -> Option<(&mut Dealing, usize)> {
+        let seat = self.people.get(&key).and_then(|p| p.seat);
+        let i = self.match_of(key)?;
+        let m = &mut self.matches[i];
+        let at = m.playing.iter().position(|o| Some(*o) == seat)?;
+        Some((m.dealing.as_deref_mut().filter(|d| d.deal == deal)?, at))
+    }
+
+    /// The hash of a person's number. Only the first one counts.
+    fn seal(&mut self, key: Key, deal: u32, seal: &str) {
+        let Some(seal) = unhex(seal) else { return self.strike(key) };
+        // (one for a deal that is over is of no use, and no fault)
+        if let Some((d, at)) = self.dealing_of(key, deal)
+            && !d.sealed
+        {
+            d.seals[at].get_or_insert(seal);
+        }
+    }
+
+    /// A person's number, which has to be the one that they said the hash of.
+    fn share(&mut self, key: Key, deal: u32, share: &str) {
+        let Some(share) = unhex(share) else { return self.strike(key) };
+        let Some((d, at)) = self.dealing_of(key, deal) else { return };
+        if d.sealed && d.seals[at] == Some(super::deal::seal(&share)) {
+            d.shares[at] = Some(share);
+        } else {
+            self.strike(key);
+        }
+    }
+
+    /// Whether a person sits here who is not about to leave for good.
+    fn present(&self, seat: usize) -> bool {
+        matches!(&self.seats[seat], Slot::Person(k) if self.people.get(k).is_some_and(|p| !p.leaving))
+    }
+
+    /// Goes on with the deals: everybody gets the hashes when all are there, and the game begins when all numbers are.
+    fn deal_step(&mut self) {
+        for i in 0..self.matches.len() {
+            let m = &self.matches[i];
+            let Some(d) = &m.dealing else { continue };
+            let stopped = m.stop.load(Ordering::SeqCst);
+            // who left has no part in it
+            let here = |at: usize| self.present(m.playing[at]);
+            let seats = 0..m.playing.len();
+            if !stopped && !d.sealed {
+                if seats.clone().any(|at| here(at) && d.seals[at].is_none()) {
+                    continue;
+                }
+                let seals: Vec<_> = seats.clone().map(|at| d.seals[at].filter(|_| here(at))).collect();
+                let deal = d.deal;
+                let told = seals.iter().map(|s| s.as_ref().map(|s| hex(s))).collect();
+                if let Some(d) = &mut self.matches[i].dealing {
+                    (d.seals, d.sealed) = (seals, true);
+                }
+                self.tell_table(i, None, &ToClient::Seals { deal, seals: told });
+            }
+            if !stopped {
+                let m = &self.matches[i];
+                let Some(d) = &m.dealing else { continue };
+                let open = |at: usize| d.seals[at].is_some() && d.shares[at].is_none();
+                // somebody left when the others' hashes were known, and their number is not
+                let left = seats.clone().any(|at| open(at) && !self.present(m.playing[at]));
+                let waits = seats.clone().any(open);
+                if left {
+                    self.deal_anew(i);
+                }
+                if waits {
+                    continue;
+                }
+            }
+            let m = &mut self.matches[i];
+            let Some(d) = m.dealing.take() else { continue };
+            if stopped {
+                if let Ok(mut done) = m.done.lock() {
+                    *done = Some(Ok(None));
+                }
+                continue;
+            }
+            let Dealing { deal, secret, terms, shares, mut plan, .. } = *d;
+            plan.key = Some(self.cfg.key.unwrap_or_else(|| super::deal::key(&secret, &terms, &shares)));
+            m.dealt = Some(Proof {
+                deal,
+                secret: hex(&secret),
+                shares: shares.iter().map(|s| s.as_ref().map(|s| hex(s))).collect(),
+                terms,
+                ..Proof::default()
+            });
+            let (world, done, wake) = (Arc::clone(&self.world), Arc::clone(&m.done), self.wake.clone());
+            let gallery = m.gallery.clone();
+            let spawned = std::thread::Builder::new().name("game".into()).stack_size(64 << 20).spawn(move || {
+                // a game that panics (a bug) ends that game, not the host
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    runner::play_watched(&world, plan, gallery)
+                }))
+                .unwrap_or_else(|_| Err("The game stopped: something went wrong inside it.".to_owned()));
+                if let Ok(mut d) = done.lock() {
+                    *d = Some(result);
+                }
+                let _ = wake.send(NetEvent::Wake);
+            });
+            if let Err(e) = spawned
+                && let Ok(mut done) = m.done.lock()
+            {
+                *done = Some(Err(e.to_string()));
+            }
+        }
+    }
+
+    /// Keeps the record of the game that was just played, one for each of its people.
+    fn record(&mut self, i: usize, tape: Option<&str>) {
+        let m = &mut self.matches[i];
+        let Some(dealt) = m.dealt.take() else { return };
+        for &seat in &m.playing {
+            if let Slot::Person(k) = &self.seats[seat]
+                && let Some(p) = self.people.get(k)
+            {
+                let proof = Proof { tape: tape.map(str::to_owned), marks: p.line.marks(), ..dealt.clone() };
+                m.proofs.push((seat, proof));
+            }
+        }
+    }
+
+    /// The records of a match go to its people. In an event they are kept until the event is over: they have everybody's
+    /// deck.
+    fn prove(&mut self, i: usize) {
+        let proofs = std::mem::take(&mut self.matches[i].proofs);
+        if self.event.is_some() {
+            self.held.extend(proofs);
+        } else {
+            self.give(proofs);
+        }
+    }
+
+    fn give(&self, proofs: Vec<(usize, Proof)>) {
+        let mut left = vec![0usize; self.seats.len()];
+        for (seat, _) in &proofs {
+            left[*seat] += 1;
+        }
+        for (seat, mut proof) in proofs {
+            left[seat] -= 1;
+            // a game that went on for so long that its record is not sent in one message can't be checked
+            if proof.tape.as_ref().is_some_and(|t| t.len() + 8 * proof.marks.len() > MOST_RECORD) {
+                (proof.tape, proof.marks) = (None, Vec::new());
+            }
+            if let Slot::Person(k) = &self.seats[seat]
+                && let Some(p) = self.people.get(k)
+            {
+                p.line.tell(&ToClient::Proof { proof: Box::new(proof), last: left[seat] == 0 });
+            }
+        }
+    }
+
+    /// Gives out the records of the matches that are over.
+    fn prove_step(&mut self) {
+        for i in 0..self.matches.len() {
+            if self.matches[i].phase == Phase::Over && !self.matches[i].proofs.is_empty() {
+                self.prove(i);
+            }
+        }
+        if !self.held.is_empty() && self.event_stage().is_none_or(|s| s == super::event_msg::Stage::Over) {
+            let held = std::mem::take(&mut self.held);
+            self.give(held);
+        }
     }
 
     /// Game threads that are done: count the games, tell everybody, and go on.
@@ -1650,6 +1870,7 @@ impl Room {
                     }
                 }
                 let winner = m.winner();
+                self.record(i, Some(&f.tape));
                 self.note(Note::Game(f.text.clone()));
                 if over {
                     if self.set {
@@ -1668,6 +1889,7 @@ impl Room {
             }
             Err(e) => {
                 self.note(Note::Trouble(e.clone()));
+                self.record(i, None);
                 self.matches[i].phase = Phase::Over;
                 self.clear_gone(&gone);
                 self.conclude(i, Some(e));
@@ -1715,8 +1937,18 @@ impl Room {
     /// Does what the room does by itself: finishes the games that are done, starts the next game of a match of a set
     /// when its players are ready, and with `auto` does the same for an ordinary room.
     pub fn advance(&mut self) {
+        self.go_on();
+        // a game that began just now may have nobody to wait for
+        self.deal_step();
+    }
+
+    fn go_on(&mut self) {
+        self.deal_step();
         self.finish();
+        // before a set of an event is put away, and after its last round is counted
+        self.prove_step();
         self.event_step();
+        self.prove_step();
         if self.set {
             let mut begun = false;
             for i in 0..self.matches.len() {
@@ -1754,6 +1986,9 @@ impl Room {
     /// Ends the game and sends everybody away.
     fn close(&mut self) {
         self.stop();
+        let mut proofs = std::mem::take(&mut self.held);
+        proofs.extend(self.matches.iter_mut().flat_map(|m| std::mem::take(&mut m.proofs)));
+        self.give(proofs);
         for (key, p) in self.people.drain() {
             p.line.tell(&ToClient::Gone { why: why::CLOSED.into() });
             self.net.drop_player(key, why::CLOSED);
@@ -1765,6 +2000,7 @@ impl Room {
 
     /// Ends the games that are played, if any.
     pub fn stop(&self) {
+        // (a game that is not dealt yet ends when the room looks again)
         for m in &self.matches {
             m.stop.store(true, Ordering::SeqCst);
         }

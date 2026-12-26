@@ -26,6 +26,7 @@ use rf_app::online::net::{Link, MemLink};
 use rf_app::online::proto::{ToClient, ToHost};
 use rf_app::online::room::Server;
 use rf_app::online::table::Spy;
+use rf_app::online::witness::Checked;
 use rf_app::world::World;
 use rf_engine::rng::JavaRandom;
 use rf_engine::{Game, PlayerId};
@@ -82,7 +83,9 @@ fn told_too_much(limited: &Limited, people: &[String], truth: &Truth, message: &
     mine.extend(truth.public.iter().cloned());
     mine.extend(limited.free_commander_cards(&truth.pool, false));
     let printings: HashSet<_> = mine.iter().map(printing).collect();
-    let names: HashSet<&str> = mine.iter().map(|c| c.name.as_str()).collect();
+    let mut names: HashSet<&str> = mine.iter().map(|c| c.name.as_str()).collect();
+    // a deck goes by the short name of its commander, which may be another card's whole name: "Lyna, Veil of Vengeance"
+    names.extend(mine.iter().filter_map(|c| c.name.split_once(',')).map(|(short, _)| short));
     let world = &base().unwrap().world;
     static CARDS: OnceLock<HashSet<String>> = OnceLock::new();
     let cards = CARDS.get_or_init(|| world.cards.all.iter().map(|c| c.name.clone()).collect());
@@ -194,6 +197,7 @@ struct Got {
     spectating: Vec<(u32, bool)>,
     gone: Option<String>,
     overs: usize,
+    checked: Vec<Checked>,
 }
 
 struct Robot {
@@ -222,9 +226,10 @@ impl Robot {
         let raw = Arc::new(Mutex::new(Vec::new()));
         let tap = Arc::new(Tap { inner: link, raw: Arc::clone(&raw) });
         let (tx, events) = mpsc::channel();
-        let client = Client::start_as(tap as Arc<dyn Link>, token, move |ev, _| {
-            let _ = tx.send(ev);
-        });
+        let client =
+            Client::start_checking(tap as Arc<dyn Link>, token, Some(Arc::clone(&base.world)), move |ev, _| {
+                let _ = tx.send(ev);
+            });
         let client = Arc::new(client.expect("a client"));
         let inbox = Arc::new(Inbox::default());
         let got = shared(Got::default());
@@ -248,6 +253,7 @@ impl Robot {
                         g.lock().unwrap().overs += 1;
                     }
                     Some(Event::Spectating { id, on, .. }) => g.lock().unwrap().spectating.push((id, on)),
+                    Some(Event::Checked(c)) => g.lock().unwrap().checked.push(c),
                     Some(Event::Spectated(v)) => g.lock().unwrap().spectated.push(v),
                     Some(Event::Gone(why) | Event::Closed(why)) => g.lock().unwrap().gone = Some(why),
                     _ => {}
@@ -509,6 +515,7 @@ impl Party {
         let base = base().unwrap();
         let read = self.reader.read.lock().unwrap();
         for r in &self.robots {
+            let mut over = false;
             for text in r.raw.lock().unwrap().iter() {
                 let message: ToClient = serde_json::from_str(text).expect("a message");
                 let mut v: Value = serde_json::from_str(text).unwrap();
@@ -516,7 +523,10 @@ impl Party {
                     ToClient::Event { event } => {
                         let said = serde_json::to_value(&*event).unwrap().to_string();
                         assert!(read.contains(&said), "a message about the event that was not read");
+                        over |= event.stage == Stage::Over;
                     }
+                    // the records of the games have everybody's deck
+                    ToClient::Proof { .. } => assert!(over, "a record before the event was over"),
                     // what is sent in a game is read by `leaks.rs`, which plays the same matches
                     _ => {
                         let t = v["t"].as_str().unwrap_or_default().to_owned();
@@ -536,6 +546,18 @@ impl Party {
                         assert_eq!(bad, Vec::<String>::new(), "{t}: {text}");
                     }
                 }
+            }
+        }
+    }
+
+    /// Everybody's program has played all of its games again, and found them as they were shown.
+    fn fair(&self) {
+        for r in &self.robots {
+            let got = |r: &Robot| r.got.lock().unwrap().gone.is_some() || !r.got.lock().unwrap().checked.is_empty();
+            assert!(wait_for(120, || got(r)), "no check for {}", r.me());
+            let got = r.got.lock().unwrap();
+            if got.gone.is_none() {
+                assert_eq!(got.checked, [Checked { fine: got.overs as u32, ..Checked::default() }], "{}", r.me());
             }
         }
     }
@@ -593,6 +615,7 @@ fn two_friends_draft_build_and_play_three_rounds() {
     let pool = party.robots[0].now().pool.len();
     assert!(pool >= 36 && party.robots[1].now().pool.len() == pool, "{pool}");
     party.results_fit();
+    party.fair();
     party.sound();
     // the reading finds what is put into a message on purpose: a card of another's, a name of one in a text
     let (truth, state) = party.reader.kept.lock().unwrap().take().expect("a message of the draft");
@@ -628,6 +651,7 @@ fn five_friends_and_three_computers_draft() {
     assert_eq!(rounds.len(), 3);
     whole_matches(&rounds);
     party.results_fit();
+    party.fair();
     party.sound();
 }
 
@@ -643,6 +667,7 @@ fn eight_friends_draft() {
     assert!(rounds.iter().all(|r| r.matches.len() == 4));
     whole_matches(&rounds);
     party.results_fit();
+    party.fair();
     party.sound();
 }
 
@@ -657,6 +682,7 @@ fn sealed_skips_the_draft() {
     assert!(party.robots.iter().all(|r| r.now().pool.len() > 60));
     party.finish();
     party.results_fit();
+    party.fair();
     party.sound();
 }
 
@@ -695,7 +721,8 @@ fn a_commander_draft_of_six_plays_at_tables() {
         r.screens(|x| x.build(&id)).expect("the deck");
         named(&r.now().deck_commanders) != old
     });
-    assert!(changed, "a pool of three packs has another commander");
+    let leaders: Vec<_> = base.limited.commander_choices(&pool).leaders.iter().map(|l| l.card.name.clone()).collect();
+    assert!(changed, "a pool of three packs has another commander: {leaders:?} beside {old:?}");
     let new = named(&party.robots[0].now().deck_commanders);
     std::thread::sleep(Duration::from_millis(600));
     for r in &party.robots {
@@ -708,6 +735,7 @@ fn a_commander_draft_of_six_plays_at_tables() {
     assert!(party.wait(10, |p| p.robots.iter().all(|r| named(&r.now().table.commanders[you]) == new)), "{new:?}");
     party.go(1500, "the end", |p| p.everybody_sees(Stage::Over));
     party.results_fit();
+    party.fair();
     party.sound();
 }
 
@@ -719,6 +747,7 @@ fn friends_draft_the_hosts_own_cube() {
     let mut party = Party::start(&Setup { product: "own", packs: 1, seed: 6, ..Setup::default() });
     party.finish();
     party.results_fit();
+    party.fair();
     party.sound();
 }
 
@@ -772,6 +801,7 @@ fn who_leaves_is_skipped_and_forfeits_and_no_computer_takes_the_seat() {
         assert!(s.people[gone].left && !s.people[gone].computer);
     }
     party.results_fit();
+    party.fair();
     party.sound();
 }
 
@@ -841,6 +871,11 @@ fn somebody_away_is_waited_for_and_comes_back_in_every_part() {
     back(&mut party, 1);
     assert_eq!(party.robots[1].now().stage, Stage::Over);
     party.results_fit();
+    // the first was there all the time; a program that was opened again in between has not seen all of it
+    assert!(party.wait(120, |p| !p.robots[0].got.lock().unwrap().checked.is_empty()));
+    for r in &party.robots {
+        assert!(r.got.lock().unwrap().checked.iter().all(|c| c.wrong.is_empty()), "{}", r.me());
+    }
 }
 
 #[test]

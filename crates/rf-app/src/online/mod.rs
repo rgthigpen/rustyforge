@@ -9,6 +9,8 @@
 //! - `room`: the host's side: seats, decks, readiness, the matches (`matches`).
 //! - `event`: a draft or sealed event of a room, on the host; `event_msg` what is said of it, `event_client` what a
 //!   person's app makes of that.
+//! - `deal`: the shuffle that everybody has a part in, and the record that the host gives out after a match.
+//! - `witness`: plays such a record again on the computer of each player, and compares it with what they saw.
 //! - `net`: the ways messages travel (rf-net, or memory for tests), and the line of a person on the other end.
 //! - `client`: the joiner's side.
 //! - `rejoin`: the file that lets the app go back to a table after it was closed.
@@ -19,6 +21,7 @@
 pub mod bot;
 pub mod chance;
 pub mod client;
+pub mod deal;
 pub mod event;
 pub mod event_client;
 pub mod event_msg;
@@ -31,3 +34,4 @@ pub mod robot;
 pub mod room;
 pub mod runner;
 pub mod table;
+pub mod witness;

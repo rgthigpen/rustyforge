@@ -19,8 +19,8 @@ use crate::online::table::Table;
 use crate::view;
 
 /// One thing that a player told the engine.
-#[derive(Clone, Debug)]
-enum Step {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Step {
     Decide {
         p: PlayerId,
         answer: Vec<usize>,
@@ -31,6 +31,93 @@ enum Step {
     Concedes(bool),
     Refused(Then),
     ByHand(bool),
+}
+
+/// One entry of the tape: everything that was told to the engine, and every time that something was taken back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Entry {
+    Step(Step),
+    /// This player took back what they had answered at this step: the steps from there on are not of the game any more.
+    /// [`NOBODY`] if the game went another way than before when it was played again, which is a bug.
+    Back(u8, usize),
+}
+
+pub const NOBODY: u8 = u8::MAX;
+
+/// The tape as text: a short word for each entry, and `*n` after one that comes `n` times in a row. Whether a decision
+/// `acts` is not written: who reads it can see it from the question.
+pub fn write(tape: &[Entry]) -> String {
+    let word = |e: &Entry| match e {
+        Entry::Step(Step::Decide { answer, .. }) if answer.is_empty() => "-".to_owned(),
+        Entry::Step(Step::Decide { answer, .. }) => answer
+            .iter()
+            .map(|i| if *i == usize::MAX { "x".into() } else { i.to_string() })
+            .collect::<Vec<_>>()
+            .join(","),
+        Entry::Step(Step::Priority(b)) => if *b { "P" } else { "p" }.to_owned(),
+        Entry::Step(Step::Concedes(b)) => if *b { "C" } else { "c" }.to_owned(),
+        Entry::Step(Step::ByHand(b)) => if *b { "H" } else { "h" }.to_owned(),
+        Entry::Step(Step::Refused(Then::Change)) => "rc".to_owned(),
+        Entry::Step(Step::Refused(Then::AskAgain)) => "ra".to_owned(),
+        // only for recordings of Forge's own games
+        Entry::Step(Step::Refused(Then::Keep | Then::LeaveUnblocked)) => "rk".to_owned(),
+        Entry::Back(who, to) => format!("b{who}:{to}"),
+    };
+    let mut out: Vec<(String, usize)> = Vec::new();
+    for w in tape.iter().map(word) {
+        match out.last_mut() {
+            Some((last, n)) if *last == w => *n += 1,
+            _ => out.push((w, 1)),
+        }
+    }
+    let words: Vec<String> = out.into_iter().map(|(w, n)| if n == 1 { w } else { format!("{w}*{n}") }).collect();
+    words.join(" ")
+}
+
+/// Reads what [`write`] wrote. `None` if it is not that, or has more than `most` entries.
+pub fn read(text: &str, most: usize) -> Option<Vec<Entry>> {
+    let mut tape = Vec::new();
+    for part in text.split_ascii_whitespace() {
+        let (word, n) = match part.split_once('*') {
+            Some((w, n)) => (w, n.parse::<usize>().ok()?),
+            None => (part, 1),
+        };
+        let index = |s: &str| if s == "x" { Some(usize::MAX) } else { s.parse().ok() };
+        let entry = match word {
+            "p" | "P" => Entry::Step(Step::Priority(word == "P")),
+            "c" | "C" => Entry::Step(Step::Concedes(word == "C")),
+            "h" | "H" => Entry::Step(Step::ByHand(word == "H")),
+            "rc" => Entry::Step(Step::Refused(Then::Change)),
+            "ra" => Entry::Step(Step::Refused(Then::AskAgain)),
+            "rk" => Entry::Step(Step::Refused(Then::Keep)),
+            _ => {
+                if let Some((who, to)) = word.strip_prefix('b').and_then(|w| w.split_once(':')) {
+                    Entry::Back(who.parse().ok()?, to.parse().ok()?)
+                } else {
+                    let answer =
+                        if word == "-" { Vec::new() } else { word.split(',').map(index).collect::<Option<_>>()? };
+                    Entry::Step(Step::Decide { p: PlayerId(0), answer, acts: false })
+                }
+            }
+        };
+        if n > most.saturating_sub(tape.len()) {
+            return None;
+        }
+        tape.extend(std::iter::repeat_n(entry, n));
+    }
+    Some(tape)
+}
+
+/// Whether an answer is anything but passing priority.
+pub fn acts(d: &Decision, answer: &[usize]) -> bool {
+    let passes =
+        d.question == Question::Priority && answer.first().is_some_and(|i| d.choices.get(*i) == Some(&Choice::Pass));
+    !passes
+}
+
+/// Whether something new was seen or left to chance between two moments of a game, by who knows these cards.
+pub fn learned(chance: (u128, u128), known: (&[bool], &[bool])) -> bool {
+    chance.0 != chance.1 || known.0.iter().zip(known.1).any(|(before, now)| !before && *now)
 }
 
 /// Where a person was asked something by hand, and what they knew then.
@@ -50,6 +137,8 @@ struct Point {
 #[derive(Default)]
 struct Journal {
     steps: Vec<Step>,
+    /// All of it, also what was taken back: for the others to play again after the match (`online::witness`).
+    tape: Vec<Entry>,
     /// While the game is played again: the next step to give, and where to stop giving them.
     next: usize,
     until: usize,
@@ -105,10 +194,8 @@ impl Undo {
         let Some(point) = j.points.iter().rev().find(|p| p.p == me) else { return Verdict::No };
         let others_acted =
             j.steps[point.at..].iter().any(|s| matches!(s, Step::Decide { p, acts: true, .. } if *p != me));
-        let chance = game.rng.place() != point.chance;
-        let known = view::known_to(game, me);
-        let seen = point.known.iter().zip(&known).any(|(before, now)| !before && *now);
-        match (others_acted || chance || seen, ask) {
+        let news = learned((point.chance, game.rng.place()), (&point.known, &view::known_to(game, me)));
+        match (others_acted || news, ask) {
             (false, _) => Verdict::Free,
             (true, true) => Verdict::Ask,
             (true, false) => Verdict::No,
@@ -133,12 +220,24 @@ impl Undo {
         j.points.retain(|p| p.at < cut);
         (j.next, j.until, j.open) = (0, cut, None);
         j.generation += 1;
+        let who = j.back.as_ref().map_or(NOBODY, |(p, _)| p.0);
+        j.tape.push(Entry::Back(who, cut));
         Some(cut)
     }
 
     /// The game is played again from a copy that was made after this many steps, not from the beginning.
     pub fn from_step(&self, step: usize) {
         self.journal().next = step;
+    }
+
+    /// How long the tape is: what is shown now is of the game as it was after so many entries.
+    pub fn place(&self) -> usize {
+        self.journal().tape.len()
+    }
+
+    /// The whole tape, as text.
+    pub fn written(&self) -> String {
+        write(&self.journal().tape)
     }
 
     /// How many steps the game has had: while it is played again, as far as that has come, not all that is written
@@ -168,6 +267,7 @@ impl Undo {
         let mut j = self.journal();
         // what comes after an answer that is taken back is never played
         if j.wanted.is_none() {
+            j.tape.push(Entry::Step(step.clone()));
             j.steps.push(step);
         }
     }
@@ -182,6 +282,7 @@ impl Undo {
         j.steps.truncate(next);
         j.points.retain(|p| p.at < next);
         j.until = next;
+        j.tape.push(Entry::Back(NOBODY, next));
     }
 }
 
@@ -202,15 +303,13 @@ impl Agent for Kept {
         }
         self.undo.journal().open = None;
         let answer = self.inner.decide(game, d);
-        let passes = d.question == Question::Priority
-            && answer.first().is_some_and(|i| d.choices.get(*i) == Some(&Choice::Pass));
         let mut j = self.undo.journal();
         let open = j.open.take();
         if j.wanted.is_none() {
             j.points.extend(open);
         }
         drop(j);
-        self.undo.record(Step::Decide { p: d.player, answer: answer.clone(), acts: !passes });
+        self.undo.record(Step::Decide { p: d.player, answer: answer.clone(), acts: acts(d, &answer) });
         answer
     }
 
@@ -312,6 +411,38 @@ mod tests {
         assert_eq!(undo.steps(), 5);
         undo.journal().next = 8;
         assert_eq!(undo.steps(), 8);
+    }
+
+    /// The tape comes back from its text, with what was taken back, and one that is too long or no tape does not.
+    #[test]
+    fn the_tape_is_read_as_it_was_written() {
+        let decide = |answer: &[usize]| Step::Decide { p: PlayerId(0), answer: answer.to_vec(), acts: false };
+        let undo = Undo::default();
+        for step in [
+            Step::Priority(false),
+            Step::Priority(false),
+            Step::Priority(true),
+            Step::Concedes(false),
+            Step::Concedes(true),
+            Step::ByHand(true),
+            Step::Refused(Then::AskAgain),
+            Step::Refused(Then::Change),
+            decide(&[]),
+            decide(&[3, 0, 12]),
+            decide(&[usize::MAX]),
+        ] {
+            undo.record(step);
+        }
+        undo.journal().wanted = Some(4);
+        undo.rewind();
+        undo.record(decide(&[1]));
+        assert_eq!(undo.place(), 13);
+        let text = undo.written();
+        assert_eq!(text, "p*2 P c C H ra rc - 3,0,12 x b255:4 1");
+        assert_eq!(read(&text, 13), Some(undo.journal().tape.clone()));
+        assert_eq!(read(&text, 12), None);
+        assert_eq!(read("p*99999999999", 1000), None);
+        assert_eq!(read("p q", 1000), None);
     }
 
     /// Once the game goes another way than before, what was written down after is forgotten, and so are the answers

@@ -9,7 +9,7 @@ use std::time::Duration;
 use rf_app::online::bot::{self, Options};
 use rf_app::online::client::dial;
 use rf_app::stamp::version;
-use rf_app::world::find_res;
+use rf_app::world::{World, find_res};
 
 fn usage() -> ! {
     eprintln!(
@@ -63,6 +63,10 @@ fn main() {
             }
         }));
     }
+    o.world = Some(Arc::new(World::load(&res).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(1);
+    })));
     let report = bot::run(link, o);
     println!(
         "{}: {} questions, {} watches, {} messages, {} bytes, {} cuts; {}",
@@ -70,5 +74,8 @@ fn main() {
     );
     for o in &report.overs {
         println!("  {}", o["text"].as_str().unwrap_or(""));
+    }
+    for c in &report.checked {
+        println!("  {c:?}");
     }
 }

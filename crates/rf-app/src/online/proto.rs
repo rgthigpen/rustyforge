@@ -1,7 +1,7 @@
 //! Every message between a host and the people who joined, one enum for each direction, as JSON.
 //!
 //! What a client may send is only this: its deck, whether it is ready, answers, its settings and stops, that it
-//! concedes or leaves, that it wants to watch a match or stop watching, and in a draft or sealed event its picks, deck
+//! concedes or leaves, its number for the shuffle, that it wants to watch a match or stop watching, and in a draft or sealed event its picks, deck
 //! and readiness there (`event_msg.rs`). Whatever else arrives, or whatever does not read, is ignored and counted; a client that sends
 //! too much of it is dropped (`MOST_BAD`). Raise `PROTOCOL` whenever a message changes: it goes into the version that
 //! `rf-net` compares when somebody joins, so that two different programs refuse each other.
@@ -9,12 +9,13 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::deal::Proof;
 use super::event_msg;
 use crate::seat::Reply;
 use crate::setup::{Settings, StopSet};
 
 /// The version of these messages.
-pub const PROTOCOL: u32 = 7;
+pub const PROTOCOL: u32 = 8;
 
 /// A client may send this many messages that are not understood or not allowed; the next one drops it.
 pub const MOST_BAD: u32 = 36;
@@ -53,6 +54,10 @@ pub enum ToHost {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         of: Option<u32>,
     },
+    /// The hash of this person's number for the shuffle of deal `deal`, in hex: the answer to `ToClient::Deal`, by itself.
+    Seal { deal: u32, seal: String },
+    /// The number: the answer to `ToClient::Seals`, by itself.
+    Share { deal: u32, share: String },
     /// Gives up the game that is played. The person's seat is lost; the game goes on without them.
     Concede,
     /// Whether somebody who asked may take an answer back (`Undo`).
@@ -106,6 +111,14 @@ pub enum ToClient {
     Spectated { spectated: Value },
     /// How many watch the person's match: to its players, when it changes.
     Audience { n: u32 },
+    /// A game is about to be dealt: the hash of the host's secret and of all that the game is made from (`deal.rs`), in
+    /// hex. Answered with `Seal`.
+    Deal { deal: u32, commit: String },
+    /// The hashes of everybody's numbers, by seat in the game: nothing for a computer or somebody who left. Answered with
+    /// `Share`; the game begins when everybody's is there.
+    Seals { deal: u32, seals: Vec<Option<String>> },
+    /// The match is over, or the event it was part of: the record of one of its games. `last` after the last one.
+    Proof { proof: Box<Proof>, last: bool },
     /// The draft or sealed event, as this person may see it.
     Event { event: Box<event_msg::State> },
 }

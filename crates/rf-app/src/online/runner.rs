@@ -64,6 +64,24 @@ pub struct Plan {
     pub spy: Option<Arc<dyn super::table::Spy>>,
     /// The chance of the whole game, to play it again: only for tests. Otherwise a fresh key from the system.
     pub key: Option<[u8; 32]>,
+    /// The rule for the mulligan, if it was settled before the game; otherwise what the host's settings say.
+    pub mulligan: Option<Mulligan>,
+}
+
+/// What everybody is told of the end of a game, and who won it.
+pub fn ending(game: &Game, result: Result<Outcome, rf_engine::Stop>) -> (String, Option<usize>) {
+    match result {
+        Ok(Outcome::Finished(Some(p))) => {
+            (format!("{} won on turn {}.", game.player(p).name, game.turn), Some(usize::from(p.0)))
+        }
+        Ok(_) => ("The game is a draw.".to_owned(), None),
+        Err(e) => (format!("The game cannot go on: {e:?}"), None),
+    }
+}
+
+/// The same for one of its players.
+pub fn told(game: &Game, text: &str, won: bool) -> String {
+    if won { format!("You won on turn {}.", game.turn) } else { text.to_owned() }
 }
 
 /// A game that was played to its end.
@@ -71,6 +89,8 @@ pub struct Finished {
     pub text: String,
     pub winner: Option<usize>,
     pub game: Game,
+    /// All that the players told the engine (`undo::write`).
+    pub tape: String,
     table: Arc<Table>,
 }
 
@@ -82,7 +102,7 @@ impl Finished {
         let new = view.observe(&self.game);
         self.table.told(seat, &self.game, &new);
         let won = self.winner == Some(seat);
-        let text = if won { format!("You won on turn {}.", self.game.turn) } else { self.text.clone() };
+        let text = told(&self.game, &self.text, won);
         let over = Over { text, won, view: view.board(&self.game, None), score };
         let shown = serde_json::json!({ "text": over.text, "won": over.won, "view": over.view, "match": over.score });
         self.table.spied(seat, &self.game, &shown, "over");
@@ -134,6 +154,11 @@ impl Agent for Paced {
     }
 }
 
+/// The rule for the mulligan that these settings say.
+pub fn rule_of(settings: &Mutex<Settings>) -> Mulligan {
+    settings.lock().ok().and_then(|s| Mulligan::named(&s.mulligan)).unwrap_or_default()
+}
+
 /// How many copies of the game are kept, one as each of the last turns began, to take answers back from.
 const COPIES: usize = 4;
 
@@ -144,12 +169,12 @@ pub fn play(world: &World, plan: Plan) -> Result<Option<Finished>, String> {
 
 /// [`play`], for a game that others than its players can watch from `gallery`. Only for a game over the internet.
 pub fn play_watched(world: &World, plan: Plan, gallery: Option<Arc<Gallery>>) -> Result<Option<Finished>, String> {
-    let Plan { kind, entries, seed, online, planning, planechase, live, stop, spy, key } = plan;
+    let Plan { kind, entries, seed, online, planning, planechase, live, stop, spy, key, mulligan } = plan;
     let players: Vec<(String, Deck)> = entries.iter().map(|e| (e.name.clone(), e.deck.clone())).collect();
     // the same chance each time the game is begun anew to take an answer back (`crate::undo`): online a fresh key
     let key = key.or_else(|| online.then(chance::key));
     // the host's rule for the mulligan holds for everybody at the table
-    let rule = live.lock().ok().and_then(|s| Mulligan::named(&s.mulligan)).unwrap_or_default();
+    let rule = mulligan.unwrap_or_else(|| rule_of(&live));
     let begin = || {
         let game = match key {
             Some(key) => setup::keyed_game(&world.library, kind, players.clone(), &world.cards, true, planechase, key),
@@ -173,6 +198,7 @@ pub fn play_watched(world: &World, plan: Plan, gallery: Option<Arc<Gallery>>) ->
         })
         .collect();
     let table = if online { Table::online(names, persons, &arts, spy) } else { Table::local(names, persons, &arts) };
+    let table = if online { table.following(Arc::clone(&undo)) } else { table };
     let table = Arc::new(match gallery.filter(|_| online) {
         Some(g) => table.watched_from(g, &arts),
         None => table,
@@ -251,11 +277,7 @@ pub fn play_watched(world: &World, plan: Plan, gallery: Option<Arc<Gallery>>) ->
     if stop.load(Ordering::SeqCst) {
         return Ok(None);
     }
-    let (text, winner) = match result {
-        Ok(Outcome::Finished(Some(p))) => (format!("{} won on turn {}.", game.player(p).name, game.turn), Some(p)),
-        Ok(_) => ("The game is a draw.".to_owned(), None),
-        Err(e) => (format!("The game cannot go on: {e:?}"), None),
-    };
+    let (text, winner) = ending(&game, result);
     table.ended(&game, &text);
-    Ok(Some(Finished { text, winner: winner.map(|p| usize::from(p.0)), game, table }))
+    Ok(Some(Finished { text, winner, game, tape: undo.written(), table }))
 }

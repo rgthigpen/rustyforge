@@ -286,6 +286,7 @@ fn play_lands(
         stop,
         spy: None,
         key: None,
+        mulligan: None,
     };
     let w = Arc::clone(world);
     let big = std::thread::Builder::new().stack_size(64 << 20).spawn(move || play(&w, plan).map(|_| ()));

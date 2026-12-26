@@ -6,10 +6,11 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 
+use super::deal::Proof;
 use super::gallery::Gallery;
 use super::proto::MatchView;
 use super::room::Phase;
-use super::runner::Finished;
+use super::runner::{Finished, Plan};
 use crate::decks::Deck;
 use crate::formats::Kind;
 use crate::setup::Planechase;
@@ -74,6 +75,25 @@ pub(super) struct Match {
     pub left: Vec<usize>,
     /// Where it can be watched: only a match of a set can.
     pub gallery: Option<Arc<Gallery>>,
+    /// The next game, until everybody's number for its shuffle is there.
+    pub dealing: Option<Box<Dealing>>,
+    /// The game that is played, as its record will say it: without the tape and the marks.
+    pub dealt: Option<Proof>,
+    /// The records of the games that were played, by the room's seat of the person they are for.
+    pub proofs: Vec<(usize, Proof)>,
+}
+
+/// A game that waits for the numbers of its people (`deal.rs`).
+pub(super) struct Dealing {
+    pub deal: u32,
+    pub secret: [u8; 32],
+    pub terms: String,
+    /// By seat in the game.
+    pub seals: Vec<Option<[u8; 32]>>,
+    /// All of these are there and were sent to everybody.
+    pub sealed: bool,
+    pub shares: Vec<Option<[u8; 32]>>,
+    pub plan: Plan,
 }
 
 impl Match {
@@ -97,6 +117,9 @@ impl Match {
             points,
             left: Vec::new(),
             gallery: None,
+            dealing: None,
+            dealt: None,
+            proofs: Vec::new(),
         }
     }
 

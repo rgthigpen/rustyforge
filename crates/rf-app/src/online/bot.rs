@@ -11,7 +11,12 @@ use super::client::{Client, Event};
 use super::net::Link;
 use super::proto::{Prefs, RoomView};
 use super::robot::Brain;
+use super::witness::Checked;
 use crate::seat::Reply;
+use crate::world::World;
+
+/// How long a bot waits for the check of its match.
+const CHECK_WITHIN: Duration = Duration::from_secs(180);
 
 /// What a bot hands every message to.
 pub type Log = Box<dyn FnMut(&str) + Send>;
@@ -47,6 +52,8 @@ pub struct Options {
     pub stops_for_stack: bool,
     /// Takes back what it tries now and then, and gives up paying (`Brain::cancels`).
     pub cancels: bool,
+    /// Checks each match when it is over (`Report::checked`), and waits for that before it leaves.
+    pub world: Option<Arc<World>>,
 }
 
 impl Options {
@@ -67,6 +74,7 @@ impl Options {
             pays_by_hand: false,
             stops_for_stack: false,
             cancels: false,
+            world: None,
         }
     }
 }
@@ -94,6 +102,8 @@ pub struct Report {
     /// How often it asked to take an answer back, and how often somebody else asked it.
     pub undos: u64,
     pub undo_asked: u64,
+    /// What came out of the checks of its matches.
+    pub checked: Vec<Checked>,
 }
 
 /// Asks for the log from `have` on, at most as often as the host allows.
@@ -125,7 +135,7 @@ fn takes_back(ask: &Value, every: Option<u64>, answered: &mut u64) -> bool {
 /// Plays until the match is over, the bot is out of the room, or nothing comes for `patience`.
 pub fn run(link: Arc<dyn Link>, mut o: Options) -> Report {
     let (tx, rx) = mpsc::channel::<(Event, usize)>();
-    let Some(client) = Client::start(Arc::clone(&link), move |ev, n| {
+    let Some(client) = Client::start_checking(Arc::clone(&link), None, o.world.clone(), move |ev, n| {
         let _ = tx.send((ev, n));
     }) else {
         return Report { ended: "no link".into(), ..Report::default() };
@@ -268,9 +278,18 @@ pub fn run(link: Arc<dyn Link>, mut o: Options) -> Report {
             // a bot does not watch, and plays in no draft
             Event::Matches(_) | Event::Spectating { .. } | Event::Spectated(_) | Event::Audience(_) => {}
             Event::Limited(_) => {}
+            Event::Checked(c) => report.checked.push(c),
         }
     }
-    let _ = Reply::Cancel;
+    // the check comes after the end of the match, which may be the end of the room
+    let end = Instant::now() + CHECK_WITHIN;
+    while o.world.is_some() && report.checked.is_empty() && Instant::now() < end {
+        match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok((Event::Checked(c), _)) => report.checked.push(c),
+            Ok(_) | Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(_) => break,
+        }
+    }
     client.leave();
     report
 }
@@ -297,6 +316,7 @@ fn describe(ev: &Event) -> String {
         Event::Spectated(v) => json!({ "spectated": v }).to_string(),
         Event::Audience(n) => json!({ "audience": n }).to_string(),
         Event::Limited(s) => json!({ "event": s }).to_string(),
+        Event::Checked(c) => format!("{c:?}"),
     }
 }
 

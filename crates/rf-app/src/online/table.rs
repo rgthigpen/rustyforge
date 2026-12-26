@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 
 use super::gallery::Gallery;
 use crate::seat::{Ctl, Line};
+use crate::undo::Undo;
 use crate::view::{Arts, Book, Viewer};
 
 /// Sees every message that goes to a person, with the game as it is at that moment. For tests, which check that nothing
@@ -57,8 +58,9 @@ struct Sent {
     at: Option<Instant>,
     /// Something was not sent because it was too soon.
     waiting: bool,
-    /// What was too soon, as it was then: sent a little later, unless something newer or a question comes first.
-    pending: Option<Value>,
+    /// What was too soon, as it was then, and where in the game that was: sent a little later, unless something newer or
+    /// a question comes first.
+    pending: Option<(Value, Option<usize>)>,
     /// A thread is to send `pending`.
     scheduled: bool,
     /// The game is over: nothing more is sent, so that nothing comes after what says so.
@@ -82,6 +84,9 @@ pub struct Table {
     spy: Option<Arc<dyn Spy>>,
     /// Where those who watch see the game, and what an outsider knows of it.
     gallery: Option<(Arc<Gallery>, Mutex<Viewer>)>,
+    /// The journal of the game: each message says where in it it belongs (`at`), which stays on this computer
+    /// (`net::Remote`).
+    undo: Option<Arc<Undo>>,
 }
 
 impl Table {
@@ -101,7 +106,7 @@ impl Table {
         let watchers =
             persons.into_iter().map(|p| p.map(|(line, ctl, _)| Watcher { line, ctl, sent: Arc::default() })).collect();
         let (asked, stale) = (Mutex::new(None), AtomicBool::new(false));
-        Self { keeps, watchers, names, views, asked, stale, names_who: false, spy: None, gallery: None }
+        Self { keeps, watchers, names, views, asked, stale, names_who: false, spy: None, gallery: None, undo: None }
     }
 
     /// A game over the internet: each person has their own numbers and watches. `persons` is the line and control of
@@ -120,7 +125,7 @@ impl Table {
         let watchers =
             persons.into_iter().map(|p| p.map(|(line, ctl, _)| Watcher { line, ctl, sent: Arc::default() })).collect();
         let (asked, stale) = (Mutex::new(None), AtomicBool::new(false));
-        Self { names, views, keeps, watchers, asked, stale, names_who: true, spy, gallery: None }
+        Self { names, views, keeps, watchers, asked, stale, names_who: true, spy, gallery: None, undo: None }
     }
 
     /// The same table, and what goes on at it can be watched from `gallery`.
@@ -130,6 +135,17 @@ impl Table {
         let eyes = Viewer::outsider(Arc::clone(arts)).reading(book);
         self.gallery = Some((gallery, Mutex::new(eyes)));
         self
+    }
+
+    /// The same table, and what is shown to its people says where in this journal it belongs.
+    pub fn following(mut self, undo: Arc<Undo>) -> Self {
+        self.undo = Some(undo);
+        self
+    }
+
+    /// Where in the journal the game is.
+    pub fn place(&self) -> Option<usize> {
+        self.undo.as_ref().map(|u| u.place())
     }
 
     /// The outsider looks at the game, so that their numbers and log follow it.
@@ -390,7 +406,7 @@ impl Table {
             // too soon: it goes a little later, as it is now, unless something newer or a question comes first
             sent.waiting = true;
             self.spied(i, game, &message, "watch");
-            sent.pending = Some(message);
+            sent.pending = Some((message, self.place()));
             if !sent.scheduled {
                 sent.scheduled = true;
                 let wait = EVERY.saturating_sub(sent.at.map_or(Duration::ZERO, |t| t.elapsed()));
@@ -403,13 +419,16 @@ impl Table {
                         s.pending = None;
                         return;
                     }
-                    if let Some(message) = s.pending.take() {
+                    if let Some((mut message, at)) = s.pending.take() {
                         let text = message.to_string();
                         s.waiting = false;
                         if s.last.as_deref() != Some(text.as_str()) {
                             s.last = Some(text);
                             s.at = Some(Instant::now());
                             // sent while `sent` is held, so that a question that comes now goes after it
+                            if let Some(at) = at {
+                                message["at"] = at.into();
+                            }
                             line.watch(message);
                         }
                     }
@@ -430,6 +449,10 @@ impl Table {
         sent.at = Some(Instant::now());
         drop(sent);
         self.spied(i, game, &message, "watch");
+        let mut message = message;
+        if let Some(at) = self.place() {
+            message["at"] = at.into();
+        }
         w.line.watch(message);
     }
 }

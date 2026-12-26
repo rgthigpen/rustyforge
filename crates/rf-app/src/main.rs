@@ -402,8 +402,19 @@ fn play_next(app: &AppHandle, table: &Table, world: &Arc<World>) -> Result<(), S
                 };
                 entries.push(Entry { name, deck, who });
             }
-            let plan =
-                Plan { kind, entries, seed, online: false, planning, planechase, live, stop, spy: None, key: None };
+            let plan = Plan {
+                kind,
+                entries,
+                seed,
+                online: false,
+                planning,
+                planechase,
+                live,
+                stop,
+                spy: None,
+                key: None,
+                mulligan: None,
+            };
             let finished = match runner::play(&world, plan) {
                 Ok(Some(f)) => f,
                 Ok(None) => return,
@@ -703,6 +714,10 @@ fn page_gets(app: &AppHandle, asked: &Arc<Mutex<Option<Value>>>, ctx: &Ctx, ev: 
             }
             let _ = app.emit("limited", push);
         }
+        Event::Checked(c) => {
+            let checked = json!({ "fine": c.fine, "wrong": c.wrong, "unknown": c.unknown, "illegal": c.illegal });
+            let _ = app.emit("checked", checked);
+        }
         Event::Audience(n) => {
             let _ = app.emit("audience", n);
         }
@@ -790,7 +805,9 @@ fn client_of(
     }
     table.event.clear();
     let (pages, asked) = (app.clone(), Arc::clone(&table.asked));
-    Client::start_as(link, token, move |ev, _| page_gets(&pages, &asked, &ctx, ev))
+    // the host's own window has nothing to check: it is the host
+    let world = if ctx.host { None } else { world(table).ok() };
+    Client::start_checking(link, token, world, move |ev, _| page_gets(&pages, &asked, &ctx, ev))
         .ok_or_else(|| "No connection".to_owned())
 }
 
