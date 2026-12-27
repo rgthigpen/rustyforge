@@ -784,6 +784,12 @@ impl Puzzle {
         if self.human_control {
             game.give_reign_for_good(PlayerId(1), PlayerId(0));
         }
+        // Java's mistakes: a puzzle that begins in the upkeep of turn 1 has no draw step, as if it were the first turn of
+        // a game, and one that leaves out the library is lost in the draw step, whatever its solution is
+        game.begun_midway = true;
+        let me = PlayerId(0);
+        let drawn = game.active == me && game.phase as u8 >= Phase::Draw as u8;
+        game.no_library_told = (!drawn && game.player(me).library.is_empty()).then_some(me);
         game.refresh();
         Ok(opening.priority)
     }

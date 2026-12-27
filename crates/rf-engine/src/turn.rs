@@ -581,7 +581,10 @@ impl Game {
             }
             Phase::Draw => {
                 // the whole first draw step of a two-player game is skipped
-                if self.turn == 1 && self.players.len() == 2 {
+                if self.turn == 1 && self.players.len() == 2 && !self.begun_midway {
+                    return Ok(());
+                }
+                if self.no_library_told.take_if(|q| *q == p).is_some() && self.player(p).library.is_empty() {
                     return Ok(());
                 }
                 self.reset_triggers();

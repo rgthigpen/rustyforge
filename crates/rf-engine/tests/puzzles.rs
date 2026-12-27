@@ -45,7 +45,7 @@ fn file(goal: &str, turns: u32, state: &str) -> String {
 /// Sets the puzzle up and plays at most `turns` turns of it.
 fn play(text: &str, solver: Solver, turns: u32) -> (Game, Outcome) {
     let puzzle = Puzzle::parse(text).expect("read");
-    let names = ["Shock", "Mountain", "Forest", "Grizzly Bears"];
+    let names = ["Shock", "Mountain", "Forest", "Grizzly Bears", "Test Mend"];
     let players = ["p0", "p1"].map(|n| (n.to_owned(), Vec::new())).to_vec();
     let mut game = Game::new(library(&names), players, 1, false);
     let opening = puzzle.set_up(&mut game).expect("set up");
@@ -136,6 +136,39 @@ fn it_is_lost_when_the_turns_are_over() {
 fn surviving_the_turn_solves_it() {
     let (game, outcome) = play(&file("Survive", 1, BOLT), nothing(), 3);
     assert_eq!((outcome, game.turn), (won_by(ME), 2));
+}
+
+#[test]
+fn the_first_turn_of_a_puzzle_has_its_draw_step() {
+    let hand = |game: &Game| game.player(ME).hand.len();
+    let upkeep = "turn=1\nactiveplayer=p0\nactivephase=UPKEEP\np0library=Forest;Forest\n";
+    let (game, _) = play(&file("Win", 1, upkeep), nothing(), 1);
+    assert_eq!((hand(&game), game.player(ME).library.len()), (1, 1));
+    // from the cleanup step before turn 1
+    let before = "turn=0\nactiveplayer=p1\nactivephase=CLEANUP\nactivephaseadvance=UPKEEP\np0library=Forest\n";
+    let (game, _) = play(&file("Win", 0, before), nothing(), 1);
+    assert_eq!((game.turn, hand(&game)), (1, 1));
+}
+
+#[test]
+fn a_library_that_is_not_told_does_not_lose_the_first_draw() {
+    // the turn goes on after the draw step
+    let state = "turn=1\nactiveplayer=p1\nactivephase=CLEANUP\nactivephaseadvance=UPKEEP\np1life=2\n\
+        p0hand=Grizzly Bears\np0battlefield=Forest;Forest\n";
+    let text =
+        file("Play the Specified Permanent", 1, state).replace("Turns:1", "Turns:1\nTargets:Card.namedGrizzly Bears");
+    let bears = || Solver { casts: vec!["Grizzly Bears"], aim: None };
+    assert_eq!(play(&text, bears(), 2).1, won_by(ME));
+    // what was put there in the upkeep is drawn
+    let mend = state.replace("p0hand=Grizzly Bears", "p0hand=Test Mend\np0graveyard=Grizzly Bears") + "p0library=\n";
+    let text = text.replace(state, &mend.replace("Forest;Forest", "Forest;Forest;Forest"));
+    let solver = Solver { casts: vec!["Test Mend", "Grizzly Bears"], aim: Some("Grizzly Bears") };
+    let (game, outcome) = play(&text, solver, 2);
+    assert_eq!((outcome, game.phase), (won_by(ME), Phase::Main1));
+    // only the first draw: a puzzle that begins after it is lost in the next turn
+    let main = "turn=1\nactiveplayer=p0\nactivephase=MAIN1\np1library=Forest;Forest;Forest\n";
+    let (game, outcome) = play(&file("Win", 9, main), nothing(), 9);
+    assert_eq!((outcome, game.turn), (won_by(YOU), 3));
 }
 
 #[test]

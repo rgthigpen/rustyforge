@@ -14,3 +14,9 @@ PT:5/5
 K:Delve
 DeckHints:Ability$Graveyard
 Oracle:Delve (Each card you exile from your graveyard while casting this spell pays for {1}.)
+
+Name:Test Mend
+ManaCost:G
+Types:Instant
+A:SP$ ChangeZone | Origin$ Graveyard | Destination$ Library | ValidTgts$ Permanent.YouOwn | TgtPrompt$ Select target permanent card from your graveyard | SpellDescription$ Put target permanent card from your graveyard on top of your library.
+Oracle:Put target permanent card from your graveyard on top of your library.
