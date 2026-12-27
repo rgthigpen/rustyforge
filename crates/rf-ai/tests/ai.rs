@@ -350,3 +350,30 @@ fn plays_a_land_even_when_mana_is_worth_nothing() {
     p.game.resume(&mut agents, until).expect("played");
     assert_eq!(p.zone(land), Zone::Battlefield, "{}", p.log());
 }
+
+/// Casts the first spell it can, and leaves every other question to the AI.
+struct Caster(Ai);
+
+impl Agent for Caster {
+    fn decide(&mut self, g: &Game, d: &Decision) -> Vec<usize> {
+        let cast = d.choices.iter().position(|c| matches!(c, Choice::Cast(_)));
+        match (&d.question, cast) {
+            (rf_engine::Question::Priority, Some(i)) => vec![i],
+            _ => self.0.decide(g, d),
+        }
+    }
+}
+
+/// The cards in its library are hidden from it until it searches there.
+#[test]
+fn a_search_finds_the_best_card_and_not_the_first() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp", "Swamp", "Forest", "Forest", "Forest", "Forest"]);
+    p.hand(ME, &["Diabolic Tutor"]);
+    let wurm = p.put(ME, Zone::Library, &["Craw Wurm"])[0];
+    let mut agents: Vec<Box<dyn Agent>> =
+        vec![Box::new(Caster(Ai::new(7).without_playouts())), Box::new(Simple::default())];
+    let until = p.game.turn + 1;
+    p.game.resume(&mut agents, until).expect("played");
+    assert_eq!(p.zone(wurm), Zone::Hand, "{}", p.log());
+}
