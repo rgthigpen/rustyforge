@@ -209,6 +209,41 @@ fn the_result_of_a_match_reaches_the_event_and_the_rounds_go_on() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Between two games the deck is laid out anew from the pool, for this match only: the event keeps its own.
+#[test]
+fn a_sideboarded_deck_is_for_its_match_and_the_event_keeps_its_own() {
+    let dir = scratch("sideboard");
+    let Some(hub) = hub_in(&dir, Arc::default()) else { return };
+    let view = sealed_ready(&hub, 2);
+    let id = view["id"].as_str().expect("id").to_owned();
+    let main = |d: &Draft| d.main.iter().map(|l| (l.name.clone(), l.count)).collect::<Vec<_>>();
+    let own = draft_of(&hub.build(&id).expect("the event's deck"));
+    let played = hub.match_setup(&id).expect("a match").you.1;
+    // the screen has the deck as it was played last, and the rest of the pool beside it
+    let mut draft = draft_of(&hub.sideboard(&id, &played).expect("the screen"));
+    assert_eq!((main(&draft), draft.side.len()), (main(&own), own.side.len()));
+    // a card of the pool comes in
+    let mut card = draft.side[0].clone();
+    card.count = 1;
+    draft.main.push(card.clone());
+    let deck = hub.sideboarded(&id, &draft, &played.name).expect("a deck");
+    assert_eq!((deck.main_count(), &deck.name), (played.main_count() + 1, &played.name));
+    let again = draft_of(&hub.sideboard(&id, &deck).expect("the screen again"));
+    assert_eq!(again.main.iter().map(|l| l.count).sum::<usize>(), deck.main_count());
+    assert!(again.main.iter().any(|l| l.name == card.name));
+    // neither a card of nobody's nor a deck that is too small
+    let mut foreign = draft.clone();
+    foreign.main[0].name = "Black Lotus".into();
+    assert!(hub.sideboarded(&id, &foreign, "").is_err());
+    draft.main.truncate(1);
+    assert!(hub.sideboarded(&id, &draft, "").is_err());
+    // and the next match begins with the event's own deck
+    assert_eq!(main(&draft_of(&hub.build(&id).expect("the event's deck"))), main(&own));
+    assert_eq!(hub.match_setup(&id).expect("a match").you.1.main, played.main);
+    hub.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn computers_play_the_other_matches_of_a_small_pod_in_the_background() {
     let Some(l) = limited() else { return };

@@ -381,7 +381,7 @@ window.Decks = (() => {
     if (!drafting()) buildHead(layer);
     if (!drafting() && !cubing()) buildHandle(layer);
     const corner = el("div", "dk-corner", { left: "14px", top: "838px" });
-    const buttons = s.lim ? [[s.lim.between ? "Back" : "Leave", leave], ["Stats", toggleStats]] : [["Back", leave], ["Import", () => openImport("import")], ["Export", () => openImport("export")], ["Stats", toggleStats]];
+    const buttons = s.lim ? [[s.lim.between || s.lim.sideboard ? "Back" : "Leave", leave], ["Stats", toggleStats]] : [["Back", leave], ["Import", () => openImport("import")], ["Export", () => openImport("export")], ["Stats", toggleStats]];
     for (const [text, go] of buttons) {
       const b = el("button", "corner", null, text);
       b.onclick = go;
@@ -907,7 +907,7 @@ window.Decks = (() => {
     }
     row.append(box, curve);
     if (building()) {
-      const b = el("button", "mbutton underlined dk-strip-save", null, "Ready");
+      const b = el("button", "mbutton underlined dk-strip-save", null, s.lim.sideboard ? "Next game" : "Ready");
       b.disabled = cmd ? !v?.lead || !!v.lead.problem : mainCount() < 40;
       b.onclick = ready;
       row.append(b);
@@ -2426,7 +2426,8 @@ window.Decks = (() => {
       if (waited) paintResults();
       return;
     }
-    if (view.phase === "draft") return;
+    // a sideboard between two games has nothing to do with who is ready for the next round
+    if (view.phase === "draft" || l.sideboard) return;
     // the first round began without you at a table
     if (view.phase !== "build" && !l.between) {
       s.lim = null;
@@ -2476,7 +2477,7 @@ window.Decks = (() => {
     host = h;
     window.Menus.state.screen = "decks";
     clearScreen();
-    s.lim = { kind: "build", id: data.id, event: data.name, api, lands: data.lands ?? [], timer: 0, commander: !!data.commander, people: data.people ?? null, you: data.you ?? 0, host: !!data.host, readied: !!data.ready, between: !!(data.people && data.between) };
+    s.lim = { kind: "build", id: data.id, event: data.name, api, lands: data.lands ?? [], timer: 0, commander: !!data.commander, people: data.people ?? null, you: data.you ?? 0, host: !!data.host, readied: !!data.ready, between: !!(data.people && data.between), sideboard: !!api.sideboard };
     s.draft = data.draft;
     s.draft.limited = true;
     s.browse = !!window.Menus.state.settings?.browse;
@@ -2488,7 +2489,8 @@ window.Decks = (() => {
   // the deck is kept a moment after it changed, and when it is left
   function persist() {
     const l = s.lim;
-    if (l?.kind !== "build") return;
+    // a sideboard between two games is only for this match: nothing of it is kept in the event
+    if (l?.kind !== "build" || l.sideboard) return;
     clearTimeout(l.timer);
     l.timer = setTimeout(() => host.invoke("limited_deck", { id: l.id, draft: s.draft }).catch(() => {}), 350);
   }
@@ -2605,7 +2607,7 @@ window.Decks = (() => {
     L.append(box);
     if (!draft && s.lim.readied) waitingReady(L);
     else if (!draft) {
-      const b = billet("Ready", 1174, 706, 264, 60, ready);
+      const b = billet(s.lim.sideboard ? "Next game" : "Ready", 1174, 706, 264, 60, ready);
       if (cmd ? wrong : n < 40) { b.disabled = true; b.classList.add("not-yet"); }
       L.append(b);
     }
@@ -2640,6 +2642,7 @@ window.Decks = (() => {
     const l = s.lim;
     if (!l || (l.commander ? !s.view?.lead || s.view.lead.problem : mainCount() < 40)) return;
     clearTimeout(l.timer);
+    if (l.sideboard) { nextGame(l); return; }
     host.invoke("limited_ready", { id: l.id, draft: s.draft }).then((view) => {
       if (s.lim !== l) return;
       // with friends the rounds begin when all are ready: the deck stays here until then
@@ -2654,9 +2657,23 @@ window.Decks = (() => {
     }).catch((e) => { s.status = String(e); paintPanel(); });
   }
 
+  // a sideboard between two games: `api.ready` sends the deck and goes to the table
+  function nextGame(l) {
+    if (l.busy) return;
+    l.busy = true;
+    s.status = "";
+    l.api.ready(s.draft).then(() => {
+      if (s.lim === l) closeLimited();
+    }).catch((e) => {
+      l.busy = false;
+      s.status = String(e);
+      host.draw();
+    });
+  }
+
   function leaveLimited() {
     const l = s.lim;
-    if (l.kind === "build") {
+    if (l.kind === "build" && !l.sideboard) {
       clearTimeout(l.timer);
       host.invoke("limited_deck", { id: l.id, draft: s.draft }).catch(() => {});
     }

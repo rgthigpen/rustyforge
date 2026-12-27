@@ -16,13 +16,16 @@ fn two_bots_play_a_duel() {
     }
 }
 
-use rf_app::online::client::Event;
+use rf_app::decks::Deck;
+use rf_app::online::client::{Client, Event};
+use rf_app::online::deal::Terms;
 use rf_app::online::net::Link;
-use rf_app::online::proto::ToHost;
+use rf_app::online::proto::{ToClient, ToHost};
 use rf_app::online::room::{Server, same_token};
+use rf_app::online::witness::Checked;
 use rf_app::seat::Reply;
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// A board without the numbers of cards, which are made new for every game.
@@ -761,8 +764,6 @@ fn who_never_gives_an_answer_does_not_hold_up_the_others() {
 
 // ---- who is waited for, and how priority passes ------------------------------------------------------------------
 
-use std::sync::Mutex;
-
 /// Each seat's last word of the table: what a `watch` said it waits for, or that it was asked itself.
 #[derive(Clone, Debug, PartialEq)]
 enum Latest {
@@ -1162,4 +1163,213 @@ fn something_that_resolved_gives_priority_to_the_active_player_even_if_the_same_
     let hands =
         [hand(0, CombatDamage, &["t"], 1, 4), hand(2, CombatDamage, &["t"], 1, 4), hand(0, CombatDamage, &["t"], 1, 4)];
     assert!(!priority_faults(&hands).is_empty());
+}
+
+// ---- sideboarding ---------------------------------------------------------------------------------------------------
+
+/// A person who checks their matches, with everything that the host said to them kept; `change` is what they get
+/// instead of it.
+struct Checking {
+    client: Client,
+    events: std::sync::mpsc::Receiver<Event>,
+    said: Arc<Mutex<Vec<ToClient>>>,
+}
+
+struct Heard {
+    link: Arc<dyn Link>,
+    said: Arc<Mutex<Vec<ToClient>>>,
+    change: fn(ToClient) -> ToClient,
+}
+
+impl Link for Heard {
+    fn send(&self, bytes: &[u8]) -> bool {
+        self.link.send(bytes)
+    }
+
+    fn events(&self) -> Option<std::sync::mpsc::Receiver<rf_net::ClientEvent>> {
+        let from = self.link.events()?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (said, change) = (Arc::clone(&self.said), self.change);
+        std::thread::spawn(move || {
+            for ev in from {
+                let ev = match ev {
+                    rf_net::ClientEvent::Message(bytes) => {
+                        let message: ToClient = serde_json::from_slice(&bytes).expect("a message");
+                        said.lock().unwrap().push(message.clone());
+                        rf_net::ClientEvent::Message(serde_json::to_vec(&change(message)).expect("a message"))
+                    }
+                    other => other,
+                };
+                if tx.send(ev).is_err() {
+                    break;
+                }
+            }
+        });
+        Some(rx)
+    }
+
+    fn leave(&self) {
+        self.link.leave();
+    }
+}
+
+impl Checking {
+    fn join(server: &Server, world: &Arc<rf_app::world::World>, name: &str, change: fn(ToClient) -> ToClient) -> Self {
+        let link: Arc<dyn Link> = Arc::new(server.gateway.memory.join(name));
+        let said = Arc::new(Mutex::new(Vec::new()));
+        let heard = Arc::new(Heard { link, said: Arc::clone(&said), change });
+        let (tx, events) = std::sync::mpsc::channel();
+        let client = Client::start_checking(heard, None, Some(Arc::clone(world)), move |ev, _| {
+            let _ = tx.send(ev);
+        });
+        Self { client: client.expect("a client"), events, said }
+    }
+
+    fn wait<T>(&self, what: &str, mut pick: impl FnMut(Event) -> Option<T>) -> T {
+        let end = std::time::Instant::now() + Duration::from_secs(120);
+        while let Some(left) = end.checked_duration_since(std::time::Instant::now()) {
+            let Ok(ev) = self.events.recv_timeout(left) else { break };
+            if let Some(t) = pick(ev) {
+                return t;
+            }
+        }
+        panic!("never: {what}")
+    }
+
+    /// The game has begun for them.
+    fn begun(&self) {
+        self.wait("a game", |ev| matches!(ev, Event::Ask(_) | Event::Watch(_)).then_some(()));
+    }
+
+    fn over(&self) -> Value {
+        self.wait("the end of a game", |ev| if let Event::Over(o) = ev { Some(o) } else { None })
+    }
+
+    fn yours(&self) -> (Deck, Deck) {
+        self.wait("their decks", |ev| match ev {
+            Event::Yours { brought, now } => Some((Deck::parse(&brought, "Deck"), Deck::parse(&now, "Deck"))),
+            _ => None,
+        })
+    }
+
+    fn refused(&self) {
+        let ok = self.wait("a verdict", |ev| if let Event::Verdict { ok, .. } = ev { Some(ok) } else { None });
+        assert!(!ok);
+    }
+
+    fn sideboard(&self, deck: &Deck) {
+        // nobody sends decks faster than this
+        std::thread::sleep(Duration::from_millis(300));
+        self.client.send(&ToHost::Sideboard { text: deck.text() });
+    }
+}
+
+/// The record of the second game says that the first player had one card more.
+fn other_cards(message: ToClient) -> ToClient {
+    let ToClient::Proof { mut proof, last } = message else { return message };
+    if proof.deal == 2 {
+        let mut terms: Value = serde_json::from_str(&proof.terms).expect("terms");
+        let count = &mut terms["seats"][0]["deck"]["main"][0]["count"];
+        *count = json!(count.as_u64().expect("a count") + 1);
+        proof.terms = terms.to_string();
+    }
+    ToClient::Proof { proof, last }
+}
+
+#[test]
+fn a_deck_is_sideboarded_between_the_games_of_a_match_and_no_longer() {
+    let Some(world) = world() else { return eprintln!("no cards here") };
+    let Rig { server, .. } = Rig::new(&world, config(Kind::Duel, 2, &[], 3, None), &[]);
+    {
+        let mut room = server.lock();
+        (room.auto, room.auto_next) = (false, true);
+    }
+    let ann = Checking::join(&server, &world, "Ann", |m| m);
+    let bo = Checking::join(&server, &world, "Bo", other_cards);
+    let brought = Deck::parse(&format!("{}[Sideboard]\n2 Wastes\n", deck_text(&world, Kind::Duel, 61)), "Deck");
+    let others = deck_text(&world, Kind::Duel, 62);
+    let start = |ann_deck: Option<&str>| {
+        for (p, deck) in [(&ann, ann_deck), (&bo, Some(others.as_str()))] {
+            if let Some(deck) = deck {
+                p.client.deck(deck);
+                p.wait("a verdict", |ev| matches!(ev, Event::Verdict { ok: true, .. }).then_some(()));
+            }
+            p.client.ready(true);
+        }
+        assert!(wait_for(20, || server.lock().start().is_ok()), "started");
+    };
+    start(Some(&brought.text()));
+
+    // the first game; Bo has no sideboard, so there is nothing for him to do
+    ann.begun();
+    bo.begun();
+    ann.client.concede();
+    let (first, now) = ann.yours();
+    assert_eq!((&first.main, &first.sideboard), (&brought.main, &brought.sideboard));
+    assert_eq!(now, first);
+    assert_eq!(ann.over()["match"]["sideboard"], true);
+    assert_eq!(bo.over()["match"]["sideboard"], false);
+    bo.client.ready(true);
+
+    // another deck is not taken now, and that is no fault
+    std::thread::sleep(Duration::from_millis(300));
+    ann.client.deck(&deck_text(&world, Kind::Duel, 63));
+    let mut foreign = brought.clone();
+    foreign.main[0].count -= 1;
+    foreign.main.push(rf_app::decks::Line::new(1, "Shock"));
+    ann.sideboard(&foreign);
+    ann.refused();
+    let mut short = brought.clone();
+    short.sideboard = short.main.split_off(1);
+    short.sideboard.extend(brought.sideboard.iter().cloned());
+    ann.sideboard(&short);
+    ann.refused();
+    assert!(!server.lock().view_of(0).seats[0].ready);
+    let mut swapped = brought.clone();
+    swapped.main[0].count -= 2;
+    swapped.main.append(&mut swapped.sideboard);
+    swapped.sideboard.push(rf_app::decks::Line { count: 2, ..brought.main[0].clone() });
+    ann.sideboard(&swapped);
+    let (_, now) = ann.yours();
+    assert_eq!((&now.main, &now.sideboard), (&swapped.main, &swapped.sideboard));
+
+    // the second game is played with it, and so is the third
+    ann.begun();
+    bo.begun();
+    bo.client.concede();
+    assert_eq!(ann.yours().1.main, swapped.main);
+    ann.over();
+    bo.over();
+    ann.client.ready(true);
+    bo.client.ready(true);
+    ann.begun();
+    bo.begun();
+    ann.client.concede();
+
+    let checked = |p: &Checking| p.wait("the check", |ev| if let Event::Checked(c) = ev { Some(c) } else { None });
+    assert_eq!(checked(&ann), Checked { fine: 3, ..Checked::default() });
+    let bos = checked(&bo);
+    assert!(bos.wrong.contains(&"Ann's cards were not the same in every game.".to_owned()), "{bos:?}");
+    let decks: Vec<Vec<rf_app::decks::Line>> = ann
+        .said
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|m| match m {
+            ToClient::Proof { proof, .. } => Some(serde_json::from_str::<Terms>(&proof.terms).expect("terms")),
+            _ => None,
+        })
+        .map(|t| t.seats.into_iter().find(|s| s.name == "Ann").expect("Ann").deck.main)
+        .collect();
+    assert_eq!(decks, [brought.main.clone(), swapped.main.clone(), swapped.main.clone()]);
+    // nothing told Bo of it
+    let told = |m: &ToClient| matches!(m, ToClient::Yours { .. }) || matches!(m, ToClient::Room(r) if r.sideboard);
+    assert!(!bo.said.lock().unwrap().iter().any(told));
+
+    // the next match begins with the deck as it was brought
+    start(None);
+    ann.begun();
+    ann.client.concede();
+    let (first, now) = ann.yours();
+    assert_eq!((&first.main, &now.main, &now.sideboard), (&brought.main, &brought.main, &brought.sideboard));
 }

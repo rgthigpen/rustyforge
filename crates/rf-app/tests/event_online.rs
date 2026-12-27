@@ -197,6 +197,8 @@ struct Got {
     spectating: Vec<(u32, bool)>,
     gone: Option<String>,
     overs: usize,
+    /// Questions and boards of games.
+    shown: usize,
     checked: Vec<Checked>,
 }
 
@@ -246,7 +248,11 @@ impl Robot {
                     Some(Event::Limited(state)) => {
                         i.receive(*state);
                     }
-                    Some(Event::Ask(ask)) => pending = Some(ask),
+                    Some(Event::Ask(ask)) => {
+                        g.lock().unwrap().shown += 1;
+                        pending = Some(ask);
+                    }
+                    Some(Event::Watch(_)) => g.lock().unwrap().shown += 1,
                     Some(Event::Room(r)) => room = Some(r),
                     Some(Event::Over(_)) => {
                         pending = None;
@@ -957,6 +963,83 @@ fn a_round_starts_only_when_everybody_is_ready() {
         p.robots[..2].iter().all(|r| !event_client::playing(&r.now())) && p.played() == 1 || p.played() > 1
     });
     party.finish();
+    party.sound();
+}
+
+/// The main deck of this name in the record of each game that `robot` was sent, in the order of the deals.
+fn decks_played(robot: &Robot, name: &str) -> Vec<Vec<String>> {
+    let mut all: Vec<(u32, Vec<String>)> = Vec::new();
+    for text in robot.raw.lock().unwrap().iter() {
+        let Ok(ToClient::Proof { proof, .. }) = serde_json::from_str(text) else { continue };
+        let terms: rf_app::online::deal::Terms = serde_json::from_str(&proof.terms).expect("terms");
+        let deck = terms.seats.into_iter().find(|s| s.name == name).expect("a seat").deck;
+        all.push((proof.deal, names_of(deck.main.iter().map(|l| (l.name.as_str(), l.count)))));
+    }
+    all.sort();
+    all.into_iter().map(|(_, d)| d).collect()
+}
+
+fn names_of<'a>(cards: impl Iterator<Item = (&'a str, usize)>) -> Vec<String> {
+    let mut all: Vec<String> = cards.flat_map(|(name, n)| std::iter::repeat_n(name.to_owned(), n)).collect();
+    all.sort();
+    all
+}
+
+#[test]
+fn a_deck_is_sideboarded_between_the_games_of_an_events_match() {
+    if base().is_none() {
+        return eprintln!("no cards here");
+    }
+    let mut party = Party::start(&Setup { draft: false, packs: 0, seed: 14, ..Setup::default() });
+    for r in &party.robots {
+        r.holds(true);
+    }
+    for r in &party.robots {
+        r.ready().expect("a deck");
+    }
+    let game = |party: &Party, games: usize| {
+        assert!(party.wait(60, |p| p.robots.iter().all(|r| r.got.lock().unwrap().shown > 0)), "a game");
+        for r in &party.robots {
+            r.got.lock().unwrap().shown = 0;
+        }
+        // the first person gives up, and the other has won it
+        party.robots[0].client.concede();
+        assert!(party.wait(60, |p| p.robots.iter().all(|r| r.got.lock().unwrap().overs == games)), "over");
+    };
+    game(&party, 1);
+    let r = &party.robots[1];
+    let id = r.id();
+    let view = r.screens(|x| x.sideboard(&id)).expect("the deck");
+    let event_deck = r.now().deck.clone();
+    let mut draft: rf_app::builder::Draft = serde_json::from_value(view["draft"].clone()).expect("a deck");
+    // a card that is not of the pool
+    let mut foreign = draft.clone();
+    foreign.main.push(Line::new(1, "Black Lotus"));
+    assert!(r.screens(|x| x.sideboard_go(&id, &foreign)).is_err());
+    assert!(r.now().swapped.is_empty());
+    // one card of the rest for one of the deck
+    let out = draft.main.iter_mut().find(|l| !BASICS.contains(&l.name.as_str())).expect("a card");
+    out.count -= 1;
+    let at = draft.side.iter().position(|l| l.name != out.name).expect("a card left");
+    draft.main.push(Line { count: 1, ..draft.side[at].clone() });
+    let swapped = names_of(draft.main.iter().map(|l| (l.name.as_str(), l.count)));
+    r.screens(|x| x.sideboard_go(&id, &draft)).expect("taken");
+    let now = r.now();
+    assert_eq!(names_of(now.swapped.iter().map(|c| (c.name.as_str(), 1))), swapped);
+    assert_eq!(now.deck, event_deck, "the event keeps its own deck");
+    assert!(party.robots[0].now().swapped.is_empty(), "nobody else hears of it");
+    // the other says they are ready, and the second game is the last of the match
+    party.robots[0].client.ready(true);
+    game(&party, 2);
+    assert!(party.wait(20, |p| p.robots[1].now().swapped.is_empty()), "for that match only");
+    for r in &party.robots {
+        r.holds(false);
+    }
+    party.finish();
+    party.fair();
+    let played = decks_played(&party.robots[1], PEOPLE[1]);
+    let own = names_of(event_deck.iter().map(|c| (c.name.as_str(), 1)));
+    assert_eq!(played[..3], [own.clone(), swapped, own]);
     party.sound();
 }
 

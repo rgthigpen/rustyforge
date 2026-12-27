@@ -60,6 +60,11 @@ pub enum Act {
     NotReady,
     /// The deck is opened to be changed: the person is not ready until they say so again.
     Open,
+    /// The deck for the next game of the person's own match, between two of its games. It is for that match only: the
+    /// event's own deck stays. The person is ready for the next game.
+    Sideboard {
+        deck: DeckSent,
+    },
 }
 
 /// Where the event is.
@@ -152,5 +157,7 @@ pub struct State {
     pub deck: Vec<Card>,
     pub deck_commanders: Vec<Card>,
     pub deck_name: String,
+    /// The main deck as it is played now, if it was changed between games of the match; else empty.
+    pub swapped: Vec<Card>,
     pub table: Rounds,
 }

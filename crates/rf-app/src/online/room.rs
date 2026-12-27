@@ -30,6 +30,7 @@ use crate::decks::Deck;
 use crate::formats::Kind;
 use crate::seat::{Answer, Ctl, Over, Reply};
 use crate::setup::{self, Settings};
+use crate::sideboard;
 use crate::stops::GameStops;
 use crate::view::Book;
 use crate::world::World;
@@ -123,6 +124,9 @@ pub(super) struct Person {
     pub(super) seat: Option<usize>,
     pub(super) ready: bool,
     deck: Option<Deck>,
+    /// The deck that they brought to the match of an ordinary room, which it may sideboard away from; theirs again when
+    /// the match is over.
+    brought: Option<Deck>,
     pub(super) away: bool,
     /// Messages that were not understood or not allowed.
     bad: u32,
@@ -439,7 +443,33 @@ impl Room {
             phase: mine.map_or_else(|| self.phase(), |m| m.phase).word().to_owned(),
             seats,
             you: you.and_then(|s| order.iter().position(|o| *o == s)),
+            sideboard: you.is_some_and(|s| {
+                matches!(&self.seats[s], Slot::Person(k) if self.people.get(k).is_some_and(|p| self.may_sideboard(p)))
+            }),
             limited: self.event_view(),
+        }
+    }
+
+    /// Whether this person may sideboard now: between two games of their own match. In a draft or sealed event the rest
+    /// of the pool is the sideboard, so there is always something to do, but in a Commander draft.
+    pub(super) fn may_sideboard(&self, p: &Person) -> bool {
+        let Some(m) = p.seat.and_then(|s| self.of(s)).map(|i| &self.matches[i]) else { return false };
+        if m.phase != Phase::Between || p.leaving {
+            return false;
+        }
+        if self.event.is_some() {
+            self.set && !m.kind.commander() && m.games > 1
+        } else {
+            !self.set && p.brought.as_ref().is_some_and(|d| sideboard::may(m.kind, m.games, d))
+        }
+    }
+
+    /// Their own two decks, to who may sideboard in an ordinary room.
+    fn tell_yours(&self, p: &Person) {
+        if self.may_sideboard(p)
+            && let (Some(brought), Some(now)) = (&p.brought, &p.deck)
+        {
+            p.line.tell(&ToClient::Yours { brought: brought.text(), now: now.text() });
         }
     }
 
@@ -555,6 +585,7 @@ impl Room {
             table: self.table_name(),
         });
         if let Some(p) = self.people.get(&new) {
+            self.tell_yours(p);
             self.tell_room(p);
         }
         self.deal_again(new);
@@ -619,6 +650,7 @@ impl Room {
             seat: Some(seat),
             ready: false,
             deck: None,
+            brought: None,
             away: false,
             bad: 0,
             settings: Arc::new(Mutex::new(settings)),
@@ -679,6 +711,7 @@ impl Room {
             // already seated: a second hello is a way to try tokens
             ToHost::Hello { .. } => self.strike(key),
             ToHost::Deck { text } => self.deck(key, &text),
+            ToHost::Sideboard { text } => self.sideboard(key, &text),
             ToHost::Ready { ready } => {
                 let mut phase = self.match_of(key).map(|i| self.matches[i].phase);
                 // before the packs of an event are opened, there is no deck to have
@@ -800,17 +833,25 @@ impl Room {
         }
     }
 
+    /// The person plays the next game with the deck that `deck` makes of the name of theirs, and is ready for it.
+    pub(super) fn ready_with(&mut self, key: Key, deck: impl FnOnce(&str) -> Deck) {
+        let Some(p) = self.people.get_mut(&key) else { return };
+        let name = p.deck.as_ref().map(|d| d.name.clone()).unwrap_or_default();
+        p.deck = Some(deck(&name));
+        p.ready = true;
+        let name = p.name.clone();
+        self.note(Note::Ready(name));
+        self.broadcast();
+    }
+
     /// Reads, checks and keeps a person's deck, and tells them what it found.
     fn deck(&mut self, key: Key, text: &str) {
-        // a set is played with the decks that the host's code gave
-        if self.set || self.event.is_some() || matches!(self.main().phase, Phase::Playing | Phase::Over) {
+        // a set is played with the decks that the host's code gave. Once a match is on, the deck stays: a window that is
+        // reloaded sends it again, which is no fault
+        if self.set || self.event.is_some() || self.main().phase != Phase::Lobby {
             return;
         }
-        let too_soon = self.people.get(&key).is_some_and(|p| p.last_deck.is_some_and(|t| t.elapsed() < DECK_EVERY));
-        if let Some(p) = self.people.get_mut(&key) {
-            p.last_deck = Some(Instant::now());
-        }
-        if too_soon {
+        if self.deck_too_soon(key) {
             return self.strike(key);
         }
         let checked = self.check_deck(text);
@@ -827,6 +868,59 @@ impl Room {
             }
         }
         self.broadcast();
+    }
+
+    /// Whether this person sent their last deck only just now; the time is kept either way.
+    fn deck_too_soon(&mut self, key: Key) -> bool {
+        let Some(p) = self.people.get_mut(&key) else { return false };
+        let too_soon = p.last_deck.is_some_and(|t| t.elapsed() < DECK_EVERY);
+        p.last_deck = Some(Instant::now());
+        too_soon
+    }
+
+    /// Takes a person's deck for the next game of the match, if it is the cards that they brought and is legal.
+    fn sideboard(&mut self, key: Key, text: &str) {
+        // an event has its own way (`Act::Sideboard`)
+        if self.set || self.event.is_some() {
+            return;
+        }
+        if self.deck_too_soon(key) {
+            return self.strike(key);
+        }
+        let Some(p) = self.people.get(&key) else { return };
+        let brought = p.brought.as_ref().filter(|_| self.may_sideboard(p));
+        let checked = match brought {
+            None => Err(("Not now".into(), "You can't change your deck now.".into())),
+            Some(brought) => self.check_sideboard(text, brought),
+        };
+        let between = self.main().phase == Phase::Between;
+        let Some(p) = self.people.get_mut(&key) else { return };
+        match checked {
+            Ok(deck) => {
+                p.deck = Some(deck);
+                p.ready = true;
+                let name = p.name.clone();
+                self.note(Note::Ready(name));
+                if let Some(p) = self.people.get(&key) {
+                    self.tell_yours(p);
+                }
+            }
+            Err((short, long)) => {
+                p.ready &= !between;
+                p.line.tell(&ToClient::Verdict { ok: false, short: Some(short), long: Some(long) });
+            }
+        }
+        self.broadcast();
+    }
+
+    /// The deck that was brought, with the main deck and sideboard that were sent.
+    fn check_sideboard(&self, text: &str, brought: &Deck) -> Result<Deck, (String, String)> {
+        let sent = self.check_deck(text)?;
+        if !sideboard::same_cards(brought, &sent) {
+            return Err(("Other cards".into(), "Those are not the cards of your deck.".into()));
+        }
+        let deck = Deck { main: sent.main, sideboard: sent.sideboard, ..brought.clone() };
+        self.judge(&deck).map(|()| deck)
     }
 
     /// A deck as a person sent it: read, and refused in the same words as `World::problem` if it is not fit.
@@ -884,6 +978,7 @@ impl Room {
         }
         self.broadcast();
         if !away && let Some(p) = self.people.get(&key) {
+            self.tell_yours(p);
             p.line.again();
             self.show_again(key);
             self.event_again(key);
@@ -1351,6 +1446,9 @@ impl Room {
         let main = &mut self.matches[0];
         (main.kind, main.games, main.planechase) = cfg;
         main.reset();
+        for p in self.people.values_mut() {
+            p.brought.clone_from(&p.deck);
+        }
         self.note(Note::Started(self.cfg.games));
         self.play_next(0)
     }
@@ -1379,9 +1477,19 @@ impl Room {
         for p in self.people.values_mut() {
             p.ready = false;
         }
+        self.as_brought();
         self.reopen();
         self.broadcast();
         Ok(())
+    }
+
+    /// The match is over: everybody's deck is the one that they brought again.
+    fn as_brought(&mut self) {
+        for p in self.people.values_mut() {
+            if let Some(deck) = p.brought.take() {
+                p.deck = Some(deck);
+            }
+        }
     }
 
     /// The seats that somebody left during a match are open again.
@@ -1469,6 +1577,7 @@ impl Room {
             p.ready = false;
             (p.watching, p.watched) = (None, None);
             p.deck = p.seat.and_then(|s| decks[s].clone());
+            p.brought = None;
         }
         self.computer_decks = decks;
         self.matches = matches;
@@ -1862,15 +1971,19 @@ impl Room {
                     m.phase = Phase::Over;
                 }
                 let score = m.score();
+                let winner = m.winner();
+                let m = &self.matches[i];
                 for (game_seat, &seat) in m.playing.iter().enumerate() {
                     if let Slot::Person(k) = &self.seats[seat]
                         && let Some(p) = self.people.get(k)
                     {
-                        let o: Over = f.over(game_seat, score.clone());
+                        let mut score = score.clone();
+                        score["sideboard"] = self.may_sideboard(p).into();
+                        self.tell_yours(p);
+                        let o: Over = f.over(game_seat, score);
                         crate::seat::Line::over(&*p.line, o);
                     }
                 }
-                let winner = m.winner();
                 self.record(i, Some(&f.tape));
                 self.note(Note::Game(f.text.clone()));
                 if over {
@@ -1885,6 +1998,7 @@ impl Room {
             Ok(None) => {
                 // the game was stopped: an ordinary room goes back to its lobby, a match of a set is at its end
                 self.matches[i].phase = if self.set { Phase::Over } else { Phase::Lobby };
+                self.as_brought();
                 self.clear_gone(&gone);
                 self.close_gallery(i);
             }

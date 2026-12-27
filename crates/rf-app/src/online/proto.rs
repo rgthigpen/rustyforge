@@ -1,8 +1,9 @@
 //! Every message between a host and the people who joined, one enum for each direction, as JSON.
 //!
-//! What a client may send is only this: its deck, whether it is ready, answers, its settings and stops, that it
-//! concedes or leaves, its number for the shuffle, that it wants to watch a match or stop watching, and in a draft or sealed event its picks, deck
-//! and readiness there (`event_msg.rs`). Whatever else arrives, or whatever does not read, is ignored and counted; a client that sends
+//! What a client may send is only this: its deck, and between the games of a match the same cards laid out anew, whether
+//! it is ready, answers, its settings and stops, that it concedes or leaves, its number for the shuffle, that it wants to
+//! watch a match or stop watching, and in a draft or sealed event its picks, deck and readiness there
+//! (`event_msg.rs`). Whatever else arrives, or whatever does not read, is ignored and counted; a client that sends
 //! too much of it is dropped (`MOST_BAD`). Raise `PROTOCOL` whenever a message changes: it goes into the version that
 //! `rf-net` compares when somebody joins, so that two different programs refuse each other.
 
@@ -15,7 +16,7 @@ use crate::seat::Reply;
 use crate::setup::{Settings, StopSet};
 
 /// The version of these messages.
-pub const PROTOCOL: u32 = 8;
+pub const PROTOCOL: u32 = 9;
 
 /// A client may send this many messages that are not understood or not allowed; the next one drops it.
 pub const MOST_BAD: u32 = 36;
@@ -36,8 +37,13 @@ pub enum ToHost {
     /// (`Welcome`) they get their seat back on the new connection; any other token is a new arrival.
     Hello { token: Option<String> },
     /// The deck for the match, as the text of a `.dck` file. The host reads it, checks it against the game's kind and
-    /// format, and answers with `Verdict`. A new one replaces the old and makes the person not ready.
+    /// format, and answers with `Verdict`. A new one replaces the old and makes the person not ready. Only in the lobby:
+    /// during a match it is ignored.
     Deck { text: String },
+    /// The deck for the next game of the match, between two games: the cards of the deck that was brought, laid out anew
+    /// between main deck and sideboard. If it is legal it is taken, the person is ready and is told `Yours`; else they
+    /// are told `Verdict` and the deck stays. Not in a draft or sealed event (`event_msg::Act::Sideboard`).
+    Sideboard { text: String },
     /// Whether the person is ready to start. Only a person with a deck that is fine can be.
     Ready { ready: bool },
     /// The answer to a question, with the number of the question (`q` of `Ask`). An answer to any other is dropped.
@@ -99,6 +105,10 @@ pub enum ToClient {
     Over { over: Value },
     /// What the host found of the deck that was sent: fine, or why not, in a few words and then all of them.
     Verdict { ok: bool, short: Option<String>, long: Option<String> },
+    /// The person's own decks, as texts of `.dck` files: the one brought to the match and the one of the next game. Sent
+    /// to who may sideboard when a game is over and the match goes on, when their `Sideboard` is taken, and when they
+    /// come back between two games.
+    Yours { brought: String, now: String },
     /// The person is out of the room, and why: one of the `why` words below, or a sentence.
     Gone { why: String },
     /// The matches of a room that plays several: sent with `Room`, whenever it changes.
@@ -214,6 +224,9 @@ pub struct RoomView {
     pub seats: Vec<SeatView>,
     /// The seat of the person this is sent to.
     pub you: Option<usize>,
+    /// Whether that person may sideboard now: only in phase `between`.
+    #[serde(default)]
+    pub sideboard: bool,
     /// A room that drafts or plays sealed: what is opened, the time for a pick, and whether it has begun.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limited: Option<LimitedRoom>,

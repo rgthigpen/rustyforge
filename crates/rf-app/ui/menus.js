@@ -131,7 +131,7 @@ window.Menus = (() => {
       const ctx = { layer, lit: new Map(), at: new Map(), picture: host.picture };
       window.Table.card({ ...d.top, id: undefined }, size, { x, y, turn, upright: true, bare: true, look: o.look }, ctx);
     }
-    const spot = el("button", "deck-spot" + (o.on ? " on" : ""), { left: px(x), top: px(y), width: px(size), height: px(h), transform: `rotate(${window.Table.turned(turn)}deg)` });
+    const spot = el("button", "deck-spot" + (o.on ? " on" : "") + (o.still ? " still" : ""), { left: px(x), top: px(y), width: px(size), height: px(h), transform: `rotate(${window.Table.turned(turn)}deg)` });
     spot.setAttribute("aria-label", o.label ?? "");
     if (o.onclick) spot.onclick = o.onclick;
     if (o.ondblclick) spot.ondblclick = o.ondblclick;
@@ -424,9 +424,10 @@ window.Menus = (() => {
     const mine = s.you.deck;
     const d = deckById(mine);
     const me = R ? view.seats[view.you] : null;
-    deckPile(layer, d, 330, 528, 180, -2, { label: "Your deck", onclick: () => openPicker(-1) });
+    // between two games of a match the deck stays; only its sideboard may come into it
+    deckPile(layer, d, 330, 528, 180, -2, { label: "Your deck", onclick: between ? null : () => openPicker(-1), still: between });
     if (me?.ready) layer.append(el("div", "edge", { left: "330px", top: "528px", width: "180px", height: "252px", transform: `rotate(${window.Table.turned(-2)}deg)` }));
-    if (s.planechase && (!R || !me?.ready || (R.host && !between))) planeButton(layer, -1, 336, 792);
+    if (s.planechase && (!R || (!between && (!me?.ready || R.host)))) planeButton(layer, -1, 336, 792);
     if (between) studs(layer, 150, 708, 24, 36, view, view.you);
     const name = d ? d.name : randomName(mine);
     // in a room the code lies beside it: a long name is written smaller
@@ -438,7 +439,10 @@ window.Menus = (() => {
     } else if (kind.commander) bracket(layer, s.you, 566, 610);
     const fault = problemOf(mine) ?? (R && R.verdict && !R.verdict.ok ? [R.verdict.short ?? "Not fit", R.verdict.long ?? ""] : null);
     if (R) {
-      if (!me?.ready || (R.host && !between)) layer.append(button("Change deck", 558, 668, "underlined", () => openPicker(-1)));
+      if (!me?.ready || (R.host && !between)) {
+        if (!between) layer.append(button("Change deck", 558, 668, "underlined", () => openPicker(-1)));
+        else if (view.sideboard) layer.append(button("Sideboard", 558, 668, "underlined", () => window.Side.open(host)));
+      }
       if (fault) layer.append(word(fault[0], 562, 722, "ember", { title: fault[1] }));
       roomControls(layer, R, me, fault);
       layer.append(button(R.host ? "Close the table" : "Leave", 24, 838, "corner", () => leaveAsk()));
@@ -668,7 +672,7 @@ window.Menus = (() => {
     if (seat.who === "computer") layer.append(el("div", "unknown", { ...spot, lineHeight: spot.height, fontSize: px(Math.round(size * 0.62)) }, "?"));
     else layer.append(el("div", "pile", spot));
     if (kind === "ready") layer.append(el("div", "edge", spot));
-    const status = { ready: ["ready", "status gold"], away: ["away", "status ember"], choosing: ["choosing a deck", "status"], computer: ["computer", "status"] }[kind];
+    const status = { ready: ["ready", "status gold"], away: ["away", "status ember"], choosing: [between ? "not ready" : "choosing a deck", "status"], computer: ["computer", "status"] }[kind];
     if (status) layer.append(word(status[0], tx, ty + 4, status[1]));
     if (R.host && seat.who === "person") layer.append(button("Remove from game", tx - 4, ty + 42, "underlined slim", () => roomDo("room_remove", { seat: i })));
   }
@@ -827,6 +831,7 @@ window.Menus = (() => {
 
   function exitRoom() {
     window.Limited.forget();
+    window.Side.close();
     m.room = null;
     if (m.keptSetup) { m.setup = m.keptSetup; m.keptSetup = null; refresh(); }
   }
@@ -978,6 +983,9 @@ window.Menus = (() => {
     const R = m.room;
     if (!R) return;
     const first = !R.view;
+    // the next game of a match begins: the one that was over is done with, wherever the player is. (In a draft or sealed
+    // event it may be the match of others.)
+    if (!view.limited && R.view?.phase === "between" && view.phase === "playing") host.nextBegins();
     R.view = view;
     window.Avatar.names(Object.fromEntries(view.seats.filter((x) => x.name).map((x) => [x.name, x.avatar ?? ""])));
     if (first) Object.assign(m.online, { busy: null, saved: null, code: "" });
@@ -996,6 +1004,13 @@ window.Menus = (() => {
     const before = m.setup.you.deck;
     fitDecks();
     refresh();
+    // the sideboard screen stays while there is a next game to do it for, and what is being swapped with it
+    if (m.screen === "side") {
+      if (view.phase === "between" && view.sideboard) { host.draw(); return; }
+      window.Side.close();
+      m.screen = "setup";
+      host.ui.screen = view.phase === "playing" ? null : "main";
+    }
     // a draft has no deck to bring
     if (!view.limited && (first || m.setup.you.deck !== before)) sendDeck();
     // a game that has just ended stays on the table until the player goes on
@@ -1399,6 +1414,7 @@ window.Menus = (() => {
       if (m.ask) { const over = el("div", "layer menus"); stage.append(over); askPanel(over); }
       return;
     }
+    if (m.screen === "side") { window.Side.draw(stage, host); if (m.ask) { const over = el("div", "layer menus"); stage.append(over); askPanel(over); } return; }
     if (m.screen === "puzzles") { window.Puzzles.draw(stage, host); if (m.ask) { const over = el("div", "layer menus"); stage.append(over); askPanel(over); } return; }
     if (m.screen === "online") onlineScreen(layer, stage);
     else if (m.screen === "setup" && m.setup) setupTable(layer, stage);
@@ -1423,6 +1439,7 @@ window.Menus = (() => {
       return true;
     }
     if (m.screen === "decks") return window.Decks.key(e);
+    if (m.screen === "side") return window.Side.key(e);
     if (m.screen === "limited") return window.Limited.key(e);
     if (window.Settings.rebinding?.() && m.screen.startsWith("settings")) return window.Settings.key(e);
     if (e.key === "Escape" && m.room) return true;
@@ -1462,5 +1479,5 @@ window.Menus = (() => {
   // where the look for a newer version is (`update_state`)
   const updating = (s) => { m.updating = s; host?.draw(); };
 
-  return { draw, key, load, updated, updating, ask, leaveFirst, openPuzzles, questionLayer, room: roomApi, state: m, openSetup, tryDeck, toDecks, build, host: () => host, limited: () => window.Limited.open(host) };
+  return { draw, key, load, button, billet, updated, updating, ask, leaveFirst, openPuzzles, questionLayer, room: roomApi, state: m, openSetup, tryDeck, toDecks, build, host: () => host, limited: () => window.Limited.open(host) };
 })();

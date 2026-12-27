@@ -5,7 +5,9 @@
 //! (`deal::Proof`), and each game is played again here from that record, with this program's own rules ([`check`]):
 //!
 //! - the shuffle comes from what the host had settled before the deal and has this player's number in it;
-//! - this player's deck is the one that they brought, and the others' decks are legal;
+//! - this player's deck is the one that they brought, or since they sideboarded in the match the one that they sent then,
+//!   and the others' decks are legal;
+//! - in a match of an ordinary room everybody has the same cards in every game, wherever they put them;
 //! - every move that is in the record is one that the rules allow, and leads to the end that was shown;
 //! - every question and board that this player was shown is what the game was at that moment, and their answers are the
 //!   ones that they gave;
@@ -25,11 +27,13 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::deal::{self, Proof, Terms};
-use super::event_msg::{Act, DeckSent, Stage};
+use super::event_client;
+use super::event_msg::{self, Act, DeckSent, Stage};
 use super::proto::{RoomView, ToClient, ToHost};
 use super::runner;
 use crate::decks::{Deck, Line};
 use crate::formats::{self, Kind};
+use crate::limited::packs::Card;
 use crate::seat::Reply;
 use crate::setup;
 use crate::undo::{self, Entry, NOBODY, Step};
@@ -88,8 +92,9 @@ struct Seen {
     /// The hashes of everybody's numbers, as they were before this player's was said.
     seals: Option<Vec<Option<String>>>,
     name: String,
-    /// The cards of this player's deck, if they are known: how many of each, by name.
-    deck: Option<Cards>,
+    /// The cards that this player's deck may have been, if it is known: how many of each, by name. More than one if
+    /// they sent a change and have not heard yet whether it was taken.
+    decks: Vec<Cards>,
     room: Option<RoomView>,
     shown: Vec<Shown>,
     /// The number of things shown before the player gave up.
@@ -107,7 +112,16 @@ type Cards = (HashMap<String, usize>, Option<HashMap<String, usize>>);
 #[derive(Default)]
 pub struct Witness {
     name: String,
+    /// The deck that was brought, or in an event the event's own.
     deck: Option<Cards>,
+    /// A deck that was sent before the room said where it is.
+    early: Option<Cards>,
+    /// The deck for the rest of the match, since a change between games was taken.
+    swapped: Option<Cards>,
+    /// Changes that were sent and not yet answered, with their number in an event.
+    tried: Vec<(u32, Cards)>,
+    /// The round of the event that the changes are of.
+    round: usize,
     room: Option<RoomView>,
     /// By the number of the deal.
     games: HashMap<u32, Seen>,
@@ -147,12 +161,31 @@ impl Witness {
     pub fn hears(&mut self, message: &ToClient) -> (Option<ToHost>, bool) {
         match message {
             ToClient::Welcome { name, .. } => self.name.clone_from(name),
-            ToClient::Room(room) => self.room = Some(room.clone()),
-            ToClient::Event { event } => {
-                if self.deck.is_none() && !event.deck.is_empty() {
-                    let cards = event.deck.iter().chain(&event.deck_commanders).map(|c| (c.name.as_str(), 1));
-                    self.deck = Some((count(cards), None));
+            ToClient::Room(room) => {
+                let lobby = room.phase == "lobby";
+                if let Some(early) = self.early.take().filter(|_| lobby) {
+                    self.deck = Some(early);
                 }
+                // no match is on: the next one begins with the deck as it was brought
+                if lobby {
+                    self.swapped = None;
+                    self.tried.clear();
+                }
+                self.room = Some(room.clone());
+            }
+            // the host has taken a change that was sent; nothing that was not sent is believed
+            ToClient::Yours { now, .. } => {
+                let now = cards_of(&Deck::parse(now, "Deck"));
+                if let Some(at) = self.tried.iter().position(|(_, c)| *c == now) {
+                    self.swapped = Some(self.tried.swap_remove(at).1);
+                    self.tried.clear();
+                }
+            }
+            ToClient::Verdict { ok: false, .. } if self.room.as_ref().is_some_and(|r| r.phase != "lobby") => {
+                self.tried.pop();
+            }
+            ToClient::Event { event } => {
+                self.follow(event);
                 // the records of all its matches come at the end
                 if event.stage == Stage::Over && self.due.is_none() && self.played() {
                     self.due = Some(Instant::now() + PATIENCE);
@@ -169,7 +202,7 @@ impl Witness {
                         commit: commit.clone(),
                         share: share.clone(),
                         name: self.name.clone(),
-                        deck: self.deck.clone(),
+                        decks: self.decks(),
                         room: self.room.clone(),
                         ..Seen::default()
                     };
@@ -231,11 +264,55 @@ impl Witness {
         self.games.values().any(|g| g.over.is_some())
     }
 
+    /// What the event says of this player's deck: a change between games that was taken or refused, and that it is over
+    /// with its match.
+    fn follow(&mut self, event: &event_msg::State) {
+        if let Some(at) = self.tried.iter().position(|(seq, _)| *seq == event.ack) {
+            let (_, cards) = self.tried.remove(at);
+            if event.refused.is_none() {
+                self.swapped = Some(cards);
+                self.tried.clear();
+            }
+        }
+        let round = event.table.rounds.len();
+        if round != self.round || !event_client::playing(event) {
+            self.swapped = None;
+            self.tried.clear();
+            self.round = round;
+        }
+        // a program that was started again knows the event's deck only from here, and what is played of it too
+        let of = |cards: &[Card]| (count(cards.iter().map(|c| (c.name.as_str(), 1))), None);
+        if self.deck.is_none() && !event.deck.is_empty() {
+            let mut all = event.deck.clone();
+            all.extend(event.deck_commanders.iter().cloned());
+            self.deck = Some(of(&all));
+            if !event.swapped.is_empty() {
+                self.swapped = Some(of(&event.swapped));
+            }
+        }
+    }
+
+    /// What this player's deck may be now; none if it is not known.
+    fn decks(&self) -> Vec<Cards> {
+        let Some(known) = self.swapped.as_ref().or(self.deck.as_ref()) else { return Vec::new() };
+        std::iter::once(known).chain(self.tried.iter().map(|(_, c)| c)).cloned().collect()
+    }
+
     /// Looks at what the player says to the host.
     pub fn says(&mut self, message: &ToHost) {
         match message {
-            ToHost::Deck { text } => self.deck = Some(cards_of(&Deck::parse(text, "Deck"))),
+            ToHost::Deck { text } => {
+                let cards = cards_of(&Deck::parse(text, "Deck"));
+                match self.room.as_ref().map(|r| r.phase.as_str()) {
+                    None => self.early = Some(cards),
+                    Some("lobby") => self.deck = Some(cards),
+                    // the host does not take it once a match is on
+                    Some(_) => {}
+                }
+            }
+            ToHost::Sideboard { text } => self.tried.push((0, cards_of(&Deck::parse(text, "Deck")))),
             ToHost::Event { act: Act::Deck { deck, .. }, .. } => self.deck = Some(cards_sent(deck)),
+            ToHost::Event { seq, act: Act::Sideboard { deck } } => self.tried.push((*seq, cards_sent(deck))),
             _ => {}
         }
         let Some(g) = self.now.and_then(|d| self.games.get_mut(&d)) else { return };
@@ -411,6 +488,7 @@ pub fn check_all(world: &World, case: Case) -> Checked {
     let Case { mut proofs, mut games, dropped, lost } = case;
     proofs.sort_by_key(|p| p.deal);
     let several = proofs.len() > 1;
+    let mut changed = cards_changed(&proofs, &games);
     for (i, proof) in proofs.iter().enumerate() {
         let Some(seen) = games.remove(&proof.deal) else {
             out.unknown += 1;
@@ -434,6 +512,7 @@ pub fn check_all(world: &World, case: Case) -> Checked {
     if dropped > MOST_DROPPED {
         out.wrong.push("The host shuffled again and again before a game.".to_owned());
     }
+    out.wrong.append(&mut changed);
     // a game that was played to its end and that the host says nothing of (one that was stopped has no record)
     let missing = games.values().filter(|g| g.over.is_some()).count();
     if lost {
@@ -449,6 +528,26 @@ pub const STACK: usize = 64 << 20;
 
 fn terms_of(proof: &Proof) -> Option<Terms> {
     serde_json::from_str(&proof.terms).ok()
+}
+
+/// The people whose cards, main deck and sideboard together, were not the same in all games of an ordinary room's match.
+/// (In an event the sideboard is what is left of the pool, and basic lands come as they are wanted.)
+fn cards_changed(proofs: &[Proof], games: &HashMap<u32, Seen>) -> Vec<String> {
+    let ordinary =
+        |p: &&Proof| games.get(&p.deal).is_some_and(|g| g.room.as_ref().is_some_and(|r| r.limited.is_none()));
+    let mut first: HashMap<String, HashMap<String, usize>> = HashMap::new();
+    let mut out: Vec<String> = Vec::new();
+    for terms in proofs.iter().filter(ordinary).filter_map(terms_of) {
+        for p in terms.seats.iter().filter(|p| p.person) {
+            let lines = p.deck.main.iter().chain(&p.deck.sideboard).chain(&p.deck.commander);
+            let cards = count(lines.map(|l| (l.name.as_str(), l.count)));
+            let said = format!("{}'s cards were not the same in every game.", p.name);
+            if *first.entry(p.name.clone()).or_insert_with(|| cards.clone()) != cards && !out.contains(&said) {
+                out.push(said);
+            }
+        }
+    }
+    out
 }
 
 /// The others at the table whose deck is not legal for the game that the room said it was. In an event the decks come from
@@ -485,11 +584,10 @@ fn check(world: &World, proof: &Proof, seen: &Seen, end: Instant) -> Result<(), 
     let shares: Vec<Option<[u8; 32]>> = proof.shares.iter().map(|s| s.as_deref().and_then(deal::unhex)).collect();
     let key = deal::key(&secret, &proof.terms, &shares);
     // what is played
-    if let Some((main, side)) = &seen.deck {
-        let (mine, my_side) = cards_of(&terms.seats[me].deck);
-        if *main != mine || side.as_ref().is_some_and(|s| Some(s) != my_side.as_ref()) {
-            return Err(wrong("You played with another deck than yours."));
-        }
+    let (mine, my_side) = cards_of(&terms.seats[me].deck);
+    let is_mine = |(main, side): &Cards| *main == mine && side.as_ref().is_none_or(|s| Some(s) == my_side.as_ref());
+    if !seen.decks.is_empty() && !seen.decks.iter().any(is_mine) {
+        return Err(wrong("You played with another deck than yours."));
     }
     let kind = Kind::from_key(&terms.kind).ok_or(wrong("The host's record can't be read."))?;
     if let Some(room) = seen.room.as_ref().filter(|r| r.limited.is_none())
@@ -1031,6 +1129,43 @@ mod tests {
         w.hears(&ToClient::Deal { deal: 1, commit: "c".into() });
         assert!(w.hears(&ToClient::Seals { deal: 1, seals: vec![None] }).0.is_some());
         assert!(w.hears(&ToClient::Seals { deal: 1, seals: vec![Some("a".into())] }).0.is_none());
+    }
+
+    /// Only what the player sent and the host has taken counts as their deck, until the match is over.
+    #[test]
+    fn a_deck_that_was_sideboarded_is_followed() {
+        let room = |phase: &str| {
+            let view = serde_json::json!({
+                "kind": "duel", "format": "Any", "games": 3, "played": 1, "wins": [], "phase": phase,
+                "seats": [], "you": 0,
+            });
+            ToClient::Room(serde_json::from_value(view).expect("a room"))
+        };
+        let text = |n: u32| format!("[Main]\n{n} Island\n[Sideboard]\n1 Forest\n");
+        let cards = |n: u32| cards_of(&Deck::parse(&text(n), "Deck"));
+        let mut w = Witness::default();
+        // sent before the room has said where it is
+        w.says(&ToHost::Deck { text: text(60) });
+        w.hears(&room("lobby"));
+        assert_eq!(w.decks(), [cards(60)]);
+        w.hears(&room("between"));
+        w.says(&ToHost::Deck { text: text(61) });
+        w.says(&ToHost::Sideboard { text: text(62) });
+        assert_eq!(w.decks(), [cards(60), cards(62)]);
+        w.hears(&ToClient::Verdict { ok: false, short: None, long: None });
+        assert_eq!(w.decks(), [cards(60)]);
+        w.says(&ToHost::Sideboard { text: text(63) });
+        // the host cannot put a deck of its own in place of one that was sent
+        w.hears(&ToClient::Yours { brought: text(60), now: text(64) });
+        w.hears(&ToClient::Yours { brought: text(60), now: text(63) });
+        assert_eq!(w.decks(), [cards(63)]);
+        w.hears(&room("lobby"));
+        assert_eq!(w.decks(), [cards(60)]);
+        // a program that was started again in the middle of a match knows no deck
+        let mut w = Witness::default();
+        w.says(&ToHost::Deck { text: text(60) });
+        w.hears(&room("between"));
+        assert!(w.decks().is_empty());
     }
 
     #[test]

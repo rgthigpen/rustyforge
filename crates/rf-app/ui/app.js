@@ -842,15 +842,19 @@
       } else if (ui.over && window.Menus.room.event()) {
         const id = ui.match?.limited;
         // the next game of the match, on this table; or the match is over: back to the rounds
-        if (ui.match && !ui.match.over) panel.append(act("Next game", nextOnline), second("Menu", () => { openMenu(); }));
+        if (ui.match && !ui.match.over) panel.append(act("Next game", nextOnline), sideboardWord() ?? second("Menu", () => { openMenu(); }));
         else panel.append(act("Continue", () => { clearTable(); openRounds(id); }), second("Menu", () => { openMenu(); }));
       } else if (ui.over && window.Menus.room.in()) {
         // the friends are still there: the next game, or another match
         const go = (ready) => { clearTable(); window.Menus.room.show(ready); };
-        if (ui.match && !ui.match.over) panel.append(act("Next game", () => go(true)), second("Change deck", () => go(false)));
+        if (ui.match && !ui.match.over) {
+          panel.append(act("Next game", () => go(true)));
+          const swap = sideboardWord();
+          if (swap) panel.append(swap);
+        }
         else panel.append(act("Play again", () => go(false)), second("Leave", () => { clearTable(); window.Menus.room.leave(); }));
       } else if (ui.over && ui.match && !ui.match.over) {
-        panel.append(act("Next game", nextGame), second("Menu", () => { openMenu(); }));
+        panel.append(act("Next game", nextGame), sideboardWord() ?? second("Menu", () => { openMenu(); }));
       } else if (ui.over && ui.match?.limited) {
         // the match of a draft or sealed event is over: back to its rounds
         const id = ui.match.limited;
@@ -1033,6 +1037,18 @@
       }
     }
     return done();
+  }
+
+  // between two games of a match, where this player may sideboard: a draft or sealed deck in the deck builder, any
+  // other on the screen of side.js
+  function sideboardWord() {
+    if (!ui.match?.sideboard) return null;
+    return second("Sideboard", () => {
+      ui.status = "";
+      const id = ui.match.limited;
+      if (window.Menus.room.event() || id) window.Limited.sideboard(host, id);
+      else window.Side.open(host);
+    });
   }
 
   // a word to click in the panel, for what has nothing to click on the table
@@ -1544,6 +1560,8 @@
   }
 
   let drawn = null;
+  // the board of the game that is over
+  let overBoard = null;
   // over the raised card too (raise.js), so that its point shows
   const aim = el("div", "aim", { zIndex: 5001 });
 
@@ -1575,6 +1593,29 @@
     invoke, ui, draw: () => draw(), picture: ui.picture, look, checkedMark,
     stopWatching: () => stopWatching(),
     back: () => { ui.screen = null; draw(); },
+    // from a sideboard to the next game: the table is cleared first, as for `nextGame`; if that fails everything is as
+    // it was. With friends the game waits for them, and `words` stay until it comes
+    nextWith: (call, words, friends = false) => {
+      const { board, over, logs, logTotal, logSeen, logFollow, screen } = ui;
+      clearTable();
+      ui.status = words;
+      ui.screen = null;
+      draw();
+      return call().then(() => {
+        if (!friends) { ui.status = ""; draw(); }
+      }).catch((e) => {
+        Object.assign(ui, { board, over, logs, logTotal, logSeen, logFollow, screen, status: "" });
+        draw();
+        throw e;
+      });
+    },
+    // the next game of a match with friends has begun while the one before was still on the table
+    nextBegins: () => {
+      if (!ui.over) return;
+      if (ui.board === overBoard) ui.board = null;
+      Object.assign(ui, { over: null, won: false, status: "", stopWin: null, logs: [], logTotal: 0, logSeen: 0, logFollow: true });
+      ui.lastAt.clear();
+    },
     // a puzzle begins, or begins again; `panel`: what it asks is shown first
     puzzle: (id, panel) => {
       fresh();
@@ -1905,6 +1946,7 @@
     ui.ordering = null;
     ui.lastAt.clear();
     ui.board = e.payload.view;
+    overBoard = ui.board;
     wantLog(ui.board);
     ui.over = e.payload.text;
     ui.won = e.payload.won;

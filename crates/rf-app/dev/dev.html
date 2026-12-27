@@ -73,6 +73,9 @@ window.__TAURI__ = {
     },
     invoke: async (cmd, args) => {
       console.log("invoke", cmd, args);
+      // sideboarding between games, from side-mock.js
+      const sided = await window.__sideboard?.(cmd, args);
+      if (sided !== undefined) return sided;
       if (cmd === "catalog") return catalogNow();
       if (cmd === "problems") {
         const format = args.kind === "duel" || args.kind === "ffa" ? args.format : "Any";
@@ -161,6 +164,7 @@ window.__TAURI__ = {
 <script src="../ui/online.js"></script>
 <script src="../ui/planes.js"></script>
 <script src="../ui/menus.js"></script>
+<script src="../ui/side.js"></script>
 <script src="../ui/query.js"></script>
 <script src="../ui/stats.js"></script>
 <script src="../ui/upgrade.js"></script>
@@ -175,6 +179,7 @@ window.__TAURI__ = {
 <script src="limited-mock.js"></script>
 <script src="online-mock.js"></script>
 <script src="friends-mock.js"></script>
+<script src="side-mock.js"></script>
 <script src="../ui/log.js"></script>
 <script src="../ui/order.js"></script>
 <script src="../ui/mana.js"></script>

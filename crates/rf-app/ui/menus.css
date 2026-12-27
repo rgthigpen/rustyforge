@@ -56,6 +56,7 @@
 .pile, .unknown { position: absolute; box-sizing: border-box; border-radius: 5px; pointer-events: none; }
 .unknown { text-align: center; }
 .deck-spot { position: absolute; border-radius: 6px; }
+.deck-spot.still { pointer-events: none; }
 .mpip { position: absolute; }
 
 /* the deck picker */
@@ -160,3 +161,19 @@ button.sheading { height: 52px; display: flex; align-items: center; gap: 10px; t
 .kind:disabled, .format:disabled { cursor: default; }
 
 .avatar-list { display: flex; flex-direction: column; align-items: flex-start; z-index: 5; padding: 4px 10px; border-radius: 6px; background: var(--veil); }
+
+/* sideboarding between the games of a match */
+.sb-title { left: 44px; top: 18px; font-size: 38px; line-height: 1.1; white-space: nowrap; }
+.sb-title > span { display: inline-block; margin-left: 22px; }
+.sb-title .dk-count-n { font-size: inherit; line-height: inherit; letter-spacing: 0; }
+.dk-part > .sb-score { display: flex; justify-content: flex-end; gap: 26px; left: 380px; right: 40px; top: 24px; font-size: 26px; white-space: pre; }
+.sb-game, .sb-wins { flex: none; }
+.sb-who { display: flex; gap: .3em; min-width: 0; }
+.sb-whose { overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.sb-name { left: 44px; top: 382px; max-width: 1100px; overflow: hidden; text-overflow: ellipsis; white-space: pre; font-size: 38px; line-height: 1.1; }
+.sb-count { right: 66px; top: 404px; }
+.dk-part > .sb-ready { left: 1188px; top: 524px; }
+.dk-part > .sb-wait { right: 18px; top: 732px; max-width: 282px; overflow: hidden; text-overflow: ellipsis; }
+.sb-not { right: 18px; top: 772px; }
+.sb-reset { left: 1168px; top: 800px; width: 256px; text-align: center !important; }
+.sb-status { right: 18px; top: 620px; max-width: 290px; max-height: 44px; overflow: hidden; }

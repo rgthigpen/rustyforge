@@ -319,6 +319,25 @@ impl Screens<'_> {
         Ok(build(self.hub, &s))
     }
 
+    /// `limited_sideboard`: the deck screen between two games of a match, with the deck as it is played now. The
+    /// readiness of the event is left as it is.
+    pub fn sideboard(&self, id: &str) -> Result<Value, String> {
+        let mut s = self.inbox.of(id)?;
+        if !playing(&s) {
+            return Err("You have no match now.".to_owned());
+        }
+        if !s.swapped.is_empty() {
+            s.deck.clone_from(&s.swapped);
+        }
+        Ok(build(self.hub, &s))
+    }
+
+    /// `limited_sideboard_go`: the deck for the next game of the match, and ready for it.
+    pub fn sideboard_go(&self, id: &str, deck: &Draft) -> Result<(), String> {
+        self.inbox.of(id)?;
+        self.act(Act::Sideboard { deck: deck_sent(deck) }).map(|_| ())
+    }
+
     /// `limited_deck`: the deck as it is now, ready or not. Nothing is waited for.
     pub fn save_deck(&self, id: &str, deck: &Draft) -> Result<(), String> {
         let s = self.inbox.of(id)?;

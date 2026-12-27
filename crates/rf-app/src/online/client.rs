@@ -42,6 +42,11 @@ pub enum Event {
         short: Option<String>,
         long: Option<String>,
     },
+    /// The person's own decks between two games (`ToClient::Yours`).
+    Yours {
+        brought: String,
+        now: String,
+    },
     /// Out of the room, and why.
     Gone(String),
     /// The matches of a room that plays several.
@@ -269,6 +274,7 @@ impl Reader {
                         ToClient::Over { over } => Event::Over(over),
                         ToClient::Log { log } => Event::Log(log),
                         ToClient::Verdict { ok, short, long } => Event::Verdict { ok, short, long },
+                        ToClient::Yours { brought, now } => Event::Yours { brought, now },
                         ToClient::Gone { why } => Event::Gone(why),
                         ToClient::Matches { matches } => Event::Matches(matches),
                         ToClient::Spectating { id, on, why } => Event::Spectating { id, on, why },

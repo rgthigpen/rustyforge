@@ -24,6 +24,7 @@ use crate::builder::Draft as Builder;
 use crate::decks::Line;
 use crate::formats::Kind;
 use crate::limited::Limited;
+use crate::limited::build::Built;
 use crate::limited::commander;
 use crate::limited::draft::Draft;
 use crate::limited::events::{Event, EventKind};
@@ -66,6 +67,8 @@ struct Seat {
     ready: bool,
     /// The pool to build from, the deck and the commander that lead it.
     own: Event,
+    /// The deck for the next game of the match that they play now, if they changed it between games.
+    swapped: Option<Built>,
     /// Which pick the time runs for (the number of cards they have), and since when.
     timed: Option<(usize, Instant)>,
     ack: u32,
@@ -191,6 +194,7 @@ impl OnlineEvent {
                     left: false,
                     ready: computer && !self.spec.draft,
                     own,
+                    swapped: None,
                     timed: None,
                     ack: 0,
                     refused: None,
@@ -211,7 +215,7 @@ impl OnlineEvent {
     // ---- what people do ----------------------------------------------------------------------------------------------
 
     /// What a person did. `true` if it was nothing that their screen can send.
-    fn act(&mut self, seat: usize, seq: u32, act: Act) -> bool {
+    fn act(&mut self, seat: usize, seq: u32, act: Act, between: bool) -> bool {
         let s = &mut self.seats[seat];
         s.ack = seq;
         s.refused = None;
@@ -219,6 +223,7 @@ impl OnlineEvent {
             Act::Pick { pick, index } => self.pick(seat, pick, index),
             Act::Lead { name, .. } => self.lead(seat, &name),
             Act::Deck { deck, ready } => self.deck(seat, &deck, ready),
+            Act::Sideboard { deck } => self.sideboard(seat, &deck, between),
             Act::Ready => {
                 self.say_ready(seat);
                 false
@@ -283,6 +288,28 @@ impl OnlineEvent {
         if ready {
             self.say_ready(seat);
         }
+        false
+    }
+
+    /// The deck for the next game of the match, if the person is between two games of theirs (`between`). The event's
+    /// own deck stays as it is.
+    fn sideboard(&mut self, seat: usize, sent: &DeckSent, between: bool) -> bool {
+        if !between {
+            self.seats[seat].refused = Some("You can't change your deck now.".into());
+            return false;
+        }
+        let Some(deck) = builder_deck(sent) else { return true };
+        let (_, main, rest) = self.hub.resolve(&self.seats[seat].own, &deck);
+        let s = &mut self.seats[seat];
+        if main.len() != deck.main.iter().map(|x| x.count).sum::<usize>() || !deck.commander.is_empty() {
+            s.refused = Some("That deck has cards that are not yours.".into());
+            return true;
+        }
+        if main.len() < MIN_DECK {
+            s.refused = Some(format!("A deck needs {MIN_DECK} cards."));
+            return false;
+        }
+        s.swapped = Some(Built { colors: String::new(), main, sideboard: rest, commanders: Vec::new() });
         false
     }
 
@@ -376,6 +403,10 @@ impl OnlineEvent {
         let (_, index) = self.live.remove(at);
         // the event's seat of each place of the match, and who left it
         let seats: Vec<Option<usize>> = r.seats.iter().map(|s| self.order.iter().position(|o| o == s)).collect();
+        // what was changed between the games was for this match only
+        for &s in seats.iter().flatten() {
+            self.seats[s].swapped = None;
+        }
         let gone: Vec<bool> = seats.iter().map(|s| s.is_none_or(|s| self.seats[s].left)).collect();
         if self.commander {
             let Some(t) = self.pods.last_mut().and_then(|p| p.tables.get_mut(index)) else { return };
@@ -457,6 +488,7 @@ impl OnlineEvent {
         // readiness for the round after this one is said once this match is over
         for s in &mut self.seats {
             s.ready = s.computer;
+            s.swapped = None;
         }
         self.stage = Some(Stage::Rounds);
         plans
@@ -587,6 +619,7 @@ impl OnlineEvent {
             deck: built.main.clone(),
             deck_commanders: built.commanders.clone(),
             deck_name: s.own.deck_name.clone(),
+            swapped: s.swapped.as_ref().map(|d| d.main.clone()).unwrap_or_default(),
             table,
         }
     }
@@ -763,9 +796,18 @@ impl Room {
         if p.act_rush > 20 {
             self.strike(key);
         }
-        if let Some(ev) = self.event.as_mut()
-            && ev.act(seat, seq, act)
-        {
+        let between = self.people.get(&key).is_some_and(|p| self.may_sideboard(p));
+        let sideboards = matches!(act, Act::Sideboard { .. });
+        let Some(ev) = self.event.as_mut() else { return };
+        let nonsense = ev.act(seat, seq, act, between);
+        // the deck that was taken is that of the next game
+        let taken = (sideboards && !nonsense && ev.seats[seat].refused.is_none())
+            .then(|| ev.seats[seat].swapped.clone())
+            .flatten();
+        if let Some(built) = taken {
+            self.ready_with(key, |name| hub::deck_of(name, &built));
+        }
+        if nonsense {
             self.strike(key);
         }
     }

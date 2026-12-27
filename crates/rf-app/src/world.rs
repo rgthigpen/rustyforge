@@ -251,6 +251,11 @@ impl World {
             .then(|| ("Can't be played yet".to_owned(), format!("the engine can't play {}", missing.join(", "))))
     }
 
+    /// Whether the settings let decks be played that are not legal.
+    pub fn illegal_play(&self) -> bool {
+        self.illegal_play.load(Ordering::SeqCst)
+    }
+
     /// Whether a deck keeps to every rule of this kind of game: its size, its copies and colours, and that each of its
     /// cards is allowed and can be played. Stricter than `problem`, which like Forge does not look for the banned cards
     /// of a chosen Commander deck.

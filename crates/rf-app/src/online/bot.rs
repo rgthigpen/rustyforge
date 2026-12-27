@@ -277,7 +277,7 @@ pub fn run(link: Arc<dyn Link>, mut o: Options) -> Report {
             Event::Away => {}
             // a bot does not watch, and plays in no draft
             Event::Matches(_) | Event::Spectating { .. } | Event::Spectated(_) | Event::Audience(_) => {}
-            Event::Limited(_) => {}
+            Event::Limited(_) | Event::Yours { .. } => {}
             Event::Checked(c) => report.checked.push(c),
         }
     }
@@ -307,6 +307,7 @@ fn describe(ev: &Event) -> String {
         Event::Verdict { ok, short, long } => {
             json!({ "verdict": { "ok": ok, "short": short, "long": long } }).to_string()
         }
+        Event::Yours { brought, now } => json!({ "yours": { "brought": brought, "now": now } }).to_string(),
         Event::Gone(w) => json!({ "gone": w }).to_string(),
         Event::Away => json!({ "away": true }).to_string(),
         Event::Back => json!({ "back": true }).to_string(),

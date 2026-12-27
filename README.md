@@ -6,7 +6,7 @@ computer or with friends online. It plays 34,232 of the 34,482 cards in its card
 ## Game types
 
 - Constructed, one on one or free-for-all, in Standard, Pioneer, Modern, Legacy, Vintage, Pauper, Historic and other
-  formats.
+  formats. In a match of three or five games you can sideboard between them.
 - Commander, Brawl, Oathbreaker, Tiny Leaders and Duel Commander.
 - Planechase. Each player brings their own planar deck, or the table shares one.
 - Draft and sealed from any set with boosters, from packs you mix yourself, or from your own cubes. After the draft you

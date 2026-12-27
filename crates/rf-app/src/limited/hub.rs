@@ -637,6 +637,30 @@ impl Hub {
         Ok(self.build_of(&ev))
     }
 
+    /// The deck screen between two games of a match: `played` laid out from the pool, and nothing of it kept.
+    pub fn sideboard(&self, id: &str, played: &Deck) -> Result<Value, String> {
+        let _held = self.lock.lock();
+        let mut ev = self.load(id)?;
+        let deck = Draft { name: ev.deck_name.clone(), main: played.main.clone(), limited: true, ..Draft::default() };
+        self.keep_deck(&mut ev, &deck);
+        Ok(self.build_of(&ev))
+    }
+
+    /// The deck for the next game of a match from the one that the screen has: at least 40 cards, of the pool and basic
+    /// lands. The deck of the event stays.
+    pub fn sideboarded(&self, id: &str, draft: &Draft, name: &str) -> Result<Deck, String> {
+        let _held = self.lock.lock();
+        let ev = self.load(id)?;
+        let (_, main, rest) = self.resolve(&ev, draft);
+        if main.len() != draft.main.iter().map(|l| l.count).sum::<usize>() {
+            return Err("That deck has cards that are not yours.".to_owned());
+        }
+        if main.len() < MIN_DECK {
+            return Err(format!("A deck needs {MIN_DECK} cards."));
+        }
+        Ok(deck_of(name, &Built { colors: String::new(), main, sideboard: rest, commanders: Vec::new() }))
+    }
+
     /// What the screen of the deck is given, from an event whose draft is over.
     pub(crate) fn build_of(&self, ev: &Event) -> Value {
         let land_set = Self::land_set(ev);

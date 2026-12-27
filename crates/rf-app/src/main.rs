@@ -27,11 +27,13 @@ use rf_app::online::proto::ToHost;
 use rf_app::online::rejoin;
 use rf_app::online::room::{Config, Server};
 use rf_app::online::runner::{self, Entry, Person, Plan, Who};
+use rf_app::online::yours::Yours;
 use rf_app::pics::{self, Pics, Want};
 use rf_app::puzzles;
 use rf_app::savefile;
 use rf_app::seat::{Answer, Ctl, Line, Over, Reply};
 use rf_app::setup::{self, Settings, Setup, StopSet};
+use rf_app::sideboard::{self, Row};
 use rf_app::stops::GameStops;
 use rf_app::view::Book;
 use rf_app::world::World;
@@ -64,6 +66,8 @@ struct Table {
     saved: Arc<Mutex<Option<rejoin::Saved>>>,
     /// What the host of a draft or sealed event with friends said last.
     event: Arc<Inbox>,
+    /// This player's decks between two games of a match in a room, as the host said last.
+    yours: Arc<Yours>,
     /// What the player at this window was told of the log of the game here, which stays until the next game begins.
     book: Arc<Mutex<Arc<Book>>>,
 }
@@ -129,12 +133,18 @@ struct Joined {
     server: Option<Server>,
 }
 
-/// One, three or five games with the same decks, and who won which.
+/// One, three or five games, and who won which.
 struct Match {
     kind: Kind,
     /// A game of Planechase.
     planechase: setup::Planechase,
     players: Vec<(String, Deck)>,
+    /// The format that the decks were checked against.
+    format: String,
+    /// The window's player's deck as the match began with it; `players` has what is played next.
+    brought: Deck,
+    /// A game is over, and the next one has not begun.
+    between: bool,
     /// Which computer player sits in each seat after the window's, `Default` or `Simple`.
     ais: Vec<String>,
     games: u32,
@@ -163,6 +173,7 @@ impl Match {
         if let Some(w) = winner.and_then(|i| self.wins.get_mut(i)) {
             *w += 1;
         }
+        self.between = !self.over();
         if self.over()
             && let (Some(link), Some(hub)) = (&self.link, hub)
         {
@@ -183,8 +194,16 @@ impl Match {
         let names: Vec<&str> = self.players.iter().map(|(n, _)| n.as_str()).collect();
         json!({
             "games": self.games, "played": self.played, "wins": self.wins, "names": names, "over": self.over(),
-            "limited": self.link.as_ref().map(|l| l.event.clone()),
+            "limited": self.link.as_ref().map(|l| l.event.clone()), "sideboard": self.may_sideboard(),
         })
+    }
+
+    /// Whether the window's player may sideboard now. In a match of an event the rest of the pool is the sideboard.
+    fn may_sideboard(&self) -> bool {
+        self.between
+            && !self.over()
+            && !self.pod
+            && (self.link.is_some() && self.games > 1 || sideboard::may(self.kind, self.games, &self.brought))
     }
 
     /// Over once somebody has won more than half of the games, or all were played.
@@ -353,8 +372,22 @@ fn start(app: AppHandle, table: State<'_, Table>, setup: Setup, seed: Option<i64
     let games = u32::from(setup.games.clamp(1, 5)) | 1;
     let wins = vec![0; players.len()];
     let shown: Vec<Value> = players.iter().map(|(n, d)| json!({ "name": n, "deck": d.name })).collect();
-    *table.matchup.lock().map_err(error)? =
-        Some(Match { kind, planechase, players, ais, games, played: 0, wins, seed, link: None, pod: false });
+    let brought = players[0].1.clone();
+    *table.matchup.lock().map_err(error)? = Some(Match {
+        kind,
+        planechase,
+        players,
+        format: setup.format.clone(),
+        brought,
+        between: false,
+        ais,
+        games,
+        played: 0,
+        wins,
+        seed,
+        link: None,
+        pod: false,
+    });
     play_next(&app, &table, &world)?;
     Ok(json!({ "players": shown }))
 }
@@ -363,8 +396,13 @@ fn start(app: AppHandle, table: State<'_, Table>, setup: Setup, seed: Option<i64
 #[tauri::command(async)]
 fn next_game(app: AppHandle, table: State<'_, Table>) -> Result<(), String> {
     let world = world(&table)?;
-    if table.matchup.lock().map_err(error)?.as_ref().is_none_or(Match::over) {
-        return Err("The match is over.".into());
+    {
+        let mut m = table.matchup.lock().map_err(error)?;
+        let m = m.as_mut().filter(|m| !m.over()).ok_or("The match is over.")?;
+        // asked for twice, it begins once
+        if !std::mem::take(&mut m.between) {
+            return Err("A game is being played.".into());
+        }
     }
     play_next(&app, &table, &world)
 }
@@ -372,8 +410,9 @@ fn next_game(app: AppHandle, table: State<'_, Table>) -> Result<(), String> {
 /// Plays the next game of the match in its own thread.
 fn play_next(app: &AppHandle, table: &Table, world: &Arc<World>) -> Result<(), String> {
     let (kind, planechase, players, ais, seed) = {
-        let m = table.matchup.lock().map_err(error)?;
-        let m = m.as_ref().ok_or("No match")?;
+        let mut m = table.matchup.lock().map_err(error)?;
+        let m = m.as_mut().ok_or("No match")?;
+        m.between = false;
         (m.kind, m.planechase, m.players.clone(), m.ais.clone(), m.seed + i64::from(m.played))
     };
     let opponents = players.len() - 1;
@@ -448,6 +487,133 @@ fn play_next(app: &AppHandle, table: &Table, world: &Arc<World>) -> Result<(), S
         })
         .map_err(error)?;
     Ok(())
+}
+
+/// What there is to sideboard: the deck as it was brought and as it is now, and what the window says with them.
+struct Sideboarding {
+    kind: Kind,
+    brought: Deck,
+    now: Deck,
+    game: u64,
+    names: Value,
+    wins: Value,
+}
+
+const NOTHING_TO_SIDEBOARD: &str = "There is nothing to sideboard now.";
+
+/// Whether this window plays in a room.
+fn in_room(table: &Table) -> Result<bool, String> {
+    Ok(table.joined.lock().map_err(error)?.is_some())
+}
+
+fn sideboarding(table: &Table) -> Result<Sideboarding, String> {
+    if !in_room(table)? {
+        let m = table.matchup.lock().map_err(error)?;
+        // a match of an event has its own screen (`limited_sideboard`)
+        let m = m.as_ref().filter(|m| m.link.is_none() && m.may_sideboard()).ok_or(NOTHING_TO_SIDEBOARD)?;
+        let shown = m.json();
+        return Ok(Sideboarding {
+            kind: m.kind,
+            brought: m.brought.clone(),
+            now: m.players[0].1.clone(),
+            game: u64::from(m.played) + 1,
+            names: shown["names"].clone(),
+            wins: shown["wins"].clone(),
+        });
+    }
+    let room = table.room.lock().map_err(error)?.clone().filter(|r| r["sideboard"] == true);
+    let room = room.ok_or(NOTHING_TO_SIDEBOARD)?;
+    let (brought, now) = table.yours.decks().ok_or(NOTHING_TO_SIDEBOARD)?;
+    // those who play, in the order of the seats
+    let seats = room["seats"].as_array().into_iter().flatten().enumerate();
+    let playing: Vec<_> = seats.filter(|(_, s)| s["who"] == "person" || s["who"] == "computer").collect();
+    Ok(Sideboarding {
+        kind: room["kind"].as_str().and_then(Kind::from_key).ok_or(NOTHING_TO_SIDEBOARD)?,
+        brought,
+        now,
+        game: room["played"].as_u64().unwrap_or(0) + 1,
+        names: playing.iter().map(|(_, s)| s["name"].clone()).collect(),
+        wins: playing.iter().map(|(i, _)| room["wins"][*i].clone()).collect(),
+    })
+}
+
+/// The screen between two games of a match on which cards go to and from the sideboard.
+#[tauri::command(async)]
+fn sideboard(table: State<'_, Table>) -> Result<Value, String> {
+    let world = world(&table)?;
+    let s = sideboarding(&table)?;
+    let rows = sideboard::rows(&s.brought, &s.now);
+    let lines = rows.iter().map(|r| r.line.clone()).collect();
+    let shown = Draft { kind: s.kind.key().to_owned(), main: lines, ..Draft::default() };
+    let mut cards = builder::check(&world, world.index(), &shown)["main"].take();
+    for (card, Row { main, side, first_main, first_side, .. }) in cards.as_array_mut().into_iter().flatten().zip(rows) {
+        (card["main"], card["side"]) = (json!(main), json!(side));
+        (card["firstMain"], card["firstSide"]) = (json!(first_main), json!(first_side));
+    }
+    let (min, most) = sideboard::limits(s.kind, &s.brought, world.illegal_play());
+    Ok(json!({
+        "name": s.brought.name, "game": s.game, "names": s.names, "wins": s.wins, "min": min, "most": most,
+        "cards": cards,
+    }))
+}
+
+/// The cards are laid out: the next game begins with them, or in a room the host is sent them and the person is ready.
+#[tauri::command(async)]
+fn sideboard_go(app: AppHandle, table: State<'_, Table>, counts: Vec<[usize; 2]>) -> Result<(), String> {
+    let world = world(&table)?;
+    let s = sideboarding(&table)?;
+    let deck = sideboard::arranged(&s.brought, &counts)?;
+    if in_room(&table)? {
+        // the room is not held while the host's answer is waited for
+        let send = |m: &ToHost| table.joined.lock().is_ok_and(|j| j.as_ref().is_some_and(|j| j.client.send(m)));
+        return table.yours.send(&deck, &send);
+    }
+    {
+        let mut m = table.matchup.lock().map_err(error)?;
+        let m = m.as_mut().filter(|m| m.may_sideboard()).ok_or(NOTHING_TO_SIDEBOARD)?;
+        if let Some((short, long)) = world.problem(m.kind, world.format(&m.format), &deck) {
+            return Err(format!("{short}: {long}"));
+        }
+        m.players[0].1 = deck;
+        // a second click does not begin a second game
+        m.between = false;
+    }
+    play_next(&app, &table, &world)
+}
+
+/// The deck that the match of this event was played with last, if it is between two games.
+fn event_match(table: &Table, id: &str) -> Result<Deck, String> {
+    let m = table.matchup.lock().map_err(error)?;
+    let of = |m: &&Match| m.link.as_ref().is_some_and(|l| l.event == id) && m.may_sideboard();
+    m.as_ref().filter(of).map(|m| m.players[0].1.clone()).ok_or_else(|| NOTHING_TO_SIDEBOARD.to_owned())
+}
+
+/// The deck screen of an event between two games of a match.
+#[tauri::command(async)]
+fn limited_sideboard(app: AppHandle, table: State<'_, Table>, id: String) -> Result<Value, String> {
+    if event_client::is_online(&id) {
+        return with_friends(&app, &table, |s| s.sideboard(&id));
+    }
+    let played = event_match(&table, &id)?;
+    hub(&app, &table)?.sideboard(&id, &played)
+}
+
+/// The next game of the match is played with this deck; the event keeps its own.
+#[tauri::command(async)]
+fn limited_sideboard_go(app: AppHandle, table: State<'_, Table>, id: String, draft: Draft) -> Result<(), String> {
+    if event_client::is_online(&id) {
+        return with_friends(&app, &table, |s| s.sideboard_go(&id, &draft));
+    }
+    let name = event_match(&table, &id)?.name;
+    let deck = hub(&app, &table)?.sideboarded(&id, &draft, &name)?;
+    let world = world(&table)?;
+    {
+        let mut m = table.matchup.lock().map_err(error)?;
+        let m = m.as_mut().filter(|m| m.may_sideboard()).ok_or(NOTHING_TO_SIDEBOARD)?;
+        m.players[0].1 = deck;
+        m.between = false;
+    }
+    play_next(&app, &table, &world)
 }
 
 /// Forge's puzzles that can be played, in their groups.
@@ -667,6 +833,7 @@ fn leave(table: State<'_, Table>) {
         }
         j.client.leave();
         table.event.clear();
+        table.yours.clear();
     }
     if let Some(running) = table.game.lock().ok().and_then(|mut g| g.take()) {
         running.stop.store(true, Ordering::SeqCst);
@@ -771,7 +938,11 @@ fn page_gets(app: &AppHandle, asked: &Arc<Mutex<Option<Value>>>, ctx: &Ctx, ev: 
             }
             let _ = app.emit("welcome", json!({ "name": name, "table": table }));
         }
+        Event::Yours { brought, now } => app.state::<Table>().yours.told(brought, now),
         Event::Verdict { ok, short, long } => {
+            if !ok {
+                app.state::<Table>().yours.refused(long.clone().unwrap_or_default());
+            }
             let _ = app.emit("verdict", json!({ "ok": ok, "short": short, "long": long }));
         }
         Event::Matches(m) => {
@@ -910,6 +1081,7 @@ fn client_of(
         *r = None;
     }
     table.event.clear();
+    table.yours.clear();
     let (pages, asked) = (app.clone(), Arc::clone(&table.asked));
     // the host's own window has nothing to check: it is the host
     let world = if ctx.host { None } else { world(table).ok() };
@@ -1434,6 +1606,9 @@ fn limited_play(app: AppHandle, table: State<'_, Table>, id: String) -> Result<(
             kind: Kind::Commander,
             planechase: false.into(),
             wins: vec![0; setup.players.len()],
+            format: "Any".to_owned(),
+            brought: setup.players[0].1.clone(),
+            between: false,
             players: setup.players,
             ais: vec!["Default".to_owned(); others],
             games: 1,
@@ -1450,6 +1625,9 @@ fn limited_play(app: AppHandle, table: State<'_, Table>, id: String) -> Result<(
     *table.matchup.lock().map_err(error)? = Some(Match {
         kind: Kind::Duel,
         planechase: false.into(),
+        format: "Any".to_owned(),
+        brought: setup.you.1.clone(),
+        between: false,
         players: vec![setup.you, setup.foe],
         ais: vec!["Default".to_owned()],
         games: 3,
@@ -1833,6 +2011,7 @@ fn main() {
                 saved: Arc::default(),
                 book: Arc::default(),
                 event: Arc::default(),
+                yours: Arc::default(),
             });
             Ok(())
         })
@@ -1849,6 +2028,8 @@ fn main() {
             puzzles,
             start_puzzle,
             next_game,
+            sideboard,
+            sideboard_go,
             answer,
             block,
             confirm,
@@ -1919,6 +2100,8 @@ fn main() {
             limited_play,
             limited_concede,
             limited_keep,
+            limited_sideboard,
+            limited_sideboard_go,
             limited_lead,
             limited_check,
             limited_unready,

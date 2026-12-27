@@ -17,6 +17,7 @@ pub mod savefile;
 pub mod search;
 pub mod seat;
 pub mod setup;
+pub mod sideboard;
 pub mod stamp;
 pub mod stats;
 pub mod stops;

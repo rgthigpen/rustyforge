@@ -210,6 +210,23 @@ window.Limited = (() => {
     }).catch((e) => { m.status = String(e); window.Menus.state.screen = "limited"; host.draw(); });
   }
 
+  // between two games of a match: the deck as it was played last, in the builder. Nothing of the event changes with it
+  function sideboard(h, id) {
+    host = h;
+    const over = h.ui.over;
+    h.invoke("limited_sideboard", { id }).then((data) => {
+      // another game has begun since it was asked for
+      if (h.ui.over !== over || h.ui.screen) return;
+      const friends = window.Menus.room.event(), screen = window.Menus.state.screen;
+      h.ui.screen = "main";
+      window.Decks.openBuild(h, { ...data, people: null, ready: false }, {
+        sideboard: true,
+        leave: () => { window.Menus.state.screen = screen; h.ui.screen = null; h.draw(); },
+        ready: (draft) => h.nextWith(() => h.invoke("limited_sideboard_go", { id, draft }), friends ? "Waiting for the next game…" : "Shuffling…", friends),
+      });
+    }).catch((e) => { h.ui.status = String(e); h.draw(); });
+  }
+
   function showRounds(view) {
     window.Menus.state.screen = "limited";
     m.screen = "rounds";
@@ -893,5 +910,5 @@ window.Limited = (() => {
     return b;
   }
 
-  return { open, draw, key, updated, toRounds, state: m, back, enter: go, face, pushed, follow, forget };
+  return { open, sideboard, draw, key, updated, toRounds, state: m, back, enter: go, face, pushed, follow, forget };
 })();
