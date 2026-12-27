@@ -174,13 +174,13 @@ fn nothing_that_can_not_lose_stops_it() {
 fn only_the_one_who_plays_gives_up_not_the_one_who_controls() {
     let mut p = Position::with_players(3);
     // I decide for you in your turn. Asking my agent about you would be refused by the test agent
-    p.game.player_mut(YOU).reigns.push(Reign { by: ME, combat: false, begun: true });
+    p.game.player_mut(YOU).reigns.push(Reign { by: ME, combat: false, begun: true, for_good: false });
     p.concedes_when(YOU, |g| g.active == YOU);
     p.run(2);
     assert!(p.game.player(YOU).lost && !p.game.player(ME).lost, "{}", p.log());
     // and the other way round: they can give up while somebody else decides for them
     let mut p = Position::with_players(3);
-    p.game.player_mut(THIRD).reigns.push(Reign { by: ME, combat: false, begun: true });
+    p.game.player_mut(THIRD).reigns.push(Reign { by: ME, combat: false, begun: true, for_good: false });
     p.concedes_when(THIRD, |_| true);
     p.run(1);
     assert!(p.game.player(THIRD).lost && !p.game.player(ME).lost, "{}", p.log());
