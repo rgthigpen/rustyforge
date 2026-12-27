@@ -113,7 +113,9 @@ fn the_puzzles_are_listed_in_their_groups() {
         return eprintln!("no puzzles here");
     }
     let all: usize = groups.iter().map(|g| g["puzzles"].as_array().map_or(0, Vec::len)).sum();
-    assert!(all > 370, "{all} puzzles");
+    let files = std::fs::read_dir(world.folders.res.join("puzzle")).expect("the puzzles");
+    let files = files.filter(|f| f.as_ref().is_ok_and(|f| f.path().extension().is_some_and(|e| e == "pzl"))).count();
+    assert_eq!(all, files, "every puzzle is in the list");
     // the sets come first
     let tabs: Vec<_> = groups.iter().map(|g| g["tab"].as_str()).collect();
     let others = tabs.iter().position(|t| *t == Some("others")).expect("others");

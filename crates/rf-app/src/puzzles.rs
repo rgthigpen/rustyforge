@@ -77,6 +77,15 @@ fn numbered(world: &World, id: &str) -> Option<(usize, u32, String)> {
     })
 }
 
+/// How many turns there are for it, with the one it begins in. The limit is a turn of the whole game, or a number of
+/// turns where that has passed already.
+fn time(puzzle: &Puzzle) -> u32 {
+    match puzzle.turns.checked_sub(puzzle.state.turn) {
+        Some(more) => more + 1,
+        None => puzzle.turns.max(1),
+    }
+}
+
 /// The goal in words, with the time there is for it. What it is about is in `targets`, as Forge's scripts say it.
 fn goal_words(goal: &str, targets: Option<&str>, turns: u32) -> String {
     let targets = targets.unwrap_or_default();
@@ -101,7 +110,7 @@ fn goal_words(goal: &str, targets: Option<&str>, turns: u32) -> String {
         "win before opponent's next turn" => return "Win before your opponent's next turn".to_owned(),
         _ => return goal.to_owned(),
     };
-    // a limit of many turns, or none, is no limit
+    // a limit of many turns is no limit
     match turns {
         1 => format!("{goal} this turn"),
         2 => format!("{goal} in two turns"),
@@ -180,7 +189,7 @@ pub(crate) fn read(world: &World) -> Vec<Group> {
             id,
             title,
             name,
-            goal: goal_words(&puzzle.goal, puzzle.targets.as_deref(), puzzle.turns),
+            goal: goal_words(&puzzle.goal, puzzle.targets.as_deref(), time(&puzzle)),
             level: level(&puzzle.difficulty),
             text: text(&puzzle.description, puzzle.human_control),
             hand: hand(world, &puzzle),

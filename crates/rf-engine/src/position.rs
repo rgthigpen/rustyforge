@@ -371,17 +371,17 @@ impl State {
     }
 
     /// The names of all the cards that the position needs. Tokens are not cards.
-    pub fn cards(&self) -> Vec<&str> {
+    pub fn cards(&self) -> Vec<String> {
         let mut out = Vec::new();
         for side in &self.sides {
             for e in side.zones.iter().flatten() {
                 if let What::Card(name) = &e.what {
-                    out.push(name.as_str());
+                    out.push(name.clone());
                 }
                 for option in &e.options {
                     match option {
-                        Opt::Meld(Some(name)) => out.push(name),
-                        Opt::Merged(names) => out.extend(names.iter().map(String::as_str)),
+                        Opt::Meld(Some(name)) => out.push(name.clone()),
+                        Opt::Merged(names) => out.extend(names.iter().cloned()),
                         _ => {}
                     }
                 }
@@ -390,7 +390,7 @@ impl State {
                 let name = spell.split_once(':').or_else(|| spell.split_once("->")).map_or(spell.as_str(), |s| s.0);
                 let name = name.trim();
                 if name.parse::<i32>().is_err() {
-                    out.push(name);
+                    out.push(name.replace('^', ":"));
                 }
             }
         }
@@ -410,7 +410,7 @@ impl State {
     /// engine does not know, or a script that a card does not have.
     pub fn cannot(&self, library: &Library) -> Option<String> {
         for name in self.cards() {
-            if let Err(e) = library.find(name) {
+            if let Err(e) = library.find(&name) {
                 return Some(format!("{e:?}"));
             }
         }
