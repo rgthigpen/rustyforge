@@ -694,13 +694,15 @@ impl Puzzle {
         game.unfreeze(io)?;
         if let Some(phase) = state.advance {
             game.advance_to(io, phase)?;
-            // what the steps on the way set off goes on the stack before anybody gets priority
-            game.stack_triggers(io)?;
         }
         if state.remove_sickness {
             game.cards.iter_mut().for_each(|c| c.settled = true);
         }
         game.state_actions(io)?;
+        // what the steps on the way set off goes on the stack before anybody gets priority
+        if state.advance.is_some() {
+            game.stack_triggers(io)?;
+        }
         for (p, side) in state.sides.iter().enumerate() {
             // some positions have a player at less than no life, which only counts from here on
             if let Some(life) = side.life.filter(|life| *life <= 0) {
