@@ -871,8 +871,11 @@ window.Table = (() => {
     const active = board.players[board.active];
     const mineTurn = active.id === board.me && !board.watching;
     const whose = board.waiting ?? (mineTurn ? "Your turn" : `${active.name}'s turn`);
-    const w = el("div", "whose", { left: "24px", top: px(g.crackY(24) + (g.multi && !window.Skin.lines.lean ? 52 : -68)), fontSize: "30px", fontWeight: 700, transform: `rotate(${rot}deg)`, zIndex: 20 }, whose);
+    // a puzzle says what it asks in place of "Your turn"; a click shows the rest
+    const goal = mineTurn && ctx.goal;
+    const w = el(goal ? "button" : "div", "whose" + (goal ? " pz-ask" : ""), { left: "24px", top: px(g.crackY(24) + (g.multi && !window.Skin.lines.lean ? 52 : -68)), fontSize: "30px", fontWeight: 700, transform: `rotate(${rot}deg)`, zIndex: 20 }, goal ? goal.text : whose);
     ctx.layer.append(w);
+    if (goal) { w.onclick = goal.show; window.Puzzles.fit(w); }
     const set = board.watching ? [] : ctx.stopsOf?.(active.id) ?? defaultStops(active.id === board.me);
     const who = mineTurn ? "your turns" : `${active.name}'s turns`;
     STEPS.forEach(([name, big, long], i) => {
@@ -1072,7 +1075,7 @@ window.Table = (() => {
       layer, at: new Map(), boxes: new Map(), lives: new Map(), stackAt: [], arrows: [], laid: 0, ask: ui.ask, picture: ui.picture, openZone: ui.openZone,
       lit: play.lit ?? lights(ui.ask), marks: play.marks, litPlayers: play.litPlayers, playerTips: play.playerTips, onCard: play.onCard, onPlayer: play.onPlayer, ghost: play.ghost, tips: play.tips,
       extraArrows: play.arrows, arrowsSeen: ui.arrowsSeen, byId: cardsOf(board), onItem: play.onItem, litItems: play.litItems,
-      me: board?.me, watching: board?.watching, awayText: ui.awayText, onRemove: ui.onRemove, stopsOf: ui.stopsOf, onStop: ui.onStop, onStopWindow: ui.openStops, scale: ui.scale ?? 1,
+      me: board?.me, watching: board?.watching, awayText: ui.awayText, onRemove: ui.onRemove, goal: ui.goal, stopsOf: ui.stopsOf, onStop: ui.onStop, onStopWindow: ui.openStops, scale: ui.scale ?? 1,
     };
     if (board) {
       ({ on: ctx.under, hosted: ctx.hosted } = underneath(board));

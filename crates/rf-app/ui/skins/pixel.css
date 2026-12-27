@@ -589,3 +589,6 @@ body { background: var(--black); color: var(--ink); font-family: var(--face); -w
 .checked.bad .checked-head { font-weight: 400; color: #ff9d4d; }
 .checked.bad .checked-head::before { -webkit-text-fill-color: #000; }
 .checked .checked-head::before { border-radius: 0 !important; }
+
+.pz-panel { padding: 24px 28px 28px; box-sizing: border-box; background: var(--black); box-shadow: 0 0 0 4px var(--shade); }
+.pz-ask { font-family: var(--face) !important; }

@@ -205,14 +205,15 @@ window.Menus = (() => {
     layer.append(title);
     if (inGame()) paused(layer);
     layer.append(billet("Play", 92, 404, 420, 112, () => leaveFirst("Leave the game in progress?", openSetup)));
-    const items = [["Settings", true, 262, () => { m.screen = "settings"; host.draw(); }], ["Decks", true, 468, openDecks], ["Draft and Sealed", true, 628, () => (inEvent() ? window.Limited.follow(host) : window.Limited.open(host))], ["Online with friends", true, 1022, () => (inEvent() ? window.Limited.follow(host) : leaveFirst("Leave the game in progress?", openOnline))]];
+    const items = [["Decks", true, 262, openDecks], ["Puzzles", true, 430, openPuzzles], ["Draft and Sealed", true, 628, () => (inEvent() ? window.Limited.follow(host) : window.Limited.open(host))], ["Online with friends", true, 1022, () => (inEvent() ? window.Limited.follow(host) : leaveFirst("Leave the game in progress?", openOnline))]];
     for (const [name, live, x, go] of items) {
       const b = button(name, x, crackAt(x) + (live ? 12 : 22), live ? "item" : "item later", go);
       b.disabled = !live;
       layer.append(b);
     }
     layer.append(button("Quit", 24, 838, "corner", () => leaveFirst("Leave the game and quit?", () => host.invoke("quit"))));
-    layer.append(button("Credits", 104, 838, "corner dim", () => { m.screen = "credits"; host.draw(); }));
+    layer.append(button("Settings", 104, 838, "corner", () => { m.screen = "settings"; host.draw(); }));
+    layer.append(button("Credits", 228, 838, "corner dim", () => { m.screen = "credits"; host.draw(); }));
     if (m.status) layer.append(word(m.status, 260, 846, "ember small"));
     const ready = window.Update.line(m.update);
     if (ready) {
@@ -251,6 +252,12 @@ window.Menus = (() => {
       const e = window.Table.card({ ...leader, id: undefined, tapped: false }, 104, { x: 1146, y: 236, turn: 4, upright: true, bare: true }, ctx);
       e.style.pointerEvents = "none";
     }
+  }
+
+  function openPuzzles() {
+    window.Puzzles.open();
+    m.screen = "puzzles";
+    host.draw();
   }
 
   // ---- the setup table ----------------------------------------------------------------------------------------
@@ -1392,6 +1399,7 @@ window.Menus = (() => {
       if (m.ask) { const over = el("div", "layer menus"); stage.append(over); askPanel(over); }
       return;
     }
+    if (m.screen === "puzzles") { window.Puzzles.draw(stage, host); if (m.ask) { const over = el("div", "layer menus"); stage.append(over); askPanel(over); } return; }
     if (m.screen === "online") onlineScreen(layer, stage);
     else if (m.screen === "setup" && m.setup) setupTable(layer, stage);
     else if (m.screen === "picker" && m.pick) picker(layer, stage);
@@ -1429,6 +1437,7 @@ window.Menus = (() => {
       return true;
     }
     if (e.key === "Enter") {
+      if (m.screen === "puzzles") return window.Puzzles.key(e);
       if (e.target?.tagName === "INPUT" && m.screen.startsWith("settings")) return false;
       if (m.screen === "online") {
         const o = m.online;
@@ -1453,5 +1462,5 @@ window.Menus = (() => {
   // where the look for a newer version is (`update_state`)
   const updating = (s) => { m.updating = s; host?.draw(); };
 
-  return { draw, key, load, updated, updating, ask, questionLayer, room: roomApi, state: m, openSetup, tryDeck, toDecks, build, host: () => host, limited: () => window.Limited.open(host) };
+  return { draw, key, load, updated, updating, ask, leaveFirst, openPuzzles, questionLayer, room: roomApi, state: m, openSetup, tryDeck, toDecks, build, host: () => host, limited: () => window.Limited.open(host) };
 })();
