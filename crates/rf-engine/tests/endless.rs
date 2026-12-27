@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use common::{ME, Position, library, rules};
 use rf_engine::decide::{Choice, Decision, Question};
-use rf_engine::rules::Zone;
+use rf_engine::rules::{CounterKind, Zone};
 use rf_engine::{Agent, Game, Outcome, PlayerId, Stop};
 
 /// More often than anything may happen in a game that is guarded.
@@ -91,4 +91,15 @@ fn there_can_be_more_than_a_thousand_permanents() {
         let end = if guarded { Outcome::EndlessTurn } else { Outcome::TurnLimit };
         assert_eq!(play(game, guarded), Ok(end));
     }
+}
+
+/// Solarion doubles its counters every turn, so a long game ends up with millions of them.
+#[test]
+fn millions_of_counters_are_put_on_at_once() {
+    let mut p = Position::new();
+    let solarion = p.field(ME, &["Solarion"])[0];
+    p.game.card_mut(solarion).counters = vec![(CounterKind::P1P1, 1 << 25)];
+    p.moves(ME, &["use Solarion"]);
+    p.run(1);
+    assert_eq!(p.game.card(solarion).counters(&CounterKind::P1P1), 1 << 26);
 }

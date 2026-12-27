@@ -8,14 +8,15 @@ use rf_cards::types::{TypeChange, TypeLists};
 use rf_cards::{CoreType, TriggerType};
 
 use crate::effects::{Act, Io};
+use crate::events::Happened;
 use crate::lasting::Until;
 use crate::layers::What;
 use crate::log::Kind;
 use crate::lower::{activated, simple};
 use crate::replace::{self, Attempt, Occasion, Outcome, Replacement};
 use crate::rules::{
-    AbilityChange, Activated, Alternative, Amount, Base, CardRules, Cost, CounterKind, Defined, Filter, Gained, Kinds,
-    KwSet, Like, Losing, Op, Produced, Prop, Valid, Zone,
+    AbilityChange, Activated, Alternative, Amount, Base, CardRules, Cost, CounterKind, Defined, Event, Filter, Gained,
+    Kinds, KwSet, Like, Losing, Op, Produced, Prop, Valid, Zone,
 };
 use crate::state::{CardId, Cause, Ctx, Game, PlayerId, Snap, Step, Target};
 use crate::turn::Stop;
@@ -320,9 +321,12 @@ impl Game {
                 .with(key, g.as_thing(t))
                 .with(Key::Source, [Thing::Player(by)])
         };
-        for i in 1..=n {
-            let one = cause(self, now - n + i);
-            self.happen_watched(TriggerType::CounterAdded, one);
+        // one event for each counter, but only if an ability looks for them: there can be millions of counters
+        if self.anything_triggers(|e| *e == Event::Watched(TriggerType::CounterAdded)) {
+            for i in 1..=n {
+                let one = cause(self, now - n + i);
+                self.happen(Happened::Watched(TriggerType::CounterAdded), one);
+            }
         }
         let first = match t {
             Target::Card(o) => {
