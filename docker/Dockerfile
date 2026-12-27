@@ -8,10 +8,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 WORKDIR /src
 
 # Forge's cards: the res folder of the commit that the checkout names, and nothing else of Forge. The scripts have to
-# arrive as they are, line endings and all.
+# arrive as they are, line endings and all. The names of so many files are asked for in one request, which GitHub
+# refuses when git sends it in pieces: hence the big buffer.
 COPY crates/rf-app/FORGE_COMMIT /tmp/forge-commit
 RUN git init -q /forge \
     && git -C /forge config core.autocrlf false \
+    && git -C /forge config http.postBuffer 104857600 \
     && git -C /forge remote add origin https://github.com/Card-Forge/forge \
     && git -C /forge sparse-checkout set --no-cone /forge-gui/res/ \
     && git -C /forge fetch -q --depth 1 --filter=blob:none origin "$(tr -d '[:space:]' < /tmp/forge-commit)" \
@@ -19,7 +21,9 @@ RUN git init -q /forge \
 
 COPY . .
 RUN cargo build --locked --profile ship -p rf-app --no-default-features --bin rustyforge-server
-RUN FORGE_RES=/forge/forge-gui/res tools/ship.sh pack
+# as `tools/ship.sh pack` does, with what is compiled already
+RUN cargo build --locked --profile ship -p rf-cli \
+    && target/ship/rf --res /forge/forge-gui/res pack ship/res
 
 FROM debian:bookworm-slim
 RUN useradd --system --uid 10001 --home-dir /data --shell /usr/sbin/nologin rustyforge \

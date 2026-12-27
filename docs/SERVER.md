@@ -12,7 +12,9 @@ From a checkout of the commit that the players' app was released from:
     docker compose -f docker/compose.yaml up -d --build
     docker compose -f docker/compose.yaml logs
 
-The first build downloads the two base images, the Rust crates and Forge's card folder, and compiles for a while.
+The first build downloads the two base images, the Rust crates and Forge's card folder, and compiles for some minutes.
+It needs about 2 GB of free memory; the finished image has about 240 MB. A running server needs 1 GB and more for its
+tables (40 tables of Commander: 2.3 GB).
 
 The log shows the server's **address** (`RFS1-...`). It is not a secret. The **password**, needed to open a table, is
 made the first time and kept in the data volume:
