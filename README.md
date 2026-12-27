@@ -10,12 +10,16 @@ computer or with friends online. It plays 34,232 of the 34,482 cards in its card
 - Commander, Brawl, Oathbreaker, Tiny Leaders and Duel Commander.
 - Planechase. Each player brings their own planar deck, or the table shares one.
 - Draft and sealed from any set with boosters, from packs you mix yourself, or from your own cubes. After the draft you
-  play three rounds against the rest of your pod. Commander draft is on the way.
-- Online games with friends. One player opens a table and the others join with a short code.
+  play three rounds against the rest of your pod. Commander sets are drafted for tables of up to four.
+- Puzzles. There are 383 boards with a goal, such as winning this turn. You can restart one at any time, and the list
+  shows which ones you have solved.
+- Online games, drafts and sealed with friends. One player opens a table and the others join with a short code. Every
+  player's computer has a part in the shuffle and checks the match afterwards.
 
-The app also has a deck builder with Scryfall-style search, deck stats, import and export. There are two looks for the
-table, Anvil and Neon, and you can use any card's art as your avatar. Games keep a log, and you can undo back to the
-start of the turn. Card pictures come from Scryfall, and the app updates itself when a new version comes out.
+The app also has a deck builder with Scryfall-style search, deck stats, import and export. There are six looks to
+choose from: Anvil, Neon, Basic dark, Basic light, 8-bit and 16-bit. You can use any card's art as your avatar. Games
+keep a log, and you can undo back to the start of the turn. Card pictures come from Scryfall, and the app updates
+itself when a new version comes out.
 
 ## Install
 
