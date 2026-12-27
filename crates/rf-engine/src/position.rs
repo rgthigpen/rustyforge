@@ -441,7 +441,7 @@ impl State {
             }
         }
         for (name, script) in scripts {
-            let script = script.rsplit_once("->").map_or(script, |s| s.0);
+            let script = renamed(name, script.rsplit_once("->").map_or(script, |s| s.0));
             if script.parse::<usize>().is_ok() || script.starts_with("KW#") || script.starts_with("CustomScript:") {
                 continue;
             }
@@ -619,6 +619,16 @@ fn spelled(name: &str) -> &str {
         "Hematatite Talisman" => "Hematite Talisman",
         "Lim-Dul's Cohort" => "Lim-D\u{fb}l's Cohort",
         _ => name,
+    }
+}
+
+/// The names that scripts of two puzzles had before the cards were written anew. Java does not find them, and leaves
+/// out what the cards had exiled.
+fn renamed<'a>(name: &str, script: &'a str) -> &'a str {
+    match (name, script) {
+        ("Brain Maggot", "TrigExile") => "TrigReveal",
+        ("Suspension Field", "DBEffect") => "TrigExile",
+        _ => script,
     }
 }
 
@@ -1200,6 +1210,15 @@ impl Game {
         };
         let library = self.library.clone();
         let name = self.card(id).whole.name.clone();
+        let (written, script) = (script, renamed(&name, script));
+        if let ("DBEffect", "TrigExile", Some(Target::Card(o))) = (written, script, target) {
+            // the file has the card in exile already, but what exiles it takes it from the battlefield
+            let owner = self.card(o.id).owner;
+            if let Some(list) = self.zone_list(owner, Zone::Exile) {
+                list.retain(|c| *c != o.id);
+            }
+            self.put_there(o.id, Zone::Battlefield);
+        }
         let mut kind = AbilityKind::None;
         let effect = if let Ok(n) = script.parse::<usize>() {
             // the spell itself comes first, then what the script says it can do

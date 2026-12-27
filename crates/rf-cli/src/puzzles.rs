@@ -1,5 +1,6 @@
 //! `rf puzzles [--java DIR] [NAME]`: sets up every puzzle of Forge and says which cannot be, and with `--java` which
 //! differ from how Forge sets them up (`tools/lockstep/Puzzles.java` writes those).
+//! With a name, only that one, and what it looks like.
 
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -45,6 +46,9 @@ pub fn run(res: &Path, java: Option<&str>, name: Option<&str>) -> io::Result<Exi
             }
         };
         set_up += 1;
+        if name.is_some() {
+            println!("{state}");
+        }
         let Some(java) = java else { continue };
         match std::fs::read_to_string(Path::new(java).join(format!("{id}.txt"))) {
             // a library that was shuffled while setting up is in no order that could be compared

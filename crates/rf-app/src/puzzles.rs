@@ -77,18 +77,27 @@ fn numbered(world: &World, id: &str) -> Option<(usize, u32, String)> {
     })
 }
 
-/// The goal in words, with the time there is for it.
-fn goal_words(goal: &str, turns: u32) -> String {
+/// The goal in words, with the time there is for it. What it is about is in `targets`, as Forge's scripts say it.
+fn goal_words(goal: &str, targets: Option<&str>, turns: u32) -> String {
+    let targets = targets.unwrap_or_default();
+    // `Creature.Dragon+OppCtrl`, `Card.YouCtrl+namedBroodstar`
+    let named = targets.split_once("named").map(|(_, name)| name.trim());
+    let kind = targets.strip_prefix("Creature.").and_then(|t| t.split(['+', ',']).next()).filter(|t| *t != "OppCtrl");
     let goal = match goal.to_lowercase().as_str() {
-        "win" => "Win",
-        "survive" => "Survive",
-        "destroy specified permanents" => "Destroy the marked permanents",
-        "destroy specified creatures" | "kill specified creatures" => "Destroy the marked creatures",
-        "remove specified permanents from the battlefield" => "Remove the marked permanents",
-        "put the specified permanent on the battlefield" | "play the specified permanent" => {
-            "Put the marked permanent onto the battlefield"
+        "win" => "Win".to_owned(),
+        "survive" => "Survive".to_owned(),
+        "destroy specified creatures" | "kill specified creatures" => match kind {
+            Some(kind) => format!("Destroy all their {kind}s"),
+            None => "Destroy all their creatures".to_owned(),
+        },
+        "destroy specified permanents" | "remove specified permanents from the battlefield" => {
+            "Destroy their permanents".to_owned()
         }
-        "gain control of specified permanents" => "Gain control of the marked permanents",
+        "put the specified permanent on the battlefield" | "play the specified permanent" => match named {
+            Some(name) => format!("Bring out {name}"),
+            None => "Bring out the right card".to_owned(),
+        },
+        "gain control of specified permanents" => "Take all their permanents".to_owned(),
         "win before opponent's next turn" => return "Win before your opponent's next turn".to_owned(),
         _ => return goal.to_owned(),
     };
@@ -97,7 +106,7 @@ fn goal_words(goal: &str, turns: u32) -> String {
         1 => format!("{goal} this turn"),
         2 => format!("{goal} in two turns"),
         3 => format!("{goal} in three turns"),
-        _ => goal.to_owned(),
+        _ => goal,
     }
 }
 
@@ -112,13 +121,17 @@ fn level(difficulty: &str) -> &'static str {
 }
 
 /// The description without the opening words that the goal says already.
-fn text(description: &str) -> String {
+fn text(description: &str, both: bool) -> String {
     let description = description.trim();
     let start = "Win this turn.";
-    match description.get(..start.len()) {
+    let mut text = match description.get(..start.len()) {
         Some(said) if said.eq_ignore_ascii_case(start) => description[start.len()..].trim_start().to_owned(),
         _ => description.to_owned(),
+    };
+    if both {
+        text += "\nYou decide for your opponent as well.";
     }
+    text
 }
 
 /// The cards of the player's opening hand, as the page draws cards.
@@ -167,9 +180,9 @@ pub(crate) fn read(world: &World) -> Vec<Group> {
             id,
             title,
             name,
-            goal: goal_words(&puzzle.goal, puzzle.turns),
+            goal: goal_words(&puzzle.goal, puzzle.targets.as_deref(), puzzle.turns),
             level: level(&puzzle.difficulty),
-            text: text(&puzzle.description),
+            text: text(&puzzle.description, puzzle.human_control),
             hand: hand(world, &puzzle),
             number,
         };
