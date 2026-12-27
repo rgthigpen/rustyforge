@@ -92,7 +92,10 @@ public final class Puzzles {
         rules.setAppliedVariants(EnumSet.of(GameType.Puzzle));
         List<RegisteredPlayer> players = new ArrayList<>();
         for (int i = 0; i < 2; i++) {
-            players.add(new RegisteredPlayer(new Deck("p" + i)).setPlayer(new Lobby("p" + i, i == 0)));
+            RegisteredPlayer player = new RegisteredPlayer(new Deck()).setPlayer(new Lobby("p" + i, i == 0));
+            // an empty deck has nothing to draw (as `CSubmenuPuzzleSolve` does it)
+            player.setStartingHand(0);
+            players.add(player);
         }
         Match match = new Match(rules, players, "Puzzles");
         Game game = match.createGame();
