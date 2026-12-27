@@ -1,0 +1,23 @@
+# docker compose -f docker/compose.yaml up -d --build
+services:
+  rustyforge:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: rustyforge-server
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "4433:4433/udp"
+    volumes:
+      - rustyforge-data:/data
+    stop_grace_period: 15s
+    # environment:
+    #   RUSTYFORGE_PASSWORD: "choose-your-own"
+    #   RUSTYFORGE_TABLES: "40"
+    #   RUSTYFORGE_AWAY_MINUTES: "5"
+
+volumes:
+  rustyforge-data:

@@ -27,6 +27,11 @@ required-features = ["window"]
 name = "rustyforge-host"
 path = "src/bin/host.rs"
 
+# many tables for people who play elsewhere, in one program that none of them runs (docs/SERVER.md)
+[[bin]]
+name = "rustyforge-server"
+path = "src/bin/server.rs"
+
 # a player that joins a room and answers with random allowed answers, from the messages alone (dev/robot.rs)
 [[example]]
 name = "robot"

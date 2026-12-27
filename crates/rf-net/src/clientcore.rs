@@ -15,7 +15,7 @@ use crate::pump::{End, Shared, pump};
 use crate::session::{Overflow, Session};
 use crate::types::{ClientEvent, Error, Path};
 use crate::wire::{
-    Hello, MAX_BEFORE_GREETING, MAX_PAYLOAD, PROTOCOL, Reply, Resume, clean_reason, decode_json, encode_json,
+    Hello, MAX_BEFORE_GREETING, MAX_PAYLOAD, PROTOCOL, Reply, Resume, Why, clean_reason, decode_json, encode_json,
     read_frame, write_frame,
 };
 
@@ -53,6 +53,11 @@ pub struct ClientCore {
     path: Mutex<Option<PathFn>>,
     stop: watch::Sender<bool>,
     pause: Duration,
+    /// The door of a server that is meant; none for a host.
+    door: Option<String>,
+    /// The first message of a session that is begun anew, and how long to try for one.
+    opening: Mutex<Option<Vec<u8>>>,
+    rejoin_for: Duration,
 }
 
 impl ClientCore {
@@ -73,7 +78,37 @@ impl ClientCore {
             path: Mutex::new(None),
             stop: watch::channel(false).0,
             pause,
+            door: None,
+            opening: Mutex::new(None),
+            rejoin_for: Duration::ZERO,
         }
+    }
+
+    /// For a server: the door that the greeting names.
+    pub fn at_door(mut self, door: Option<String>) -> Self {
+        self.door = door;
+        self
+    }
+
+    pub fn rejoining_for(mut self, d: Duration) -> Self {
+        self.rejoin_for = d;
+        self
+    }
+
+    /// With an opening message, a host that does not know us any more (restarted) is joined anew: the message goes
+    /// first, so that the app says who it was. Without one (the default) that ends the connection for good.
+    pub fn set_opening(&self, bytes: Option<Vec<u8>>) {
+        *self.opening.lock().unwrap_or_else(|e| e.into_inner()) = bytes;
+    }
+
+    /// Forgets the session: the next greeting is a new arrival whose first message is the opening one. What was not
+    /// acknowledged is lost, as it was with the host's memory.
+    fn begin_anew(&self) -> bool {
+        let Some(opening) = self.opening.lock().unwrap_or_else(|e| e.into_inner()).clone() else { return false };
+        *self.session_id.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let mut g = self.shared.lock();
+        g.session = Session::default();
+        g.session.queue(opening).is_ok()
     }
 
     fn emit(&self, e: ClientEvent) {
@@ -157,6 +192,8 @@ impl ClientCore {
         let max_pause = self.pause * 10;
         let mut pause = self.pause;
         let mut stop = self.stop.subscribe();
+        // since when a new session is tried for
+        let mut anew: Option<Instant> = None;
 
         loop {
             if *self.stop.borrow() {
@@ -191,6 +228,7 @@ impl ClientCore {
                 name: self.name.clone(),
                 resume,
                 proof: (self.sign)(&conn.binding),
+                door: self.door.clone(),
             };
             let reply = async {
                 write_frame(&mut conn.w, &encode_json(&hello)).await.ok()?;
@@ -204,6 +242,25 @@ impl ClientCore {
             };
 
             let welcomed = match reply {
+                // The host was restarted and may not have everything back yet: in again, for a while.
+                Some(Reply::Refused(why @ (Why::UnknownSession | Why::Denied))) if reported => {
+                    (conn.close)(true).await;
+                    let since = *anew.get_or_insert_with(Instant::now);
+                    let lost = why == Why::UnknownSession && !self.begin_anew();
+                    if lost || self.opening.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
+                        self.over(Error::from(why).to_string());
+                        return;
+                    }
+                    if since.elapsed() >= self.rejoin_for {
+                        self.over("That table is gone.".into());
+                        return;
+                    }
+                    if self.pause_or_stop(pause).await {
+                        return;
+                    }
+                    pause = (pause * 2).min(max_pause);
+                    continue;
+                }
                 Some(Reply::Refused(why)) => {
                     let error = Error::from(why);
                     (conn.close)(true).await;
@@ -250,6 +307,7 @@ impl ClientCore {
             }
 
             pause = self.pause;
+            anew = None;
             if !reported {
                 reported = true;
                 let _ = first.send(Ok(()));

@@ -84,6 +84,9 @@ pub struct Hello {
     /// Signature over this connection's keying material, made with the key derived from the code.
     /// Shows the host that the joiner has the code, not only the host's public address.
     pub proof: Vec<u8>,
+    /// On a server only: which of its doors is meant, the public half of the key that signs `proof`, in hex.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub door: Option<String>,
 }
 
 /// A joiner coming back: its secret and how many messages from the host it already has.
@@ -127,10 +130,15 @@ impl fmt::Debug for Reply {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Why {
     OtherProtocol,
-    OtherVersion { host: String, you: String },
+    OtherVersion {
+        host: String,
+        you: String,
+    },
     Full,
     UnknownSession,
     Closed,
+    /// A server's only answer to a wrong password, a wrong code and a table that is not there.
+    Denied,
 }
 
 pub fn encode_json<T: Serialize>(v: &T) -> Vec<u8> {
@@ -291,6 +299,7 @@ mod tests {
             name: "a".into(),
             resume: None,
             proof: vec![],
+            door: None,
         };
         let (mut a, mut b) = duplex(64 * 1024);
         write_frame(&mut a, &encode_json(&hello)).await.unwrap();

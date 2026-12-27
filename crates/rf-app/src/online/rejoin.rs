@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Saved {
+    /// The table's code, or the whole address of a server's table.
     pub code: String,
     pub token: String,
     /// The name of the host's player.
@@ -25,6 +26,12 @@ impl std::fmt::Debug for Saved {
 }
 
 impl Saved {
+    /// Whether a join that failed in these words (`client::dial`) means that the table is gone for good. A server that
+    /// is stopped does not answer, in other words than these; one that runs has all its tables back before it answers.
+    pub fn lost_by(words: &str) -> bool {
+        words == "No table has that code" || words == "That table is gone"
+    }
+
     /// What the page may know: never the code or the token.
     pub fn shown(&self) -> serde_json::Value {
         serde_json::json!({ "table": self.table, "kind": self.kind, "turn": self.turn })

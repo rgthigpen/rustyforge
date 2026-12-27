@@ -22,6 +22,17 @@ pub const MAX_UNGREETED: usize = 8;
 /// Time a connection has to greet.
 pub const GREET_WITHIN: Duration = Duration::from_secs(10);
 
+/// Reads the first frame of a connection; the error is the note that goes back with the closing.
+pub async fn read_hello<R: AsyncRead + Unpin>(r: &mut R, deadline: Instant) -> Result<Hello, &'static str> {
+    let body = match timeout_at(deadline, read_frame(r, MAX_BEFORE_GREETING)).await {
+        Err(_) => return Err("too slow"),
+        Ok(Err(FrameError::TooLong { .. })) => return Err("greeting too long"),
+        Ok(Err(_)) => return Err("no greeting"),
+        Ok(Ok(b)) => b,
+    };
+    decode_json::<Hello>(&body).map_err(|_| "garbage")
+}
+
 /// Reports the current way to a player (direct or relay).
 pub type PathFn = Arc<dyn Fn() -> Option<Path> + Send + Sync>;
 /// Checks that the proof of a joiner fits the connection (binding bytes, proof bytes).
@@ -171,29 +182,39 @@ impl HostCore {
         }
     }
 
-    async fn refuse<W: AsyncWrite + Unpin>(w: &mut W, why: Why) -> Served {
+    pub async fn refuse<W: AsyncWrite + Unpin>(w: &mut W, why: Why) -> Served {
         let _ = write_frame(w, &encode_json(&Reply::Refused(why))).await;
         let _ = w.flush().await;
         let _ = w.shutdown().await;
         Served::Ended(End::WeBye)
     }
 
+    /// Whether the proof of a greeting is good for this connection.
+    pub fn allows(&self, binding: &[u8], proof: &[u8]) -> bool {
+        (self.verify)(binding, proof)
+    }
+
     /// Runs one connection from the greeting to its end.
-    pub async fn serve<R, W>(&self, ungreeted: Ungreeted, deadline: Instant, mut r: R, mut w: W, who: Who<'_>) -> Served
+    pub async fn serve<R, W>(&self, ungreeted: Ungreeted, deadline: Instant, mut r: R, w: W, who: Who<'_>) -> Served
+    where
+        R: AsyncRead + Unpin,
+        W: AsyncWrite + Unpin,
+    {
+        let hello = read_hello(&mut r, deadline).await;
+        drop(ungreeted);
+        match hello {
+            Ok(hello) => self.greeted(hello, r, w, who).await,
+            Err(why) => Served::Rejected(why),
+        }
+    }
+
+    /// Runs one connection whose greeting was read, to its end.
+    pub async fn greeted<R, W>(&self, hello: Hello, r: R, mut w: W, who: Who<'_>) -> Served
     where
         R: AsyncRead + Unpin,
         W: AsyncWrite + Unpin,
     {
         let Who { binding, peer, path } = who;
-        let body = match timeout_at(deadline, read_frame(&mut r, MAX_BEFORE_GREETING)).await {
-            Err(_) => return Served::Rejected("too slow"),
-            Ok(Err(FrameError::TooLong { .. })) => return Served::Rejected("greeting too long"),
-            Ok(Err(_)) => return Served::Rejected("no greeting"),
-            Ok(Ok(b)) => b,
-        };
-        drop(ungreeted);
-        let Ok(hello) = decode_json::<Hello>(&body) else { return Served::Rejected("garbage") };
-
         if hello.protocol != PROTOCOL {
             return Self::refuse(&mut w, Why::OtherProtocol).await;
         }

@@ -991,6 +991,8 @@ fn page_gets(app: &AppHandle, asked: &Arc<Mutex<Option<Value>>>, ctx: &Ctx, ev: 
             }
             let _ = app.emit("limited", push);
         }
+        // the window opens no table on a server yet
+        Event::Managed { .. } => {}
         Event::Checked(c) => {
             let checked = json!({ "fine": c.fine, "wrong": c.wrong, "unknown": c.unknown, "illegal": c.illegal });
             let _ = app.emit("checked", checked);
@@ -1004,11 +1006,16 @@ fn page_gets(app: &AppHandle, asked: &Arc<Mutex<Option<Value>>>, ctx: &Ctx, ev: 
         Event::Back => {
             let _ = app.emit("link", "up");
         }
-        Event::Gone(why) | Event::Closed(why) => {
+        Event::Gone(ref why) | Event::Closed(ref why) => {
+            // a server's table lives on when a connection to it is given up: only the table says that it is over
+            let kept = matches!(ev, Event::Closed(_)) && rf_net::Address::looks_like(&ctx.code);
+            let why = why.clone();
             let table = app.state::<Table>();
             table.event.close();
             let name = table.saved.lock().ok().and_then(|s| s.as_ref().map(|s| s.table.clone())).unwrap_or_default();
-            forget_table(app);
+            if !kept {
+                forget_table(app);
+            }
             let _ = app.emit("gone", json!({ "why": why, "table": name }));
             // the room is over for this window: let go of it, from another thread (a room's thread is joined)
             let app = app.clone();
@@ -1131,7 +1138,7 @@ fn online_rejoin(app: AppHandle, table: State<'_, Table>) -> Result<(), String> 
         Ok(l) => l,
         Err(e) => {
             // a table that does not answer to its own code is gone; no connection is not the same
-            if e == "No table has that code" || e == "That table is gone" {
+            if rejoin::Saved::lost_by(&e) {
                 rejoin::forget(&setup::online_file());
                 return Err("That table is gone".into());
             }

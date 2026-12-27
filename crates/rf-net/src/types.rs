@@ -87,6 +87,9 @@ pub struct Options {
     /// The first pause before a new try after a cut; it doubles up to ten times that
     /// (joiner only).
     pub reconnect_pause: Duration,
+    /// How long a joiner that has an opening message (`Client::set_opening`) keeps trying to get in anew when the host
+    /// does not know it any more, such as after the host was restarted (joiner only).
+    pub rejoin_for: Duration,
 }
 
 impl Default for Options {
@@ -101,6 +104,7 @@ impl Default for Options {
             direct: Vec::new(),
             connect_timeout: Duration::from_secs(20),
             reconnect_pause: Duration::from_millis(500),
+            rejoin_for: Duration::from_secs(5 * 60),
         }
     }
 }
@@ -130,6 +134,10 @@ pub enum Error {
     /// The network could not be set up.
     Setup(String),
     BadRelay,
+    /// A server said no: wrong password, or no such table.
+    Denied,
+    /// The text of a server's address is not one.
+    BadAddress,
 }
 
 impl fmt::Display for Error {
@@ -161,6 +169,8 @@ impl fmt::Display for Error {
             Error::Ended => f.write_str("The connection has ended."),
             Error::Setup(why) => write!(f, "The network could not be set up: {why}"),
             Error::BadRelay => f.write_str("The relay address is not valid."),
+            Error::Denied => f.write_str("The server did not let you in: wrong password, or no such table."),
+            Error::BadAddress => f.write_str("That is not a whole server address. Copy all of it."),
         }
     }
 }
@@ -186,6 +196,7 @@ impl From<Why> for Error {
             Why::Full => Error::Full,
             Why::UnknownSession => Error::UnknownSession,
             Why::Closed => Error::Closed,
+            Why::Denied => Error::Denied,
         }
     }
 }

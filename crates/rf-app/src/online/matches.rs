@@ -30,7 +30,7 @@ pub struct MatchPlan {
 }
 
 /// How a match of a set ended. The lists are by place in `seats`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MatchResult {
     pub id: u32,
     /// The room's seats that were in it.
@@ -79,6 +79,8 @@ pub(super) struct Match {
     pub dealing: Option<Box<Dealing>>,
     /// The game that is played, as its record will say it: without the tape and the marks.
     pub dealt: Option<Proof>,
+    /// The journal of the game that is played may lack its end (`save.rs`): its record can't be checked.
+    pub doubtful: bool,
     /// The records of the games that were played, by the room's seat of the person they are for.
     pub proofs: Vec<(usize, Proof)>,
 }
@@ -119,6 +121,7 @@ impl Match {
             gallery: None,
             dealing: None,
             dealt: None,
+            doubtful: false,
             proofs: Vec::new(),
         }
     }

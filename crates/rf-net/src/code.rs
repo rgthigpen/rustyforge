@@ -5,7 +5,7 @@ use std::fmt;
 use argon2::{Algorithm, Argon2, Params, Version};
 
 /// Characters of a code (Crockford base32: no I, L, O, U).
-const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+pub(crate) const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 /// Characters in a code: 10 x 5 bits = 50 bits.
 pub const CODE_LEN: usize = 10;
 
@@ -101,15 +101,24 @@ impl Code {
 
     /// The 32 byte key both sides derive from the code (it is the host's iroh secret key).
     pub fn key(&self) -> [u8; 32] {
-        let canonical: Vec<u8> = self.0.iter().map(|v| ALPHABET[*v as usize]).collect();
-        let params = Params::new(KDF_MEMORY_KIB, KDF_PASSES, KDF_LANES, Some(32))
-            .expect("the key derivation constants are valid");
-        let mut key = [0u8; 32];
-        Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
-            .hash_password_into(&canonical, KDF_SALT, &mut key)
-            .expect("the key derivation constants are valid");
-        key
+        derive(&self.canonical(), KDF_SALT)
     }
+
+    /// The characters of the code without the dash, as they are derived from.
+    pub(crate) fn canonical(&self) -> Vec<u8> {
+        self.0.iter().map(|v| ALPHABET[*v as usize]).collect()
+    }
+}
+
+/// Argon2id of a secret that a person types or copies.
+pub(crate) fn derive(secret: &[u8], salt: &[u8]) -> [u8; 32] {
+    let params =
+        Params::new(KDF_MEMORY_KIB, KDF_PASSES, KDF_LANES, Some(32)).expect("the key derivation constants are valid");
+    let mut key = [0u8; 32];
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+        .hash_password_into(secret, salt, &mut key)
+        .expect("the key derivation constants are valid");
+    key
 }
 
 impl std::str::FromStr for Code {

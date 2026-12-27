@@ -12,6 +12,7 @@ use rf_net::{ClientEvent, HostEvent, PlayerKey};
 use serde_json::Value;
 
 use super::proto::{self, ToClient};
+use super::save::GameLog;
 use crate::seat::{Ctl, Line, Over};
 
 /// Names a person to the host. The host's own player and test players have keys from `MEMORY` up.
@@ -51,6 +52,8 @@ pub trait Link: Send + Sync {
     fn leave(&self);
     /// For tests and the robot: cuts the connection, which comes back by itself (rf-net) or by `restore`.
     fn cut(&self) {}
+    /// What to say first if the host has to be joined anew because it was restarted (`rf_net::Client::set_opening`).
+    fn opening(&self, _bytes: &[u8]) {}
 }
 
 // ---- rf-net ----------------------------------------------------------------------------------------------------
@@ -78,6 +81,14 @@ impl Link for Mutex<Option<rf_net::Client>> {
             c.cut();
         }
     }
+
+    fn opening(&self, bytes: &[u8]) {
+        if let Ok(c) = self.lock()
+            && let Some(c) = c.as_ref()
+        {
+            c.set_opening(bytes);
+        }
+    }
 }
 
 /// Everything that connects the host to people: rf-net for those who join with the code, and memory for the host's
@@ -85,6 +96,8 @@ impl Link for Mutex<Option<rf_net::Client>> {
 pub struct Gateway {
     pub memory: Arc<MemNet>,
     host: Option<rf_net::Host>,
+    /// Nothing more is sent: the room is given up (`Server::suspend`).
+    muted: AtomicBool,
 }
 
 impl Gateway {
@@ -113,7 +126,15 @@ impl Gateway {
                 })
                 .ok();
         }
-        Arc::new(Self { memory, host })
+        Arc::new(Self { memory, host, muted: AtomicBool::new(false) })
+    }
+
+    pub(super) fn mute(&self) {
+        self.muted.store(true, Ordering::SeqCst);
+    }
+
+    fn mutes(&self) -> bool {
+        self.muted.load(Ordering::SeqCst)
     }
 
     /// The code to give to the others.
@@ -124,7 +145,8 @@ impl Gateway {
 
 impl Net for Gateway {
     fn send(&self, to: Key, bytes: &[u8]) {
-        if to >= MEMORY {
+        if self.mutes() {
+        } else if to >= MEMORY {
             self.memory.send(to, bytes);
         } else if let Some(h) = &self.host {
             let _ = h.send(PlayerKey(to), bytes);
@@ -132,7 +154,8 @@ impl Net for Gateway {
     }
 
     fn drop_player(&self, who: Key, why: &str) {
-        if who >= MEMORY {
+        if self.mutes() {
+        } else if who >= MEMORY {
             self.memory.drop_player(who, why);
         } else if let Some(h) = &self.host {
             h.drop_player(PlayerKey(who), why);
@@ -301,11 +324,23 @@ pub struct Remote {
     /// For each question and board of this game, in order: where in the game's journal it belongs. The person is only
     /// told how many there were (`n`): the place would tell them how often the others had something to decide.
     marks: Mutex<Vec<usize>>,
+    /// Where the marks are kept on disk, and this person's seat in the game.
+    kept: Mutex<Option<(Arc<GameLog>, usize)>>,
+    /// The end of the last game as they were told it, until the next one begins.
+    over: Mutex<Option<Vec<u8>>>,
 }
 
 impl Remote {
     pub fn new(key: Key, net: Arc<dyn Net>, ctl: Arc<Ctl>) -> Self {
-        Self { key: AtomicU64::new(key), net, ctl, last: Mutex::new(None), marks: Mutex::default() }
+        Self {
+            key: AtomicU64::new(key),
+            net,
+            ctl,
+            last: Mutex::new(None),
+            marks: Mutex::default(),
+            kept: Mutex::default(),
+            over: Mutex::default(),
+        }
     }
 
     /// The person comes back on another connection: what is sent from now on goes there.
@@ -340,7 +375,36 @@ impl Remote {
         if let Ok(mut l) = self.last.lock() {
             *l = None;
         }
+        self.keep_marks(None, Vec::new());
+        if let Ok(mut o) = self.over.lock() {
+            *o = None;
+        }
         self.marks();
+    }
+
+    /// The marks of the game that begins, or is brought back with `marks`, are kept in `log` as this seat's.
+    pub(super) fn keep_marks(&self, log: Option<(Arc<GameLog>, usize)>, marks: Vec<usize>) {
+        if let Ok(mut m) = self.marks.lock() {
+            *m = marks;
+        }
+        if let Ok(mut k) = self.kept.lock() {
+            *k = log;
+        }
+    }
+
+    /// The end of the last game, if that is the last thing of a game that they were told.
+    pub(super) fn ending(&self) -> Option<Vec<u8>> {
+        self.over.lock().ok().and_then(|o| o.clone())
+    }
+
+    /// The same for a room that was brought back: it goes to them when they are back.
+    pub(super) fn keep_ending(&self, bytes: Vec<u8>) {
+        if let Ok(mut l) = self.last.lock() {
+            *l = Some(bytes.clone());
+        }
+        if let Ok(mut o) = self.over.lock() {
+            *o = Some(bytes);
+        }
     }
 
     /// Where the questions and boards of this game belong, which are forgotten here.
@@ -355,6 +419,12 @@ impl Remote {
         {
             o.insert("n".into(), marks.len().into());
             marks.push(at as usize);
+            // on disk before it goes out; `marks` is held, so that they are written in their order
+            if let Ok(kept) = self.kept.lock()
+                && let Some((log, seat)) = &*kept
+            {
+                log.mark(*seat, at as usize);
+            }
         }
         message
     }
@@ -389,7 +459,16 @@ impl Line for Remote {
 
     fn over(&self, over: Over) {
         let over = serde_json::json!({ "text": over.text, "won": over.won, "view": over.view, "match": over.score });
-        self.keep(&ToClient::Over { over });
+        let message = ToClient::Over { over };
+        if let Ok(mut o) = self.over.lock() {
+            *o = Some(proto::write(&message));
+        }
+        self.keep(&message);
+    }
+
+    fn asked_before(&self) -> u64 {
+        // every question left a mark, and boards did too
+        self.marks.lock().map_or(0, |m| m.len() as u64)
     }
 }
 

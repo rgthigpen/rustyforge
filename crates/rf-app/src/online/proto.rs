@@ -16,7 +16,7 @@ use crate::seat::Reply;
 use crate::setup::{Settings, StopSet};
 
 /// The version of these messages.
-pub const PROTOCOL: u32 = 9;
+pub const PROTOCOL: u32 = 10;
 
 /// A client may send this many messages that are not understood or not allowed; the next one drops it.
 pub const MOST_BAD: u32 = 36;
@@ -35,7 +35,22 @@ pub const MOST_MESSAGE: usize = MOST_DECK + 1024;
 pub enum ToHost {
     /// The first message of everybody: who they are, if they were here before. With the token that the host gave them
     /// (`Welcome`) they get their seat back on the new connection; any other token is a new arrival.
-    Hello { token: Option<String> },
+    Hello {
+        token: Option<String>,
+        /// On a server's table: the token that who opened it was given. Whoever says it is the table's host.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        owner: Option<String>,
+        /// Sent by a program that comes back by itself after the host was restarted: if the token is not known, it is
+        /// told so and not seated as somebody new.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        again: bool,
+    },
+    /// On a server's table, from its owner: what the host's window does at a table of its own. Answered with
+    /// `Managed` and the same `seq`.
+    Manage { seq: u32, what: Manage },
+    /// On a server's table: take out somebody who has been away long enough (`SeatView::removable`), by the seat in
+    /// the `RoomView` that the sender was last sent. They forfeit. Answered with `Managed`, `seq` 0.
+    RemoveAway { seat: usize },
     /// The deck for the match, as the text of a `.dck` file. The host reads it, checks it against the game's kind and
     /// format, and answers with `Verdict`. A new one replaces the old and makes the person not ready. Only in the lobby:
     /// during a match it is ignored.
@@ -131,6 +146,58 @@ pub enum ToClient {
     Proof { proof: Box<Proof>, last: bool },
     /// The draft or sealed event, as this person may see it.
     Event { event: Box<event_msg::State> },
+    /// What became of a `Manage` or `RemoveAway`: done, or why not in a sentence.
+    Managed { seq: u32, error: Option<String> },
+}
+
+/// What the owner of a server's table may do to it. Seats are those of the `RoomView`, but where it says otherwise.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum Manage {
+    /// `duel`, `commander`, ... (`formats::Kind::key`).
+    Kind {
+        kind: String,
+    },
+    Format {
+        format: String,
+    },
+    Planechase {
+        on: bool,
+    },
+    Communal {
+        on: bool,
+    },
+    Games {
+        games: u32,
+    },
+    /// The seat waits for somebody.
+    Open {
+        seat: usize,
+    },
+    /// The seat stays empty.
+    Nobody {
+        seat: usize,
+    },
+    /// A computer sits there, with this AI (`setup::AIS`) and this deck (the text of a `.dck` file) or one made when
+    /// the game begins.
+    Computer {
+        seat: usize,
+        ai: String,
+        deck: Option<String>,
+    },
+    /// Takes the person in this seat out, in the lobby only.
+    Remove {
+        seat: usize,
+    },
+    Start,
+    /// Seconds for a pick of the draft that is about to start (`event::PICK_TIMES`).
+    PickTime {
+        seconds: u64,
+    },
+    /// Takes somebody who has been away long enough out of the event, by their seat of the event's table.
+    RemoveFromEvent {
+        seat: usize,
+    },
 }
 
 /// The words of `Gone`.
@@ -230,6 +297,12 @@ pub struct RoomView {
     /// A room that drafts or plays sealed: what is opened, the time for a pick, and whether it has begun.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limited: Option<LimitedRoom>,
+    /// A table of a server: nobody at it can remove anybody during a match, but who has been away too long.
+    #[serde(default)]
+    pub server: bool,
+    /// Whether the person this is sent to owns that table (`ToHost::Manage`).
+    #[serde(default)]
+    pub yours: bool,
 }
 
 /// What the room of a draft or sealed event says of it.
@@ -261,6 +334,13 @@ pub struct SeatView {
     pub ai: Option<String>,
     /// The card whose art is the seat's picture; empty for none.
     pub avatar: String,
+    /// On a server's table: for how many seconds they had been away when this was sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub away_for: Option<u64>,
+    /// On a server's table: whether the person this is sent to may take them out now (`ToHost::RemoveAway`). The
+    /// room is sent again when this changes.
+    #[serde(default)]
+    pub removable: bool,
 }
 
 /// One match of a room that plays several, as everybody in the room may know it.

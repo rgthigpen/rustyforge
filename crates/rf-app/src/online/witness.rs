@@ -125,6 +125,8 @@ pub struct Witness {
     room: Option<RoomView>,
     /// By the number of the deal.
     games: HashMap<u32, Seen>,
+    /// The deals that were given to be checked: a host that was started again may send their records again.
+    done: HashSet<u32>,
     /// The deal of the game that is played.
     now: Option<u32>,
     proofs: Vec<Proof>,
@@ -361,13 +363,20 @@ impl Witness {
             return None;
         }
         self.due = None;
-        let proofs = std::mem::take(&mut self.proofs);
+        let mut proofs = std::mem::take(&mut self.proofs);
+        let had = !proofs.is_empty();
+        proofs.retain(|p| !self.done.contains(&p.deal) || self.games.contains_key(&p.deal));
+        // nothing but what was checked before
+        if had && proofs.is_empty() {
+            return None;
+        }
         let newest = proofs.iter().map(|p| p.deal).max();
         // a game that was begun since then is not of this match
         let of = |deal: u32| late && !last || newest.is_some_and(|n| deal <= n);
         let (games, rest) = std::mem::take(&mut self.games).into_iter().partition(|(deal, _)| of(*deal));
         self.games = rest;
         let games: HashMap<u32, Seen> = games;
+        self.done.extend(games.keys().copied().chain(proofs.iter().map(|p| p.deal)));
         // deals whose shuffle the host knew and that were not played
         let dropped = games.values().filter(|g| g.seals.is_some() && g.shown.is_empty() && g.over.is_none()).count();
         Some(Case { proofs, games, dropped, lost: self.lost })

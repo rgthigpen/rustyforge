@@ -34,6 +34,8 @@ use crate::limited::pods::{self, PodRound};
 use crate::limited::products::{PackSource, Product};
 use crate::limited::rounds::{self, ROUNDS, Round};
 
+pub(super) mod saved;
+
 /// The time that a pick has beyond its limit, for the way to the person and back.
 const GRACE: Duration = Duration::from_secs(1);
 /// The times a host can choose for a pick, in seconds; 0 is no limit.
@@ -773,8 +775,13 @@ impl Room {
 
     /// The host takes the person in this seat of the event out of it.
     pub fn remove_event_person(&mut self, seat: usize) -> Result<(), String> {
-        let room_seat = self.event.as_ref().and_then(|e| e.order.get(seat)).copied().ok_or("Nobody sits there.")?;
+        let room_seat = self.event_room_seat(seat).ok_or("Nobody sits there.")?;
         self.remove_person(room_seat)
+    }
+
+    /// The room's seat of this seat of the event.
+    pub(super) fn event_room_seat(&self, seat: usize) -> Option<usize> {
+        self.event.as_ref()?.order.get(seat).copied()
     }
 
     /// The event's seat of this person.
@@ -854,6 +861,9 @@ impl Room {
             if plans.is_empty() {
                 continue;
             }
+            // Nothing is written down while the round is only half begun: a program that is killed now comes back to
+            // before it. Its matches have their numbers, and the event knows them, only when all have begun.
+            self.starting_round = true;
             // they hear of the round before its first question comes
             self.event_tell();
             match self.start_matches(plans) {
@@ -869,6 +879,7 @@ impl Room {
                     }
                 }
             }
+            self.starting_round = false;
         }
         self.event_tell();
     }
@@ -881,6 +892,7 @@ impl Room {
         let host = self.host;
         let spy = self.cfg.spy.clone();
         let Some(ev) = self.event.as_mut().filter(|e| e.begun()) else { return };
+        let mut news = Vec::new();
         for (key, p) in &self.people {
             let Some(seat) = p.seat.and_then(|s| ev.order.iter().position(|o| *o == s)) else { continue };
             if p.leaving || p.away || ev.seats[seat].left {
@@ -893,10 +905,20 @@ impl Room {
                 continue;
             }
             ev.seats[seat].told = Some(same);
-            if let Some(spy) = &spy {
-                spy.event(seat, &ev.truth(seat), &state);
+            let truth = spy.as_ref().map(|_| ev.truth(seat));
+            news.push((Arc::clone(&p.line), seat, truth, state));
+        }
+        if news.is_empty() {
+            return;
+        }
+        // on disk before anybody hears it: a program that is killed comes back no further behind than they have seen
+        self.touch();
+        self.keep(false);
+        for (line, seat, truth, state) in news {
+            if let (Some(spy), Some(truth)) = (&spy, truth) {
+                spy.event(seat, &truth, &state);
             }
-            p.line.tell(&ToClient::Event { event: Box::new(state) });
+            line.tell(&ToClient::Event { event: Box::new(state) });
         }
     }
 

@@ -172,6 +172,16 @@ pub fn play(world: &World, plan: Plan) -> Result<Option<Finished>, String> {
 
 /// [`play`], for a game that others than its players can watch from `gallery`. Only for a game over the internet.
 pub fn play_watched(world: &World, plan: Plan, gallery: Option<Arc<Gallery>>) -> Result<Option<Finished>, String> {
+    play_recorded(world, plan, gallery, Arc::default())
+}
+
+/// [`play_watched`] with its journal given: one that is kept on disk, or that of a game that is brought back.
+pub fn play_recorded(
+    world: &World,
+    plan: Plan,
+    gallery: Option<Arc<Gallery>>,
+    undo: Arc<Undo>,
+) -> Result<Option<Finished>, String> {
     let Plan { kind, entries, seed, online, planning, planechase, live, stop, spy, key, mulligan, puzzle } = plan;
     let players: Vec<(String, Deck)> = entries.iter().map(|e| (e.name.clone(), e.deck.clone())).collect();
     // the same chance each time the game is begun anew to take an answer back (`crate::undo`): online a fresh key
@@ -200,7 +210,6 @@ pub fn play_watched(world: &World, plan: Plan, gallery: Option<Arc<Gallery>>) ->
         Some(o) => view::printed(&game, &o.printings),
         None => view::arts(&game, players.iter().map(|(_, d)| d)),
     };
-    let undo = Arc::new(Undo::default());
     let names: Vec<String> = entries.iter().map(|e| e.name.clone()).collect();
     let persons: Vec<Option<super::table::Seated>> = entries
         .iter()

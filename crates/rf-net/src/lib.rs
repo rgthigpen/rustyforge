@@ -27,11 +27,19 @@
 //!   session's secret replaces an old one that only looks alive.
 //! - The host accepts at most 8 connections that have not greeted yet, each for at most 10 s.
 //!
+//! A **server** (`server.rs`) is one endpoint with a lasting key that serves many doors: the desk, for who has the
+//! password, and any number of tables, each found by its code and each with sessions of its own. The joiner knows the
+//! server's public key from its `Address` and iroh authenticates it, so a table's code is not enough to pose as the
+//! server. ALPN `rustyforge/server/1`; the greeting names the door (the public half of a key made from the password or
+//! the code) and `proof` is signed with its secret half. Anything wrong costs two seconds and gets one and the same
+//! answer. At most 64 connections that have not greeted.
+//!
 //! Layers, from the bottom: `wire` (framing, greeting), `session` (numbers and resending, no
 //! I/O), `pump` (runs one connection of a session over any byte stream), `hostcore` and
 //! `clientcore` (the two sides of the protocol over any byte stream, tested in memory), `net`
 //! (iroh and the thread with its own runtime).
 
+mod address;
 mod clientcore;
 pub mod code;
 mod hostcore;
@@ -40,10 +48,13 @@ mod memtest;
 mod net;
 mod pump;
 pub mod relay;
+mod server;
 mod session;
 mod types;
 mod wire;
 
+pub use address::{Address, ServerId};
 pub use code::{Code, CodeError};
 pub use net::{Client, Host};
+pub use server::{ServerEndpoint, ServerOptions, wait_for_stop};
 pub use types::{ClientEvent, Error, HostEvent, Options, Path, PathKind, PlayerKey, RelayMode};

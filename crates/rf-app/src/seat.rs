@@ -34,6 +34,11 @@ pub trait Line: Send + Sync {
     fn away(&self, _away: Vec<usize>) {}
     /// Somebody asks to take an answer back (their name), or the asking is over (`None`). Only rooms on the internet.
     fn undo_asked(&self, _by: Option<String>) {}
+    /// The highest number that a question of this game may have had already: not 0 for a game that was brought back, so
+    /// that an old answer is taken for no new question.
+    fn asked_before(&self) -> u64 {
+        0
+    }
 }
 
 /// How a game ended, for one player.
@@ -198,6 +203,7 @@ enum Tried {
 impl Seat {
     pub fn new(w: Wiring) -> Self {
         let dump = std::env::var_os("RUSTYFORGE_DUMP").map(|dir| (dir.into(), 0));
+        let q = w.line.asked_before();
         Self {
             line: w.line,
             answers: w.answers,
@@ -205,7 +211,7 @@ impl Seat {
             me: w.me,
             table: w.table,
             ctl: w.ctl,
-            q: 0,
+            q,
             online: w.online,
             out: Vec::new(),
             refusal: None,

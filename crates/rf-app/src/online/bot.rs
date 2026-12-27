@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::client::{Client, Event};
 use super::net::Link;
-use super::proto::{Prefs, RoomView};
+use super::proto::{Manage, Prefs, RoomView};
 use super::robot::Brain;
 use super::witness::Checked;
 use crate::seat::Reply;
@@ -54,6 +54,10 @@ pub struct Options {
     pub cancels: bool,
     /// Checks each match when it is over (`Report::checked`), and waits for that before it leaves.
     pub world: Option<Arc<World>>,
+    /// Comes as the owner of a server's table, with the owner's token.
+    pub owner: Option<String>,
+    /// As the owner: once this many people are ready, the other seats stay empty and the match is started.
+    pub start_with: Option<usize>,
 }
 
 impl Options {
@@ -75,6 +79,8 @@ impl Options {
             stops_for_stack: false,
             cancels: false,
             world: None,
+            owner: None,
+            start_with: None,
         }
     }
 }
@@ -135,7 +141,8 @@ fn takes_back(ask: &Value, every: Option<u64>, answered: &mut u64) -> bool {
 /// Plays until the match is over, the bot is out of the room, or nothing comes for `patience`.
 pub fn run(link: Arc<dyn Link>, mut o: Options) -> Report {
     let (tx, rx) = mpsc::channel::<(Event, usize)>();
-    let Some(client) = Client::start_checking(Arc::clone(&link), None, o.world.clone(), move |ev, n| {
+    let owner = o.owner.clone();
+    let Some(client) = Client::start_owning(Arc::clone(&link), None, owner, o.world.clone(), move |ev, n| {
         let _ = tx.send((ev, n));
     }) else {
         return Report { ended: "no link".into(), ..Report::default() };
@@ -225,6 +232,17 @@ pub fn run(link: Arc<dyn Link>, mut o: Options) -> Report {
                 }
             }
             Event::Room(room) => {
+                if let Some(n) = o.start_with
+                    && room.yours
+                    && room.phase == "lobby"
+                    && room.seats.iter().filter(|s| s.who == "person" && s.ready).count() >= n
+                {
+                    o.start_with = None;
+                    for (seat, _) in room.seats.iter().enumerate().filter(|(_, s)| s.who == "open") {
+                        client.manage(Manage::Nobody { seat });
+                    }
+                    client.manage(Manage::Start);
+                }
                 let mine = room.you.and_then(|i| room.seats.get(i));
                 let ready_again =
                     matches!(room.phase.as_str(), "between" | "lobby") && mine.is_some_and(|s| !s.ready && s.deck_ok);
@@ -279,6 +297,12 @@ pub fn run(link: Arc<dyn Link>, mut o: Options) -> Report {
             Event::Matches(_) | Event::Spectating { .. } | Event::Spectated(_) | Event::Audience(_) => {}
             Event::Limited(_) | Event::Yours { .. } => {}
             Event::Checked(c) => report.checked.push(c),
+            Event::Managed { error, .. } => {
+                if let Some(e) = error {
+                    report.ended = format!("refused: {e}");
+                    break;
+                }
+            }
         }
     }
     // the check comes after the end of the match, which may be the end of the room
@@ -318,6 +342,7 @@ fn describe(ev: &Event) -> String {
         Event::Audience(n) => json!({ "audience": n }).to_string(),
         Event::Limited(s) => json!({ "event": s }).to_string(),
         Event::Checked(c) => format!("{c:?}"),
+        Event::Managed { seq, error } => json!({ "managed": { "seq": seq, "error": error } }).to_string(),
     }
 }
 

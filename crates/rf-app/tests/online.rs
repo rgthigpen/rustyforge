@@ -438,7 +438,7 @@ fn a_seated_person_cannot_take_another_seat_with_its_token() {
     assert_ne!(ta, tb);
     assert_eq!(ta.len(), 32);
     for _ in 0..3 {
-        bo.client.send(&ToHost::Hello { token: Some(ta.clone()) });
+        bo.client.send(&ToHost::Hello { token: Some(ta.clone()), owner: None, again: false });
     }
     std::thread::sleep(Duration::from_millis(300));
     // Ann was not touched

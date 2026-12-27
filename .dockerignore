@@ -1,0 +1,9 @@
+# What docker/Dockerfile does not need. Nothing that build.rs hashes may be left out: the server's version would no
+# longer be that of the released app.
+.git
+.claude
+target
+ship
+parity-out
+**/.DS_Store
+crates/rf-app/gen

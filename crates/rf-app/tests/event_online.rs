@@ -701,6 +701,24 @@ fn a_commander_draft_of_six_plays_at_tables() {
     };
     let setup = Setup { product: &product, people: 5, computers: 1, packs: 0, seed: 5, ..Setup::default() };
     let mut party = Party::start(&setup);
+    // Once their match has begun nothing is said about a deck for the first one, whose answers in the game go on: so
+    // they are never ready for the second round before the test says it, and it cannot begin while their deck is changed.
+    // Their match is over when they have heard of it: the server has it before they do, and somebody who has not heard
+    // looks done with a match that is still to come.
+    party.go(600, "their match", |p| p.robots[0].state().is_some_and(|s| event_client::playing(&s)));
+    let done = |p: &Party| {
+        let s = p.robots[0].now();
+        !s.table.pods.is_empty() && !event_client::playing(&s)
+    };
+    let end = Instant::now() + Duration::from_secs(600);
+    while !done(&party) {
+        assert!(Instant::now() < end, "never: their own game; {:#?}", party.summary());
+        for r in &mut party.robots[1..] {
+            r.act();
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    party.robots[0].holds(true);
     party.go(600, "the first round", |p| p.played() == 1);
     // people sit together as far as the tables allow
     let (_, pods) = party.server.lock().event_rounds();
@@ -709,13 +727,12 @@ fn a_commander_draft_of_six_plays_at_tables() {
     assert_eq!(sizes, [3, 2]);
     // a commander that is changed for the next round is nobody else's to know before it begins
     let you = party.robots[0].me();
-    party.go(600, "their own game", |p| !event_client::playing(&p.robots[0].now()));
-    party.robots[0].holds(true);
     let named = |cards: &[Card]| cards.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
     let old = named(&party.robots[0].now().deck_commanders);
     let pool = party.robots[0].now().pool;
     let r = &party.robots[0];
     let id = r.id();
+    let mut tried = Vec::new();
     let changed = base.limited.commander_choices(&pool).leaders.iter().any(|other| {
         if old.contains(&other.card.name) {
             return false;
@@ -725,10 +742,18 @@ fn a_commander_draft_of_six_plays_at_tables() {
         let led: rf_app::builder::Draft = serde_json::from_value(led).expect("a deck");
         r.screens(|x| x.save_deck(&id, &led)).expect("saved");
         r.screens(|x| x.build(&id)).expect("the deck");
-        named(&r.now().deck_commanders) != old
+        let s = r.now();
+        let got = named(&s.deck_commanders);
+        tried.push(format!(
+            "{}: asked {:?}, got {got:?}, refused {:?}, playing {}",
+            other.card.name,
+            led.commander,
+            s.refused,
+            event_client::playing(&s)
+        ));
+        got != old
     });
-    let leaders: Vec<_> = base.limited.commander_choices(&pool).leaders.iter().map(|l| l.card.name.clone()).collect();
-    assert!(changed, "a pool of three packs has another commander: {leaders:?} beside {old:?}");
+    assert!(changed, "a pool of three packs has another commander beside {old:?}: {tried:#?}");
     let new = named(&party.robots[0].now().deck_commanders);
     std::thread::sleep(Duration::from_millis(600));
     for r in &party.robots {

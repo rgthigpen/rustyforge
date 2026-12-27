@@ -1,17 +1,20 @@
 //! The joiner's side: reads what the host sends and passes it on, and sends what the person does. The window of the app
 //! and the robot are both made on this.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use rf_net::ClientEvent;
+use std::net::SocketAddr;
+
+use rf_net::{Address, ClientEvent};
 use serde_json::Value;
 
+use super::desk::{Ask, OpenTable, Says};
 use super::event_msg;
 use super::net::Link;
-use super::proto::{self, MatchView, Prefs, RoomView, ToClient, ToHost};
+use super::proto::{self, Manage, MatchView, Prefs, RoomView, ToClient, ToHost};
 use super::witness::{self, Checked, Witness};
 use crate::seat::Reply;
 use crate::stamp;
@@ -63,6 +66,11 @@ pub enum Event {
     Audience(u32),
     /// The draft or sealed event, as this person may see it.
     Limited(Box<event_msg::State>),
+    /// What became of what was asked of a server's table (`ToHost::Manage`, `RemoveAway`).
+    Managed {
+        seq: u32,
+        error: Option<String>,
+    },
     /// The games of a match that is over were played again here, and this is what came out.
     Checked(Checked),
     /// The connection is cut, and is being restored.
@@ -77,6 +85,8 @@ pub struct Client {
     link: Arc<dyn Link>,
     witness: Arc<Mutex<Witness>>,
     stopped: Arc<AtomicBool>,
+    /// The number of the next `Manage`.
+    managed: AtomicU32,
 }
 
 impl Client {
@@ -101,11 +111,22 @@ impl Client {
         link: Arc<dyn Link>,
         token: Option<String>,
         world: Option<Arc<World>>,
+        sink: impl FnMut(Event, usize) + Send + 'static,
+    ) -> Option<Self> {
+        Self::start_owning(link, token, None, world, sink)
+    }
+
+    /// As `start_checking`, for who opened a table of a server: `owner` is the token that the server gave for it.
+    pub fn start_owning(
+        link: Arc<dyn Link>,
+        token: Option<String>,
+        owner: Option<String>,
+        world: Option<Arc<World>>,
         mut sink: impl FnMut(Event, usize) + Send + 'static,
     ) -> Option<Self> {
         let events = link.events()?;
         // the host seats nobody before they say who they are
-        if !link.send(&proto::write(&ToHost::Hello { token })) {
+        if !link.send(&proto::write(&ToHost::Hello { token, owner: owner.clone(), again: false })) {
             return None;
         }
         let stopped = Arc::new(AtomicBool::new(false));
@@ -115,11 +136,12 @@ impl Client {
             stop: Arc::clone(&stopped),
             witness: Arc::clone(&witness),
             world,
+            owner,
             checks: mpsc::channel(),
             running: 0,
         };
         std::thread::Builder::new().name("client".into()).spawn(move || reader.read(&events, &mut sink)).ok()?;
-        Some(Self { link, witness, stopped })
+        Some(Self { link, witness, stopped, managed: AtomicU32::new(1) })
     }
 
     pub fn send(&self, message: &ToHost) -> bool {
@@ -128,6 +150,17 @@ impl Client {
             w.says(message);
         }
         self.link.send(&proto::write(message))
+    }
+
+    /// Asks something of a server's table that this person owns; the answer (`Event::Managed`) has the number.
+    pub fn manage(&self, what: Manage) -> Option<u32> {
+        let seq = self.managed.fetch_add(1, Ordering::SeqCst);
+        self.send(&ToHost::Manage { seq, what }).then_some(seq)
+    }
+
+    /// Takes out somebody who has been away long enough, by their seat in the room as it was last told.
+    pub fn remove_away(&self, seat: usize) -> bool {
+        self.send(&ToHost::RemoveAway { seat })
     }
 
     pub fn deck(&self, text: &str) -> bool {
@@ -198,6 +231,8 @@ struct Reader {
     stop: Arc<AtomicBool>,
     witness: Arc<Mutex<Witness>>,
     world: Option<Arc<World>>,
+    /// The owner's token of a server's table.
+    owner: Option<String>,
     checks: (Sender<Checked>, Receiver<Checked>),
     /// Checks that go on.
     running: usize,
@@ -261,6 +296,12 @@ impl Reader {
                     if let ToClient::Proof { last: true, .. } = &message {
                         self.check(true);
                     }
+                    if let ToClient::Welcome { token, .. } = &message {
+                        // if the host is restarted, this is what gets the seat back
+                        let hello =
+                            ToHost::Hello { token: Some(token.clone()), owner: self.owner.clone(), again: true };
+                        self.link.opening(&proto::write(&hello));
+                    }
                     if only {
                         continue;
                     }
@@ -281,6 +322,7 @@ impl Reader {
                         ToClient::Spectated { spectated } => Event::Spectated(spectated),
                         ToClient::Audience { n } => Event::Audience(n),
                         ToClient::Event { event } => Event::Limited(event),
+                        ToClient::Managed { seq, error } => Event::Managed { seq, error },
                         ToClient::Deal { .. } | ToClient::Seals { .. } | ToClient::Proof { .. } => continue,
                     }
                 }
@@ -301,7 +343,8 @@ impl Reader {
 pub fn join_words(e: &rf_net::Error) -> String {
     use rf_net::Error;
     match e {
-        Error::BadCode(_) | Error::NobodyHosting => "No table has that code",
+        Error::BadCode(_) | Error::NobodyHosting | Error::Denied => "No table has that code",
+        Error::BadAddress => "That is not a whole address",
         Error::Full => "The table is full",
         Error::OtherProtocol => "You play a newer version",
         Error::OtherVersion { host, you } => stamp::difference(host, you),
@@ -311,17 +354,103 @@ pub fn join_words(e: &rf_net::Error) -> String {
     .to_owned()
 }
 
-/// Joins a room on the internet by its code, as `name`, if the host has the same `version` (`crate::stamp::version`). Blocks while it connects: not for a window's own thread.
-pub fn dial(code: &str, name: &str, version: String) -> Result<Arc<dyn Link>, String> {
-    let code = code.parse::<rf_net::Code>().map_err(|e| join_words(&rf_net::Error::BadCode(e)))?;
-    let opts = rf_net::Options {
+/// How a server is reached. The default is how players do; tests and a network without relays give addresses.
+#[derive(Clone, Debug)]
+pub struct Reach {
+    pub relay: rf_net::RelayMode,
+    /// The public lookup of addresses.
+    pub lookup: bool,
+    /// Addresses to try besides what the lookup finds.
+    pub direct: Vec<SocketAddr>,
+}
+
+impl Default for Reach {
+    fn default() -> Self {
+        Reach { relay: rf_net::RelayMode::Default, lookup: true, direct: Vec::new() }
+    }
+}
+
+fn options(name: &str, version: String, reach: &Reach) -> rf_net::Options {
+    rf_net::Options {
         version,
         name: name.to_owned(),
+        relay: reach.relay.clone(),
+        lookup: reach.lookup,
+        direct: reach.direct.clone(),
         connect_timeout: Duration::from_secs(12),
         ..rf_net::Options::default()
-    };
-    let client = rf_net::Client::join(&code, opts).map_err(|e| join_words(&e))?;
+    }
+}
+
+/// Joins a room on the internet by its code, or a table of a server by its address, as `name`, if the host has the same
+/// `version` (`crate::stamp::version`). Blocks while it connects: not for a window's own thread.
+pub fn dial(code: &str, name: &str, version: String) -> Result<Arc<dyn Link>, String> {
+    if Address::looks_like(code) {
+        return dial_table(code, name, version, &Reach::default());
+    }
+    let code = code.parse::<rf_net::Code>().map_err(|e| join_words(&rf_net::Error::BadCode(e)))?;
+    let client = rf_net::Client::join(&code, options(name, version, &Reach::default())).map_err(|e| join_words(&e))?;
     Ok(Arc::new(std::sync::Mutex::new(Some(client))))
+}
+
+/// As `join_words`, of a server: that it does not answer says nothing of its tables, which it keeps while it is stopped.
+fn server_words(e: rf_net::Error) -> String {
+    match e {
+        rf_net::Error::NobodyHosting => "No server answers there".to_owned(),
+        e => join_words(&e),
+    }
+}
+
+/// Joins a table of a server by its address, which has the table's code in it.
+pub fn dial_table(address: &str, name: &str, version: String, reach: &Reach) -> Result<Arc<dyn Link>, String> {
+    let address: Address = address.parse().map_err(|e| join_words(&e))?;
+    let code = address.code.ok_or("That address names no table")?;
+    let client =
+        rf_net::Client::join_table(address.server, &code, options(name, version, reach)).map_err(server_words)?;
+    Ok(Arc::new(std::sync::Mutex::new(Some(client))))
+}
+
+/// A table that was opened on a server.
+pub struct Opened {
+    /// The table's address, to join by and to give to the others.
+    pub table: String,
+    /// Secret: who says it with their first message is the table's host (`Client::start_owning`).
+    pub owner: String,
+}
+
+/// Asks a server, by its address and password, for a table. `Err` is a sentence for the screen.
+pub fn open_table(
+    address: &str,
+    password: &str,
+    version: String,
+    ask: OpenTable,
+    reach: &Reach,
+) -> Result<Opened, String> {
+    let address: Address = address.parse().map_err(|e| join_words(&e))?;
+    let desk =
+        rf_net::Client::join_desk(address.server, password, options("desk", version, reach)).map_err(|e| match e {
+            rf_net::Error::Denied => "Wrong password".to_owned(),
+            e => server_words(e),
+        })?;
+    desk.send(&proto::write(&Ask::Open(ask))).map_err(|e| join_words(&e))?;
+    let end = std::time::Instant::now() + Duration::from_secs(60);
+    while std::time::Instant::now() < end {
+        match desk.next(Duration::from_millis(200)) {
+            Some(ClientEvent::Message(bytes)) => {
+                return match serde_json::from_slice::<Says>(&bytes) {
+                    Ok(Says::Opened { code, owner }) => {
+                        let code = code.parse().map_err(|_| "No connection")?;
+                        Ok(Opened { table: address.table(code).to_string(), owner })
+                    }
+                    Ok(Says::No { why }) => Err(why),
+                    Err(_) => Err("You play a newer version".into()),
+                };
+            }
+            Some(ClientEvent::Closed(why)) => return Err(why),
+            _ => {}
+        }
+    }
+    Err("The server did not answer".into())
 }
 
 /// How many more connections than seats the net layer takes: somebody who comes back while their old connection still

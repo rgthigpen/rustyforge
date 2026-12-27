@@ -11,6 +11,7 @@
 //!   person's app makes of that.
 //! - `deal`: the shuffle that everybody has a part in, and the record that the host gives out after a match.
 //! - `witness`: plays such a record again on the computer of each player, and compares it with what they saw.
+//! - `server`: many tables in one program that nobody who plays runs; `desk` what is said to open one.
 //! - `net`: the ways messages travel (rf-net, or memory for tests), and the line of a person on the other end.
 //! - `client`: the joiner's side.
 //! - `rejoin`: the file that lets the app go back to a table after it was closed.
@@ -22,6 +23,7 @@ pub mod bot;
 pub mod chance;
 pub mod client;
 pub mod deal;
+pub mod desk;
 pub mod event;
 pub mod event_client;
 pub mod event_msg;
@@ -33,6 +35,8 @@ pub mod rejoin;
 pub mod robot;
 pub mod room;
 pub mod runner;
+pub mod save;
+pub mod server;
 pub mod table;
 pub mod witness;
 pub mod yours;

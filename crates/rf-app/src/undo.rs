@@ -9,12 +9,14 @@
 //! no card whose face they could not see before can be seen now, and nothing was left to chance. Further back the
 //! others have to agree, which is only asked in a room on the internet.
 
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use rf_engine::decide::{Refusal, Then};
 use rf_engine::{Agent, Choice, Decision, Game, PlayerId, Question};
 use serde_json::{Value, json};
 
+use crate::online::save::GameLog;
 use crate::online::table::Table;
 use crate::view;
 
@@ -151,6 +153,20 @@ struct Journal {
     back: Option<(PlayerId, usize)>,
     /// How often the game was begun anew.
     generation: u32,
+    /// The journal on disk, of a room that keeps its games (`online::save`).
+    sink: Option<Arc<GameLog>>,
+    /// Of a game that was brought back: the steps that were answered by hand, where an answer can be taken back to.
+    by_hand: HashSet<usize>,
+}
+
+impl Journal {
+    /// The next entry of the tape; on disk before the engine goes on with it.
+    fn push(&mut self, e: Entry, by_hand: bool) {
+        if let Some(sink) = &self.sink {
+            sink.entry(&e, by_hand);
+        }
+        self.tape.push(e);
+    }
 }
 
 /// What a person may do about their last answer.
@@ -171,6 +187,44 @@ pub struct Undo(Mutex<Journal>);
 impl Undo {
     fn journal(&self) -> MutexGuard<'_, Journal> {
         self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Writes down on disk what is told to the engine from now on (`online::save`).
+    pub(crate) fn keep_in(&self, sink: Arc<GameLog>) {
+        self.journal().sink = Some(sink);
+    }
+
+    /// The journal of a game that is brought back: it is played again up to the end of what was written down, and goes
+    /// on from there. `tape` says of each entry whether it was answered by hand.
+    pub(crate) fn resumed(tape: Vec<(Entry, bool)>, sink: Arc<GameLog>) -> Self {
+        let mut j = Journal { sink: Some(sink), ..Journal::default() };
+        for (e, by_hand) in tape {
+            match &e {
+                Entry::Step(step) => {
+                    if by_hand {
+                        j.by_hand.insert(j.steps.len());
+                    }
+                    j.steps.push(step.clone());
+                }
+                Entry::Back(_, to) => {
+                    j.steps.truncate(*to);
+                    j.by_hand.retain(|i| i < to);
+                }
+            }
+            j.tape.push(e);
+        }
+        j.until = j.steps.len();
+        Self(Mutex::new(j))
+    }
+
+    /// The step that was just given again was an answer by hand: it can be taken back to as before.
+    fn replayed_point(&self, game: &Game, p: PlayerId) {
+        let mut j = self.journal();
+        let at = j.next.wrapping_sub(1);
+        if j.by_hand.contains(&at) && j.points.iter().all(|point| point.at != at) {
+            let (chance, log) = (game.rng.place(), game.log.as_ref().map_or(0, Vec::len));
+            j.points.push(Point { at, p, chance, known: view::known_to(game, p), log });
+        }
     }
 
     /// How often the game was begun anew: a seat forgets what it kept of the game before.
@@ -220,8 +274,9 @@ impl Undo {
         j.points.retain(|p| p.at < cut);
         (j.next, j.until, j.open) = (0, cut, None);
         j.generation += 1;
+        j.by_hand.retain(|i| *i < cut);
         let who = j.back.as_ref().map_or(NOBODY, |(p, _)| p.0);
-        j.tape.push(Entry::Back(who, cut));
+        j.push(Entry::Back(who, cut), false);
         Some(cut)
     }
 
@@ -267,7 +322,8 @@ impl Undo {
         let mut j = self.journal();
         // what comes after an answer that is taken back is never played
         if j.wanted.is_none() {
-            j.tape.push(Entry::Step(step.clone()));
+            let by_hand = matches!(step, Step::Decide { .. }) && j.points.last().is_some_and(|p| p.at == j.steps.len());
+            j.push(Entry::Step(step.clone()), by_hand);
             j.steps.push(step);
         }
     }
@@ -282,7 +338,8 @@ impl Undo {
         j.steps.truncate(next);
         j.points.retain(|p| p.at < next);
         j.until = next;
-        j.tape.push(Entry::Back(NOBODY, next));
+        j.by_hand.retain(|i| *i < next);
+        j.push(Entry::Back(NOBODY, next), false);
     }
 }
 
@@ -297,7 +354,10 @@ pub struct Kept {
 impl Agent for Kept {
     fn decide(&mut self, game: &Game, d: &Decision) -> Vec<usize> {
         match self.undo.replayed(game, &self.table) {
-            Some(Step::Decide { answer, .. }) => return answer,
+            Some(Step::Decide { answer, .. }) => {
+                self.undo.replayed_point(game, d.player);
+                return answer;
+            }
             Some(_) => self.undo.astray(),
             None => {}
         }

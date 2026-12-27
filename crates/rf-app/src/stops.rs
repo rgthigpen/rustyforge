@@ -46,7 +46,7 @@ pub fn step_of(phase: Phase) -> Option<usize> {
 
 /// The stops of every player of the game that is being played, by seat: they start from the settings (the player's
 /// set for the player, the opponents' set for everyone else) and are changed for this game only.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GameStops {
     pub players: Vec<StopSet>,
 }

@@ -55,6 +55,7 @@ fn hello(name: &str, resume: Option<(&str, u64)>) -> Hello {
         name: name.into(),
         resume: resume.map(|(s, r)| Resume { session: s.into(), received: r }),
         proof: BIND.to_vec(),
+        door: None,
     }
 }
 
@@ -651,5 +652,84 @@ async fn client_core_refusals_become_errors() {
         client.run(dial, tx, Duration::from_secs(5)).await;
         assert_eq!(rx.recv().unwrap(), Err(expect.clone()));
         assert!(!expect.to_string().is_empty());
+    }
+}
+
+/// A dial to whichever host is there now.
+fn dial_to(now: Arc<Mutex<Arc<HostCore>>>) -> Dial {
+    Box::new(move || {
+        let core = now.lock().unwrap().clone();
+        Box::pin(async move {
+            let (c, h) = duplex(64 * 1024);
+            tokio::spawn(async move {
+                let u = core.enter().unwrap();
+                let (r, w) = tokio::io::split(h);
+                let who = Who { binding: BIND, peer: b"client", path: Arc::new(|| None) };
+                core.serve(u, Instant::now() + Duration::from_secs(5), r, w, who).await;
+            });
+            let (r, w) = tokio::io::split(c);
+            Ok(Dialed {
+                r: Box::new(r),
+                w: Box::new(w),
+                binding: BIND.to_vec(),
+                path: Arc::new(|| None),
+                close: Box::new(|_| Box::pin(async {})),
+            })
+        })
+    })
+}
+
+fn next<T>(rx: &Receiver<T>) -> T {
+    rx.recv_timeout(Duration::from_secs(5)).expect("an event")
+}
+
+/// A host that was started again does not know the client. With an opening message the client comes in anew and says
+/// that first; without one that is the end, as before. A host that never comes back to know it ends it too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restarted_host_is_joined_anew() {
+    for (opening, rejoin_for) in [(true, 5000), (false, 5000), (true, 200)] {
+        let (first, first_rx) = host(4);
+        let (second, second_rx) = if rejoin_for < 1000 { host(0) } else { host(4) };
+        let now = Arc::new(Mutex::new(first.clone()));
+        let (ctx, crx) = mpsc::channel();
+        let client =
+            ClientCore::new("ann".into(), "v1".into(), Box::new(|b| b.to_vec()), Duration::from_millis(5), ctx);
+        let client = Arc::new(client.rejoining_for(Duration::from_millis(rejoin_for)));
+        let (tx, ready) = mpsc::channel();
+        let running = {
+            let (client, dial) = (client.clone(), dial_to(now.clone()));
+            tokio::spawn(async move { client.run(dial, tx, Duration::from_secs(5)).await })
+        };
+        tokio::task::block_in_place(|| {
+            next(&ready).unwrap();
+            if opening {
+                client.set_opening(Some(b"it is me".to_vec()));
+            }
+            client.send(b"before".to_vec()).unwrap();
+            assert!(matches!(next(&first_rx), HostEvent::Joined { .. }));
+            assert!(matches!(next(&first_rx), HostEvent::Message { .. }));
+            // the first host is gone without a goodbye; the second knows no session
+            *now.lock().unwrap() = second.clone();
+            first.cut(PlayerKey(1));
+            assert_eq!(next(&crx), ClientEvent::Away);
+            if !opening {
+                assert_eq!(next(&crx), ClientEvent::Closed(Error::UnknownSession.to_string()));
+            } else if rejoin_for < 1000 {
+                // (the second host has no room, which says so: that ends it at once)
+                assert!(matches!(next(&crx), ClientEvent::Closed(_)));
+            } else {
+                assert_eq!(next(&crx), ClientEvent::Back);
+                client.send(b"after".to_vec()).unwrap();
+                assert!(matches!(next(&second_rx), HostEvent::Joined { .. }));
+                for want in [&b"it is me"[..], b"after"] {
+                    let got = next(&second_rx);
+                    assert!(matches!(&got, HostEvent::Message { bytes, .. } if bytes == want), "{got:?}");
+                }
+                second.send(PlayerKey(1), b"hello again".to_vec()).unwrap();
+                assert_eq!(next(&crx), ClientEvent::Message(b"hello again".to_vec()));
+            }
+        });
+        client.leave("done");
+        let _ = tokio::time::timeout(Duration::from_secs(5), running).await;
     }
 }
