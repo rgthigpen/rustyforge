@@ -1,5 +1,6 @@
 //! Puzzles, made up for these tests: how a position is set up from a file, and when the goal wins or loses.
 
+#[allow(dead_code, reason = "shared with the other tests")]
 mod common;
 
 use common::{ME, YOU, library};
@@ -156,7 +157,10 @@ fn putting_the_marked_permanent_onto_the_battlefield_solves_it() {
 
 #[test]
 fn what_cannot_be_honoured_is_said() {
-    let read = |state: &str| Puzzle::parse(&file("Win", 1, state)).err().expect("not read");
+    let read = |state: &str| {
+        let Err(why) = Puzzle::parse(&file("Win", 1, state)) else { panic!("{state} was read") };
+        why
+    };
     assert_eq!(read("activephase=MAIN1\nhumanmood=glum\n"), "state key humanmood");
     assert_eq!(read("activephase=MAIN1\nhumanhand=Shock|Shiny\n"), "card option Shiny");
 }
