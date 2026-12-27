@@ -47,7 +47,8 @@ pub fn run(res: &Path, java: Option<&str>, name: Option<&str>) -> io::Result<Exi
         set_up += 1;
         let Some(java) = java else { continue };
         match std::fs::read_to_string(Path::new(java).join(format!("{id}.txt"))) {
-            Ok(theirs) => match difference(&theirs, &state) {
+            // a library that was shuffled while setting up is in no order that could be compared
+            Ok(theirs) => match difference(&shuffled(&text, &theirs), &shuffled(&text, &state)) {
                 None => same += 1,
                 Some(difference) => println!("{id}: differs from Java:\n{difference}"),
             },
@@ -69,6 +70,22 @@ fn set(library: &Library, puzzle: &Puzzle) -> Result<String, String> {
     puzzle.finish(&mut game, &mut agents, &opening).map_err(|e| format!("the game stopped: {e:?}"))?;
     game.check()?;
     Ok(describe(&game))
+}
+
+/// With the libraries of a position that shuffles them put in the order of their names.
+fn shuffled(puzzle: &str, state: &str) -> String {
+    if !puzzle.contains("Shuffle") {
+        return state.to_owned();
+    }
+    let line = |line: &str| match line.strip_prefix("library ").and_then(|l| l.split_once(' ')) {
+        Some((player, cards)) => {
+            let mut cards: Vec<_> = cards.split('|').collect();
+            cards.sort_unstable();
+            format!("library {player} {}", cards.join("|"))
+        }
+        None => line.to_owned(),
+    };
+    state.lines().map(line).collect::<Vec<_>>().join("\n")
 }
 
 /// The lines that only Java has (`-`) and only this has (`+`).

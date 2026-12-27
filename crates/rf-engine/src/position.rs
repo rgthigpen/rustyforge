@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use rf_cards::CoreType;
-use rf_cards::ability::{Ability, AbilityKind as Kind, SVar};
+use rf_cards::ability::{Ability, AbilityKind as Kind, SVar, SVars};
 use rf_cards::compile::{Face as ScriptFace, compile};
 use rf_cards::mana::Colors;
 use rf_cards::script::{FaceSlot, RawCard};
@@ -205,7 +205,7 @@ impl Entry {
         } else if let Some(script) = first.strip_prefix("T:") {
             What::TokenScript(script.to_owned())
         } else {
-            What::Card(first.to_owned())
+            What::Card(spelled(first).to_owned())
         };
         let mut entry = Self { what, set: None, art: None, options: Vec::new() };
         for info in pieces {
@@ -213,7 +213,15 @@ impl Entry {
             let need = || value.ok_or_else(|| format!("card option {info}"));
             let option = match info.split_once(':').map_or(info, |(k, _)| k) {
                 "Set" => {
-                    entry.set = Some(need()?.to_owned());
+                    // some files have `Set|MM2`, which Java does not read either: only the picture is lost
+                    entry.set = value.map(str::to_owned).or_else(|| entry.set.take());
+                    continue;
+                }
+                // a set code on its own, as in `Shock|AER`
+                code if value.is_none()
+                    && code.len() <= 4
+                    && code.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()) =>
+                {
                     continue;
                 }
                 "Art" => {
@@ -284,6 +292,10 @@ impl State {
         };
         let mut phase_named = false;
         for line in lines.map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+            // a set code that was wrapped onto its own line, which Java does not read
+            if line.starts_with("|Set:") {
+                continue;
+            }
             let (key, value) = line.split_once('=').ok_or_else(|| format!("state line {line}"))?;
             let (key, value) = (key.trim().to_lowercase(), value.trim());
             match key.as_str() {
@@ -295,7 +307,13 @@ impl State {
                 }
                 "activephaseadvance" => state.advance = phase_of(value)?,
                 "removesummoningsickness" => state.remove_sickness = value.eq_ignore_ascii_case("true"),
-                _ => state.player_line(&key, value)?,
+                // the lines of abilities that cards name with `Ability:`
+                _ => match key.strip_prefix("ability") {
+                    Some(name) => {
+                        state.sides.iter_mut().for_each(|s| s.abilities.push((name.to_owned(), value.to_owned())));
+                    }
+                    None => state.player_line(&key, value)?,
+                },
             }
         }
         if !phase_named {
@@ -535,6 +553,16 @@ fn token_script(text: &str) -> Result<String, String> {
     Ok(script)
 }
 
+/// Names that the files spell wrong. Java's search for cards finds the first one without its accent; the second
+/// it does not find, and leaves the card out.
+fn spelled(name: &str) -> &str {
+    match name {
+        "Bartolome del Presidio" => "Bartolom\u{e9} del Presidio",
+        "Hematatite Talisman" => "Hematite Talisman",
+        _ => name,
+    }
+}
+
 /// The front of a card's script.
 fn front<'a>(library: &'a Library, name: &str) -> Result<&'a ScriptFace, String> {
     let entry = library.cards.get(name).ok_or_else(|| format!("unknown card {name}"))?;
@@ -565,7 +593,17 @@ fn line_effect(
         a.params.set("ValidTgts", what);
         a.targets = Some(rf_cards::filter::Filter::parse(what));
     }
-    let mut face = face.clone();
+    // Java's `resolve` lets nobody pay to stop it
+    a.params.remove("UnlessCost");
+    a.params.remove("UnlessPayer");
+    // the other targets of the card are none of this line's business, and would make `Targeted` ambiguous
+    let mut svars = SVars::default();
+    for (name, svar) in face.svars.iter() {
+        if !matches!(svar, SVar::Ability(other) if other.params.contains("ValidTgts") && !line.contains(name)) {
+            svars.insert(name, svar.clone());
+        }
+    }
+    let mut face = ScriptFace { abilities: Vec::new(), svars, ..face.clone() };
     face.svars.insert("PuzzleLine", SVar::Ability(a.clone()));
     let tokens = |name: &str| library.token(name);
     let lower = Lower { in_effect: true, ..Lower::new(&face, library.types(), &tokens) };
@@ -598,7 +636,7 @@ impl Puzzle {
         for (id, entry) in &made.cards {
             for option in &entry.options {
                 if let Opt::Script(script) = option {
-                    game.execute(io, *id, script, &made, game.card(*id).controller, false)?;
+                    game.execute(io, (*id, 0), script, &made, game.card(*id).controller, false)?;
                 }
             }
         }
@@ -658,6 +696,8 @@ impl Puzzle {
             game.cards.iter_mut().for_each(|c| c.settled = true);
         }
         game.state_actions(io)?;
+        // what the steps on the way set off goes on the stack before anybody gets priority
+        game.stack_triggers(io)?;
         for (p, side) in state.sides.iter().enumerate() {
             // some positions have a player at less than no life, which only counts from here on
             if let Some(life) = side.life.filter(|life| *life <= 0) {
@@ -792,6 +832,9 @@ impl Game {
             let (tokens, others): (Vec<_>, Vec<_>) = cards.iter().partition(|(id, _)| self.card(*id).token);
             for (id, entry) in &tokens {
                 self.put_there(*id, zone);
+                if entry.options.iter().any(|o| matches!(o, Opt::Transformed)) {
+                    self.show_face(*id, Face::Backside);
+                }
                 self.mark(*id, entry)?;
             }
             for (id, entry) in &others {
@@ -875,13 +918,32 @@ impl Game {
         }
         // an Aura is put on itself for now, and on what it enchants once everything is there
         let aura = self.card(id).rules.types.has_subtype("Aura");
+        // Java asks whether it is sick before it enters, which a card with haste is not, so `SummonSick` is lost
+        let hasty = self.has(id, Kw::Haste);
         let how = Arrival { controller: Some(p), attach_to: aura.then_some(id), face, ..Arrival::default() };
         self.move_cards_with(io, &[id], Zone::Battlefield, &how).map_err(halted)?;
-        if self.card(id).zone != Zone::Battlefield {
-            return Err(format!("{} did not enter the battlefield", self.name(id)));
+        match self.card(id).zone {
+            Zone::Battlefield => {}
+            // Java's mistake: a land that asks for another to be sacrificed goes to the graveyard when the file lists
+            // the other one after it. The file says where it is.
+            Zone::Graveyard => {
+                let owner = self.card(id).owner;
+                if let Some(list) = self.zone_list(owner, Zone::Graveyard) {
+                    list.retain(|c| *c != id);
+                }
+                self.put_there(id, Zone::Battlefield);
+            }
+            _ => return Err(format!("{} did not enter the battlefield", self.name(id))),
         }
-        self.card_mut(id).counters.clear();
-        self.mark(id, entry)
+        // whether it is tapped and what counters it has are the file's say, not that of what happens as it enters
+        let card = self.card_mut(id);
+        card.counters.clear();
+        card.tapped = false;
+        self.mark(id, entry)?;
+        if hasty {
+            self.card_mut(id).settled = true;
+        }
+        Ok(())
     }
 
     /// What the file says about a card that is where it belongs.
@@ -1063,7 +1125,7 @@ impl Game {
     fn execute(
         &mut self,
         io: Io<'_, '_>,
-        id: CardId,
+        (id, side): (CardId, usize),
         script: &str,
         made: &Made,
         by: PlayerId,
@@ -1078,7 +1140,13 @@ impl Game {
         let mut kind = AbilityKind::None;
         let effect = if let Ok(n) = script.parse::<usize>() {
             // the spell itself comes first, then what the script says it can do
-            let face = front(&library, &name)?;
+            // Java's mistake: the number of the adventure's spell is looked up in the front of the card, which has no
+            // such ability, and it stops with an error
+            let face = match side {
+                0 => front(&library, &name)?,
+                _ => library.cards.get(&name).and_then(|e| e.card.face(side)).ok_or_else(|| format!("{name} face"))?,
+            };
+            let n = if side == 0 { n } else { 0 };
             let spell = face.types.core.iter().any(|t| matches!(t, CoreType::Instant | CoreType::Sorcery));
             let at = if spell { Some(n) } else { n.checked_sub(1) };
             let abilities = face.abilities.iter().filter(|a| spell || a.kind != Kind::Spell);
@@ -1213,17 +1281,20 @@ impl Game {
             (name, target) = (n.trim(), Some(self.aimed(whom, made)?));
         }
         let name = name.replace('^', ":");
+        let mut other_face = 0;
         let id = if let Ok(n) = name.parse::<i32>() {
             made.id(n)?
         } else {
             let rules = self.library.find(&name).map_err(|e| format!("{e:?}"))?;
+            let back = self.library.cards.get(&name).and_then(|e| e.card.face(1));
+            other_face = usize::from(back.is_some_and(|f| f.name.eq_ignore_ascii_case(&name)));
             let zone = if stacked && script.is_none() { Zone::Stack } else { Zone::Nowhere };
             self.create(rules, by, zone, false)
         };
         if let Some(script) = script {
             // the player of the card is the one who does it
             let by = self.card(id).controller;
-            return self.execute(io, id, script, made, by, stacked);
+            return self.execute(io, (id, other_face), script, made, by, stacked);
         }
         let rules = Arc::clone(&self.card(id).rules);
         if rules.is(CoreType::Instant) || rules.is(CoreType::Sorcery) {
@@ -1382,7 +1453,8 @@ pub fn describe(game: &Game) -> String {
             sorted(c.remembered.iter().map(target).collect()),
             sorted(c.imprinted.iter().map(target).collect()),
             c.exiled_with.map_or_else(String::new, |o| name(o.id)),
-            c.merged.len(),
+            // Forge does not count the two halves of a melded card among the merged ones
+            if c.face == Face::Meld { 0 } else { c.merged.len() },
         ));
     }
     permanents.sort();
