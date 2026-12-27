@@ -272,6 +272,15 @@ fn does_not_make_itself_sacrifice_for_a_may() {
 }
 
 #[test]
+fn stops_repeating_when_its_library_is_empty() {
+    let mut p = Position::new();
+    let repeat = || Question::May("Repeat this".to_owned());
+    assert_eq!(ask(&p, repeat(), yes_no(), 1, 1), vec![YES]);
+    p.game.player_mut(ME).library.clear();
+    assert_eq!(ask(&p, repeat(), yes_no(), 1, 1), vec![NO]);
+}
+
+#[test]
 fn draws_up_to_what_the_library_holds_without_emptying_it() {
     let mut p = Position::new();
     p.game.player_mut(ME).library.truncate(3);

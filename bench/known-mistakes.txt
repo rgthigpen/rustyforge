@@ -13,6 +13,7 @@ does_not_cast_x_spells_for_nothing	section 4: X spells
 keeps_a_bolt_when_there_is_nothing_worth_it	no action only because it is possible
 sacrifices_its_worst_creature	section 1: sacrifices
 pays_a_cost_with_the_cheapest_cards	section 2: pays a cost with what is cheapest, whole
+stops_repeating_when_its_library_is_empty	an effect it may repeat: stops when its library is empty
 a_one_one_does_not_chump_a_big_attacker_at_high_life	combat play-outs: a 1/1 token blocks a bigger attacker at 18 life (decision log)
 a_one_one_does_not_chump_with_walls_at_home	combat play-outs: a 1/1 blocks a 4/4 at 18 life with a 0/3 at home (decision log)
 a_two_two_does_not_block_what_it_cannot_kill_at_high_life	combat play-outs: a 2/2 blocks a 2/4 at 20 life (decision log)

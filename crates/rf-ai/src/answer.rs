@@ -854,7 +854,9 @@ fn may(g: &Game, d: &Decision, text: &str) -> usize {
         || t.starts_with("change the targets")
         || t.starts_with("change whom")
         || t.contains("have ") && t.contains(" shuffle") && !t.contains(&g.player(me).name.to_lowercase())
-        || t.starts_with("tribute:");
+        || t.starts_with("tribute:")
+        // what is repeated as often as it likes would never end once its library is empty
+        || t.starts_with("repeat this") && g.player(me).library.is_empty();
     usize::from(no)
 }
 
