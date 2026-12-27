@@ -559,6 +559,7 @@ fn spelled(name: &str) -> &str {
     match name {
         "Bartolome del Presidio" => "Bartolom\u{e9} del Presidio",
         "Hematatite Talisman" => "Hematite Talisman",
+        "Lim-Dul's Cohort" => "Lim-D\u{fb}l's Cohort",
         _ => name,
     }
 }
@@ -587,8 +588,10 @@ fn line_effect(
     let Some(SVar::Ability(a)) = made.svars.get("PuzzleLine") else { return Err(format!("script {line}")) };
     let mut a: Ability = a.clone();
     // Java: `GameState.executeScript`, which takes out what the script says it is about to aim it elsewhere
-    if let Some(target) = targeted.filter(|_| a.params.contains("Defined")) {
+    // What would be chosen is aimed at the same way: Java leaves that choice to its AI, whatever the file says
+    if let Some(target) = targeted.filter(|_| a.params.contains("Defined") || a.params.contains("Choices")) {
         a.params.remove("Defined");
+        a.params.remove("Choices");
         let what = if matches!(target, Target::Player(_)) { "Player" } else { "Card" };
         a.params.set("ValidTgts", what);
         a.targets = Some(rf_cards::filter::Filter::parse(what));
@@ -691,13 +694,13 @@ impl Puzzle {
         game.unfreeze(io)?;
         if let Some(phase) = state.advance {
             game.advance_to(io, phase)?;
+            // what the steps on the way set off goes on the stack before anybody gets priority
+            game.stack_triggers(io)?;
         }
         if state.remove_sickness {
             game.cards.iter_mut().for_each(|c| c.settled = true);
         }
         game.state_actions(io)?;
-        // what the steps on the way set off goes on the stack before anybody gets priority
-        game.stack_triggers(io)?;
         for (p, side) in state.sides.iter().enumerate() {
             // some positions have a player at less than no life, which only counts from here on
             if let Some(life) = side.life.filter(|life| *life <= 0) {
@@ -1296,7 +1299,16 @@ impl Game {
             let by = self.card(id).controller;
             return self.execute(io, (id, other_face), script, made, by, stacked);
         }
+        // the back of a card is named: its spell is used, and the card goes nowhere
+        if other_face != 0 {
+            let script = spell.split_once("->").map_or_else(|| "0".to_owned(), |(_, whom)| format!("0->{whom}"));
+            return self.execute(io, (id, other_face), &script, made, by, stacked);
+        }
         let rules = Arc::clone(&self.card(id).rules);
+        // an Aura with nothing named to enchant does nothing
+        if rules.types.has_subtype("Aura") && target.is_none() {
+            return Ok(());
+        }
         if rules.is(CoreType::Instant) || rules.is(CoreType::Sorcery) {
             let effect = rules.spell.clone().ok_or_else(|| format!("{name} has no spell"))?;
             return self.run_aimed_at(io, id, &effect, by, AbilityKind::Spell, target, stacked);
@@ -1403,8 +1415,10 @@ pub fn describe(game: &Game) -> String {
                 if c.face.is_down() {
                     said = "(down)".to_owned();
                 }
-                if let Some(with) = c.exiled_with.filter(|_| zone == "exile") {
-                    said += &format!("<{}", name(with.id));
+                // a card that is on an adventure counts as exiled with itself
+                let with = c.exiled_with.map(|o| name(o.id)).or_else(|| c.adventurer.map(|_| name(*id)));
+                if let Some(with) = with.filter(|_| zone == "exile") {
+                    said += &format!("<{with}");
                 }
                 said
             });
