@@ -15,6 +15,7 @@ use rf_app::seat::{Answer, Ctl, Line, Over, Reply};
 use rf_app::setup::Settings;
 use rf_app::stops::GameStops;
 use rf_engine::position::Puzzle;
+use rf_engine::rules::Phase;
 use serde_json::Value;
 
 /// Made up for this test.
@@ -129,4 +130,20 @@ fn the_puzzles_are_listed_in_their_groups() {
             assert!(listed.json()["name"].as_str().is_some_and(|n| !n.is_empty()));
         }
     }
+}
+
+#[test]
+fn a_puzzle_asks_first_in_the_step_it_is_about() {
+    let first = |state: &str| {
+        let text = format!("[metadata]\nName:Test\nGoal:Win\nTurns:1\nDifficulty:Easy\n[state]\nturn=1\n{state}");
+        rf_app::puzzles::first_stops(&Puzzle::parse(&text).expect("read"))
+    };
+    assert_eq!(first("activeplayer=p0\nactivephase=UPKEEP"), [(0, Phase::Upkeep)]);
+    let both = [(0, Phase::Draw), (0, Phase::Main1)];
+    assert_eq!(first("activeplayer=p0\nactivephase=DRAW\nactivephaseadvance=MAIN1"), both);
+    // the cleanup step of the opponent only leads up to the player's own turn
+    let own = [(0, Phase::Upkeep)];
+    assert_eq!(first("activeplayer=p1\nactivephase=CLEANUP\nactivephaseadvance=UPKEEP"), own);
+    let end = [(1, Phase::End), (0, Phase::Upkeep)];
+    assert_eq!(first("activeplayer=p1\nactivephase=END_OF_TURN"), end);
 }

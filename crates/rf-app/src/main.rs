@@ -476,8 +476,7 @@ fn start_puzzle(app: AppHandle, table: State<'_, Table>, id: String) -> Result<V
     if let Ok(mut stops) = table.stops.lock() {
         *stops = GameStops::start(2, &settings);
         // a puzzle that begins in a step without a stop would be passed by before anything can be done
-        let whose = usize::from(puzzle.state.active.0);
-        for phase in std::iter::once(puzzle.state.phase).chain(puzzle.state.advance) {
+        for (whose, phase) in puzzles::first_stops(&puzzle) {
             if let Some(step) = rf_app::stops::step_of(phase) {
                 stops.set(whose, step, true);
             }

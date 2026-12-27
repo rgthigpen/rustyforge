@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use rf_engine::PlayerId;
 use rf_engine::position::Puzzle;
+use rf_engine::rules::Phase;
 use serde_json::{Value, json};
 
 use crate::world::World;
@@ -77,13 +78,28 @@ fn numbered(world: &World, id: &str) -> Option<(usize, u32, String)> {
     })
 }
 
+/// Where the player is asked first, whatever the stops in the settings: the seat whose turn it is, and the step.
+pub fn first_stops(puzzle: &Puzzle) -> Vec<(usize, Phase)> {
+    let state = &puzzle.state;
+    let whose = usize::from(state.active.0);
+    // one that begins as the turn of the opponent ends is about the turn after that, from its upkeep on
+    match state.phase {
+        Phase::Cleanup if whose != 0 => vec![(0, Phase::Upkeep)],
+        Phase::End if whose != 0 => vec![(whose, Phase::End), (0, Phase::Upkeep)],
+        first => std::iter::once(first).chain(state.advance).map(|phase| (whose, phase)).collect(),
+    }
+}
+
 /// How many turns there are for it, with the one it begins in. The limit is a turn of the whole game, or a number of
 /// turns where that has passed already.
 fn time(puzzle: &Puzzle) -> u32 {
-    match puzzle.turns.checked_sub(puzzle.state.turn) {
+    let turns = match puzzle.turns.checked_sub(puzzle.state.turn) {
         Some(more) => more + 1,
-        None => puzzle.turns.max(1),
-    }
+        None => puzzle.turns,
+    };
+    // the end step of the opponent is hardly a turn
+    let ending = puzzle.state.active != PlayerId(0) && puzzle.state.phase == Phase::End;
+    turns.saturating_sub(u32::from(ending)).max(1)
 }
 
 /// The goal in words, with the time there is for it. What it is about is in `targets`, as Forge's scripts say it.
