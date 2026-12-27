@@ -119,16 +119,43 @@ impl Game {
             if let Some(winner) = self.winner {
                 return Ok(Outcome::Finished(winner));
             }
-            let previous = self.active;
-            self.active = self.next_active(io)?;
-            self.next_turn_triggers();
-            let next = self.active;
-            self.planes_to(next);
-            self.end(|u| *u == Until::Turn(next));
-            self.start_of_turn(io, next)?;
-            self.pass_losers(previous);
+            self.hand_over(io)?;
         }
         Ok(Outcome::TurnLimit)
+    }
+
+    /// The turn is over: whose turn is next, and what happens between turns.
+    fn hand_over(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
+        let previous = self.active;
+        self.active = self.next_active(io)?;
+        self.next_turn_triggers();
+        let next = self.active;
+        self.planes_to(next);
+        self.end(|u| *u == Until::Turn(next));
+        self.start_of_turn(io, next)?;
+        self.pass_losers(previous);
+        Ok(())
+    }
+
+    /// Begins a game that was set up in the middle of a turn, with `who` getting priority first: the rest of that
+    /// turn. With `Ok(Outcome::TurnLimit)` [`Game::resume`] goes on from there.
+    pub fn finish_turn(&mut self, io: Io<'_, '_>, who: PlayerId) -> Result<Outcome, Stop> {
+        match self.continue_turn(io, who) {
+            Err(Stop::Endless) => return Ok(Outcome::EndlessTurn),
+            other => other?,
+        }
+        // `resume` takes turn 0 for a game that has not begun
+        while self.winner.is_none() {
+            self.hand_over(io)?;
+            if self.turn > 0 {
+                return Ok(Outcome::TurnLimit);
+            }
+            match self.take_turn(io) {
+                Err(Stop::Endless) => return Ok(Outcome::EndlessTurn),
+                other => other?,
+            }
+        }
+        Ok(Outcome::Finished(self.winner.flatten()))
     }
 
     /// Chooses who starts, shuffles, and deals opening hands (CR 103).
@@ -291,7 +318,7 @@ impl Game {
         self.first = self.first.or(Some(p));
         let ended = self.last_active;
         // Java: `ControlPlayerEffect`, around the cleanup steps
-        self.players.iter_mut().for_each(|q| q.reigns.retain(|r| r.combat || !r.begun));
+        self.players.iter_mut().for_each(|q| q.reigns.retain(|r| r.combat || r.for_good || !r.begun));
         self.player_mut(p).reigns.iter_mut().filter(|r| !r.combat).for_each(|r| r.begun = true);
         self.player_mut(p).turns += 1;
         self.note(Kind::Turn, |s| {
@@ -758,11 +785,47 @@ impl Game {
             && !self.is_waiting(|t| of(&t.ctx, t.trigger.chapter))
     }
 
-    /// A step in which players get priority.
-    fn step(&mut self, io: Io<'_, '_>, phase: Phase) -> Result<(), Stop> {
-        if self.winner.is_some() {
-            return Ok(());
+    /// Goes on to a later phase of the turn: what begins each phase on the way happens, but nobody gets priority.
+    /// Nothing happens if that phase is not later. Java: `PhaseHandler.devAdvanceToPhase`.
+    pub(crate) fn advance_to(&mut self, io: Io<'_, '_>, target: Phase) -> Result<(), Stop> {
+        while (self.phase as u8) < (target as u8) {
+            self.settle(io)?;
+            if self.winner.is_some() {
+                break;
+            }
+            self.empty_pools(io)?;
+            let phase = self.after(self.phase);
+            self.phase = phase;
+            let there = |c: &crate::state::Combat| c.attacks.iter().any(|a| self.on_battlefield(a.attacker));
+            let attacked = self.combat.as_ref().is_some_and(there);
+            match phase {
+                Phase::Draw if self.turn == 1 && self.players.len() == 2 => {}
+                Phase::Draw => {
+                    self.reset_triggers();
+                    self.draw(io, self.active, 1)?;
+                    self.begin_step(io, phase)?;
+                }
+                Phase::DeclareAttackers => {
+                    self.frozen = true;
+                    self.declare_attackers(io)?;
+                    self.unfreeze(io)?;
+                    self.phase_event(phase);
+                }
+                Phase::DeclareBlockers if attacked => {
+                    self.frozen = true;
+                    self.declare_blockers(io)?;
+                    self.unfreeze(io)?;
+                    self.phase_event(phase);
+                }
+                Phase::DeclareBlockers | Phase::CombatDamage => {}
+                _ => self.begin_step(io, phase)?,
+            }
         }
+        Ok(())
+    }
+
+    /// What happens as a step begins, before anybody gets priority.
+    fn begin_step(&mut self, io: Io<'_, '_>, phase: Phase) -> Result<(), Stop> {
         self.phase = phase;
         self.reset_triggers();
         let active = self.active;
@@ -787,6 +850,16 @@ impl Game {
             _ => {}
         }
         self.phase_event(phase);
+        Ok(())
+    }
+
+    /// A step in which players get priority.
+    fn step(&mut self, io: Io<'_, '_>, phase: Phase) -> Result<(), Stop> {
+        if self.winner.is_some() {
+            return Ok(());
+        }
+        let active = self.active;
+        self.begin_step(io, phase)?;
         if phase == Phase::Upkeep && std::mem::take(&mut self.first_upkeep_unasked) {
             return Ok(());
         }

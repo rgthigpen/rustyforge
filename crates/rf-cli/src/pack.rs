@@ -10,7 +10,7 @@ use rf_cards::db::{BLOCKDATA, LISTS, pack};
 
 /// Folders the app reads from `res`, copied as they are (the card scripts are packed): editions and formats
 /// (`rf-app`'s printings, pictures and formats), Forge's decks (`decks.rs`).
-const FOLDERS: [&str; 7] = [
+const FOLDERS: [&str; 8] = [
     "editions",
     "formats",
     "geneticaidecks",
@@ -19,6 +19,8 @@ const FOLDERS: [&str; 7] = [
     // booster draft and sealed (`rf-app`'s `limited`): the cubes, the drafts that name them, and the rankings of the AI drafters
     "cube",
     "draft",
+    // the puzzles (`rf-app`'s `puzzles`)
+    "puzzle",
 ];
 
 /// Writes the folder to ship into `out`, which must be empty or not there yet. The same `res` gives the same bytes.

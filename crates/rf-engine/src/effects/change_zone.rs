@@ -1228,7 +1228,7 @@ impl Search {
             if decider == p
                 && let Some(by) = g.player(p).searches_by
             {
-                g.player_mut(p).reigns.push(Reign { by, combat: false, begun: true });
+                g.player_mut(p).reigns.push(Reign { by, combat: false, begun: true, for_good: false });
             }
             // only searches of one's own library count
             g.past_mut(p).searches += i32::from(decider == p);

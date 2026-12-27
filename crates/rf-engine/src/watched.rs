@@ -280,6 +280,8 @@ pub enum Wish {
 /// What a trigger asks of an event.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Test {
+    /// The turn of the game has this number. Java: `TurnCount$`.
+    Turn(u32),
     /// One of the things that were dealt damage was dealt this much.
     SomeHit(Cmp, i32),
     /// Who was the monarch as the turn began.
@@ -904,6 +906,11 @@ impl Lower<'_> {
     pub(crate) fn more_tests(self, mode: TriggerType, r: &Reader<'_>) -> Lowered<Vec<Test>> {
         use TriggerType as T;
         let mut tests = Vec::new();
+        if mode == T::Phase
+            && let Some(n) = r.get("TurnCount")
+        {
+            tests.push(Test::Turn(n.parse().map_err(|_| r.bad("TurnCount", n))?));
+        }
         match mode {
             T::SpellCast
             | T::SpellCastOrCopy
@@ -1484,6 +1491,7 @@ impl Game {
                     cause.target_snap.as_ref().is_some_and(|t| cmp.test(cause.amount, t.now.toughness))
                 }
                 Test::Flag(flag, on) => cause.flags.contains(flag) == *on,
+                Test::Turn(n) => self.turn == *n,
                 Test::Sticker(kinds) => cause.sticker.is_some_and(|k| kinds.contains(&k)),
                 Test::Rolled { natural, wishes, sides, number } => {
                     let die = cause.die.unwrap_or_default();

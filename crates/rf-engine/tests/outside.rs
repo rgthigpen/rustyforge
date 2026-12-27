@@ -35,7 +35,7 @@ fn who_is_controlled_finds_nothing_outside_the_game() {
     let mut p = with(&RED);
     let outside = p.put(ME, Zone::Sideboard, &["Divination"])[0];
     p.hand(ME, &["Burning Wish"]);
-    p.game.player_mut(ME).reigns.push(Reign { by: YOU, begun: false, combat: false });
+    p.game.player_mut(ME).reigns.push(Reign { by: YOU, begun: false, combat: false, for_good: false });
     p.moves(YOU, &["cast Burning Wish"]);
     p.run(1);
     assert_eq!(p.zone(outside), Zone::Sideboard, "{}", p.log());

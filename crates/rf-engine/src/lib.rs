@@ -45,6 +45,7 @@ mod pay;
 pub mod planechase;
 pub mod players;
 mod poison;
+pub mod position;
 pub mod protection;
 pub mod quirks;
 pub mod rarities;

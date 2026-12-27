@@ -1,6 +1,9 @@
 #!/bin/sh
 # Records games played by Forge and replays them here, comparing every state.
 #
+# With PUZZLES=1 nothing is played: Forge sets up each of its puzzles, and `rf puzzles` compares how it
+# sets them up with that. GAMES, SEED and KNOWN do not count then.
+#
 # Usage: [DECIDES=ai|random|mixed] [OFFERS=true] [HAND=n] tools/lockstep.sh FORGE_CHECKOUT FORGE_JAR [GAMES] [SEED] [KNOWN]
 #
 # DECIDES says who decides: Forge's AI for every player unless told otherwise, players that do anything
@@ -44,6 +47,20 @@ if [ ! -e "$classes/compiled" ] || [ -n "$(find "$forge"/forge-*/src/main/java -
     touch "$classes/compiled"
 fi
 "${jdk}javac" -nowarn -proc:none -d "$out/recorder" -cp "$classes:$jar" tools/lockstep/Record.java tools/lockstep/RandomPlayer.java
+
+if [ -n "${PUZZLES:-}" ]; then
+    "${jdk}javac" -nowarn -proc:none -d "$out/recorder" -cp "$classes:$jar" tools/lockstep/Puzzles.java
+    cargo build --release --quiet
+    rm -rf "$out/puzzles"
+    (
+        cd "$forge/forge-gui-desktop"
+        "${jdk}java" -Xmx4g -Djava.awt.headless=true -Duser.home="$out/home" -cp "$out/recorder:$classes:$jar" \
+            Puzzles "$forge/forge-gui/res/puzzle" "$out/puzzles"
+    ) > "$out/puzzles.log" 2>&1 || { tail -n 40 "$out/puzzles.log" >&2; exit 1; }
+    grep -E '^[^ ]+: |could not be set up$' "$out/puzzles.log" || true
+    target/release/rf --res "$forge/forge-gui/res" puzzles --java "$out/puzzles"
+    exit
+fi
 
 cargo build --release --quiet
 rm -rf "$out/decks" "$out/games"

@@ -14,6 +14,7 @@ mod lockstep;
 mod offered;
 mod pack;
 mod playable;
+mod puzzles;
 mod silent;
 mod terminal;
 
@@ -89,6 +90,8 @@ Usage: rf [--res DIR] COMMAND
   exercised --times N DIR...  list those used in at least N such games. With --led instead of --times N,
                             those that were a commander in one
   fewest FILE DIR...        list the fewest recorded games that still use every card, after those in FILE
+  puzzles [--java DIR] [NAME]  set up every puzzle of Forge; with --java compare each with what
+                  tools/lockstep/Puzzles.java wrote into DIR
   dump            write every parsed value as text, for tools/parity.sh
   pack OUT        write the folder that ships with the app into OUT (empty or new): the card scripts in
                   two packs (cardsfolder.pack, tokenscripts.pack, which the loader reads in place of the
@@ -273,6 +276,16 @@ fn main() -> ExitCode {
         ["exercised", ref dirs @ ..] if !dirs.is_empty() => lockstep::exercised(&res, None, dirs),
         ["dump"] => dump_all(&res),
         ["pack", out] => pack::run(&res, Path::new(out)),
+        ["puzzles", ref rest @ ..] => match *rest {
+            [] => puzzles::run(&res, None, None),
+            [name] => puzzles::run(&res, None, Some(name)),
+            ["--java", dir] => puzzles::run(&res, Some(dir), None),
+            ["--java", dir, name] => puzzles::run(&res, Some(dir), Some(name)),
+            _ => {
+                eprintln!("{USAGE}");
+                return ExitCode::from(2);
+            }
+        },
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);

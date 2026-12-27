@@ -151,6 +151,22 @@ impl Game {
         rules
     }
 
+    /// Puts a card under a permanent as mutate does, for a puzzle that begins that way. Java:
+    /// `GameState.emulateMergeViaMutate`.
+    pub(crate) fn put_under(&mut self, top: CardId, below: CardId) {
+        if self.card(top).merged.is_empty() {
+            let c = self.card_mut(top);
+            (c.merged, c.own_token) = (vec![top], c.token);
+        }
+        self.card_mut(top).merged.push(below);
+        let time = self.tick();
+        let rules = Arc::new(self.merged_rules(top));
+        let c = self.card_mut(top);
+        c.mutated = Some((time, rules));
+        c.times_mutated += 1;
+        self.refresh();
+    }
+
     /// Works out again what a mutated creature is, after one of its cards has been turned over.
     pub(crate) fn merge_again(&mut self, id: CardId) {
         if let Some((time, _)) = self.card(id).mutated {

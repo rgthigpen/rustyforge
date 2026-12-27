@@ -129,6 +129,10 @@ impl Shelf {
         Ok(rules)
     }
 
+    pub(crate) fn types(&self) -> &rf_cards::types::TypeLists {
+        &self.types
+    }
+
     pub fn find(&self, name: &str) -> Result<Arc<CardRules>, DeckError> {
         if let Some(known) = self.lowered.read().ok().and_then(|l| l.get(name).cloned()) {
             return known;

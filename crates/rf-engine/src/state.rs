@@ -973,6 +973,8 @@ pub struct Reign {
     pub by: PlayerId,
     pub combat: bool,
     pub begun: bool,
+    /// It does not end with the turn: in a puzzle with `HumanControl`.
+    pub for_good: bool,
 }
 
 impl Combat {
@@ -1642,8 +1644,13 @@ impl Game {
     /// whoever controls `by` at the time.
     pub(crate) fn give_reign(&mut self, p: PlayerId, by: PlayerId) -> PlayerId {
         let by = PlayerId(u8::try_from(self.who_decides(by)).unwrap_or(by.0));
-        self.player_mut(p).reigns.push(Reign { by, combat: false, begun: true });
+        self.player_mut(p).reigns.push(Reign { by, combat: false, begun: true, for_good: false });
         by
+    }
+
+    /// The same for the rest of the game. Java: `Player.dangerouslySetController` in `Puzzle`.
+    pub(crate) fn give_reign_for_good(&mut self, p: PlayerId, by: PlayerId) {
+        self.player_mut(p).reigns.push(Reign { by, combat: false, begun: true, for_good: true });
     }
 
     /// Ends the last time that `by` decided for `p` for a while.

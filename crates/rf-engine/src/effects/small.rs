@@ -312,7 +312,7 @@ impl Act for Reigns {
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let Some(&by) = g.defined_players(&self.by, ctx, steps).first() else { return Ok(()) };
         for p in g.defined_players(&self.who, ctx, steps) {
-            g.player_mut(p).reigns.push(Reign { by, combat: self.combat, begun: false });
+            g.player_mut(p).reigns.push(Reign { by, combat: self.combat, begun: false, for_good: false });
         }
         Ok(())
     }
