@@ -1,0 +1,350 @@
+{
+ "asks": "Priority",
+ "priority": true,
+ "question": "",
+ "choices": [
+  {
+   "i": 0,
+   "kind": "pass",
+   "text": "Pass"
+  },
+  {
+   "i": 1,
+   "card": 1,
+   "kind": "cast",
+   "text": "Lightning Bolt: cast",
+   "way": "{R} "
+  },
+  {
+   "i": 2,
+   "card": 2,
+   "kind": "cast",
+   "text": "Giant Growth: cast",
+   "way": "{G} "
+  },
+  {
+   "i": 3,
+   "card": 3,
+   "kind": "cast",
+   "text": "Shock: cast",
+   "way": "{R} "
+  }
+ ],
+ "min": 0,
+ "max": 0,
+ "refusal": null,
+ "source": null,
+ "undo": "free",
+ "q": 1,
+ "board": {
+  "active": 0,
+  "me": 0,
+  "phase": "Main1",
+  "step": 2,
+  "turn": 8,
+  "priority": 0,
+  "stack": [],
+  "log_len": 0,
+  "players": [
+   {
+    "id": 0,
+    "name": "You",
+    "me": true,
+    "active": true,
+    "life": 4,
+    "library": 30,
+    "hand": 7,
+    "hand_cards": [
+     {
+      "id": 1,
+      "name": "Lightning Bolt",
+      "cost": "{R}",
+      "types": "Instant",
+      "colors": "R",
+      "img": "c|Lightning Bolt|"
+     },
+     {
+      "id": 2,
+      "name": "Giant Growth",
+      "cost": "{G}",
+      "types": "Instant",
+      "colors": "G",
+      "img": "c|Giant Growth|"
+     },
+     {
+      "id": 3,
+      "name": "Shock",
+      "cost": "{R}",
+      "types": "Instant",
+      "colors": "R",
+      "img": "c|Shock|"
+     },
+     {
+      "id": 4,
+      "name": "Rampant Growth",
+      "cost": "{1}{G}",
+      "types": "Sorcery",
+      "colors": "G",
+      "img": "c|Rampant Growth|"
+     },
+     {
+      "id": 5,
+      "name": "Craw Wurm",
+      "cost": "{4}{G}{G}",
+      "types": "Creature - Wurm",
+      "colors": "G",
+      "img": "c|Craw Wurm|",
+      "pt": [
+       6,
+       4
+      ]
+     },
+     {
+      "id": 6,
+      "name": "Fireball",
+      "cost": "{X}{R}",
+      "types": "Sorcery",
+      "colors": "R",
+      "img": "c|Fireball|"
+     },
+     {
+      "id": 7,
+      "name": "Trained Armodon",
+      "cost": "{1}{G}{G}",
+      "types": "Creature - Elephant",
+      "colors": "G",
+      "img": "c|Trained Armodon|",
+      "pt": [
+       3,
+       3
+      ]
+     }
+    ],
+    "battlefield": [
+     {
+      "id": 101,
+      "name": "Forest",
+      "cost": "",
+      "types": "Basic Land - Forest",
+      "colors": "",
+      "img": "c|Forest|",
+      "controller": 0,
+      "owner": 0,
+      "tapped": false
+     },
+     {
+      "id": 102,
+      "name": "Forest",
+      "cost": "",
+      "types": "Basic Land - Forest",
+      "colors": "",
+      "img": "c|Forest|",
+      "controller": 0,
+      "owner": 0,
+      "tapped": false
+     },
+     {
+      "id": 103,
+      "name": "Mountain",
+      "cost": "",
+      "types": "Basic Land - Mountain",
+      "colors": "",
+      "img": "c|Mountain|",
+      "controller": 0,
+      "owner": 0,
+      "tapped": false
+     },
+     {
+      "id": 104,
+      "name": "Mountain",
+      "cost": "",
+      "types": "Basic Land - Mountain",
+      "colors": "",
+      "img": "c|Mountain|",
+      "controller": 0,
+      "owner": 0,
+      "tapped": false
+     },
+     {
+      "id": 105,
+      "name": "Grizzly Bears",
+      "cost": "{1}{G}",
+      "types": "Creature - Bear",
+      "colors": "G",
+      "img": "c|Grizzly Bears|",
+      "controller": 0,
+      "owner": 0,
+      "tapped": false,
+      "pt": [
+       2,
+       2
+      ],
+      "now": [
+       2,
+       2
+      ],
+      "base": [
+       2,
+       2
+      ],
+      "sick": false
+     },
+     {
+      "id": 106,
+      "name": "Llanowar Elves",
+      "cost": "{G}",
+      "types": "Creature - Elf Druid",
+      "colors": "G",
+      "img": "c|Llanowar Elves|",
+      "controller": 0,
+      "owner": 0,
+      "tapped": false,
+      "pt": [
+       1,
+       1
+      ],
+      "now": [
+       1,
+       1
+      ],
+      "base": [
+       1,
+       1
+      ],
+      "sick": false
+     },
+     {
+      "id": 107,
+      "name": "Raging Goblin",
+      "cost": "{R}",
+      "types": "Creature - Goblin Berserker",
+      "colors": "R",
+      "img": "c|Raging Goblin|",
+      "controller": 0,
+      "owner": 0,
+      "tapped": false,
+      "pt": [
+       1,
+       1
+      ],
+      "now": [
+       1,
+       1
+      ],
+      "base": [
+       1,
+       1
+      ],
+      "sick": false
+     }
+    ],
+    "graveyard": [],
+    "exile": [],
+    "command": [],
+    "commander_damage": [],
+    "counters": [],
+    "pool": [],
+    "seen": [],
+    "shown": [],
+    "top": null,
+    "lost": false,
+    "initiative": false,
+    "monarch": false
+   },
+   {
+    "id": 1,
+    "name": "Opponent",
+    "me": false,
+    "active": false,
+    "life": 9,
+    "library": 30,
+    "hand": 2,
+    "hand_cards": [],
+    "battlefield": [
+     {
+      "id": 201,
+      "name": "Plains",
+      "cost": "",
+      "types": "Basic Land - Plains",
+      "colors": "",
+      "img": "c|Plains|",
+      "controller": 1,
+      "owner": 1,
+      "tapped": false
+     },
+     {
+      "id": 202,
+      "name": "Plains",
+      "cost": "",
+      "types": "Basic Land - Plains",
+      "colors": "",
+      "img": "c|Plains|",
+      "controller": 1,
+      "owner": 1,
+      "tapped": false
+     },
+     {
+      "id": 203,
+      "name": "Serra Angel",
+      "cost": "{3}{W}{W}",
+      "types": "Creature - Angel",
+      "colors": "W",
+      "img": "c|Serra Angel|",
+      "controller": 1,
+      "owner": 1,
+      "tapped": false,
+      "pt": [
+       4,
+       4
+      ],
+      "now": [
+       4,
+       4
+      ],
+      "base": [
+       4,
+       4
+      ],
+      "sick": false
+     },
+     {
+      "id": 204,
+      "name": "Savannah Lions",
+      "cost": "{W}",
+      "types": "Creature - Cat",
+      "colors": "W",
+      "img": "c|Savannah Lions|",
+      "controller": 1,
+      "owner": 1,
+      "tapped": false,
+      "pt": [
+       2,
+       1
+      ],
+      "now": [
+       2,
+       1
+      ],
+      "base": [
+       2,
+       1
+      ],
+      "sick": false
+     }
+    ],
+    "graveyard": [],
+    "exile": [],
+    "command": [],
+    "commander_damage": [],
+    "counters": [],
+    "pool": [],
+    "seen": [],
+    "shown": [],
+    "top": null,
+    "lost": false,
+    "initiative": false,
+    "monarch": false
+   }
+  ]
+ }
+}

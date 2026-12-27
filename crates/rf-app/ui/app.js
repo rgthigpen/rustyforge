@@ -45,6 +45,10 @@
     won: false,
     // the match the game is in: games, played, wins, names, over
     match: null,
+    // the puzzle that is played ({ id, name, goal, level, text }), and its panel while it is open: "start" before the
+    // puzzle is begun, "goal" when the goal was clicked
+    puzzle: null,
+    pzPanel: null,
     status: "",
     // everyone's stops in this game, by seat, once the game has said them (src/stops.rs)
     stops: null,
@@ -100,6 +104,8 @@
 
   // the question is answered: nothing is asked until the game asks again
   function sent(command, args) {
+    // nothing is answered while what a puzzle asks is open over the table
+    if (ui.pzPanel) return;
     // the answer carries the number of the question it answers; the host drops any other
     args = { ...args, q: ui.ask?.q ?? 0 };
     ui.logSeen = ui.logs.length;
@@ -829,7 +835,11 @@
     panel.id = "ask";
     if (!a) {
       // the game is over: the next game of the match, or back to the menu
-      if (ui.over && window.Menus.room.event()) {
+      if (ui.over && ui.puzzle) {
+        // a puzzle: the next one, or the same again; or back to the list
+        const go = ui.won ? act("Next", nextPuzzle) : act("Restart", restartPuzzle);
+        panel.append(go, second("Puzzles", () => { openMenu(); }));
+      } else if (ui.over && window.Menus.room.event()) {
         const id = ui.match?.limited;
         // the next game of the match, on this table; or the match is over: back to the rounds
         if (ui.match && !ui.match.over) panel.append(act("Next game", nextOnline), second("Menu", () => { openMenu(); }));
@@ -1322,7 +1332,14 @@
       if (live) b.onclick = () => takeBack();
       out.push(b);
     }
-    if (ui.status) out.push(el("div", "word refusal", { left: words[undo] ? "320px" : "180px", bottom: "26px", top: "auto", fontSize: "19px", zIndex: 1600 }, ui.status));
+    // a puzzle can be begun again at any time
+    const again = ui.puzzle && !ui.over;
+    if (again) {
+      const b = el("button", "corner word", { left: words[undo] ? "226px" : "160px", color: "var(--ink-soft)", zIndex: 1600 }, "Restart");
+      b.onclick = () => restartPuzzle();
+      out.push(b);
+    }
+    if (ui.status) out.push(el("div", "word refusal", { left: px((words[undo] ? 320 : 180) + (again ? 110 : 0)), bottom: "26px", top: "auto", fontSize: "19px", zIndex: 1600 }, ui.status));
     return out;
   }
 
@@ -1530,8 +1547,16 @@
   // over the raised card too (raise.js), so that its point shows
   const aim = el("div", "aim", { zIndex: 5001 });
 
-  // the main menu in front of the table
+  // the main menu in front of the table; from a puzzle, the list of puzzles
   function openMenu() {
+    if (ui.puzzle) {
+      // a puzzle that is over is left for good; one that is not can be gone back to
+      if (ui.over) leavePuzzle();
+      window.Menus.state.ask = null;
+      ui.screen = "main";
+      window.Menus.openPuzzles();
+      return;
+    }
     window.Menus.state.screen = "main";
     window.Menus.state.ask = null;
     ui.screen = "main";
@@ -1550,20 +1575,70 @@
     invoke, ui, draw: () => draw(), picture: ui.picture, look, checkedMark,
     stopWatching: () => stopWatching(),
     back: () => { ui.screen = null; draw(); },
+    // a puzzle begins, or begins again; `panel`: what it asks is shown first
+    puzzle: (id, panel) => {
+      fresh();
+      ui.pzPanel = panel;
+      return invoke("start_puzzle", { id }).then((r) => { setPuzzle(r.puzzle); ui.screen = null; draw(); })
+        .catch((e) => { ui.pzPanel = null; throw e; });
+    },
     // a new match: the table is cleared first, since its first question can come before the answer does
     start: (setup) => {
-      ui.board = null; ui.stopWin = null; ui.ask = null; ui.over = null; ui.match = null; ui.status = ""; ui.stops = null; ui.logs = []; ui.logTotal = 0; ui.logSeen = 0; ui.logFollow = true;
+      fresh();
       return invoke("start", { setup }).then(() => { ui.screen = null; draw(); });
     },
     // the person's match of a draft or sealed event
     play: (id) => {
-      ui.board = null; ui.stopWin = null; ui.ask = null; ui.over = null; ui.match = null; ui.status = ""; ui.stops = null; ui.logs = []; ui.logTotal = 0; ui.logSeen = 0; ui.logFollow = true;
+      fresh();
       return invoke("limited_play", { id }).then(() => { ui.screen = null; draw(); });
     },
   };
 
+  // as for a game that has not been played
+  function fresh() {
+    clearTable();
+    ui.match = null; ui.stops = null;
+  }
+
+  function setPuzzle(p) {
+    ui.puzzle = p ?? null;
+    if (p) window.Puzzles.left(p.id);
+  }
+
+  // begins a puzzle from the table; why it could not is said in the corner
+  const beginPuzzle = (id, panel) => host.puzzle(id, panel).catch((e) => { ui.status = String(e); draw(); });
+  const restartPuzzle = () => beginPuzzle(ui.puzzle.id, null);
+
+  // the next one of the same set that is not solved; after the last one, the list
+  function nextPuzzle() {
+    const { id } = ui.puzzle;
+    invoke("puzzles").then((all) => {
+      const to = window.Puzzles.next(all, id);
+      if (to) beginPuzzle(to, "start");
+      else openMenu();
+    }).catch((e) => { ui.status = String(e); draw(); });
+  }
+
+  function leavePuzzle() {
+    invoke("quit_match").catch(() => {});
+    clearTable();
+  }
+
+  // the goal in place of "Your turn", if a puzzle is played and it is yours
+  function goalShown() {
+    const text = window.Puzzles.turnGoal(ui.puzzle, ui.play?.board ?? ui.board);
+    return text && { text, show: () => { ui.pzPanel = "goal"; ui.ways = null; ui.close = null; draw(); } };
+  }
+
+  function closePuzzlePanel() {
+    ui.pzPanel = null;
+    autoOrder(ui.ask);
+    draw();
+  }
+
   // nothing on the table, and nothing in the log
   function clearTable() {
+    ui.puzzle = null; ui.pzPanel = null;
     ui.board = null; ui.stopWin = null; ui.ask = null; ui.over = null; ui.status = ""; ui.logs = []; ui.logTotal = 0; ui.logSeen = 0; ui.logFollow = true;
     ui.lastAt.clear();
   }
@@ -1681,6 +1756,7 @@
     }
     window.Motion.table();
     ui.play = play();
+    ui.goal = goalShown();
     drawn = window.Table.draw(stage, ui);
     aim.replaceChildren();
     const spread = spreadView();
@@ -1696,6 +1772,7 @@
     }
     if (ui.log) { stage.append(logPanel()); placeLog(); }
     else if (settings().log === "beside" && ui.logs.length) stage.append(besideLog());
+    if (ui.pzPanel && ui.puzzle) stage.append(window.Puzzles.panel(ui.puzzle, ui.pzPanel === "goal", closePuzzlePanel));
     // the motion: only what changed since the last drawing looks as if it came from elsewhere
     ui.arrowsSeen = drawn.arrowKeys;
     window.Motion.arrows(stage);
@@ -1734,6 +1811,7 @@
     checkedPast();
     setAway(a.away);
     ui.ask = a;
+    setPuzzle(a.puzzle);
     ui.board = a.board;
     wantLog(a.board);
     ui.picks = (a.picked ?? []).slice();
@@ -1754,8 +1832,12 @@
       ui.noteUntil = Date.now() + 4500;
       setTimeout(draw, 4600);
     }
-    // triggers that are one and the same ability: their order cannot matter, so it is not asked
-    if (a.same && shape(a) === "stack") setTimeout(() => ui.ask === a && reply(window.Order.answer(a.choices.map((c) => c.i))), 0);
+    autoOrder(a);
+  }
+
+  // triggers that are one and the same ability: their order cannot matter, so it is not asked
+  function autoOrder(a) {
+    if (a?.same && shape(a) === "stack") setTimeout(() => ui.ask === a && reply(window.Order.answer(a.choices.map((c) => c.i))), 0);
   }
 
   listen("ask", (e) => {
@@ -1787,7 +1869,7 @@
   // entries of the log that a room's host sent
   listen("log", (e) => gotLog(e.payload));
   // the room: who sits where (menus.js draws the table before a game and between games)
-  listen("room", (e) => window.Menus.room.room(e.payload));
+  listen("room", (e) => { ui.puzzle = null; ui.pzPanel = null; window.Menus.room.room(e.payload); });
   listen("welcome", (e) => window.Menus.room.welcome(e.payload));
   listen("verdict", (e) => window.Menus.room.verdict(e.payload));
   // who is away, said to somebody who is asked
@@ -1827,6 +1909,7 @@
     ui.over = e.payload.text;
     ui.won = e.payload.won;
     ui.match = e.payload.match ?? null;
+    setPuzzle(e.payload.puzzle);
     draw();
   });
 
@@ -1874,6 +1957,14 @@
 
   // the keys: the molten button, taking back, and what the settings bind
   window.addEventListener("keydown", (e) => {
+    // while what a puzzle asks is open, Enter and Escape close it and no other key acts
+    if (ui.pzPanel && !ui.screen) {
+      if (e.ctrlKey || e.metaKey) return;
+      e.preventDefault();
+      const back = (settings().keys?.back ?? KEYS.back) === keyName(e);
+      if ((e.key === "Enter" || e.key === "Escape" || back) && !e.repeat && ui.puzzle) closePuzzlePanel();
+      return;
+    }
     if (ui.screen) {
       if (window.Menus.key(e)) e.preventDefault();
       return;
@@ -1928,6 +2019,7 @@
     } else if (does("concede")) {
       e.preventDefault();
       if (ui.over) return;
+      if (ui.puzzle) { leavePuzzle(); ui.screen = "main"; window.Menus.openPuzzles(); return; }
       // in a draft or sealed event the game is lost and the match goes on; anything else is left
       if (window.Menus.room.in()) { invoke("concede").catch(() => {}); return; }
       invoke("limited_concede").catch(() => null).then((mt) => {
@@ -1965,6 +2057,7 @@
       ui.over = a.over;
       ui.won = a.won;
       ui.board = a.board;
+      setPuzzle(a.puzzle);
       wantLog(a.board);
       ui.screen = null;
       draw();

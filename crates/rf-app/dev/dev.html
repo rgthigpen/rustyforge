@@ -90,6 +90,9 @@ window.__TAURI__ = {
         const answered = await window.__limited(cmd, args);
         if (answered !== undefined) return answered;
       }
+      // puzzles, from dev/puzzles-mock.js
+      const puzzled = await window.__puzzles?.(cmd, args);
+      if (puzzled !== undefined) return puzzled;
       // online play, from dev/online-mock.js
       if (/^(online_|room_)/.test(cmd) || ["leave", "save_settings", "concede"].includes(cmd)) {
         const answered = await window.__online?.(cmd, args);
@@ -167,6 +170,8 @@ window.__TAURI__ = {
 <script src="../ui/lead.js"></script>
 <script src="../ui/decks.js"></script>
 <script src="../ui/limited.js"></script>
+<script src="../ui/puzzles.js"></script>
+<script src="puzzles-mock.js"></script>
 <script src="limited-mock.js"></script>
 <script src="online-mock.js"></script>
 <script src="friends-mock.js"></script>
