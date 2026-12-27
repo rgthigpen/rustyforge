@@ -1,0 +1,162 @@
+//! Puzzles, made up for these tests: how a position is set up from a file, and when the goal wins or loses.
+
+mod common;
+
+use common::{ME, YOU, library};
+use rf_engine::position::{GOAL, Puzzle, Quiet};
+use rf_engine::rules::{Phase, Zone};
+use rf_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
+
+/// Casts these cards in this order as soon as it can, aiming at the given target.
+struct Solver {
+    casts: Vec<&'static str>,
+    aim: Option<&'static str>,
+}
+
+impl Agent for Solver {
+    fn decide(&mut self, game: &Game, d: &Decision) -> Vec<usize> {
+        let named = |id| game.card(id).rules.name.as_str();
+        if d.question == Question::Priority {
+            let wanted = self.casts.first().copied();
+            let found = d.choices.iter().position(|c| matches!(c, Choice::Cast(id) if Some(named(*id)) == wanted));
+            if let Some(i) = found {
+                self.casts.remove(0);
+                return vec![i];
+            }
+            return vec![d.choices.iter().position(|c| *c == Choice::Pass).unwrap_or(0)];
+        }
+        let aimed = d.choices.iter().position(|c| match c {
+            Choice::Player(p) => self.aim == Some("them") && *p == YOU,
+            Choice::Card(id) => self.aim == Some(named(*id)),
+            _ => false,
+        });
+        match aimed {
+            Some(i) => vec![i],
+            None => Quiet.decide(game, d),
+        }
+    }
+}
+
+fn file(goal: &str, turns: u32, state: &str) -> String {
+    format!("[metadata]\nName:Test - One\nGoal:{goal}\nTurns:{turns}\nDifficulty:Rare\n[state]\n{state}")
+}
+
+/// Sets the puzzle up and plays at most `turns` turns of it.
+fn play(text: &str, solver: Solver, turns: u32) -> (Game, Outcome) {
+    let puzzle = Puzzle::parse(text).expect("read");
+    let names = ["Shock", "Mountain", "Forest", "Grizzly Bears"];
+    let players = ["p0", "p1"].map(|n| (n.to_owned(), Vec::new())).to_vec();
+    let mut game = Game::new(library(&names), players, 1, false);
+    let opening = puzzle.set_up(&mut game).expect("set up");
+    let mut agents: Vec<Box<dyn Agent>> = vec![Box::new(solver), Box::new(Quiet)];
+    let who = puzzle.finish(&mut game, &mut agents, &opening).expect("set up");
+    let mut outcome = game.finish_turn(&mut agents, who).expect("played");
+    for _ in 1..turns {
+        if outcome != Outcome::TurnLimit {
+            break;
+        }
+        outcome = game.resume(&mut agents, game.turn + 1).expect("played");
+    }
+    (game, outcome)
+}
+
+fn nothing() -> Solver {
+    Solver { casts: Vec::new(), aim: None }
+}
+
+fn won_by(p: PlayerId) -> Outcome {
+    Outcome::Finished(Some(p))
+}
+
+const BOLT: &str = "turn=1\nactiveplayer=human\nactivephase=MAIN1\nhumanlife=20\nailife=2\nhumanhand=Shock\n\
+    humanbattlefield=Mountain\nailibrary=Forest;Forest\nhumanlibrary=Forest;Forest\n";
+
+#[test]
+fn a_position_is_as_the_file_says() {
+    let puzzle = Puzzle::parse(&file(
+        "Win",
+        1,
+        "turn=3\nactiveplayer=ai\nactivephase=MAIN2\np0life=7\np1life=4\np0hand=Shock\np0library=Forest;Mountain\n\
+         p0battlefield=Mountain|Tapped;Grizzly Bears|Counters:P1P1=2|SummonSick\np1graveyard=Shock\n\
+         p1battlefield=t:Knight,P:2,T:2,Cost:no cost,Color:W,Types:Creature-Knight\n",
+    ))
+    .expect("read");
+    let players = ["p0", "p1"].map(|n| (n.to_owned(), Vec::new())).to_vec();
+    let mut game = Game::new(library(&["Shock", "Mountain", "Forest", "Grizzly Bears"]), players, 1, false);
+    let opening = puzzle.set_up(&mut game).expect("set up");
+    let mut agents: Vec<Box<dyn Agent>> = vec![Box::new(Quiet), Box::new(Quiet)];
+    let priority = puzzle.finish(&mut game, &mut agents, &opening).expect("set up");
+    game.check().expect("sound");
+    assert_eq!((game.turn, game.active, game.phase, priority), (3, YOU, Phase::Main2, YOU));
+    assert_eq!((game.player(ME).life, game.player(YOU).life), (7, 4));
+    let names = |zone: &[rf_engine::state::CardId]| {
+        zone.iter().map(|id| game.card(*id).rules.name.as_str()).collect::<Vec<_>>()
+    };
+    assert_eq!(names(&game.player(ME).hand), ["Shock"]);
+    assert_eq!(names(&game.player(ME).library), ["Forest", "Mountain"]);
+    assert_eq!(names(&game.player(YOU).graveyard), ["Shock"]);
+    assert_eq!(names(&game.player(ME).command), [GOAL]);
+    let find = |name: &str| *game.battlefield.iter().find(|id| game.card(**id).rules.name == name).expect(name);
+    assert!(game.card(find("Mountain")).tapped);
+    let bears = game.card(find("Grizzly Bears"));
+    assert_eq!((bears.now.power, bears.now.toughness, bears.tapped, bears.settled), (4, 4, false, false));
+    assert_eq!(game.card(find("Knight")).zone, Zone::Battlefield);
+}
+
+#[test]
+fn a_hidden_goal_is_nowhere() {
+    let text = file("Win", 1, BOLT).replace("Difficulty:Rare", "HideGoal:true");
+    let puzzle = Puzzle::parse(&text).expect("read");
+    let players = ["p0", "p1"].map(|n| (n.to_owned(), Vec::new())).to_vec();
+    let mut game = Game::new(library(&["Shock", "Mountain", "Forest"]), players, 1, false);
+    let opening = puzzle.set_up(&mut game).expect("set up");
+    let mut agents: Vec<Box<dyn Agent>> = vec![Box::new(Quiet), Box::new(Quiet)];
+    puzzle.finish(&mut game, &mut agents, &opening).expect("set up");
+    assert!(game.player(ME).command.is_empty());
+}
+
+#[test]
+fn winning_in_time_solves_it() {
+    let solver = Solver { casts: vec!["Shock"], aim: Some("them") };
+    assert_eq!(play(&file("Win", 1, BOLT), solver, 1).1, won_by(ME));
+}
+
+#[test]
+fn it_is_lost_when_the_turns_are_over() {
+    let (game, outcome) = play(&file("Win", 1, BOLT), nothing(), 3);
+    assert_eq!((outcome, game.turn), (won_by(YOU), 1));
+    // a position that begins in a later turn still has only its turns
+    let late = BOLT.replace("turn=1", "turn=3");
+    let (game, outcome) = play(&file("Win", 1, &late), nothing(), 3);
+    assert_eq!((outcome, game.turn), (won_by(YOU), 3));
+}
+
+#[test]
+fn surviving_the_turn_solves_it() {
+    let (game, outcome) = play(&file("Survive", 1, BOLT), nothing(), 3);
+    assert_eq!((outcome, game.turn), (won_by(ME), 2));
+}
+
+#[test]
+fn destroying_the_marked_creatures_solves_it() {
+    let state = format!("{}aibattlefield=Grizzly Bears\n", BOLT.replace("ailife=2", "ailife=20"));
+    let solver = Solver { casts: vec!["Shock"], aim: Some("Grizzly Bears") };
+    assert_eq!(play(&file("Destroy Specified Creatures", 1, &state), solver, 1).1, won_by(ME));
+}
+
+#[test]
+fn putting_the_marked_permanent_onto_the_battlefield_solves_it() {
+    let state =
+        "turn=1\nactiveplayer=human\nactivephase=MAIN1\nhumanhand=Grizzly Bears\nhumanbattlefield=Forest;Forest\n";
+    let text =
+        file("Play the Specified Permanent", 1, state).replace("Turns:1", "Turns:1\nTargets:Card.namedGrizzly Bears");
+    let solver = Solver { casts: vec!["Grizzly Bears"], aim: None };
+    assert_eq!(play(&text, solver, 1).1, won_by(ME));
+}
+
+#[test]
+fn what_cannot_be_honoured_is_said() {
+    let read = |state: &str| Puzzle::parse(&file("Win", 1, state)).err().expect("not read");
+    assert_eq!(read("activephase=MAIN1\nhumanmood=glum\n"), "state key humanmood");
+    assert_eq!(read("activephase=MAIN1\nhumanhand=Shock|Shiny\n"), "card option Shiny");
+}

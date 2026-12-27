@@ -45,6 +45,8 @@ pub struct World {
     /// The names of the cards the engine can play, worked out once in the background.
     playable: OnceLock<HashSet<String>>,
     matrix: OnceLock<Matrix>,
+    /// The puzzles that can be played, read the first time they are asked for.
+    puzzles: OnceLock<Vec<crate::puzzles::Group>>,
     /// Every printing, by Forge's editions.
     pub printings: Arc<Printings>,
     /// The card search, built the first time it is needed.
@@ -72,6 +74,7 @@ impl World {
             library,
             playable: OnceLock::new(),
             matrix: OnceLock::new(),
+            puzzles: OnceLock::new(),
             printings: Arc::new(Printings::load(res)),
             index: OnceLock::new(),
             forge_decks: AtomicBool::new(true),
@@ -156,6 +159,11 @@ impl World {
 
     pub fn can_play(&self, name: &str) -> bool {
         self.playable().contains(&name.to_lowercase())
+    }
+
+    /// Forge's puzzles that can be played, in their groups. Slow the first time.
+    pub fn puzzles(&self) -> &[crate::puzzles::Group] {
+        self.puzzles.get_or_init(|| crate::puzzles::read(self))
     }
 
     /// Card relations for the card-based commander decks, counted from the Commander decks there are.

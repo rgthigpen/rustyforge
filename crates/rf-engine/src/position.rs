@@ -397,6 +397,64 @@ impl State {
         out
     }
 
+    /// The cards in a player's hand, each with the edition and picture that the file asks for.
+    pub fn hand(&self, p: PlayerId) -> impl Iterator<Item = (&str, Option<&str>, Option<&str>)> {
+        let at = ZONES.iter().position(|z| *z == Zone::Hand).unwrap_or_default();
+        self.sides[usize::from(p.0)].zones[at].iter().filter_map(|e| match &e.what {
+            What::Card(name) => Some((name.as_str(), e.set.as_deref(), e.art.as_deref())),
+            _ => None,
+        })
+    }
+
+    /// Why the position cannot be set up with these cards, as far as can be told without doing it: a card that the
+    /// engine does not know, or a script that a card does not have.
+    pub fn cannot(&self, library: &Library) -> Option<String> {
+        for name in self.cards() {
+            if let Err(e) = library.find(name) {
+                return Some(format!("{e:?}"));
+            }
+        }
+        let mut ids = HashMap::new();
+        let mut scripts = Vec::new();
+        for e in self.sides.iter().flat_map(|s| s.zones.iter().flatten()) {
+            let What::Card(name) = &e.what else {
+                if let What::TokenScript(script) = &e.what
+                    && let Err(why) = library.token(script)
+                {
+                    return Some(format!("token {script}: {why}"));
+                }
+                continue;
+            };
+            for option in &e.options {
+                match option {
+                    Opt::Id(n) => {
+                        ids.insert(n.to_string(), name.as_str());
+                    }
+                    Opt::Script(script) => scripts.push((name.as_str(), script.as_str())),
+                    _ => {}
+                }
+            }
+        }
+        for spell in self.sides.iter().flat_map(|s| s.precast.iter().chain(&s.put_on_stack)) {
+            if let Some((name, script)) = spell.split_once(':') {
+                scripts.push((ids.get(name.trim()).copied().unwrap_or(name.trim()), script.trim()));
+            }
+        }
+        for (name, script) in scripts {
+            let script = script.rsplit_once("->").map_or(script, |s| s.0);
+            if script.parse::<usize>().is_ok() || script.starts_with("KW#") || script.starts_with("CustomScript:") {
+                continue;
+            }
+            let face = library.cards.get(&name.replace('^', ":")).and_then(|e| e.raw.faces[0].as_ref());
+            if let Some(FaceSlot::Face(face)) = face
+                && !face.svars.contains_key(&script.to_ascii_lowercase())
+            {
+                return Some(format!("{name} has no SVar {script}"));
+            }
+        }
+        None
+    }
+
     /// The life each player starts with, if the file says.
     pub fn life(&self, p: PlayerId) -> Option<i32> {
         self.sides[usize::from(p.0)].life

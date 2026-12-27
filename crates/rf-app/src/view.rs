@@ -14,7 +14,7 @@ use serde_json::{Map, Value, json};
 mod arts;
 mod log;
 mod numbers;
-pub use arts::{Art, Arts, arts};
+pub use arts::{Art, Arts, arts, printed};
 pub use log::{Book, CHUNK, CHUNK_BYTES, all as log_entries};
 pub use numbers::{Numbers, Viewer};
 
@@ -301,6 +301,8 @@ impl<'a> Eyes<'a> {
             .filter(|id| game.card(**id).rules.name != "Commander Effect")
             // the planes are on the table of everybody, and the planar die is a button of its own
             .filter(|id| !game.card(**id).rules.is_planar() && game.card(**id).rules.name != "Planar Dice")
+            // the page shows the goal of a puzzle itself
+            .filter(|id| game.card(**id).rules.name != rf_engine::position::GOAL)
             .map(|id| {
                 let c = game.card(*id);
                 let mut card = self.any(*id);

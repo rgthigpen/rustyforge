@@ -48,6 +48,18 @@ pub fn arts<'a>(game: &Game, decks: impl IntoIterator<Item = &'a Deck>) -> Arts 
     Arc::new((0..game.cards.len()).map(art).collect())
 }
 
+/// The same for cards that are not of decks: each with the edition and art given for it, as a puzzle's file does.
+pub fn printed(game: &Game, printings: &[(CardId, String, String)]) -> Arts {
+    let mut arts: Vec<Option<Art>> = game.cards.iter().map(|_| None).collect();
+    for (id, set, art) in printings {
+        let name = game.card(*id).whole.name.clone();
+        if let Some(slot) = arts.get_mut(id.0 as usize) {
+            *slot = Some(Art { name, set: set.clone(), art: art.clone() });
+        }
+    }
+    Arc::new(arts)
+}
+
 /// The picture key `key` of the card with this number, with its printing if it has one. A card that has become a card
 /// of another name has none.
 pub(super) fn with_printing(arts: &[Option<Art>], id: CardId, name: &str, key: String) -> String {

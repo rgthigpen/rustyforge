@@ -28,6 +28,7 @@ use rf_app::online::rejoin;
 use rf_app::online::room::{Config, Server};
 use rf_app::online::runner::{self, Entry, Person, Plan, Who};
 use rf_app::pics::{self, Pics, Want};
+use rf_app::puzzles;
 use rf_app::savefile;
 use rf_app::seat::{Answer, Ctl, Line, Over, Reply};
 use rf_app::setup::{self, Settings, Setup, StopSet};
@@ -72,6 +73,8 @@ struct Table {
 struct WindowLine {
     app: AppHandle,
     asked: Arc<Mutex<Option<Value>>>,
+    /// The puzzle that is played, if the game is one.
+    puzzle: Option<Value>,
 }
 
 impl WindowLine {
@@ -80,24 +83,36 @@ impl WindowLine {
             *asked = Some(v.clone());
         }
     }
+
+    /// Says with a message which puzzle it is of, and whether that was solved before.
+    fn of_puzzle(&self, mut v: Value) -> Value {
+        if let Some(mut puzzle) = self.puzzle.clone() {
+            let solved = puzzle["id"].as_str().is_some_and(|id| puzzles::solved().contains(id));
+            puzzle["solved"] = json!(solved);
+            v["puzzle"] = puzzle;
+        }
+        v
+    }
 }
 
 impl Line for WindowLine {
     fn ask(&self, ask: Value) {
+        let ask = self.of_puzzle(ask);
         self.keep(&ask);
         let _ = self.app.emit("ask", ask);
     }
 
     fn watch(&self, watch: Value) {
+        let watch = self.of_puzzle(watch);
         self.keep(&json!({ "watch": watch }));
         let _ = self.app.emit("watch", watch);
     }
 
     fn over(&self, over: Over) {
-        self.keep(&json!({ "over": over.text, "won": over.won, "board": over.view, "match": over.score }));
-        let _ = self
-            .app
-            .emit("over", json!({ "text": over.text, "won": over.won, "view": over.view, "match": over.score }));
+        let kept = json!({ "over": over.text, "won": over.won, "board": over.view, "match": over.score });
+        self.keep(&self.of_puzzle(kept));
+        let told = json!({ "text": over.text, "won": over.won, "view": over.view, "match": over.score });
+        let _ = self.app.emit("over", self.of_puzzle(told));
     }
 }
 
@@ -384,7 +399,7 @@ fn play_next(app: &AppHandle, table: &Table, world: &Arc<World>) -> Result<(), S
         .name("game".into())
         .stack_size(64 << 20)
         .spawn(move || {
-            let line: Arc<dyn Line> = Arc::new(WindowLine { app, asked: Arc::clone(&asked) });
+            let line: Arc<dyn Line> = Arc::new(WindowLine { app, asked: Arc::clone(&asked), puzzle: None });
             let planning = live.lock().map_or(true, |s| s.planning);
             let mut rx = Some(rx);
             let mut entries: Vec<Entry> = Vec::new();
@@ -414,6 +429,7 @@ fn play_next(app: &AppHandle, table: &Table, world: &Arc<World>) -> Result<(), S
                 spy: None,
                 key: None,
                 mulligan: None,
+                puzzle: None,
             };
             let finished = match runner::play(&world, plan) {
                 Ok(Some(f)) => f,
@@ -432,6 +448,97 @@ fn play_next(app: &AppHandle, table: &Table, world: &Arc<World>) -> Result<(), S
         })
         .map_err(error)?;
     Ok(())
+}
+
+/// Forge's puzzles that can be played, in their groups.
+#[tauri::command(async)]
+fn puzzles(table: State<'_, Table>) -> Result<Value, String> {
+    Ok(puzzles::list(&*world(&table)?))
+}
+
+/// Starts a puzzle, or starts it again. It is no game of a match: nothing of the setup, the matches or the events is
+/// touched.
+#[tauri::command(async)]
+fn start_puzzle(app: AppHandle, table: State<'_, Table>, id: String) -> Result<Value, String> {
+    let world = world(&table)?;
+    let (listed, puzzle) = puzzles::open(&world, &id)?;
+    let info = listed.json();
+    leave(table.clone());
+    *table.matchup.lock().map_err(error)? = None;
+    let settings: Settings = setup::load(&setup::settings_file());
+    world.apply(&settings);
+    let (tx, rx) = mpsc::channel();
+    let stop = Arc::new(AtomicBool::new(false));
+    let book = Arc::new(Book::default());
+    *table.book.lock().map_err(error)? = Arc::clone(&book);
+    *table.game.lock().map_err(error)? = Some(Running { answers: tx, stop: Arc::clone(&stop) });
+    let settings = table.live.lock().map(|s| s.clone()).unwrap_or_default();
+    if let Ok(mut stops) = table.stops.lock() {
+        *stops = GameStops::start(2, &settings);
+        // a puzzle that begins in a step without a stop would be passed by before anything can be done
+        let whose = usize::from(puzzle.state.active.0);
+        for phase in std::iter::once(puzzle.state.phase).chain(puzzle.state.advance) {
+            if let Some(step) = rf_app::stops::step_of(phase) {
+                stops.set(whose, step, true);
+            }
+        }
+    }
+    let (stops, live) = (Arc::clone(&table.stops), Arc::clone(&table.live));
+    let asked = Arc::clone(&table.asked);
+    let shown = info.clone();
+    thread::Builder::new()
+        .name("game".into())
+        .stack_size(64 << 20)
+        .spawn(move || {
+            let line: Arc<dyn Line> = Arc::new(WindowLine { app, asked, puzzle: Some(shown) });
+            let planning = live.lock().map_or(true, |s| s.planning);
+            let you = Person {
+                line: Arc::clone(&line),
+                answers: rx,
+                stops,
+                settings: Arc::clone(&live),
+                ctl: Arc::new(Ctl::default()),
+                book,
+            };
+            let name = if settings.name.trim().is_empty() { "You".to_owned() } else { settings.name.clone() };
+            let entries = vec![
+                Entry { name, deck: Deck::default(), who: Who::Person(you) },
+                Entry { name: "Computer".to_owned(), deck: Deck::default(), who: Who::Computer("Default".to_owned()) },
+            ];
+            let plan = Plan {
+                kind: Kind::Duel,
+                entries,
+                seed: fresh_seed(),
+                online: false,
+                planning,
+                planechase: false.into(),
+                live,
+                stop,
+                spy: None,
+                key: None,
+                mulligan: None,
+                puzzle: Some(puzzle),
+            };
+            let said = |over: Over| line.over(over);
+            let finished = match runner::play(&world, plan) {
+                Ok(Some(f)) => f,
+                Ok(None) => return,
+                Err(e) => return said(Over { text: e, won: false, view: Value::Null, score: Value::Null }),
+            };
+            let mut over = finished.over(0, Value::Null);
+            if over.won
+                && let Err(e) = puzzles::mark_solved(&id)
+            {
+                eprintln!("That the puzzle was solved could not be kept: {e}");
+            }
+            // a game that could not go on keeps the words that say why
+            if finished.winner.is_some() {
+                over.text = if over.won { "Solved" } else { "Not solved" }.to_owned();
+            }
+            said(over);
+        })
+        .map_err(error)?;
+    Ok(json!({ "puzzle": info }))
 }
 
 /// Tauri's usual menu of a Mac without Undo and Redo, whose keys would never reach the page: there they take back an
@@ -1680,6 +1787,7 @@ fn main() {
             w.playable();
             w.index();
             w.version();
+            w.puzzles();
         }
     });
     if let Err(e) = spawned {
@@ -1739,6 +1847,8 @@ fn main() {
             clear_cache,
             move_decks,
             start,
+            puzzles,
+            start_puzzle,
             next_game,
             answer,
             block,

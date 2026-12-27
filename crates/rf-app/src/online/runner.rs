@@ -7,6 +7,7 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 
 use rf_engine::agents::Simple;
+use rf_engine::position::Puzzle;
 use rf_engine::{Agent, Decision, Game, Mulligan, Outcome, PlayerId, Question};
 use serde_json::Value;
 
@@ -66,6 +67,8 @@ pub struct Plan {
     pub key: Option<[u8; 32]>,
     /// The rule for the mulligan, if it was settled before the game; otherwise what the host's settings say.
     pub mulligan: Option<Mulligan>,
+    /// A puzzle: the game is set up from it and played from there. The decks of the players are not used.
+    pub puzzle: Option<Arc<Puzzle>>,
 }
 
 /// What everybody is told of the end of a game, and who won it.
@@ -169,25 +172,34 @@ pub fn play(world: &World, plan: Plan) -> Result<Option<Finished>, String> {
 
 /// [`play`], for a game that others than its players can watch from `gallery`. Only for a game over the internet.
 pub fn play_watched(world: &World, plan: Plan, gallery: Option<Arc<Gallery>>) -> Result<Option<Finished>, String> {
-    let Plan { kind, entries, seed, online, planning, planechase, live, stop, spy, key, mulligan } = plan;
+    let Plan { kind, entries, seed, online, planning, planechase, live, stop, spy, key, mulligan, puzzle } = plan;
     let players: Vec<(String, Deck)> = entries.iter().map(|e| (e.name.clone(), e.deck.clone())).collect();
     // the same chance each time the game is begun anew to take an answer back (`crate::undo`): online a fresh key
     let key = key.or_else(|| online.then(chance::key));
     // the host's rule for the mulligan holds for everybody at the table
     let rule = mulligan.unwrap_or_else(|| rule_of(&live));
     let begin = || {
+        if let Some(puzzle) = &puzzle {
+            let empty = players.iter().map(|(name, _)| (name.clone(), Vec::new())).collect();
+            let mut game = Game::new(world.library.clone(), empty, seed, true);
+            let opening = puzzle.set_up(&mut game)?;
+            return Ok((game, Some(opening)));
+        }
         let game = match key {
             Some(key) => setup::keyed_game(&world.library, kind, players.clone(), &world.cards, true, planechase, key),
             None => setup::game(&world.library, kind, players.clone(), &world.cards, seed, true, planechase),
         };
         game.map(|mut g| {
             g.mulligan = rule;
-            g
+            (g, None)
         })
     };
-    let mut game = begin()?;
+    let (mut game, mut opening) = begin()?;
     // the same for a game that is begun anew, which makes the same cards
-    let arts = view::arts(&game, players.iter().map(|(_, d)| d));
+    let arts = match &opening {
+        Some(o) => view::printed(&game, &o.printings),
+        None => view::arts(&game, players.iter().map(|(_, d)| d)),
+    };
     let undo = Arc::new(Undo::default());
     let names: Vec<String> = entries.iter().map(|e| e.name.clone()).collect();
     let persons: Vec<Option<super::table::Seated>> = entries
@@ -240,7 +252,13 @@ pub fn play_watched(world: &World, plan: Plan, gallery: Option<Arc<Gallery>>) ->
     let mut copies: VecDeque<(Game, usize)> = VecDeque::new();
     let mut fresh = true;
     let result = loop {
-        let result = if fresh { game.play(&mut agents, 1) } else { game.resume(&mut agents, game.turn + 1) };
+        let result = match (&puzzle, &opening) {
+            _ if !fresh => game.resume(&mut agents, game.turn + 1),
+            (Some(puzzle), Some(opening)) => {
+                puzzle.finish(&mut game, &mut agents, opening).and_then(|who| game.finish_turn(&mut agents, who))
+            }
+            _ => game.play(&mut agents, 1),
+        };
         if stop.load(Ordering::SeqCst) {
             break result;
         }
@@ -255,7 +273,7 @@ pub fn play_watched(world: &World, plan: Plan, gallery: Option<Arc<Gallery>>) ->
                     fresh = false;
                 }
                 None => {
-                    game = begin()?;
+                    (game, opening) = begin()?;
                     fresh = true;
                 }
             }

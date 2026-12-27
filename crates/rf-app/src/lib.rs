@@ -12,6 +12,7 @@ pub mod limited;
 pub mod online;
 pub mod pics;
 pub mod printings;
+pub mod puzzles;
 pub mod savefile;
 pub mod search;
 pub mod seat;

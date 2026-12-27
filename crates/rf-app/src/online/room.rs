@@ -1581,6 +1581,7 @@ impl Room {
             spy: self.cfg.spy.clone(),
             key: None,
             mulligan: Some(mulligan),
+            puzzle: None,
         };
         self.deals += 1;
         let secret = super::chance::key();
