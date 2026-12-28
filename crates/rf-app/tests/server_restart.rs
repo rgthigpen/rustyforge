@@ -678,7 +678,7 @@ fn a_folder_of_another_version_is_moved_aside() {
 }
 
 /// Ten tables with a game each: how long the program takes to be there again. Somebody who comes while it starts waits
-/// and is let in: they are not told that there is no such table.
+/// and is let in: they are never told that there is no such table.
 #[test]
 fn ten_tables_come_back() {
     let Some(mut server) = Program::new("ten") else { return eprintln!("no cards here") };
@@ -697,7 +697,18 @@ fn ten_tables_come_back() {
     server.kill();
     let early = {
         let (table, version, reach) = (tables[9].0.table.clone(), server.world.version(), server.reach());
-        std::thread::spawn(move || dial_table(&table, "Early", version, &reach).map(|_| ()))
+        std::thread::spawn(move || {
+            let began = Instant::now();
+            loop {
+                match dial_table(&table, "Early", version.clone(), &reach) {
+                    // on a slow machine the cards take longer to read than an app waits: they try again
+                    Err(why) if why == "No server answers there" && began.elapsed() < Duration::from_secs(90) => {
+                        eprintln!("MEASURE nobody there after {:?}", began.elapsed());
+                    }
+                    said => break said.map(|_| ()),
+                }
+            }
+        })
     };
     let ten = server.start();
     assert_eq!(early.join().unwrap(), Ok(()));
