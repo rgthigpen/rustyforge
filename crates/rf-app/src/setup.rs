@@ -310,6 +310,11 @@ pub fn online_file() -> PathBuf {
     crate::decks::app_dir().join("online.json")
 }
 
+/// The servers that were added (`online::servers`).
+pub fn servers_file() -> PathBuf {
+    crate::decks::app_dir().join("servers.json")
+}
+
 pub fn setup_file() -> PathBuf {
     crate::decks::app_dir().join("last-setup.json")
 }

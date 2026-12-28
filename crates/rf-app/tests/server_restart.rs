@@ -23,6 +23,7 @@ use rf_app::online::event_client::{self, Inbox, Screens};
 use rf_app::online::event_msg::{Stage, State};
 use rf_app::online::proto::{Manage, RoomView, ToHost};
 use rf_app::online::robot::Brain;
+use rf_app::online::tour_msg::{OpenTour, TourStage, TourState};
 use rf_app::online::witness::Checked;
 use rf_app::seat::Reply;
 use rf_app::world::World;
@@ -214,7 +215,15 @@ impl Drop for Program {
 }
 
 fn table(kind: Kind, games: u32) -> OpenTable {
-    OpenTable { kind: kind.key().into(), format: "Any".into(), games, planechase: false, communal: false, event: None }
+    OpenTable {
+        kind: kind.key().into(),
+        format: "Any".into(),
+        games,
+        planechase: false,
+        communal: false,
+        event: None,
+        tournament: None,
+    }
 }
 
 fn until(what: &str, mut done: impl FnMut() -> bool) {
@@ -241,6 +250,7 @@ fn back(people: &[&Player], had: &[usize]) {
 #[derive(Default, Clone)]
 struct Got {
     room: Option<RoomView>,
+    tour: Option<TourState>,
     managed: Vec<Option<String>>,
     gone: Option<String>,
     /// Questions, each counted once.
@@ -322,6 +332,7 @@ impl Player {
                         }
                         g.lock().unwrap().room = Some(r);
                     }
+                    Some(Event::Tour(t)) => g.lock().unwrap().tour = Some(*t),
                     Some(Event::Ask(ask)) => {
                         let mut g = g.lock().unwrap();
                         if ask["q"].as_u64() != Some(last_q) {
@@ -829,4 +840,55 @@ fn events_are_killed_in_building_and_in_a_round() {
     });
     all_fine(&everybody);
     until("both logged", || server.count("table 1: match over") + server.count("table 2: match over") == 2);
+}
+
+/// The program is killed in a tournament's lobby, in a round with its time running, and between two rounds.
+#[test]
+fn a_tournament_through_kills() {
+    let Some(mut p) = Program::new("tour") else { return eprintln!("no cards here") };
+    let tournament = OpenTour { rounds: 3, minutes: 50, plays: false };
+    let opened = p.open(OpenTable { tournament: Some(tournament), ..table(Kind::Duel, 1) });
+    let olga = p.sit(&opened.table, "Olga", Some(opened.owner.clone()), None, 99);
+    olga.sees("hers", |r| r.yours);
+    let players: Vec<Player> = (1..=3)
+        .map(|i| {
+            let deck = deck_text(&p.world, Kind::Duel, 60 + i);
+            p.sit(&opened.table, &format!("P{i}"), None, Some(deck), i as u64)
+        })
+        .collect();
+    let everybody: Vec<&Player> = players.iter().chain([&olga]).collect();
+    olga.sees("ready", |r| r.seats.iter().filter(|s| s.ready).count() == 3);
+    p.restart(&everybody);
+    olga.sees("still ready", |r| r.seats.iter().filter(|s| s.ready).count() == 3);
+    let tour = |o: &Player| o.got().tour.expect("a tournament");
+    let hears = |o: &Player, what: &str, f: &dyn Fn(&TourState) -> bool| {
+        until(what, || o.got.lock().unwrap().tour.as_ref().is_some_and(f));
+    };
+    // the games stand still while the program is killed
+    for x in &players {
+        x.holds(true);
+    }
+    assert_eq!(olga.manage(Manage::Start), None);
+    hears(&olga, "round 1", &|t| t.rounds.len() == 1);
+    until("a question", || players.iter().any(|x| x.got().open.is_some()));
+    let before = tour(&olga);
+    p.restart(&everybody);
+    hears(&olga, "the same round", &|t| t.rounds == before.rounds);
+    let left = tour(&olga).time_left.expect("a limit");
+    assert!(left <= 3000 && left + 60 > before.time_left.expect("a limit"), "{left}");
+    for x in &players {
+        x.holds(false);
+    }
+    hears(&olga, "round 1 over", &|t| t.can_go_on);
+    let between = tour(&olga);
+    p.restart(&everybody);
+    hears(&olga, "between rounds", &|t| t.can_go_on && t.rounds == between.rounds);
+    while tour(&olga).stage != TourStage::Over {
+        let rounds = tour(&olga).rounds.len();
+        assert_eq!(olga.manage(Manage::NextRound), None);
+        hears(&olga, "the next round", &|t| t.rounds.len() > rounds || t.stage == TourStage::Over);
+        hears(&olga, "it over", &|t| t.can_go_on || t.stage == TourStage::Over);
+    }
+    assert_eq!(tour(&olga).rounds.len(), 3);
+    all_fine(&players.iter().collect::<Vec<_>>());
 }

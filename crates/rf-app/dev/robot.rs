@@ -61,7 +61,15 @@ fn main() {
     let mut owner = None;
     let link = if let Some(kind) = open {
         let password = std::env::var("RUSTYFORGE_PASSWORD").unwrap_or_else(|_| usage());
-        let ask = OpenTable { kind, format: "Any".into(), games: 1, planechase: false, communal: false, event: None };
+        let ask = OpenTable {
+            kind,
+            format: "Any".into(),
+            games: 1,
+            planechase: false,
+            communal: false,
+            event: None,
+            tournament: None,
+        };
         let opened = open_table(&code, &password, mine.clone(), ask, &reach).unwrap_or_else(|e| fail(&e));
         println!("table {}", opened.table);
         owner = Some(opened.owner);

@@ -60,7 +60,9 @@
     question: null,
     // how long somebody has been away, as this window saw it
     awayClock: window.Online.tracker(),
-    awayText: (pid) => ui.awayClock.text(pid, Date.now()),
+    // at a server's table the server says how long; else this window counts
+    awayText: (pid) => awaySaid(pid)?.text ?? ui.awayClock.text(pid, Date.now()),
+    canRemove: (pid) => !window.Menus.room.server() || !!awaySaid(pid)?.removable,
     // the host's window may take somebody who is away out of the game
     onRemove: null,
     picture: (key) => convertFileSrc(key, "card"),
@@ -839,6 +841,10 @@
         // a puzzle: the next one, or the same again; or back to the list
         const go = ui.won ? act("Next", nextPuzzle) : act("Restart", restartPuzzle);
         panel.append(go, second("Puzzles", () => { openMenu(); }));
+      } else if (ui.over && window.Menus.room.tour()) {
+        // the next game of the match, on this table; or the match is over: back to the rounds
+        if (ui.match && !ui.match.over) panel.append(act("Next game", nextOnline), sideboardWord() ?? second("Menu", () => { openMenu(); }));
+        else panel.append(act("Continue", () => { clearTable(); toTour(); }), second("Menu", () => { openMenu(); }));
       } else if (ui.over && window.Menus.room.event()) {
         const id = ui.match?.limited;
         // the next game of the match, on this table; or the match is over: back to the rounds
@@ -1317,8 +1323,30 @@
     ui.over = null;
     ui.screen = "main";
     clearTable();
+    if (w.id === "tour") {
+      invoke("tour_unwatch").catch(() => {});
+      toTour();
+      return;
+    }
     invoke("limited_unwatch", { id: w.id }).catch(() => {});
     window.Limited.toRounds(host, w.id);
+  }
+
+  // back to the rounds of a tournament on a server
+  function toTour() {
+    window.Menus.state.ask = null;
+    window.Menus.state.screen = "setup";
+    ui.screen = "main";
+    draw();
+  }
+
+  // a question or a board of a tournament has come: a match that is over gives way to the rounds, and whoever said
+  // "Play" before it was there is taken to it
+  function tourBoard() {
+    if (!window.Menus.room.tour()) return;
+    if (ui.over && ui.match?.over !== false) { clearTable(); window.Menus.state.screen = "setup"; ui.screen = "main"; }
+    else if (ui.over) ui.over = null;
+    if (window.Tour.wantTable) { window.Tour.wantTable = false; ui.screen = null; }
   }
 
   // the watcher's corner, where the button of a player would be: that it is watched, whose side is at the bottom, back
@@ -1389,10 +1417,12 @@
     const from = window.Log.missing(ui.logs, ui.logTotal);
     if (from < 0 || ui.logBusy) return;
     ui.logBusy = true;
+    const ask = (ui.logAsk = (ui.logAsk ?? 0) + 1);
     const wait = Math.max(0, 70 - (Date.now() - ui.logAt));
     setTimeout(() => {
       ui.logAt = Date.now();
-      invoke("game_log", { from }).then((chunk) => { if (chunk) gotLog(chunk); else setTimeout(() => { ui.logBusy = false; askLog(); }, 3000); })
+      // (in a room the answer comes as an event)
+      invoke("game_log", { from }).then((chunk) => { if (chunk) gotLog(chunk); else setTimeout(() => { if (ui.logBusy && ui.logAsk === ask) { ui.logBusy = false; askLog(); } }, 3000); })
         .catch(() => { ui.logBusy = false; });
     }, wait);
   }
@@ -1400,7 +1430,8 @@
   function gotLog(chunk) {
     ui.logBusy = false;
     ui.logs = window.Log.merge(ui.logs, chunk);
-    ui.logTotal = Math.max(ui.logTotal, chunk.total ?? 0);
+    // a host that has no more of it (the game is another, or the host began anew) is not asked for the rest again
+    ui.logTotal = chunk.entries?.length ? Math.max(ui.logTotal, chunk.total ?? 0) : ui.logs.length;
     if (ui.log || settings().log === "beside") draw();
     askLog();
   }
@@ -1750,8 +1781,12 @@
   function setAway(list) {
     ui.away = list ?? [];
     ui.awayClock.set(ui.away, Date.now());
-    ui.onRemove = window.Menus.room.host() ? (pid, name) => window.Menus.room.removeAsk(pid, name) : null;
+    if (window.Menus.room.server()) ui.onRemove = (pid, name) => { const who = awaySaid(pid); if (who) window.Menus.room.removeAway(who.seat, name); };
+    else ui.onRemove = window.Menus.room.host() ? (pid, name) => window.Menus.room.removeAsk(pid, name) : null;
   }
+
+  // what a server's table says of a player of this board who is away
+  const awaySaid = (pid) => window.Menus.room.away(ui.board?.players.find((p) => p.id === pid)?.name, Date.now());
 
   // the veil over everything while this person's own connection is cut, or the room is over for them
   function veil() {
@@ -1783,7 +1818,16 @@
       stage.append(window.Menus.questionLayer(q, () => { ui.question = null; }));
     }
     const v = veil();
-    if (v) stage.append(v);
+    if (v) {
+      stage.append(v);
+      // a long reason is set smaller until it fits
+      const words = v.querySelector(".cold-word.words");
+      if (words) {
+        Object.assign(words.style, { left: px(50), width: px(1340) });
+        let size = parseFloat(getComputedStyle(words).fontSize);
+        while (words.scrollWidth > words.clientWidth && size > 28) words.style.setProperty("font-size", px((size -= 2)), "important");
+      }
+    }
   }
 
   function drawScreen() {
@@ -1799,6 +1843,9 @@
     ui.play = play();
     ui.goal = goalShown();
     drawn = window.Table.draw(stage, ui);
+    // once the time of a tournament's round is over: how many turns are left
+    const turns = window.Menus.room.tour() && !ui.watching && !ui.over ? window.Tour.turnsWords(window.Tour.state?.more_turns) : null;
+    if (turns) stage.append(el("div", "mword away-text tour-turns", { left: "26px", top: "306px" }, turns));
     aim.replaceChildren();
     const spread = spreadView();
     stage.append(aim, ...(spread ? [spread] : []), askPanel(), ...waysOf(), ...corner(), ...closeUp());
@@ -1884,6 +1931,7 @@
   listen("ask", (e) => {
     if (window.Menus.room.playing() && window.Menus.state.screen === "setup") ui.screen = null;
     // a card dropped on the battlefield is done once what it needs is chosen: no "Play" or "Cast" to click
+    tourBoard();
     const a = e.payload;
     if (dropped != null && a?.trying?.confirm && a.trying.preview?.card === dropped) {
       dropped = null;
@@ -1900,8 +1948,17 @@
     if (window.Menus.room.playing() && window.Menus.state.screen === "setup") ui.screen = null;
     // a match of the others: its table in place of the rounds
     if (e.payload.watching && !ui.watching) { clearTable(); ui.screen = null; }
+    else if (!e.payload.watching) tourBoard();
     watching(e.payload);
   });
+  // a tournament on a server: how it is now
+  listen("tour", (e) => {
+    // another round: what was on the table is done with
+    if (window.Tour.told(e.payload) && ui.over) { clearTable(); window.Menus.state.screen = "setup"; ui.screen = "main"; }
+    draw();
+  });
+  // the watched match is over
+  listen("tour_watch_over", () => { if (ui.watching?.id === "tour") stopWatching(); });
   // the match, or all those of an event, played again on this computer
   listen("checked", (e) => {
     ui.checked = { ...e.payload, event: window.Menus.room.event() };
@@ -2077,9 +2134,11 @@
   // the time somebody is away runs on, without the table being drawn again
   setInterval(() => {
     for (const e of stage.querySelectorAll("[data-away]")) {
-      const t = ui.awayClock.text(Number(e.dataset.away), Date.now());
+      const t = ui.awayText(Number(e.dataset.away));
       if (t && e.textContent !== t) e.textContent = t;
     }
+    // and the clocks of a server's screens
+    window.Tour.tick();
   }, 1000);
 
   let resized = 0;
@@ -2108,11 +2167,23 @@
     resumeEvent();
   });
 
-  // a window that is reloaded in a draft or sealed event with friends finds its way back to it
+  // a window that is reloaded in a room, or in a draft or sealed event with friends, finds its way back to it
   async function resumeEvent() {
     const view = await invoke("room_state").catch(() => null);
-    if (!view?.limited) return;
+    if (view?.tour) {
+      const state = await invoke("tour_current").catch(() => null);
+      if (state) window.Tour.told(state);
+      window.Menus.room.resume(view, view);
+      return;
+    }
+    if (!view) return;
     window.Menus.room.resume(view, view);
+    if (!view.limited) {
+      // a game that is played is on the table already
+      if (ui.board) { setAway(ui.away); ui.screen = null; }
+      draw();
+      return;
+    }
     const p = await invoke("limited_current").catch(() => null);
     if (!p) return;
     // at its match, what `current` answered is on the table already

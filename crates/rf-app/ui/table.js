@@ -539,7 +539,7 @@ window.Table = (() => {
     if (!text) return;
     const a = word(ctx, text, x, y, { size: 24, weight: 700, fg: "var(--ember)", cls: "away-text" });
     a.dataset.away = p.id;
-    const r = ctx.onRemove ? word(ctx, "Remove from game", x, y + 32, { button: true, size: 21, weight: 600, cls: "away-remove", label: `Remove ${p.name} from the game`, onclick: () => ctx.onRemove(p.id, p.name) }) : null;
+    const r = ctx.onRemove && (ctx.canRemove?.(p.id) ?? true) ? word(ctx, "Remove from game", x, y + 32, { button: true, size: 21, weight: 600, cls: "away-remove", label: `Remove ${p.name} from the game`, onclick: () => ctx.onRemove(p.id, p.name) }) : null;
     if (right) for (const e of [a, r]) if (e) Object.assign(e.style, { width: "190px", textAlign: "right", left: px(x) });
   }
 
@@ -569,10 +569,11 @@ window.Table = (() => {
       word(ctx, p.name, 936, 148, { size: 25, weight: 600, fg }).style.width = "190px";
       ctx.layer.lastChild.style.textAlign = "right";
       avatar(ctx, p, 46, 1136, 136);
-      awayMark(ctx, p, 936, 178, true);
+      awayMark(ctx, p, ctx.stacked ? 840 : 936, 178, true);
       playerCounters(ctx, p, 1140, 40, 26);
-      // under a stack its words reach in from the right, so the stops stop short of them
-      stopLine(ctx, p, 796, 190, ctx.stacked ? 234 : 330);
+      // under a stack its words reach in from the right, so the stops (and what is said of who is away, which stands in
+      // their place) stop short of them
+      if (!ctx.awayText?.(p.id)) stopLine(ctx, p, 796, 190, ctx.stacked ? 234 : 330);
       // the lands from the left and the other permanents to the right, in the band under the hand
       band(field.lands, field.rest, p.command.length ? 330 + (p.command.length > 1 ? 36 : 0) : 270, 925, () => 36, 72, ctx);
       // the creatures, as far as the life and the stops, which stand at the right
@@ -599,7 +600,8 @@ window.Table = (() => {
     who.setAttribute("aria-label", `${p.name}, ${p.life} life`);
     ctx.layer.append(lifeTotal(ctx, who, p.id));
     ctx.lives.set(p.id, [x0 + 62, ny + 56]);
-    awayMark(ctx, p, x0 + 120, ny + 2);
+    // (clear of the life, however wide a skin writes it)
+    awayMark(ctx, p, x0 + 136, ny + 2);
     playerCounters(ctx, p, x0 + 118, ny + 34, 22);
     stopLine(ctx, p, x0 + 26, ny + 112, 114, { size: 14, align: "left", lines: 3 });
     if (p.monarch) word(ctx, "Monarch", x0 + 26, ny - 20, { size: 17, fg: "var(--gold)" });
@@ -1075,7 +1077,7 @@ window.Table = (() => {
       layer, at: new Map(), boxes: new Map(), lives: new Map(), stackAt: [], arrows: [], laid: 0, ask: ui.ask, picture: ui.picture, openZone: ui.openZone,
       lit: play.lit ?? lights(ui.ask), marks: play.marks, litPlayers: play.litPlayers, playerTips: play.playerTips, onCard: play.onCard, onPlayer: play.onPlayer, ghost: play.ghost, tips: play.tips,
       extraArrows: play.arrows, arrowsSeen: ui.arrowsSeen, byId: cardsOf(board), onItem: play.onItem, litItems: play.litItems,
-      me: board?.me, watching: board?.watching, awayText: ui.awayText, onRemove: ui.onRemove, goal: ui.goal, stopsOf: ui.stopsOf, onStop: ui.onStop, onStopWindow: ui.openStops, scale: ui.scale ?? 1,
+      me: board?.me, watching: board?.watching, awayText: ui.awayText, onRemove: ui.onRemove, canRemove: ui.canRemove, goal: ui.goal, stopsOf: ui.stopsOf, onStop: ui.onStop, onStopWindow: ui.openStops, scale: ui.scale ?? 1,
     };
     if (board) {
       ({ on: ctx.under, hosted: ctx.hosted } = underneath(board));

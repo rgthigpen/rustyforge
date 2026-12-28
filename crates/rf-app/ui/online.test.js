@@ -124,3 +124,24 @@ assert.deepStrictEqual(said({ fine: 1, wrong: [], unknown: 0, illegal: ["Bo"] })
 assert.deepStrictEqual(said({ fine: 1, wrong: [], unknown: 1, illegal: [] }), ["odd", "Couldn't check the match"]);
 assert.deepStrictEqual(said({ fine: 0, wrong: ["One."], unknown: 1, illegal: [] }), ["bad", "This match doesn't add up", "One."]);
 assert.deepStrictEqual(said({ wrong: ["1", "2", "3", "4"] }, true), ["bad", "A match doesn't add up", "1", "2", "And 2 more."]);
+
+// a server's address, as it is typed or pasted: its letters, whole or not, among other words; a friend's code is none
+{
+  const key = "A".repeat(52), code = "K7MQ2XRD4B", sum = "0123AB";
+  const server = `RFS1-${key}-${sum}`, table = `RFS1-${key}-${code}-${sum}`;
+  assert.strictEqual(O.address(server), `RFS1${key}${sum}`);
+  assert.strictEqual(O.address(`join ${table.toLowerCase()} tonight`), `RFS1${key}${code}${sum}`);
+  assert.strictEqual(O.address(`${server} see you`), `RFS1${key}${sum}`);
+  assert.strictEqual(O.address(`RFS1-${key.slice(0, 30)}\n${key.slice(30)}-${code}-${sum}`), `RFS1${key}${code}${sum}`);
+  assert.strictEqual(O.address("rfsl-ab"), "RFS1AB");
+  assert.strictEqual(O.address("K7MQ2-XRD4B"), null);
+  assert.ok(O.wholeAddress(O.address(table)) && O.wholeAddress(O.address(server)));
+  assert.ok(!O.wholeAddress(O.address(table.slice(0, -1))));
+  assert.strictEqual(O.shortAddress(table), "K7MQ2\u2026XRD4B");
+  assert.strictEqual(O.shortAddress(server), "RFS1A\u2026123AB");
+  assert.strictEqual(O.shortAddress("RFS1ABC"), "RFS1ABC");
+  const list = [{ name: "Friday server", address: server }];
+  assert.strictEqual(O.serverName(table, list), "Friday server");
+  assert.strictEqual(O.serverName(table.replace("A", "B"), list), null);
+  assert.strictEqual(O.serverName("RFS1", list), null);
+}

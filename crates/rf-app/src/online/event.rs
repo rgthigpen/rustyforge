@@ -933,6 +933,6 @@ impl Room {
 
     /// The words for somebody who comes when the packs are open.
     pub(super) fn closed_to_new(&self) -> Option<&'static str> {
-        self.event_begun().then_some(why::BEGUN)
+        (self.event_begun() || self.tour_begun()).then_some(why::BEGUN)
     }
 }

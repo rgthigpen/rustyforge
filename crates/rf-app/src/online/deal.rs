@@ -75,6 +75,9 @@ pub struct Proof {
     pub tape: Option<String>,
     /// For each question and board that this person was sent, in order: how long the tape was then.
     pub marks: Vec<usize>,
+    /// In a tournament: the game was ended after this many turns, because the round's time was over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_turn: Option<u32>,
 }
 
 fn hash<'a>(what: &str, parts: impl IntoIterator<Item = &'a [u8]>) -> [u8; 32] {

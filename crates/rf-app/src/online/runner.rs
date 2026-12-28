@@ -77,6 +77,8 @@ pub fn ending(game: &Game, result: Result<Outcome, rf_engine::Stop>) -> (String,
         Ok(Outcome::Finished(Some(p))) => {
             (format!("{} won on turn {}.", game.player(p).name, game.turn), Some(usize::from(p.0)))
         }
+        // only a round's end stops a game between two turns
+        Ok(Outcome::TurnLimit) => ("Time is up: the game is a draw.".to_owned(), None),
         Ok(_) => ("The game is a draw.".to_owned(), None),
         Err(e) => (format!("The game cannot go on: {e:?}"), None),
     }
@@ -258,8 +260,10 @@ pub fn play_recorded(
         .collect();
     // one turn after the other, with a copy of the game as each of the last turns began: an answer that is taken back
     // is played again up to from the copy before it, not from the beginning (`crate::undo`)
-    let mut copies: VecDeque<(Game, usize)> = VecDeque::new();
+    let mut copies: VecDeque<(Game, usize, u32)> = VecDeque::new();
     let mut fresh = true;
+    // the turns that are done, for a round of a tournament that ends (`Undo::turn_done`)
+    let mut turns = 0;
     let result = loop {
         let result = match (&puzzle, &opening) {
             _ if !fresh => game.resume(&mut agents, game.turn + 1),
@@ -272,25 +276,29 @@ pub fn play_recorded(
             break result;
         }
         if let Some(cut) = undo.rewind() {
-            while copies.back().is_some_and(|(_, step)| *step > cut) {
+            while copies.back().is_some_and(|(_, step, _)| *step > cut) {
                 copies.pop_back();
             }
             match copies.back() {
-                Some((copy, step)) => {
-                    game = copy.clone();
+                Some((copy, step, done)) => {
+                    (game, turns) = (copy.clone(), *done);
                     undo.from_step(*step);
                     fresh = false;
                 }
                 None => {
                     (game, opening) = begin()?;
-                    fresh = true;
+                    (fresh, turns) = (true, 0);
                 }
             }
             continue;
         }
         match result {
             Ok(Outcome::TurnLimit) => {
-                copies.push_back((game.clone(), undo.steps()));
+                turns += 1;
+                if undo.turn_done(turns) {
+                    break Ok(Outcome::TurnLimit);
+                }
+                copies.push_back((game.clone(), undo.steps(), turns));
                 if copies.len() > COPIES {
                     copies.pop_front();
                 }

@@ -12,11 +12,12 @@ use serde_json::Value;
 
 use super::deal::Proof;
 use super::event_msg;
+use super::tour_msg::{TourRoom, TourState};
 use crate::seat::Reply;
 use crate::setup::{Settings, StopSet};
 
 /// The version of these messages.
-pub const PROTOCOL: u32 = 10;
+pub const PROTOCOL: u32 = 11;
 
 /// A client may send this many messages that are not understood or not allowed; the next one drops it.
 pub const MOST_BAD: u32 = 36;
@@ -146,6 +147,8 @@ pub enum ToClient {
     Proof { proof: Box<Proof>, last: bool },
     /// The draft or sealed event, as this person may see it.
     Event { event: Box<event_msg::State> },
+    /// The tournament that this table is, once it has begun.
+    Tour { tour: Box<TourState> },
     /// What became of a `Manage` or `RemoveAway`: done, or why not in a sentence.
     Managed { seq: u32, error: Option<String> },
 }
@@ -195,9 +198,14 @@ pub enum Manage {
         seconds: u64,
     },
     /// Takes somebody who has been away long enough out of the event, by their seat of the event's table.
+    /// (In a tournament: by their number in `TourState::people`.)
     RemoveFromEvent {
         seat: usize,
     },
+    /// Starts the next round of a tournament, when every match of this one is over.
+    NextRound,
+    /// Closes the table for everybody: in the lobby, or a tournament whose host does not play in it.
+    Close,
 }
 
 /// The words of `Gone`.
@@ -297,6 +305,9 @@ pub struct RoomView {
     /// A room that drafts or plays sealed: what is opened, the time for a pick, and whether it has begun.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limited: Option<LimitedRoom>,
+    /// A tournament on a server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tour: Option<TourRoom>,
     /// A table of a server: nobody at it can remove anybody during a match, but who has been away too long.
     #[serde(default)]
     pub server: bool,
@@ -329,6 +340,9 @@ pub struct SeatView {
     pub ready: bool,
     /// Whether the person's deck is fine; nothing of the deck itself.
     pub deck_ok: bool,
+    /// They chose a deck that is not legal here (`deck_ok` is false too).
+    #[serde(default)]
+    pub deck_bad: bool,
     pub away: bool,
     /// The computer's AI (`Default`, `Simple`).
     pub ai: Option<String>,

@@ -96,6 +96,9 @@ window.__TAURI__ = {
       // puzzles, from dev/puzzles-mock.js
       const puzzled = await window.__puzzles?.(cmd, args);
       if (puzzled !== undefined) return puzzled;
+      // a RustyForge server, from dev/server-mock.js
+      const served = await window.__server?.(cmd, args);
+      if (served !== undefined) return served;
       // online play, from dev/online-mock.js
       if (/^(online_|room_)/.test(cmd) || ["leave", "save_settings", "concede"].includes(cmd)) {
         const answered = await window.__online?.(cmd, args);
@@ -163,6 +166,8 @@ window.__TAURI__ = {
 <script src="../ui/update.js"></script>
 <script src="../ui/online.js"></script>
 <script src="../ui/planes.js"></script>
+<script src="../ui/tour.js"></script>
+<script src="../ui/servers.js"></script>
 <script src="../ui/menus.js"></script>
 <script src="../ui/side.js"></script>
 <script src="../ui/query.js"></script>
@@ -180,6 +185,7 @@ window.__TAURI__ = {
 <script src="online-mock.js"></script>
 <script src="friends-mock.js"></script>
 <script src="side-mock.js"></script>
+<script src="server-mock.js"></script>
 <script src="../ui/log.js"></script>
 <script src="../ui/order.js"></script>
 <script src="../ui/mana.js"></script>

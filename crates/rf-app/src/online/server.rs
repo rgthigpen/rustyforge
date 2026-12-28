@@ -27,6 +27,7 @@ use super::event_msg::Stage;
 use super::net::Gateway;
 use super::room::{Config, MOST_SEATS, Note, Phase, Room, Server, TableState};
 use super::save::{self, Store};
+use super::tour_msg::{MINUTES, MOST_PLAYERS, ROUNDS, TourStage};
 use crate::formats::Kind;
 use crate::limited::Limited;
 use crate::limited::hub::Hub;
@@ -45,6 +46,8 @@ pub struct Limits {
     pub away: Duration,
     /// A table that nobody is connected to for this long is closed.
     pub idle: Duration,
+    /// For tests: how long a tournament's round with a time limit is, whatever its minutes.
+    pub round_time: Option<Duration>,
 }
 
 impl Default for Limits {
@@ -54,6 +57,7 @@ impl Default for Limits {
             opens_per_minute: 5,
             away: Duration::from_secs(5 * 60),
             idle: Duration::from_secs(30 * 60),
+            round_time: None,
         }
     }
 }
@@ -63,6 +67,8 @@ pub type Log = Box<dyn Fn(u32, &'static str) + Send + Sync>;
 
 /// Most connections at the desk, and how long one may stay.
 const MOST_AT_DESK: usize = 32;
+/// Who may be connected to a tournament's table: its players, who only organises it, and those who come back.
+const TOUR_PEOPLE: usize = MOST_PLAYERS + 1 + SLACK;
 const DESK_STAY: Duration = Duration::from_secs(60);
 /// How often the tables are looked at.
 const LOOK_EVERY: Duration = Duration::from_millis(200);
@@ -197,10 +203,12 @@ impl Tables {
         let code = std::fs::read_to_string(dir.join(CODE)).map_err(|e| e.to_string())?;
         let code = Code::parse(code.trim()).map_err(|_| "no code")?;
         let room = std::fs::read(dir.join("room.json")).map_err(|e| e.to_string())?;
-        let has_event = serde_json::from_slice::<serde_json::Value>(&room).is_ok_and(|v| !v["event"].is_null());
+        let room = serde_json::from_slice::<serde_json::Value>(&room).unwrap_or_default();
+        let has_event = !room["event"].is_null();
+        let players = if room["tour"].is_null() { MOST_SEATS } else { TOUR_PEOPLE };
         let limited = has_event.then(|| self.limited());
         let store = Store::open(dir, &self.world.version())?;
-        self.adopt(number, code, Some(dir.to_owned()), |host, notes| {
+        self.adopt_for(players, number, code, Some(dir.to_owned()), |host, notes| {
             Server::resume(Arc::clone(&self.world), Some(host), store, limited, Some(notes), None)
         })
     }
@@ -250,10 +258,22 @@ impl Tables {
         dir: Option<PathBuf>,
         make: impl FnOnce(rf_net::Host, Sender<Note>) -> Result<Server, String>,
     ) -> Result<(), String> {
+        self.adopt_for(MOST_SEATS, number, code, dir, make)
+    }
+
+    /// `adopt`, for a room of `people`.
+    fn adopt_for(
+        &self,
+        people: usize,
+        number: u32,
+        code: Code,
+        dir: Option<PathBuf>,
+        make: impl FnOnce(rf_net::Host, Sender<Note>) -> Result<Server, String>,
+    ) -> Result<(), String> {
         if self.open_tables().contains_key(&number) {
             return Err("That number is taken.".into());
         }
-        let host = self.net.table(code.clone(), MOST_SEATS + SLACK).map_err(|e| e.to_string())?;
+        let host = self.net.table(code.clone(), people + SLACK).map_err(|e| e.to_string())?;
         let (tx, notes) = mpsc::channel();
         let server = make(host, tx)?;
         {
@@ -262,8 +282,12 @@ impl Tables {
         }
         // a room that was brought back in the middle of something has begun, and says so no second time
         let state = server.lock().table_state();
-        let started = state.phase != Phase::Lobby || state.event.is_some();
-        let running = started && state.phase != Phase::Over && state.event != Some(Stage::Over);
+        let started = state.phase != Phase::Lobby || state.event.is_some() || state.tour.is_some();
+        let over = match state.tour {
+            Some(stage) => stage == TourStage::Over,
+            None => state.phase == Phase::Over || state.event == Some(Stage::Over),
+        };
+        let running = started && !over;
         let table = Table { code, server, dir, notes, started, running, empty_since: None };
         self.open_tables().insert(number, table);
         Ok(())
@@ -289,6 +313,24 @@ impl Tables {
         }
         if !matches!(ask.games, 1 | 3 | 5) {
             return Err("A match is one, three or five games.".into());
+        }
+        if let Some(t) = &ask.tournament {
+            let commander = ask.kind == Kind::Commander.key();
+            if ask.event.is_some() || ask.planechase || ask.communal {
+                return Err("A tournament is played with decks that people bring.".into());
+            }
+            if !commander && ask.kind != Kind::Duel.key() {
+                return Err("A tournament is of duels or of Commander.".into());
+            }
+            if commander && ask.games != 1 {
+                return Err("A round of Commander is one game.".into());
+            }
+            if !ROUNDS.contains(&t.rounds) {
+                return Err("No such number of rounds.".into());
+            }
+            if !MINUTES.contains(&t.minutes) {
+                return Err("No such time for a round.".into());
+            }
         }
         if ask.format != "Any" && self.world.format(&ask.format).is_none() {
             return Err("No such format.".into());
@@ -344,13 +386,18 @@ impl Tables {
             let _ = std::fs::remove_dir_all(dir);
             return Err(UNSAVED.into());
         }
-        let made = self.adopt(number, code.clone(), dir.clone(), |host, notes| {
+        let people = if ask.tournament.is_some() { TOUR_PEOPLE } else { MOST_SEATS };
+        let tour = ask.tournament.clone();
+        let made = self.adopt_for(people, number, code.clone(), dir.clone(), |host, notes| {
             let server = Server::start(Arc::clone(&self.world), Some(host), cfg, Some(notes))?;
             {
                 let mut room = server.lock();
                 room.serve_as_table(owner, self.limits.away);
                 if let Some((limited, spec, pod)) = event {
                     room.host_event(limited, spec, pod)?;
+                }
+                if let Some(tour) = tour {
+                    room.host_tour(tour, self.limits.round_time)?;
                 }
             }
             if let Some(dir) = &dir {
@@ -433,7 +480,7 @@ impl Tables {
                 let mut open = self.open_tables();
                 let Some(table) = open.get_mut(&number) else { continue };
                 let done = table.after(state, &mut lines);
-                done || table.empty_since.is_some_and(|t| t.elapsed() >= self.limits.idle)
+                done || state.closed || table.empty_since.is_some_and(|t| t.elapsed() >= self.limits.idle)
             };
             for line in lines {
                 (self.log)(number, line);
@@ -466,7 +513,14 @@ impl Table {
                 _ => {}
             }
         }
-        if state.event.is_some() {
+        if let Some(stage) = state.tour {
+            if !self.started {
+                (self.started, self.running) = (true, true);
+                lines.push("match begun");
+            }
+            // between two rounds every match is over, and the tournament is not
+            over = stage == TourStage::Over;
+        } else if state.event.is_some() {
             if !self.started {
                 (self.started, self.running) = (true, true);
                 lines.push("match begun");

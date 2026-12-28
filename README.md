@@ -15,6 +15,7 @@ computer or with friends online. It plays 34,232 of the 34,482 cards in its card
   shows which ones you have solved.
 - Online games, drafts and sealed with friends. One player opens a table and the others join with a short code. Every
   player's computer has a part in the shuffle and checks the match afterwards.
+- Tables and tournaments on a [server of your own](docs/SERVER.md), for when nobody at the table should run the game.
 
 The app also has a deck builder with Scryfall-style search, deck stats, import and export. There are six looks to
 choose from: Anvil, Neon, Basic dark, Basic light, 8-bit and 16-bit. You can use any card's art as your avatar. Games

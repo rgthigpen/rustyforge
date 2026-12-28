@@ -10,6 +10,7 @@
 //! others have to agree, which is only asked in a room on the internet.
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use rf_engine::decide::{Refusal, Then};
@@ -18,6 +19,7 @@ use serde_json::{Value, json};
 
 use crate::online::save::GameLog;
 use crate::online::table::Table;
+use crate::online::tour_msg::MORE_TURNS;
 use crate::view;
 
 /// One thing that a player told the engine.
@@ -180,9 +182,23 @@ pub enum Verdict {
     No,
 }
 
+/// The end of a round of a tournament, for one game of it (`online::tour`): 0 is "not yet" in each.
+#[derive(Default)]
+struct Clock {
+    /// The round's time is over.
+    over: AtomicBool,
+    /// How many turns of the game are done. Not the game's own count, which a game that is begun again in the middle
+    /// (CR 728) starts anew.
+    turns: AtomicU32,
+    /// The game ends when this many turns are done.
+    last: AtomicU32,
+    /// It has ended so.
+    cut: AtomicBool,
+}
+
 /// The journal of one game, shared by every player's [`Kept`] and by the people's seats.
 #[derive(Default)]
-pub struct Undo(Mutex<Journal>);
+pub struct Undo(Mutex<Journal>, Clock);
 
 impl Undo {
     fn journal(&self) -> MutexGuard<'_, Journal> {
@@ -214,7 +230,49 @@ impl Undo {
             j.tape.push(e);
         }
         j.until = j.steps.len();
-        Self(Mutex::new(j))
+        Self(Mutex::new(j), Clock::default())
+    }
+
+    /// The round's time is over: this game goes on for the turn that is played and `MORE_TURNS` more.
+    pub(crate) fn time_over(&self) {
+        self.1.over.store(true, Ordering::SeqCst);
+    }
+
+    /// The turn after which the game ends was settled before the program was started again.
+    pub(crate) fn ends_after(&self, turns: u32) {
+        self.1.last.store(turns, Ordering::SeqCst);
+    }
+
+    /// `turns` of the game are done: whether that was the last. Which turn is the last is settled at the end of the
+    /// turn during which the time ran out, and written down, so that a game that is played again ends there too.
+    pub(crate) fn turn_done(&self, turns: u32) -> bool {
+        self.1.turns.store(turns, Ordering::SeqCst);
+        let j = self.journal();
+        let live = j.next >= j.until;
+        if live && self.1.last.load(Ordering::SeqCst) == 0 && self.1.over.load(Ordering::SeqCst) {
+            let last = turns + MORE_TURNS;
+            if let Some(sink) = &j.sink {
+                sink.last_turn(last);
+            }
+            self.1.last.store(last, Ordering::SeqCst);
+        }
+        let last = self.1.last.load(Ordering::SeqCst);
+        let cut = last != 0 && turns >= last;
+        self.1.cut.store(cut, Ordering::SeqCst);
+        cut
+    }
+
+    /// Once the time is over: the turns that are left after the one that is played.
+    pub(crate) fn turns_left(&self) -> u32 {
+        match self.1.last.load(Ordering::SeqCst) {
+            0 => MORE_TURNS,
+            last => last.saturating_sub(self.1.turns.load(Ordering::SeqCst) + 1),
+        }
+    }
+
+    /// The number of turns after which the game was ended by the round's time, if it was.
+    pub(crate) fn cut(&self) -> Option<u32> {
+        self.1.cut.load(Ordering::SeqCst).then(|| self.1.last.load(Ordering::SeqCst))
     }
 
     /// The step that was just given again was an answer by hand: it can be taken back to as before.

@@ -177,3 +177,46 @@ button.sheading { height: 52px; display: flex; align-items: center; gap: 10px; t
 .sb-not { right: 18px; top: 772px; }
 .sb-reset { left: 1168px; top: 800px; width: 256px; text-align: center !important; }
 .sb-status { right: 18px; top: 620px; max-width: 290px; max-height: 44px; overflow: hidden; }
+
+/* a server: where a table is opened, adding one, and the screens of a tournament (ui/servers.js, ui/tour.js) */
+.srv-long { position: absolute; box-sizing: border-box; padding: 0 24px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.srv-long + .code-input { position: absolute; background: transparent; color: transparent; caret-color: transparent; }
+.srv-long:has(+ .code-input:focus-visible) { outline: 3px solid var(--gold); outline-offset: 2px; }
+.srv-server { font-size: 32px; line-height: 1.15; font-weight: 700; white-space: nowrap; max-width: 900px; overflow: hidden; text-overflow: ellipsis; }
+.srv-where { gap: 26px; }
+.srv-where .from { margin-right: -4px; }
+.srv-where .format.more { overflow: visible; }
+.srv-host { max-width: 460px; overflow: hidden; text-overflow: ellipsis; }
+.srv-host[hidden], .srv-where .more[hidden] { display: none; }
+.srv-change { font-size: 19px; height: 34px; padding: 0 2px !important; margin-left: -10px; }
+.srv-listed { max-width: 330px; overflow: hidden; text-overflow: ellipsis; text-align: left !important; }
+.srv-field { text-overflow: ellipsis; }
+.srv-field::placeholder { color: inherit; opacity: .55; }
+.srv-field:focus-visible + .name-line { background: var(--gold); }
+.formats.srv-flat { transform: none; gap: 26px; }
+.srv-at { white-space: nowrap; }
+.srv-you { position: absolute; font-size: 150px; }
+.srv-person { overflow: hidden; text-overflow: ellipsis; }
+.fr-seat.srv-person { font-size: 32px; line-height: 1.1; }
+.fr-seat.srv-person.srv-close { font-size: 24px; }
+.status.srv-close { font-size: 19px; }
+.underlined.slim.srv-remove { font-size: 20px; height: 34px; }
+.underlined.slim.srv-remove.srv-close { font-size: 17px; height: 30px; }
+.lm-note.srv-table { font-size: 19px; line-height: 20px; }
+.srv-playing { opacity: .75; }
+.fr-match.srv-name { max-width: 270px; line-height: 24px; }
+.srv-isaway { opacity: .6; }
+.srv-gone { line-height: 22px; white-space: nowrap; }
+.underlined.slim.srv-remove-game { font-size: 18px; height: 30px; white-space: nowrap; }
+button.srv-round { position: absolute; border: 0; background: none; padding: 0; }
+button.srv-round:disabled { cursor: default; }
+button.srv-round.shown { text-decoration: underline; text-underline-offset: 8px; }
+.tour-turns { position: absolute; font-size: 24px; white-space: nowrap; z-index: 400; }
+.srv-foe { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.srv-seated { overflow: hidden; text-overflow: ellipsis; font-size: 30px; }
+.srv-with { overflow: hidden; text-overflow: ellipsis; }
+.srv-mine { z-index: 60; }
+.srv-mid { position: absolute; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mword.srv-mid[style*="left: 0px"] { width: 1440px; }
+.lm-stand.fr-stand { overflow: hidden; text-overflow: ellipsis; }
+.srv-long, .srv-where { z-index: 2; }

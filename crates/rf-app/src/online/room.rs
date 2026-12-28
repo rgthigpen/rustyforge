@@ -27,6 +27,8 @@ use super::proto::{
 };
 use super::runner::{self, Entry, Person as Seated, Plan, Who};
 use super::save::Store;
+use super::tour::Tour;
+use super::tour_msg::{MOST_PLAYERS, TourStage};
 use crate::decks::Deck;
 use crate::formats::Kind;
 use crate::seat::{Answer, Ctl, Over, Reply};
@@ -39,6 +41,7 @@ use crate::world::World;
 
 mod keeping;
 mod owning;
+mod touring;
 pub use owning::TableState;
 
 /// How a room is set up.
@@ -130,6 +133,8 @@ pub(super) struct Person {
     pub(super) seat: Option<usize>,
     pub(super) ready: bool,
     deck: Option<Deck>,
+    /// The last deck that they chose was refused (`SeatView::deck_bad`).
+    deck_bad: bool,
     /// The deck that they brought to the match of an ordinary room, which it may sideboard away from; theirs again when
     /// the match is over.
     brought: Option<Deck>,
@@ -204,6 +209,8 @@ pub struct Room {
     /// A room that drafts or plays sealed (`event.rs`), and how many the room has had.
     pub(super) event: Option<Box<OnlineEvent>>,
     pub(super) event_serial: u32,
+    /// A server's table that is a tournament (`touring.rs`).
+    pub(super) tour: Option<Box<Tour>>,
     /// Connections that have not said who they are yet, and since when.
     pending: HashMap<Key, (String, Instant)>,
     live: Arc<Mutex<Settings>>,
@@ -313,6 +320,7 @@ impl Room {
             host: None,
             event: None,
             event_serial: 0,
+            tour: None,
             pending: HashMap::new(),
             live: Arc::new(Mutex::new(cfg.settings.clone())),
             notes,
@@ -414,6 +422,7 @@ impl Room {
             who: who.into(),
             ready: false,
             deck_ok: false,
+            deck_bad: false,
             away: false,
             ai: None,
             avatar: String::new(),
@@ -436,6 +445,7 @@ impl Room {
                     who: "computer".into(),
                     ready: true,
                     deck_ok: true,
+                    deck_bad: false,
                     away: false,
                     ai: Some(ai.clone()),
                     avatar: avatar.clone(),
@@ -458,6 +468,7 @@ impl Room {
                         who: "person".into(),
                         ready,
                         deck_ok,
+                        deck_bad: p.is_some_and(|p| p.deck_bad),
                         away: p.is_some_and(|p| p.away),
                         ai: None,
                         avatar: p.map(|p| p.avatar.clone()).unwrap_or_default(),
@@ -484,6 +495,7 @@ impl Room {
                 matches!(&self.seats[s], Slot::Person(k) if self.people.get(k).is_some_and(|p| self.may_sideboard(p)))
             }),
             limited: self.event_view(),
+            tour: self.tour_view(),
             server: self.table.is_some(),
             yours: self.owns(you),
         }
@@ -499,7 +511,7 @@ impl Room {
         if self.event.is_some() {
             self.set && !m.kind.commander() && m.games > 1
         } else {
-            !self.set && p.brought.as_ref().is_some_and(|d| sideboard::may(m.kind, m.games, d))
+            (!self.set || self.tour.is_some()) && p.brought.as_ref().is_some_and(|d| sideboard::may(m.kind, m.games, d))
         }
     }
 
@@ -519,7 +531,11 @@ impl Room {
 
     /// One person is told how the room is.
     fn tell_room(&self, p: &Person) {
-        p.line.tell(&ToClient::Room(self.view(p.seat)));
+        let mut view = self.view(p.seat);
+        // who only organises has no seat to tell it by
+        view.yours |= self.table.is_some()
+            && self.host.and_then(|k| self.people.get(&k)).is_some_and(|host| std::ptr::eq(host, p));
+        p.line.tell(&ToClient::Room(view));
         if self.set {
             p.line.tell(&ToClient::Matches { matches: self.matches() });
         }
@@ -550,6 +566,9 @@ impl Room {
             NetEvent::Wake => {}
             NetEvent::Close => return self.close(),
         }
+        if self.over {
+            return;
+        }
         self.advance();
         self.keep(false);
     }
@@ -573,7 +592,9 @@ impl Room {
 
     /// A connection came in. Nobody is seated before they say who they are (`Hello`).
     fn arrived(&mut self, key: Key, name: String) {
-        if self.people.contains_key(&key) || self.pending.len() >= MOST_PENDING {
+        // all of a tournament may come at the same moment
+        let most = if self.tour.is_some() { MOST_PLAYERS + MOST_PENDING } else { MOST_PENDING };
+        if self.people.contains_key(&key) || self.pending.len() >= most {
             return self.turn_away(key, why::FULL);
         }
         self.pending.insert(key, (name, Instant::now()));
@@ -595,7 +616,10 @@ impl Room {
         match back {
             Some(old) => self.take_over(old, key),
             None if again => return self.turn_away(key, "Your seat at this table is gone."),
-            None => self.joined(key, &raw),
+            None if owner.as_deref().is_some_and(|t| self.organises() && self.is_owner(t)) => {
+                self.joined(key, &raw, false);
+            }
+            None => self.joined(key, &raw, true),
         }
         if let Some(owner) = owner {
             self.claim(key, &owner);
@@ -604,6 +628,9 @@ impl Room {
 
     /// The person with the connection `old` comes back on `new`: they keep their seat, and the old connection ends.
     fn take_over(&mut self, old: Key, new: Key) {
+        // what they are to hear of a tournament goes before anything of a game reaches them
+        let tour = self.tour_state(old);
+        self.tour_again(old);
         let Some(mut p) = self.people.remove(&old) else { return };
         // the old connection hears why, though it may only look alive
         Remote::new(old, Arc::clone(&self.net), Arc::default()).tell(&ToClient::Gone { why: why::ELSEWHERE.into() });
@@ -611,6 +638,9 @@ impl Room {
         p.line.rebind(new);
         p.away = false;
         p.away_since = None;
+        if let Some(tour) = tour {
+            p.line.tell(&ToClient::Tour { tour: Box::new(tour) });
+        }
         p.ctl.away.store(false, Ordering::SeqCst);
         for o in self.people.values() {
             o.ctl.news.store(true, Ordering::SeqCst);
@@ -672,15 +702,19 @@ impl Room {
         self.host.and_then(|k| self.people.get(&k)).map(|p| p.name.clone()).unwrap_or_default()
     }
 
-    fn joined(&mut self, key: Key, raw: &str) {
-        if let Some(word) = self.closed_to_new() {
-            return self.turn_away(key, word);
+    /// Seats a new person, but who only organises a tournament (`sits` false).
+    fn joined(&mut self, key: Key, raw: &str, sits: bool) {
+        let mut seat = None;
+        if sits {
+            if let Some(word) = self.closed_to_new() {
+                return self.turn_away(key, word);
+            }
+            seat = (self.phase() == Phase::Lobby).then(|| self.seats.iter().position(|s| *s == Slot::Open)).flatten();
+            if seat.is_none() {
+                let word = if self.phase() == Phase::Lobby { why::FULL } else { why::BEGUN };
+                return self.turn_away(key, word);
+            }
         }
-        let seat = (self.phase() == Phase::Lobby).then(|| self.seats.iter().position(|s| *s == Slot::Open)).flatten();
-        let Some(seat) = seat else {
-            let word = if self.phase() == Phase::Lobby { why::FULL } else { why::BEGUN };
-            return self.turn_away(key, word);
-        };
         let name = unique(&clean_name(raw), &self.person_names());
         // a computer with the name of somebody who arrives gets another
         for i in 0..self.seats.len() {
@@ -703,9 +737,10 @@ impl Room {
             name: name.clone(),
             avatar: String::new(),
             token,
-            seat: Some(seat),
+            seat,
             ready: false,
             deck: None,
+            deck_bad: false,
             brought: None,
             away: false,
             away_since: None,
@@ -730,7 +765,9 @@ impl Room {
             given: Vec::new(),
             restored: false,
         };
-        self.seats[seat] = Slot::Person(key);
+        if let Some(seat) = seat {
+            self.seats[seat] = Slot::Person(key);
+        }
         self.people.insert(key, person);
         let table = self.table_name();
         line.tell(&ToClient::Welcome {
@@ -741,6 +778,7 @@ impl Room {
         });
         self.note(Note::Joined(name));
         self.broadcast();
+        self.tour_again(key);
     }
 
     pub(super) fn strike(&mut self, key: Key) {
@@ -914,7 +952,7 @@ impl Room {
     fn deck(&mut self, key: Key, text: &str) {
         // a set is played with the decks that the host's code gave. Once a match is on, the deck stays: a window that is
         // reloaded sends it again, which is no fault
-        if self.set || self.event.is_some() || self.main().phase != Phase::Lobby {
+        if self.set || self.event.is_some() || self.tour_begun() || self.main().phase != Phase::Lobby {
             return;
         }
         if self.deck_too_soon(key) {
@@ -925,11 +963,11 @@ impl Room {
         p.ready = false;
         match checked {
             Ok(deck) => {
-                p.deck = Some(deck);
+                (p.deck, p.deck_bad) = (Some(deck), false);
                 p.line.tell(&ToClient::Verdict { ok: true, short: None, long: None });
             }
             Err((short, long)) => {
-                p.deck = None;
+                (p.deck, p.deck_bad) = (None, true);
                 p.line.tell(&ToClient::Verdict { ok: false, short: Some(short), long: Some(long) });
             }
         }
@@ -947,7 +985,7 @@ impl Room {
     /// Takes a person's deck for the next game of the match, if it is the cards that they brought and is legal.
     fn sideboard(&mut self, key: Key, text: &str) {
         // an event has its own way (`Act::Sideboard`)
-        if self.set || self.event.is_some() {
+        if (self.set && self.tour.is_none()) || self.event.is_some() {
             return;
         }
         if self.deck_too_soon(key) {
@@ -959,7 +997,7 @@ impl Room {
             None => Err(("Not now".into(), "You can't change your deck now.".into())),
             Some(brought) => self.check_sideboard(text, brought),
         };
-        let between = self.main().phase == Phase::Between;
+        let between = self.match_of(key).is_some_and(|i| self.matches[i].phase == Phase::Between);
         let Some(p) = self.people.get_mut(&key) else { return };
         match checked {
             Ok(deck) => {
@@ -1176,6 +1214,7 @@ impl Room {
         self.unwatch(key, None);
         if let Some(seat) = self.people.get(&key).and_then(|p| p.seat) {
             self.event_gone(seat);
+            self.tour_gone(seat);
         }
         let mine = self.match_of(key);
         let playing = mine.is_some_and(|i| self.matches[i].phase == Phase::Playing);
@@ -1244,7 +1283,8 @@ impl Room {
     }
 
     pub(super) fn in_lobby(&self) -> Result<(), String> {
-        if self.phase() == Phase::Lobby && !self.event_begun() { Ok(()) } else { Err("The game has begun.".into()) }
+        let begun = self.event_begun() || self.tour_begun();
+        if self.phase() == Phase::Lobby && !begun { Ok(()) } else { Err("The game has begun.".into()) }
     }
 
     fn persons(&self) -> usize {
@@ -1261,7 +1301,7 @@ impl Room {
             match verdict {
                 Some(Ok(())) => p.line.tell(&ToClient::Verdict { ok: true, short: None, long: None }),
                 Some(Err((short, long))) => {
-                    p.deck = None;
+                    (p.deck, p.deck_bad) = (None, true);
                     p.line.tell(&ToClient::Verdict { ok: false, short: Some(short), long: Some(long) });
                 }
                 None => {}
@@ -1477,6 +1517,9 @@ impl Room {
         if self.event.is_some() {
             return self.event_start();
         }
+        if self.tour.is_some() {
+            return self.tour_start();
+        }
         self.ordinary()?;
         if self.gathering {
             return Err("This room plays sets of matches.".into());
@@ -1647,8 +1690,11 @@ impl Room {
         for p in self.people.values_mut() {
             p.ready = false;
             (p.watching, p.watched) = (None, None);
-            p.deck = p.seat.and_then(|s| decks[s].clone());
-            p.brought = None;
+            // in a tournament the deck is theirs also while they have no match, and each match begins as it was brought
+            let own = self.tour.as_ref().zip(p.seat);
+            let own = own.and_then(|(t, s)| t.players.iter().find(|x| x.seat == s)).map(|x| x.deck.clone());
+            p.deck = p.seat.and_then(|s| decks[s].clone()).or(own);
+            p.brought = self.tour.as_ref().and_then(|_| p.deck.clone());
             p.given.clear();
         }
         self.computer_decks = decks;
@@ -1928,6 +1974,11 @@ impl Room {
 
     /// The thread of the game of match `i`, with its journal.
     fn spawn_game(&mut self, i: usize, plan: Plan, undo: Arc<Undo>) {
+        // a game that is brought back after the round's time was over
+        if self.tour_time_over() {
+            undo.time_over();
+        }
+        self.matches[i].undo = Some(Arc::clone(&undo));
         let m = &self.matches[i];
         let (world, done, wake) = (Arc::clone(&self.world), Arc::clone(&m.done), self.wake.clone());
         let gallery = m.gallery.clone();
@@ -1961,7 +2012,8 @@ impl Room {
             {
                 let marks = p.line.marks();
                 let marks = if m.doubtful { Vec::new() } else { marks };
-                let proof = Proof { tape: tape.map(str::to_owned), marks, ..dealt.clone() };
+                let last_turn = m.undo.as_ref().and_then(|u| u.cut());
+                let proof = Proof { tape: tape.map(str::to_owned), marks, last_turn, ..dealt.clone() };
                 m.proofs.push((seat, proof));
             }
         }
@@ -1971,7 +2023,8 @@ impl Room {
     /// deck.
     fn prove(&mut self, i: usize) {
         let proofs = std::mem::take(&mut self.matches[i].proofs);
-        if self.event.is_some() {
+        // (in a tournament as in an event: the records have everybody's deck)
+        if self.event.is_some() || self.tour.is_some() {
             self.held.extend(proofs);
         } else {
             self.give(proofs);
@@ -2016,7 +2069,10 @@ impl Room {
                 self.prove(i);
             }
         }
-        if !self.held.is_empty() && self.event_stage().is_none_or(|s| s == super::event_msg::Stage::Over) {
+        if !self.held.is_empty()
+            && self.event_stage().is_none_or(|s| s == super::event_msg::Stage::Over)
+            && (self.tour.is_none() || self.tour_stage() == Some(TourStage::Over))
+        {
             let held = std::mem::take(&mut self.held);
             self.give(held);
         }
@@ -2033,6 +2089,8 @@ impl Room {
     }
 
     fn finish_game(&mut self, i: usize, result: Done) {
+        // no new game of a match begins once the round's time is over
+        let timed = self.tour_time_over();
         self.matches[i].phase = Phase::Between;
         // those who gave up the seat for good go now, and their seats stay empty
         let gone: Vec<Key> = self
@@ -2069,7 +2127,7 @@ impl Room {
                 }
                 self.survivors(i);
                 let m = &mut self.matches[i];
-                let over = m.decided() || m.phase == Phase::Over;
+                let over = m.decided() || m.phase == Phase::Over || timed;
                 if over {
                     m.phase = Phase::Over;
                 }
@@ -2135,7 +2193,7 @@ impl Room {
 
     /// Somebody has left this seat. In a match it stays empty: nobody comes in once it has begun.
     fn vacate(&mut self, seat: usize) {
-        if self.phase() == Phase::Lobby && !self.event_begun() {
+        if self.phase() == Phase::Lobby && !self.event_begun() && !self.tour_begun() {
             self.seats[seat] = Slot::Open;
             return;
         }
@@ -2147,7 +2205,7 @@ impl Room {
         }
         self.seats[seat] = Slot::Nobody;
         // the seats of an event stay empty to its end
-        if !self.event_begun() {
+        if !self.event_begun() && !self.tour_begun() {
             self.vacated.push(seat);
         }
     }
@@ -2167,6 +2225,7 @@ impl Room {
         // before a set of an event is put away, and after its last round is counted
         self.prove_step();
         self.event_step();
+        self.tour_step();
         self.prove_step();
         if self.set {
             let mut begun = false;

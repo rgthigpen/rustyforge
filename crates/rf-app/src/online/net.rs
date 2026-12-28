@@ -6,6 +6,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use rf_engine::PlayerId;
 use rf_net::{ClientEvent, HostEvent, PlayerKey};
@@ -321,6 +322,8 @@ pub struct Remote {
     net: Arc<dyn Net>,
     ctl: Arc<Ctl>,
     last: Mutex<Option<Vec<u8>>>,
+    /// The number of the question that is open, and since when it has been.
+    asked: Mutex<Option<(u64, Instant)>>,
     /// For each question and board of this game, in order: where in the game's journal it belongs. The person is only
     /// told how many there were (`n`): the place would tell them how often the others had something to decide.
     marks: Mutex<Vec<usize>>,
@@ -337,6 +340,7 @@ impl Remote {
             net,
             ctl,
             last: Mutex::new(None),
+            asked: Mutex::default(),
             marks: Mutex::default(),
             kept: Mutex::default(),
             over: Mutex::default(),
@@ -375,11 +379,23 @@ impl Remote {
         if let Ok(mut l) = self.last.lock() {
             *l = None;
         }
+        self.open_question(None);
         self.keep_marks(None, Vec::new());
         if let Ok(mut o) = self.over.lock() {
             *o = None;
         }
         self.marks();
+    }
+
+    fn open_question(&self, q: Option<u64>) {
+        if let Ok(mut asked) = self.asked.lock() {
+            *asked = q.map(|q| asked.filter(|a| a.0 == q).unwrap_or((q, Instant::now())));
+        }
+    }
+
+    /// Since when the question that is open has been, if one is.
+    pub(super) fn question_since(&self) -> Option<Instant> {
+        self.asked.lock().ok()?.map(|a| a.1)
     }
 
     /// The marks of the game that begins, or is brought back with `marks`, are kept in `log` as this seat's.
@@ -442,10 +458,12 @@ impl Remote {
 
 impl Line for Remote {
     fn ask(&self, ask: Value) {
+        self.open_question(ask["q"].as_u64());
         self.keep(&ToClient::Ask { ask: self.numbered(ask) });
     }
 
     fn watch(&self, watch: Value) {
+        self.open_question(None);
         self.keep(&ToClient::Watch { watch: self.numbered(watch) });
     }
 
@@ -458,6 +476,7 @@ impl Line for Remote {
     }
 
     fn over(&self, over: Over) {
+        self.open_question(None);
         let over = serde_json::json!({ "text": over.text, "won": over.won, "view": over.view, "match": over.score });
         let message = ToClient::Over { over };
         if let Ok(mut o) = self.over.lock() {

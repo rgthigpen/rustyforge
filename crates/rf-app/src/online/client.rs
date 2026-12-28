@@ -15,6 +15,7 @@ use super::desk::{Ask, OpenTable, Says};
 use super::event_msg;
 use super::net::Link;
 use super::proto::{self, Manage, MatchView, Prefs, RoomView, ToClient, ToHost};
+use super::tour_msg::TourState;
 use super::witness::{self, Checked, Witness};
 use crate::seat::Reply;
 use crate::stamp;
@@ -66,6 +67,8 @@ pub enum Event {
     Audience(u32),
     /// The draft or sealed event, as this person may see it.
     Limited(Box<event_msg::State>),
+    /// The tournament that is played at this server's table.
+    Tour(Box<TourState>),
     /// What became of what was asked of a server's table (`ToHost::Manage`, `RemoveAway`).
     Managed {
         seq: u32,
@@ -322,6 +325,7 @@ impl Reader {
                         ToClient::Spectated { spectated } => Event::Spectated(spectated),
                         ToClient::Audience { n } => Event::Audience(n),
                         ToClient::Event { event } => Event::Limited(event),
+                        ToClient::Tour { tour } => Event::Tour(tour),
                         ToClient::Managed { seq, error } => Event::Managed { seq, error },
                         ToClient::Deal { .. } | ToClient::Seals { .. } | ToClient::Proof { .. } => continue,
                     }
@@ -430,6 +434,7 @@ pub fn open_table(
     let desk =
         rf_net::Client::join_desk(address.server, password, options("desk", version, reach)).map_err(|e| match e {
             rf_net::Error::Denied => "Wrong password".to_owned(),
+            rf_net::Error::Full => "The server is full".to_owned(),
             e => server_words(e),
         })?;
     desk.send(&proto::write(&Ask::Open(ask))).map_err(|e| join_words(&e))?;

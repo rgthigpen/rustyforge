@@ -390,6 +390,48 @@ fn a_game_that_somebody_left_is_found_fine() {
     honest(&reports[..2], "somebody left");
 }
 
+/// The other player leaves while an answer is on its way: the host has answered for this player before theirs came, and
+/// is not accused of it, as nothing was left to decide.
+#[test]
+fn an_answer_that_came_after_the_other_had_left_is_found_fine() {
+    let Some(world) = world() else { return };
+    let server = Server::start(Arc::clone(&world), None, duel(), None).expect("a room");
+    server.lock().auto = true;
+    let (tx, rx) = mpsc::channel();
+    let join = |name: &'static str, seed: i64| {
+        let link: Arc<dyn Link> = Arc::new(server.gateway.memory.join(name));
+        // Ann's answers come too late: the host drops them, like those to a question that is over
+        let takes: Answer = Arc::new(move |m| match m {
+            ToHost::Answer { q, reply } if name == "Ann" => ToHost::Answer { q: q + 1000, reply },
+            other => other,
+        });
+        let link: Arc<dyn Link> = Arc::new(Crooked { link, change: Arc::new(Some), takes });
+        let tx = tx.clone();
+        let client = Client::start_checking(link, None, Some(Arc::clone(&world)), move |ev, _| {
+            let _ = tx.send((name, ev));
+        });
+        let client = client.expect("a client");
+        client.deck(&deck_text(&world, Kind::Duel, seed));
+        client.ready(true);
+        client
+    };
+    let (ann, bo) = (join("Ann", 141), join("Bo", 142));
+    let checked = loop {
+        match rx.recv_timeout(Duration::from_secs(60)).expect("the check") {
+            ("Ann", Event::Ask(ask)) => {
+                assert!(ann.answer(ask["q"].as_u64().expect("a number"), Reply::Pick(vec![1])));
+                bo.leave();
+            }
+            (_, Event::Ask(ask)) => {
+                bo.answer(ask["q"].as_u64().expect("a number"), Reply::Pick(vec![0]));
+            }
+            ("Ann", Event::Checked(c)) => break c,
+            _ => {}
+        }
+    };
+    assert_eq!(checked, fine(1));
+}
+
 /// The room of the next two tests: Ann and Bo play as bots, and Cy's program is at `link`.
 fn table_of_three(world: &Arc<World>) -> (Server, Vec<std::thread::JoinHandle<Report>>) {
     let cfg = config(Kind::Commander, 3, &[], 1, None);

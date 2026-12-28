@@ -30,6 +30,43 @@
   const heat = (code) => Math.min(code.length, LEN) / LEN;
   const whole = (code) => code.length === LEN;
 
+  // ---- a server's address: "RFS1-<52 of its key>[-<10 of a table's code>]-<6 that check it>" --------------------------
+
+  const SERVER_LEN = 62, TABLE_LEN = 72;
+  const clean = (text) => String(text ?? "").toUpperCase().replace(/[^0-9A-Z]/g, "").replace(/O/g, "0").replace(/[IL]/g, "1");
+
+  // the address in what was typed or pasted, as its letters without the dashes, whole or not; null if there is none
+  function address(text) {
+    const up = String(text ?? "").toUpperCase();
+    const at = up.search(/R[\s-]*F[\s-]*S[\s-]*[1IL]/);
+    if (at < 0) return null;
+    // line breaks and spaces inside it do not count, words behind a whole one do
+    let out = "";
+    for (const part of up.slice(at).split(/\s+/)) {
+      out += clean(part);
+      if (out.length === SERVER_LEN || out.length >= TABLE_LEN) break;
+    }
+    return out.slice(0, TABLE_LEN);
+  }
+
+  // whether that is as long as a server's address or a table's (the app checks the rest of it)
+  const wholeAddress = (a) => a?.length === SERVER_LEN || a?.length === TABLE_LEN;
+
+  // a table's address as it is shown: the ten letters of its code; a server's by its ends; what is being typed by its end
+  function shortAddress(text) {
+    const a = address(text) ?? clean(text);
+    if (a.length === TABLE_LEN) return `${a.slice(56, 61)}\u2026${a.slice(61, 66)}`;
+    if (a.length === SERVER_LEN) return `${a.slice(0, 5)}\u2026${a.slice(-5)}`;
+    return a.length > 16 ? `\u2026${a.slice(-16)}` : a;
+  }
+
+  // the name of the server that an address is of, among those that were added; null if it was not
+  function serverName(text, list) {
+    const key = (t) => (address(t) ?? "").slice(4, 56);
+    const k = key(text);
+    return k.length === 52 ? (list ?? []).find((s) => key(s.address) === k)?.name ?? null : null;
+  }
+
   // "0:42", "12:05"
   function clock(ms) {
     const s = Math.max(0, Math.floor(ms / 1000));
@@ -90,7 +127,7 @@
   // the table that can be gone back to: "Mara's table", "Commander, turn 9"
   function goBack(saved, kinds) {
     if (!saved) return null;
-    const kind = (kinds ?? []).find((k) => k.key === saved.kind)?.name ?? { draft: "Draft", sealed: "Sealed" }[saved.kind] ?? "";
+    const kind = (kinds ?? []).find((k) => k.key === saved.kind)?.name ?? { draft: "Draft", sealed: "Sealed", tournament: "Tournament" }[saved.kind] ?? "";
     const turn = saved.turn > 0 ? `turn ${saved.turn}` : "";
     return { title: saved.table ? `${saved.table}'s table` : "Your last table", line: [kind, turn].filter(Boolean).join(", ") };
   }
@@ -119,7 +156,7 @@
   }
 
   // the words of a join that failed (the app says them already); anything else is no connection
-  const refusal = (e) => (typeof e === "string" && e.length < 60 ? e : "No connection");
+  const refusal = (e) => (typeof e === "string" && e.length < 100 ? e : "No connection");
 
   // a board that is watched has only the number of each hand: as many cards as that, face down
   const backs = (board) => ({
@@ -154,7 +191,7 @@
     return { kind, head, lines: lines.length > 3 ? [...lines.slice(0, 2), `And ${lines.length - 2} more.`] : lines };
   }
 
-  const api = { checkedWords, backs, eventStep, LEN, normalize, pasted, written, heat, whole, clock, tracker, fits, persons, sitting, waitingFor, nextWaiting, seatKind, goBack, goneWords, leaveText, refusal };
+  const api = { address, wholeAddress, shortAddress, serverName, checkedWords, backs, eventStep, LEN, normalize, pasted, written, heat, whole, clock, tracker, fits, persons, sitting, waitingFor, nextWaiting, seatKind, goBack, goneWords, leaveText, refusal };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else window.Online = api;
 })();

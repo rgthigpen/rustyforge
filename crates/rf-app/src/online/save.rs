@@ -9,6 +9,7 @@
 //!
 //! The files hold everybody's deck and the key of the shuffle: only their owner may read them. Nothing here is logged.
 
+use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -51,6 +52,8 @@ pub(super) struct Read {
     pub tape: Vec<(Entry, bool)>,
     /// By seat in the game: `net::Remote`'s marks.
     pub marks: Vec<Vec<usize>>,
+    /// The number of turns after which the game ends, if a round's time has settled it.
+    pub last_turn: Option<u32>,
     /// The last lines may be gone: the computer went down before the disk had them.
     pub doubtful: bool,
     /// The last line says that the program ended in good order.
@@ -110,6 +113,11 @@ impl GameLog {
         self.line(&format!("M {seat} {at}"));
     }
 
+    /// The game ends after this many turns (`Undo::turn_done`).
+    pub(crate) fn last_turn(&self, turns: u32) {
+        self.line(&format!("L {turns}"));
+    }
+
     fn sync(&self) {
         if self.unsynced.swap(false, Ordering::SeqCst) {
             // on a handle of its own, so that nobody who writes waits for the disk
@@ -133,6 +141,8 @@ pub struct Store {
     /// What `room.json` holds now.
     written: String,
     games: Arc<Mutex<Vec<Weak<GameLog>>>>,
+    /// The records that have their file, by seat and deal.
+    held: HashSet<(usize, u32)>,
 }
 
 /// The folders of the rooms that are kept under `root`: each is one for [`Store::open`] and `Server::resume`.
@@ -171,6 +181,13 @@ fn private(path: &Path) -> std::io::Result<File> {
     Ok(file)
 }
 
+/// What the files of the records that are kept begin with.
+const HELD: &str = "held";
+
+fn held_name(seat: usize, deal: u32) -> String {
+    format!("{HELD}-{seat}-{deal}.json")
+}
+
 fn name_of(deal: u32) -> String {
     format!("game-{deal}.journal")
 }
@@ -203,7 +220,7 @@ impl Store {
                 }
             })
             .map_err(|e| e.to_string())?;
-        Ok(Self { dir, version: version.to_owned(), written: String::new(), games })
+        Ok(Self { dir, version: version.to_owned(), written: String::new(), games, held: HashSet::new() })
     }
 
     pub fn dir(&self) -> &Path {
@@ -217,6 +234,31 @@ impl Store {
     /// The snapshot, as it was written last.
     pub(super) fn read_room(&self) -> Option<String> {
         std::fs::read_to_string(self.dir.join(ROOM)).ok()
+    }
+
+    /// Writes a record that is kept until the end of an event or tournament, once: it does not change, and the
+    /// snapshot, which is written again and again, only names it.
+    pub(super) fn write_held(&mut self, seat: usize, deal: u32, proof: &Proof) -> Result<(), String> {
+        let path = self.dir.join(held_name(seat, deal));
+        if self.held.contains(&(seat, deal)) {
+            return Ok(());
+        }
+        let text = serde_json::to_string(proof).map_err(|e| e.to_string())?;
+        let tmp = self.dir.join("held.tmp");
+        let write = || -> std::io::Result<()> {
+            let mut f = private(&tmp)?;
+            f.set_len(0)?;
+            f.write_all(text.as_bytes())?;
+            f.sync_all()?;
+            std::fs::rename(&tmp, &path)
+        };
+        write().map_err(|e| e.to_string())?;
+        self.held.insert((seat, deal));
+        Ok(())
+    }
+
+    pub(super) fn read_held(&self, seat: usize, deal: u32) -> Option<Proof> {
+        serde_json::from_str(&std::fs::read_to_string(self.dir.join(held_name(seat, deal))).ok()?).ok()
     }
 
     /// Writes the snapshot whole, if it is not what is there.
@@ -319,6 +361,11 @@ impl Store {
         self.freeze(false);
         // only what a store writes, and the folder if that leaves it empty
         self.keep_only(&[]);
+        for e in std::fs::read_dir(&self.dir).into_iter().flatten().flatten() {
+            if e.file_name().to_string_lossy().starts_with(HELD) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
         for name in [ROOM, "room.tmp"] {
             let _ = std::fs::remove_file(self.dir.join(name));
         }
@@ -356,6 +403,7 @@ fn parse(line: &str, read: &mut Read) -> Option<()> {
             read.tape.push((e, flags.contains('h')));
         }
         ["M", seat, at] => read.marks.get_mut(seat.parse::<usize>().ok()?)?.push(at.parse().ok()?),
+        ["L", turns] => read.last_turn = Some(turns.parse().ok()?),
         ["Z"] => read.clean = true,
         ["D"] => read.doubtful = true,
         _ => return None,

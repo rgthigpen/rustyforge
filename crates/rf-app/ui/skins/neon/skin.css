@@ -680,3 +680,8 @@ button.kind.variant.armed { opacity: 1; color: #ff4fd8; text-decoration: underli
 .checked.late { background: rgba(8, 9, 11, .92); }
 .checked.bad .checked-head { color: #ff9d4d; }
 .checked.bad .checked-head::before { -webkit-text-fill-color: #000; text-shadow: none; }
+
+/* the screens of servers and tournaments: the billet that the keyboard is on has a ring, as in the other skins */
+#stage .layer.srv .billet:not(:disabled):focus-visible { outline: 2px solid var(--gold); outline-offset: 5px; }
+/* and what is chosen already, which shows no other change */
+#stage .layer.srv button:is([aria-pressed="true"], [aria-checked="true"]):focus-visible { outline: 2px solid var(--gold); outline-offset: 5px; }

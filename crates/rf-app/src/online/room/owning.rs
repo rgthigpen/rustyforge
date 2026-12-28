@@ -14,6 +14,7 @@ use crate::online::event::PICK_TIMES;
 use crate::online::event_msg::Stage;
 use crate::online::net::Key;
 use crate::online::proto::{MOST_DECK, Manage, ToClient, why};
+use crate::online::tour_msg::TourStage;
 use crate::setup;
 
 pub(super) struct Table {
@@ -56,6 +57,10 @@ pub struct TableState {
     pub phase: Phase,
     /// Where the draft or sealed event is, if it has begun.
     pub event: Option<Stage>,
+    /// The same of a tournament.
+    pub tour: Option<TourStage>,
+    /// The room has closed itself (`Manage::Close`): nothing more happens at it.
+    pub closed: bool,
 }
 
 impl Room {
@@ -77,7 +82,19 @@ impl Room {
             here: self.people.values().filter(|p| !p.away && !p.leaving).count(),
             phase: self.phase(),
             event: self.event_stage(),
+            tour: self.tour_stage(),
+            closed: self.over,
         }
+    }
+
+    /// Whether this is the owner's token of the table.
+    pub(super) fn is_owner(&self, token: &str) -> bool {
+        self.table.as_ref().is_some_and(|t| same_token(hex(&t.owner).as_bytes(), token.as_bytes()))
+    }
+
+    /// How long somebody has to be away, at a server's table.
+    pub(super) fn away_after(&self) -> Option<Duration> {
+        self.table.as_ref().map(|t| t.away_after)
     }
 
     /// Whether the person in this seat of the room is the owner of a server's table.
@@ -101,21 +118,27 @@ impl Room {
     }
 
     pub(super) fn away_for(&self, key: Key) -> Option<u64> {
-        self.table.as_ref()?;
-        self.people.get(&key)?.away_since.map(|t| t.elapsed().as_secs())
+        let after = self.table.as_ref()?.away_after;
+        let away = self.people.get(&key)?.away_since.map(|t| t.elapsed());
+        // or, in a tournament whose round is over, who holds a question for that long
+        away.or_else(|| self.stalled(key).filter(|t| *t >= after)).map(|t| t.as_secs())
     }
 
     /// Whether the person in this seat of the room has been away long enough to be taken out at all.
-    fn long_away(&self, seat: usize) -> bool {
+    pub(super) fn long_away(&self, seat: usize) -> bool {
         let (Some(table), Some(Slot::Person(k))) = (&self.table, self.seats.get(seat)) else { return false };
-        self.people.get(k).is_some_and(|p| !p.leaving && p.away_since.is_some_and(|t| t.elapsed() >= table.away_after))
+        let long = |t: Duration| t >= table.away_after;
+        self.people.get(k).is_some_and(|p| !p.leaving && p.away_since.is_some_and(|t| long(t.elapsed())))
+            || self.stalled(*k).is_some_and(long)
     }
 
     /// Whether who sits in `you` may take out who sits in `seat`: away long enough, and not in a match that the other
     /// is not in.
     pub(super) fn may_remove_away(&self, you: usize, seat: usize) -> bool {
         let playing = self.of(seat).filter(|i| !self.set || self.matches[*i].phase != Phase::Over);
-        you != seat && self.long_away(seat) && playing.is_none_or(|i| self.matches[i].has(you))
+        // in a tournament only the host takes out who is not at their own match (`Manage::RemoveFromEvent`)
+        let same = playing.map_or(!self.tour_begun(), |i| self.matches[i].has(you));
+        you != seat && self.long_away(seat) && same
     }
 
     /// Passes the table on when its owner is gone for good, and tells everybody when somebody can be taken out.
@@ -133,10 +156,12 @@ impl Room {
         if let Some(next) = next {
             self.host = Some(next);
             self.event_again(next);
+            self.tour_again(next);
         }
         if changed || next.is_some() {
             self.broadcast();
             self.event_tell();
+            self.tour_tell();
         }
     }
 
@@ -159,11 +184,38 @@ impl Room {
             self.answer(key, seq, Err("Only who opened the table can do that.".into()));
             return self.strike(key);
         }
+        if what == Manage::Close {
+            // who does not play in a tournament may end it at any time; else a table closes only before it begins
+            let organiser = self.tour.is_some() && self.people.get(&key).is_some_and(|p| p.seat.is_none());
+            let done = if organiser || self.in_lobby().is_ok() {
+                Ok(())
+            } else {
+                Err("The table can only be closed before it begins.".to_owned())
+            };
+            let close = done.is_ok();
+            self.answer(key, seq, done);
+            if close {
+                self.close();
+            }
+            return;
+        }
         let done = self.managed(key, what);
         self.answer(key, seq, done);
     }
 
     fn managed(&mut self, key: Key, what: Manage) -> Result<(), String> {
+        if let Some(tour) = &self.tour {
+            let commander = self.cfg.kind.commander();
+            let fixed = match &what {
+                Manage::Kind { .. } | Manage::Planechase { .. } | Manage::Communal { .. } => true,
+                Manage::Computer { .. } | Manage::Open { .. } | Manage::Nobody { .. } => true,
+                Manage::Games { .. } => commander || tour.begun(),
+                _ => false,
+            };
+            if fixed {
+                return Err("A tournament does not have that.".into());
+            }
+        }
         match what {
             Manage::Kind { kind } => self.set_kind(Kind::from_key(&kind).ok_or("No such game.")?),
             Manage::Format { format } => self.set_format(&format),
@@ -194,6 +246,7 @@ impl Room {
                 }
                 self.set_pick_time(seconds)
             }
+            Manage::RemoveFromEvent { seat } if self.tour.is_some() => self.tour_remove(key, seat),
             Manage::RemoveFromEvent { seat } => {
                 let mine = self.people.get(&key).and_then(|p| p.seat).ok_or("You have no seat.")?;
                 let room_seat = self.event_room_seat(seat).ok_or("Nobody sits there.")?;
@@ -202,6 +255,9 @@ impl Room {
                 }
                 self.remove_person(room_seat)
             }
+            Manage::NextRound => self.tour_next_round(),
+            // (answered before the room is gone, in `manage`)
+            Manage::Close => Ok(()),
         }
     }
 

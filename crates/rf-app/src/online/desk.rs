@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::tour_msg::OpenTour;
+
 /// The longest message that the server reads at its desk.
 pub const MOST_ASK: usize = 4 * 1024;
 
@@ -21,6 +23,9 @@ pub struct OpenTable {
     /// For a draft or sealed event.
     #[serde(default)]
     pub event: Option<OpenEvent>,
+    /// For a tournament; not together with `event`.
+    #[serde(default)]
+    pub tournament: Option<OpenTour>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]

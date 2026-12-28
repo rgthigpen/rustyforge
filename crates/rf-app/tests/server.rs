@@ -114,7 +114,15 @@ fn until(what: &str, done: impl Fn() -> bool) {
 }
 
 fn table(kind: Kind, games: u32) -> OpenTable {
-    OpenTable { kind: kind.key().into(), format: "Any".into(), games, planechase: false, communal: false, event: None }
+    OpenTable {
+        kind: kind.key().into(),
+        format: "Any".into(),
+        games,
+        planechase: false,
+        communal: false,
+        event: None,
+        tournament: None,
+    }
 }
 
 // ---- a person who is driven by the test ----------------------------------------------------------------------------

@@ -31,6 +31,7 @@ use super::event_client;
 use super::event_msg::{self, Act, DeckSent, Stage};
 use super::proto::{RoomView, ToClient, ToHost};
 use super::runner;
+use super::tour_msg::{MORE_TURNS, TourStage};
 use crate::decks::{Deck, Line};
 use crate::formats::{self, Kind};
 use crate::limited::packs::Card;
@@ -102,6 +103,8 @@ struct Seen {
     /// How often the player let somebody take something back.
     allowed: usize,
     over: Option<(String, bool, Hash)>,
+    /// In a tournament: the number of things shown when this player was first told that the round's time was over.
+    heard_over: Option<usize>,
 }
 
 /// How many of each card there are: main deck with commanders, and sideboard (not in an event, where it is what is left
@@ -195,6 +198,23 @@ impl Witness {
             }
             // the table is closed: nothing more comes
             ToClient::Gone { .. } if self.due.is_some() => self.due = Some(Instant::now()),
+            ToClient::Tour { tour } => {
+                // every match of a round begins with the deck as it was brought
+                if tour.rounds.len() != self.round {
+                    self.round = tour.rounds.len();
+                    self.swapped = None;
+                    self.tried.clear();
+                }
+                if tour.time_over
+                    && let Some(g) = self.now.and_then(|d| self.games.get_mut(&d)).filter(|g| g.over.is_none())
+                {
+                    g.heard_over.get_or_insert(g.shown.len());
+                }
+                // the records of all its matches come at the end
+                if tour.stage == TourStage::Over && self.due.is_none() && self.played() {
+                    self.due = Some(Instant::now() + PATIENCE);
+                }
+            }
             ToClient::Deal { deal, commit } => {
                 // the same deal again, after a new connection: the same number
                 let known = self.games.get(deal).filter(|g| g.commit == *commit);
@@ -228,8 +248,8 @@ impl Witness {
                 let text = over["text"].as_str().unwrap_or_default().to_owned();
                 if let Some(g) = self.now.and_then(|d| self.games.get_mut(&d)) {
                     g.over = Some((text, over["won"] == true, hash_board(&over["view"])));
-                    // in an event the records come when all of it is over
-                    let event = g.room.as_ref().is_some_and(|r| r.limited.is_some());
+                    // in an event or a tournament the records come when all of it is over
+                    let event = g.room.as_ref().is_some_and(|r| r.limited.is_some() || r.tour.is_some());
                     if over["match"]["over"] == true && !event {
                         self.due = Some(Instant::now() + PATIENCE);
                     }
@@ -378,7 +398,9 @@ impl Witness {
         let games: HashMap<u32, Seen> = games;
         self.done.extend(games.keys().copied().chain(proofs.iter().map(|p| p.deal)));
         // deals whose shuffle the host knew and that were not played
-        let dropped = games.values().filter(|g| g.seals.is_some() && g.shown.is_empty() && g.over.is_none()).count();
+        // (but for a deal that a tournament's round ran out of time over)
+        let never = |g: &&Seen| g.seals.is_some() && g.shown.is_empty() && g.over.is_none() && g.heard_over.is_none();
+        let dropped = games.values().filter(never).count();
         Some(Case { proofs, games, dropped, lost: self.lost })
     }
 }
@@ -661,8 +683,16 @@ fn check(world: &World, proof: &Proof, seen: &Seen, end: Instant) -> Result<(), 
         .collect();
     let open = || reading.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     // as `runner::play_watched` goes back to where an answer was taken back
-    let mut copies: VecDeque<(Game, usize)> = VecDeque::new();
+    let mut copies: VecDeque<(Game, usize, usize)> = VecDeque::new();
     let mut fresh = true;
+    // where in the record each turn ended
+    let mut turns: Vec<usize> = Vec::new();
+    if proof.last_turn.is_some() {
+        let tournament = seen.room.as_ref().and_then(|r| r.tour.as_ref()).is_some_and(|t| t.minutes > 0);
+        if !tournament || seen.heard_over.is_none() {
+            return Err(wrong("The host ended the game before the round's time was over."));
+        }
+    }
     let result = loop {
         let result = if fresh { game.play(&mut agents, 1) } else { game.resume(&mut agents, game.turn + 1) };
         let mut r = open();
@@ -670,20 +700,22 @@ fn check(world: &World, proof: &Proof, seen: &Seen, end: Instant) -> Result<(), 
             return Err(fault);
         }
         if let Some(cut) = r.wanted.take() {
-            while copies.back().is_some_and(|(_, step)| *step > cut) {
+            while copies.back().is_some_and(|(_, step, _)| *step > cut) {
                 copies.pop_back();
             }
             r.live.truncate(cut);
             r.until = cut;
             (r.tried, r.mana) = (false, false);
             match copies.back() {
-                Some((copy, step)) => {
+                Some((copy, step, done)) => {
                     (game, r.next, fresh) = (copy.clone(), *step, false);
+                    turns.truncate(*done);
                 }
                 None => {
                     r.next = 0;
                     drop(r);
                     (game, fresh) = (begin()?, true);
+                    turns.clear();
                 }
             }
             continue;
@@ -691,7 +723,11 @@ fn check(world: &World, proof: &Proof, seen: &Seen, end: Instant) -> Result<(), 
         match result {
             Ok(Outcome::TurnLimit) => {
                 let step = if r.next < r.until { r.next } else { r.live.len() };
-                copies.push_back((game.clone(), step));
+                turns.push(r.pos);
+                if proof.last_turn.is_some_and(|last| turns.len() >= last as usize) {
+                    break Ok(Outcome::TurnLimit);
+                }
+                copies.push_back((game.clone(), step, turns.len()));
                 if copies.len() > 4 {
                     copies.pop_front();
                 }
@@ -702,6 +738,17 @@ fn check(world: &World, proof: &Proof, seen: &Seen, end: Instant) -> Result<(), 
     };
     let mut r = open();
     let turn = game.turn;
+    // a round ends a game only so many turns after the player heard that its time was over
+    if let Some(last) = proof.last_turn
+        && matches!(result, Ok(Outcome::TurnLimit))
+    {
+        let heard = seen.heard_over.unwrap_or(0).checked_sub(1).and_then(|i| seen.shown.get(i));
+        let at = heard.and_then(|s| proof.marks.get(s.n)).copied().unwrap_or(0);
+        let done = turns.iter().filter(|end| **end < at).count();
+        if (last as usize) < done + MORE_TURNS as usize {
+            return Err(wrong("The host ended the game too soon after the round's time was over."));
+        }
+    }
     let (text, winner) = runner::ending(&game, result);
     let won = winner == Some(me);
     if r.pos < r.tape.len() {
@@ -786,8 +833,8 @@ struct Reading {
     tried: bool,
     /// They said with a mana ability which kind of mana it is to make.
     mana: bool,
-    /// The turn of the first answer that was given for the player, though they had not given up. That is so when nobody
-    /// else is left; it is not if they are asked anything later.
+    /// The turn of the first answer that was given for the player, or is another than theirs, though they had not given
+    /// up. That is so when nobody else is left; it is not if they are asked anything later.
     doubt: Option<u32>,
     end: Instant,
 }
@@ -917,8 +964,9 @@ impl Reading {
             // blocks go by numbers of cards, which are not kept: the board shows them
             Reply::Blocks(_) | Reply::Confirm | Reply::Cancel | Reply::Undo => true,
         };
+        // the others left while they were answering: it was answered for them before theirs came
         if !same {
-            self.fail(answered(game.turn));
+            self.doubt.get_or_insert(game.turn);
         }
     }
 

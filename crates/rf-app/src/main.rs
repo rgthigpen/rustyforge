@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod tables;
 mod update;
 
 use std::path::PathBuf;
@@ -21,12 +22,14 @@ use rf_app::limited::hub::Hub;
 use rf_app::limited::pods;
 use rf_app::online::chance;
 use rf_app::online::client::{self, Client, Event};
+use rf_app::online::desk::{OpenEvent, OpenTable};
 use rf_app::online::event;
 use rf_app::online::event_client::{self, Inbox, Screens};
-use rf_app::online::proto::ToHost;
+use rf_app::online::proto::{Manage, ToHost};
 use rf_app::online::rejoin;
 use rf_app::online::room::{Config, Server};
 use rf_app::online::runner::{self, Entry, Person, Plan, Who};
+use rf_app::online::tour_msg::OpenTour;
 use rf_app::online::yours::Yours;
 use rf_app::pics::{self, Pics, Want};
 use rf_app::puzzles;
@@ -66,6 +69,8 @@ struct Table {
     saved: Arc<Mutex<Option<rejoin::Saved>>>,
     /// What the host of a draft or sealed event with friends said last.
     event: Arc<Inbox>,
+    /// What a server's table answered, and its tournament.
+    remote: Arc<tables::Remote>,
     /// This player's decks between two games of a match in a room, as the host said last.
     yours: Arc<Yours>,
     /// What the player at this window was told of the log of the game here, which stays until the next game begins.
@@ -797,8 +802,9 @@ fn undo_vote(table: State<'_, Table>, allow: bool) -> Result<bool, String> {
 #[tauri::command]
 fn game_log(table: State<'_, Table>, from: u32) -> Result<Option<Value>, String> {
     if let Some(j) = table.joined.lock().map_err(error)?.as_ref() {
-        let sent = match table.event.watching() {
-            Some((id, _)) => j.client.watched_log(id, from),
+        let watched = table.event.watching().map(|w| w.0).or_else(|| table.remote.watching().map(|w| w.0));
+        let sent = match watched {
+            Some(id) => j.client.watched_log(id, from),
             None => j.client.log(from),
         };
         return if sent { Ok(None) } else { Err("The host can't be reached.".to_owned()) };
@@ -826,14 +832,18 @@ fn send(table: &Table, q: u64, reply: Reply) -> Result<(), String> {
 #[tauri::command]
 fn leave(table: State<'_, Table>) {
     if let Some(j) = table.joined.lock().ok().and_then(|mut j| j.take()) {
-        // whoever leaves, or is removed, does not come back to this table
-        rejoin::forget(&setup::online_file());
-        if let Ok(mut s) = table.saved.lock() {
-            *s = None;
+        // whoever leaves, or is removed, does not come back to this table; who only organises a tournament on a
+        // server has no seat to lose, and may
+        if !table.room.lock().is_ok_and(|r| r.as_ref().is_some_and(organises)) {
+            rejoin::forget(&setup::online_file());
+            if let Ok(mut s) = table.saved.lock() {
+                *s = None;
+            }
         }
         j.client.leave();
         table.event.clear();
         table.yours.clear();
+        table.remote.clear();
     }
     if let Some(running) = table.game.lock().ok().and_then(|mut g| g.take()) {
         running.stop.store(true, Ordering::SeqCst);
@@ -842,6 +852,11 @@ fn leave(table: State<'_, Table>) {
     if let Ok(mut asked) = table.asked.lock() {
         *asked = None;
     }
+}
+
+/// Whether the room, as it was last told, is a tournament that this window owns and does not play in.
+fn organises(room: &Value) -> bool {
+    room["server"] == true && room["yours"] == true && room["tour"].is_object() && room["you"].is_null()
 }
 
 /// Lets go of a room without saying goodbye, and without forgetting the table (a window that goes back to it).
@@ -919,16 +934,30 @@ fn page_gets(app: &AppHandle, asked: &Arc<Mutex<Option<Value>>>, ctx: &Ctx, ev: 
             let _ = app.emit("undo_asked", by);
         }
         Event::Room(r) => {
-            remember(app, ctx, |s| s.kind = r.limited.as_ref().map_or_else(|| r.kind.clone(), |l| l.kind.clone()));
-            let v = json!(r);
+            remember(app, ctx, |s| {
+                s.kind = match &r.limited {
+                    Some(l) => l.kind.clone(),
+                    None if r.tour.is_some() => "tournament".to_owned(),
+                    None => r.kind.clone(),
+                };
+            });
+            let mut v = json!(r);
+            if r.server {
+                tables::room_of_server(&mut v, &ctx.code);
+            }
             if let Ok(mut room) = app.state::<Table>().room.lock() {
                 *room = Some(v.clone());
             }
             let _ = app.emit("room", v);
         }
         Event::Welcome { name, token, table } => {
-            let saved =
-                rejoin::Saved { code: ctx.code.clone(), token, table: table.clone(), ..rejoin::Saved::default() };
+            let saved = rejoin::Saved {
+                code: ctx.code.clone(),
+                token,
+                owner: ctx.owner.clone(),
+                table: table.clone(),
+                ..rejoin::Saved::default()
+            };
             if let Ok(mut s) = app.state::<Table>().saved.lock() {
                 *s = Some(saved.clone());
             }
@@ -962,6 +991,13 @@ fn page_gets(app: &AppHandle, asked: &Arc<Mutex<Option<Value>>>, ctx: &Ctx, ev: 
                 let over = json!({ "online": true, "id": event_client::id_of(&state), "watch_over": true });
                 let _ = app.emit("limited", over);
             }
+            // the watched match of a tournament is over, or may not be watched: back to the rounds
+            if !on && table.remote.watching().is_some_and(|w| w.0 == id) && table.remote.unwatched() {
+                if let Ok(mut a) = asked.lock() {
+                    *a = None;
+                }
+                let _ = app.emit("tour_watch_over", ());
+            }
             let _ = app.emit("spectating", json!({ "id": id, "on": on, "why": why }));
         }
         Event::Spectated(v) => {
@@ -975,9 +1011,19 @@ fn page_gets(app: &AppHandle, asked: &Arc<Mutex<Option<Value>>>, ctx: &Ctx, ev: 
                     keep(json!({ "watch": w }));
                     let _ = app.emit("watch", w);
                 }
-                _ => {
-                    let _ = app.emit("spectated", v);
-                }
+                _ => match table.remote.watching() {
+                    Some((id, name)) if v["id"].as_u64() == Some(u64::from(id)) => {
+                        let w = json!({
+                            "board": tables::Remote::watched_board(&name, &v), "waiting": v["waiting"],
+                            "away": v["away"], "watching": { "id": "tour" },
+                        });
+                        keep(json!({ "watch": w }));
+                        let _ = app.emit("watch", w);
+                    }
+                    _ => {
+                        let _ = app.emit("spectated", v);
+                    }
+                },
             }
         }
         Event::Limited(state) => {
@@ -991,8 +1037,26 @@ fn page_gets(app: &AppHandle, asked: &Arc<Mutex<Option<Value>>>, ctx: &Ctx, ev: 
             }
             let _ = app.emit("limited", push);
         }
-        // the window opens no table on a server yet
-        Event::Managed { .. } => {}
+        Event::Managed { seq, error } => app.state::<Table>().remote.answered(seq, error),
+        Event::Tour(tour) => {
+            let table = app.state::<Table>();
+            let mut v = json!(tour);
+            v["sentAt"] = json!(tables::now_ms());
+            v["serverName"] = json!(tables::server_name(&ctx.code));
+            // the end of the match before is not to come back with a reload
+            let another = table.remote.tour().is_some_and(|before| {
+                before["serial"] != v["serial"]
+                    || before["rounds"].as_array().map(Vec::len) != v["rounds"].as_array().map(Vec::len)
+            });
+            if another
+                && let Ok(mut a) = asked.lock()
+                && a.as_ref().is_some_and(|a| a.get("over").is_some())
+            {
+                *a = None;
+            }
+            table.remote.told(v.clone());
+            let _ = app.emit("tour", v);
+        }
         Event::Checked(c) => {
             let checked = json!({ "fine": c.fine, "wrong": c.wrong, "unknown": c.unknown, "illegal": c.illegal });
             let _ = app.emit("checked", checked);
@@ -1016,7 +1080,10 @@ fn page_gets(app: &AppHandle, asked: &Arc<Mutex<Option<Value>>>, ctx: &Ctx, ev: 
             if !kept {
                 forget_table(app);
             }
-            let _ = app.emit("gone", json!({ "why": why, "table": name }));
+            // a table that this window closed itself is not news to it
+            if !table.remote.gone() {
+                let _ = app.emit("gone", json!({ "why": why, "table": name }));
+            }
             // the room is over for this window: let go of it, from another thread (a room's thread is joined)
             let app = app.clone();
             thread::spawn(move || {
@@ -1033,6 +1100,8 @@ fn page_gets(app: &AppHandle, asked: &Arc<Mutex<Option<Value>>>, ctx: &Ctx, ev: 
 struct Ctx {
     host: bool,
     code: String,
+    /// The owner's secret of a server's table that this person opened; else empty.
+    owner: String,
 }
 
 fn turn_of(board: &Value) -> Option<u32> {
@@ -1089,21 +1158,28 @@ fn client_of(
     }
     table.event.clear();
     table.yours.clear();
+    table.remote.clear();
     let (pages, asked) = (app.clone(), Arc::clone(&table.asked));
     // the host's own window has nothing to check: it is the host
     let world = if ctx.host { None } else { world(table).ok() };
-    Client::start_checking(link, token, world, move |ev, _| page_gets(&pages, &asked, &ctx, ev))
+    let owner = (!ctx.owner.is_empty()).then(|| ctx.owner.clone());
+    Client::start_owning(link, token, owner, world, move |ev, _| page_gets(&pages, &asked, &ctx, ev))
         .ok_or_else(|| "No connection".to_owned())
 }
 
-/// Joins a room by its code. The connection takes a moment: not on the window's thread.
+/// Joins a room by its code, or a server's table by its address. The connection takes a moment: not on the window's
+/// thread.
 #[tauri::command(async)]
 fn online_join(app: AppHandle, table: State<'_, Table>, code: String) -> Result<(), String> {
     leave(table.clone());
     let settings: Settings = setup::load(&setup::settings_file());
-    let parsed = code.parse::<rf_net::Code>().map_err(|_| "No table has that code".to_owned())?;
-    let link = client::dial(&code, &name_of(&settings), world(&table)?.version())?;
-    let ctx = Ctx { host: false, code: parsed.to_string() };
+    let parsed = if rf_net::Address::looks_like(&code) {
+        code.parse::<rf_net::Address>().map_err(|e| client::join_words(&e))?.to_string()
+    } else {
+        code.parse::<rf_net::Code>().map_err(|_| "No table has that code".to_owned())?.to_string()
+    };
+    let link = client::dial(&parsed, &name_of(&settings), world(&table)?.version())?;
+    let ctx = Ctx { host: false, code: parsed, owner: String::new() };
     let c = client_of(&app, &table, link, None, ctx.clone())?;
     *table.joined.lock().map_err(error)? = Some(Joined { client: c, server: None });
     Ok(())
@@ -1145,8 +1221,9 @@ fn online_rejoin(app: AppHandle, table: State<'_, Table>) -> Result<(), String> 
             return Err(e);
         }
     };
-    let ctx = Ctx { host: false, code: saved.code.clone() };
-    let c = client_of(&app, &table, link, Some(saved.token.clone()), ctx)?;
+    let ctx = Ctx { host: false, code: saved.code.clone(), owner: saved.owner.clone() };
+    let token = (!saved.token.is_empty()).then(|| saved.token.clone());
+    let c = client_of(&app, &table, link, token, ctx)?;
     if let Ok(mut s) = table.saved.lock() {
         *s = Some(saved);
     }
@@ -1154,8 +1231,11 @@ fn online_rejoin(app: AppHandle, table: State<'_, Table>) -> Result<(), String> 
     Ok(())
 }
 
-/// Opens a room for a game of this kind and format with all the seats open, and sits down in it. The code comes with
-/// it. Opening it takes a moment (the code's key, the network): not on the window's thread.
+/// Opens a room for a game of this kind and format with all the seats open, and sits down in it, here or on the
+/// `server` with that address. The code comes with it. Opening it takes a moment (the code's key, the network): not on
+/// the window's thread.
+// the arguments are what the page's command says
+#[allow(clippy::too_many_arguments)]
 #[tauri::command(async)]
 fn online_host(
     app: AppHandle,
@@ -1165,8 +1245,18 @@ fn online_host(
     games: u32,
     planechase: bool,
     communal: Option<bool>,
+    server: Option<String>,
+    tournament: Option<OpenTour>,
 ) -> Result<String, String> {
     leave(table.clone());
+    if let Some(server) = server {
+        let communal = communal.unwrap_or(false);
+        let ask = OpenTable { kind, format, games, planechase, communal, event: None, tournament };
+        return tables::open(&app, &table, &server, ask);
+    }
+    if tournament.is_some() {
+        return Err("A tournament needs a server".into());
+    }
     let world = world(&table)?;
     let settings: Settings = setup::load(&setup::settings_file());
     world.apply(&settings);
@@ -1188,7 +1278,7 @@ fn online_host(
     server.lock().auto_next = true;
     let code = server.code().unwrap_or_default();
     let link = server.join_host(&name_of(&settings));
-    let ctx = Ctx { host: true, code: code.clone() };
+    let ctx = Ctx { host: true, code: code.clone(), owner: String::new() };
     let c = client_of(&app, &table, link, None, ctx)?;
     *table.joined.lock().map_err(error)? = Some(Joined { client: c, server: Some(server) });
     Ok(code)
@@ -1203,8 +1293,22 @@ fn online_host_limited(
     product: String,
     packs: Option<Vec<Option<String>>>,
     pod: usize,
+    server: Option<String>,
 ) -> Result<String, String> {
     leave(table.clone());
+    if let Some(server) = server {
+        let event = Some(OpenEvent { draft, product, packs, pod, pick_seconds: 0 });
+        let ask = OpenTable {
+            kind: "duel".into(),
+            format: "Any".into(),
+            games: 3,
+            planechase: false,
+            communal: false,
+            event,
+            tournament: None,
+        };
+        return tables::open(&app, &table, &server, ask);
+    }
     let world = world(&table)?;
     let settings: Settings = setup::load(&setup::settings_file());
     world.apply(&settings);
@@ -1227,19 +1331,19 @@ fn online_host_limited(
     server.lock().host_event(Arc::clone(&hub.limited), spec, pod)?;
     let code = server.code().unwrap_or_default();
     let link = server.join_host(&name_of(&settings));
-    let ctx = Ctx { host: true, code: code.clone() };
+    let ctx = Ctx { host: true, code: code.clone(), owner: String::new() };
     let c = client_of(&app, &table, link, None, ctx)?;
     *table.joined.lock().map_err(error)? = Some(Joined { client: c, server: Some(server) });
     Ok(code)
 }
 
 /// The time for a pick of the draft that is about to start, in seconds; 0 for none.
-#[tauri::command]
+#[tauri::command(async)]
 fn room_pick_time(table: State<'_, Table>, seconds: u64) -> Result<(), String> {
     if !event::PICK_TIMES.contains(&seconds) {
         return Err("No such time.".into());
     }
-    hosting(&table, |r| r.set_pick_time(seconds))
+    tables::does(&table, Manage::PickTime { seconds }, |r| r.set_pick_time(seconds))
 }
 
 /// Answers a command of a draft or sealed event with friends (`online/event_client.rs`).
@@ -1257,10 +1361,10 @@ fn limited_unready(app: AppHandle, table: State<'_, Table>, id: String) -> Resul
 }
 
 /// The host takes somebody who is away out of the event: their seat of the event's table.
-#[tauri::command]
+#[tauri::command(async)]
 fn limited_remove(table: State<'_, Table>, id: String, seat: usize) -> Result<(), String> {
     table.event.of(&id)?;
-    hosting(&table, |r| r.remove_event_person(seat))
+    tables::does(&table, Manage::RemoveFromEvent { seat }, |r| r.remove_event_person(seat))
 }
 
 /// Watches the match or table that the seat `a` plays, with their side at the bottom.
@@ -1328,8 +1432,13 @@ fn room_state(table: State<'_, Table>) -> Option<Value> {
     let mut view = table.room.lock().ok()?.clone()?;
     let joined = table.joined.lock().ok()?;
     let server = joined.as_ref()?.server.as_ref();
-    view["host"] = json!(server.is_some());
-    view["code"] = json!(server.and_then(Server::code));
+    if view["server"] == true {
+        // its address is in the view already
+        view["host"] = view["yours"].clone();
+    } else {
+        view["host"] = json!(server.is_some());
+        view["code"] = json!(server.and_then(Server::code));
+    }
     view["table"] = json!(table.saved.lock().ok()?.as_ref().map(|s| s.table.clone()));
     Some(view)
 }
@@ -1345,30 +1454,30 @@ fn hosting<T>(
     f(&mut room)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn room_kind(table: State<'_, Table>, kind: String) -> Result<(), String> {
-    let kind = Kind::from_key(&kind).ok_or("No such game")?;
-    hosting(&table, |r| r.set_kind(kind))
+    let chosen = Kind::from_key(&kind).ok_or("No such game")?;
+    tables::does(&table, Manage::Kind { kind }, |r| r.set_kind(chosen))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn room_format(table: State<'_, Table>, format: String) -> Result<(), String> {
-    hosting(&table, |r| r.set_format(&format))
+    tables::does(&table, Manage::Format { format: format.clone() }, |r| r.set_format(&format))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn room_planechase(table: State<'_, Table>, on: bool) -> Result<(), String> {
-    hosting(&table, |r| r.set_planechase(on))
+    tables::does(&table, Manage::Planechase { on }, |r| r.set_planechase(on))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn room_communal(table: State<'_, Table>, on: bool) -> Result<(), String> {
-    hosting(&table, |r| r.set_communal(on))
+    tables::does(&table, Manage::Communal { on }, |r| r.set_communal(on))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn room_games(table: State<'_, Table>, games: u32) -> Result<(), String> {
-    hosting(&table, |r| r.set_games(games))
+    tables::does(&table, Manage::Games { games }, |r| r.set_games(games))
 }
 
 /// What a seat is: `open`, `nobody`, or `computer` with its AI and a deck (an id of the catalog; none for one made when
@@ -1389,18 +1498,24 @@ fn room_seat(
         }
         _ => None,
     };
-    hosting(&table, |r| match what.as_str() {
+    let ai = ai.unwrap_or_else(|| "Default".into());
+    let asked = match what.as_str() {
+        "open" => Manage::Open { seat },
+        "nobody" => Manage::Nobody { seat },
+        "computer" => Manage::Computer { seat, ai: ai.clone(), deck: text.clone() },
+        _ => return Err("No such thing for a seat.".into()),
+    };
+    tables::does(&table, asked, |r| match what.as_str() {
         "open" => r.open_seat(seat),
         "nobody" => r.seat_nobody(seat),
-        "computer" => r.seat_computer(seat, &ai.unwrap_or_else(|| "Default".into()), text.as_deref()),
-        _ => Err("No such thing for a seat.".into()),
+        _ => r.seat_computer(seat, &ai, text.as_deref()),
     })
 }
 
 /// Takes the person in this seat out of the game (a seat of the room).
-#[tauri::command]
+#[tauri::command(async)]
 fn room_remove(table: State<'_, Table>, seat: usize) -> Result<(), String> {
-    hosting(&table, |r| r.remove_person(seat))
+    tables::does(&table, Manage::Remove { seat }, |r| r.remove_person(seat))
 }
 
 /// Takes the player with this number in the game that is played out of it: they lose, and the others go on.
@@ -1413,9 +1528,9 @@ fn room_remove_player(table: State<'_, Table>, player: usize) -> Result<(), Stri
 }
 
 /// Starts the match.
-#[tauri::command]
+#[tauri::command(async)]
 fn room_start(table: State<'_, Table>) -> Result<(), String> {
-    hosting(&table, |r| r.start())
+    tables::does(&table, Manage::Start, |r| r.start())
 }
 
 /// Gives up the game that is played in a room; the person stays and watches. False if this is not a room.
@@ -2018,6 +2133,7 @@ fn main() {
                 saved: Arc::default(),
                 book: Arc::default(),
                 event: Arc::default(),
+                remote: Arc::default(),
                 yours: Arc::default(),
             });
             Ok(())
@@ -2061,6 +2177,17 @@ fn main() {
             online_deck,
             online_ready,
             room_state,
+            tables::servers,
+            tables::server_save,
+            tables::server_forget,
+            tables::server_choose,
+            tables::room_close,
+            tables::room_remove_away,
+            tables::tour_current,
+            tables::tour_next,
+            tables::tour_remove,
+            tables::tour_watch,
+            tables::tour_unwatch,
             room_kind,
             room_format,
             room_planechase,

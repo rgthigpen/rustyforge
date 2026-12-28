@@ -3,7 +3,17 @@
 A program that holds many tables for people who play over the internet. Nobody at a table runs it, so nobody at the
 table can look into the others' cards or remove them to win, and the game does not end when a player's computer does.
 
-The app cannot open or join a server's table yet: the screens for it are not made. The robot can (`dev/robot.rs`).
+## In the app
+
+- **Add the server** once: Online with friends, "Add server": its address, a name, and the password if you will open
+  tables. The app keeps them in `servers.json` of its own folder, which only your user can read.
+- **Open a table**: choose the server on the line "host on", then "Open table", "Draft or sealed" or "Tournament".
+  "Copy" gives the table's address to send to the others.
+- **Join**: paste the table's address where a code goes, and "Join". No password and no added server is needed.
+- **Go back** after the app was closed: the same screen offers the table again.
+
+A tournament is rounds of matches, or of Commander tables of three and four, for up to 32 people who bring their own
+decks. Who opens it may play or only organise, and starts each round.
 
 ## Start
 
@@ -49,6 +59,22 @@ with that; `network_mode: host` may help more.
   They forfeit; no computer ever takes a person's place.
 - A table that nobody is connected to for 30 minutes is closed, and one that is over and empty at once.
 - The log names tables by number only: no names, decks, hands, codes, tokens or passwords.
+
+## Tournaments
+
+- Opened like any table, for 2 to 32 people: duels (one, three or five games a match), or Commander at tables of three
+  and four. Who opens it organises it, and may play or not.
+- People join with the code, send a deck and say ready. Who opened it can remove people, and starts it. The decks are
+  then fixed, and nobody else comes in. Between games of a match people sideboard as usual.
+- Duels are Swiss: nobody meets the same player twice while that can be avoided. Somebody without an opponent has a
+  bye. Standings go by match points, then the usual tiebreakers.
+- A round can have 50 or 60 minutes. When they are up, a game goes on for the turn being played and 5 more, and is then
+  a draw; no new game begins. Each player's own program checks that a game was not cut before that.
+- The next round starts when the organiser says so, or by itself once they have been away for 5 minutes.
+- Who leaves forfeits and is not paired again. The organiser can remove somebody who has been away for 5 minutes, or who
+  has left one question unanswered for that long after the round's time.
+- Everybody's decks are shown to nobody until the tournament is over; then each player's program checks its games.
+- A tournament is saved like any table. Time while the server is down does not count.
 
 ## What it cannot prevent
 

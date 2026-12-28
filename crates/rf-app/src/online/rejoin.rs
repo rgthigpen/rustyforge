@@ -12,6 +12,8 @@ pub struct Saved {
     /// The table's code, or the whole address of a server's table.
     pub code: String,
     pub token: String,
+    /// On a server's table that this person opened: the owner's secret. As secret as the token.
+    pub owner: String,
     /// The name of the host's player.
     pub table: String,
     /// `duel`, `commander`, ...
@@ -57,7 +59,7 @@ pub fn save(path: &Path, saved: &Saved) -> Result<(), String> {
 /// The file, if it is there and whole.
 pub fn load(path: &Path) -> Option<Saved> {
     let saved: Saved = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
-    (!saved.code.is_empty() && !saved.token.is_empty()).then_some(saved)
+    (!saved.code.is_empty() && !(saved.token.is_empty() && saved.owner.is_empty())).then_some(saved)
 }
 
 /// The person left, was removed, or the match is over.

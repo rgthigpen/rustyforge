@@ -24,6 +24,8 @@ use crate::online::net::{Gateway, Key, Net, Remote};
 use crate::online::runner::{Entry, Plan, Who};
 use crate::online::save::{Header, Store};
 use crate::online::table::Spy;
+use crate::online::tour::Tour;
+use crate::online::tour::saved::SavedTour;
 use crate::seat::Ctl;
 use crate::setup::{Planechase, Settings};
 use crate::stops::GameStops;
@@ -60,6 +62,8 @@ struct SavedPerson {
     given: Vec<Proof>,
     /// The order in which they sat down: who the table passes to.
     arrived: u32,
+    #[serde(default)]
+    deck_bad: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -108,13 +112,17 @@ struct Snapshot {
     deals: u32,
     next_id: u32,
     results: Vec<MatchResult>,
-    held: Vec<(usize, Proof)>,
+    /// The records that are kept until the end, each in a file of its own that is written once: by the seat they are
+    /// for and the deal.
+    held: Vec<(usize, u32)>,
     host: Option<Key>,
     event: Option<SavedEvent>,
     event_serial: u32,
     arrivals: u32,
     /// Set for a server's table.
     table: Option<owning::SavedTable>,
+    #[serde(default)]
+    tour: Option<SavedTour>,
 }
 
 /// A match whose game was on: the deal of the game that was played, and of one that was being dealt.
@@ -176,6 +184,7 @@ impl Room {
                         ending: p.line.ending().and_then(|b| String::from_utf8(b).ok()),
                         given: p.given.clone(),
                         arrived: p.arrived,
+                        deck_bad: p.deck_bad,
                     })
                     .collect();
                 // the same room is the same text
@@ -212,12 +221,13 @@ impl Room {
             deals: self.deals,
             next_id: self.next_id,
             results: self.results.clone(),
-            held: self.held.clone(),
+            held: self.held.iter().map(|(seat, proof)| (*seat, proof.deal)).collect(),
             host: self.host,
             event: self.event.as_ref().map(|e| e.saved()),
             event_serial: self.event_serial,
             arrivals: self.arrivals,
             table: self.table.as_ref().map(owning::Table::saved),
+            tour: self.tour.as_ref().map(|t| t.saved()),
         }
     }
 
@@ -239,6 +249,14 @@ impl Room {
             .filter_map(|m| m.dealt.as_ref().map(|p| p.deal))
             .collect();
         let Some(store) = &mut self.store else { return };
+        for (seat, proof) in &self.held {
+            if let Err(e) = store.write_held(*seat, proof.deal, proof) {
+                let trouble = format!("A record could not be saved: {e}");
+                if let Some(n) = &self.notes {
+                    let _ = n.send(Note::Trouble(trouble));
+                }
+            }
+        }
         match text.map_err(|e| e.to_string()).and_then(|t| store.write_room(t)) {
             Ok(()) => store.keep_only(&running),
             Err(e) => self.note(Note::Trouble(format!("The table could not be saved: {e}"))),
@@ -333,7 +351,11 @@ impl Room {
             mulligan: Some(mulligan),
             puzzle: None,
         };
-        self.spawn_game(i, plan, Arc::new(Undo::resumed(read.tape, log)));
+        let undo = Undo::resumed(read.tape, log);
+        if let Some(turns) = read.last_turn {
+            undo.ends_after(turns);
+        }
+        self.spawn_game(i, plan, Arc::new(undo));
         Ok(true)
     }
 
@@ -378,6 +400,7 @@ impl Room {
                 seat: p.seat,
                 ready: p.ready,
                 deck: p.deck,
+                deck_bad: p.deck_bad,
                 brought: p.brought,
                 away: true,
                 // from now: nobody may be taken out because the program was not there
@@ -438,6 +461,15 @@ impl Room {
             Some(e) => Some(OnlineEvent::restored(limited?, e, n)?),
             None => None,
         };
+        let tour = match s.tour {
+            Some(t) => Some(Tour::restored(t, n)?),
+            None => None,
+        };
+        let held = s
+            .held
+            .into_iter()
+            .map(|(seat, deal)| Some((seat, store.read_held(seat, deal).filter(|_| seat < n)?)))
+            .collect::<Option<Vec<_>>>()?;
         let cfg = Config {
             kind: Kind::from_key(&s.kind)?,
             format: s.format,
@@ -481,7 +513,8 @@ impl Room {
             table,
             arrivals: s.arrivals,
             deals: s.deals,
-            held: s.held,
+            held,
+            tour,
             store: None,
             dirty: AtomicBool::new(true),
             starting_round: false,
@@ -613,6 +646,10 @@ impl Server {
     pub(super) fn put_away(&mut self) {
         {
             let mut room = self.lock();
+            // the time that is left of a round, as it is now
+            if room.tour.is_some() {
+                room.keep(true);
+            }
             room.over = true;
             self.gateway.mute();
             if let Some(store) = room.store.take() {

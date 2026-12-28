@@ -14,6 +14,7 @@ use super::runner::{Finished, Plan};
 use crate::decks::Deck;
 use crate::formats::Kind;
 use crate::setup::Planechase;
+use crate::undo::Undo;
 
 /// What a game's thread leaves when it is over: the game, nothing if it was stopped, or what went wrong.
 pub(super) type Done = Result<Option<Finished>, String>;
@@ -67,6 +68,8 @@ pub(super) struct Match {
     pub names: Vec<String>,
     /// Ends the game that is played.
     pub stop: Arc<AtomicBool>,
+    /// The journal of the game that is played, which a round's end is told to (`online::tour`).
+    pub undo: Option<Arc<Undo>>,
     /// What the game's thread leaves when it is done.
     pub done: Arc<Mutex<Option<Done>>>,
     /// Who was in it when it began, by place in `seats`: kept when somebody leaves.
@@ -115,6 +118,7 @@ impl Match {
             names: Vec::new(),
             stop: Arc::new(AtomicBool::new(false)),
             done: Arc::default(),
+            undo: None,
             labels: Vec::new(),
             points,
             left: Vec::new(),
