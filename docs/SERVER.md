@@ -21,8 +21,8 @@ computer does. It is also what tournaments are played on.
 ## What you need
 
 - **The same version as the players.** Server and app refuse each other unless they were built from the same source and
-  read the same cards. Use the commit of the release that the players have. The server came after 0.2.0, so that release
-  cannot use one.
+  read the same cards. Use the commit of the release that the players have. 0.2.1 is the first release that can use a
+  server.
 - **Memory:** about 1 GB for the program and its cards, however many tables there are, and then some for each table that
   is played. 40 four-player Commander tables at once took 2.3 GB in all. Building the image needs about 2 GB free.
 - **Disk:** the image has about 240 MB. The build leaves several GB in Docker's build cache.
