@@ -795,6 +795,24 @@ fn a_search_can_fail() {
     assert_eq!(p.board(ME).len(), LANDS.len() + 2, "{}", p.log());
 }
 
+/// "Life lost this way" is what the opponent really lost, not what Exsanguinate asked for.
+#[test]
+fn exsanguinate_gains_only_the_life_that_was_lost() {
+    let life_after = |mine: &[&str], theirs: &[&str]| {
+        let mut p = with_lands();
+        p.field(ME, &["Swamp", "Swamp"]);
+        p.field(ME, mine);
+        p.field(YOU, theirs);
+        p.hand(ME, &["Exsanguinate"]);
+        p.moves(ME, &["cast Exsanguinate", "2"]);
+        p.run(1);
+        (p.life(ME), p.life(YOU))
+    };
+    assert_eq!(life_after(&[], &[]), (22, 18));
+    assert_eq!(life_after(&[], &["Platinum Emperion"]), (20, 20), "their life total can't change");
+    assert_eq!(life_after(&["Bloodletter of Aclazotz"], &[]), (24, 16), "they lose twice as much");
+}
+
 // --- the game itself ---
 
 #[test]
