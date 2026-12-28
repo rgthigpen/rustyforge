@@ -5,3 +5,5 @@
 /crates/rf-app/gen/
 # the cards packed for the installers (tools/ship.sh)
 /ship/
+# settings of a server that runs here (docs/SERVER.md): the password may be in it
+/docker/.env

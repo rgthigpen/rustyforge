@@ -48,6 +48,7 @@ cargo tauri signer generate -w ~/rustyforge-updater.key
    publish the new one and start the old app: after a few seconds a line "Version X.Y.Z is ready" and "Restart" show
    in the main menu.
 5. Publish the draft. Nobody gets the update before that.
+6. If you run a server, update it now: apps with the new version refuse the old one ([SERVER.md](SERVER.md#updating)).
 
 To try an installer on this computer without the key: `tools/ship.sh --local-trial` (FORGE_RES set as usual). The
 installers are in `target/ship/bundle`. That build cannot update itself.
