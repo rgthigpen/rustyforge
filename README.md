@@ -30,8 +30,15 @@ Get the newest version from the [latest release](https://github.com/rgthigpen/ru
 - Windows: the setup program
 - Linux: the AppImage
 
-The installers are not signed with a paid certificate, so macOS and Windows ask you to confirm the first time you open
-the app. [docs/RELEASING.md](docs/RELEASING.md#opening-the-app-it-is-not-signed-by-apple-or-microsoft) says how.
+**You will have to allow RustyForge the first time.** The installers are not signed with a paid certificate, so macOS
+and Windows warn that they don't know who made the app:
+
+- **Windows** says "Windows protected your PC" when you start the setup program. Choose "More info", then "Run anyway".
+- **macOS** says that it can't check the app for malicious software when you first open it. Choose "Done", open System
+  Settings, Privacy & Security, scroll down to the message about RustyForge and choose "Open Anyway".
+- **Linux** shows no warning, but the AppImage has to be made executable: `chmod +x RustyForge_*.AppImage`.
+
+Only download RustyForge from the releases page above.
 
 ## The rules and the computer player
 
