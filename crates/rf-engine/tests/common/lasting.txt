@@ -652,8 +652,3 @@ ManaCost:R
 Types:Instant
 A:SP$ DealDamage | ValidTgts$ Creature | TargetMin$ 0 | TargetMax$ 1 | NumDmg$ 2 | SubAbility$ DBGain
 SVar:DBGain:DB$ GainLife | LifeAmount$ 1
-
-Name:Raise Either
-ManaCost:B
-Types:Sorcery
-A:SP$ ChangeZone | Origin$ Graveyard | Destination$ Battlefield | GainControl$ True | ValidTgts$ Creature

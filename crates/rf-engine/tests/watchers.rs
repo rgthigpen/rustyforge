@@ -833,9 +833,9 @@ fn an_effect_attaches_a_creature_with_reconfigure() {
     assert!(!p.game.card(blade).rules.is(rf_cards::CoreType::Creature));
 }
 
-/// Java: `ControlGainVariantEffect` rotates `Game.ingamePlayers` itself, which `Game.getCardsIn` goes through.
+/// Java: `ControlGainVariantEffect` takes a copy of the players, so `Game.getCardsIn` goes through them as before.
 #[test]
-fn whose_cards_come_first_can_change_for_good() {
+fn handing_control_round_leaves_the_order_of_the_players() {
     let mut p = Position::new();
     p.field(YOU, &["Island"]);
     p.hand(YOU, &["Homeward Way"]);
@@ -843,7 +843,7 @@ fn whose_cards_come_first_can_change_for_good() {
     assert_eq!(first(&p), ME);
     p.moves(YOU, &["cast Homeward Way"]);
     p.run(2);
-    assert_eq!(first(&p), YOU, "{}", p.log());
+    assert_eq!(first(&p), ME, "{}", p.log());
 }
 
 /// A position where the text of these cards can be changed, as their scripts are known.

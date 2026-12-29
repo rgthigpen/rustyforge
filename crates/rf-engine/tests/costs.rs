@@ -110,10 +110,12 @@ fn entwine_does_everything() {
 #[test]
 fn no_entwine_without_a_target_for_each_mode() {
     let mut p = with(&["Mountain"; 5]);
-    let spell = p.hand(ME, &["Barbed Lightning"])[0];
-    p.moves(ME, &["cast Barbed Lightning with Entwine", "you"]);
+    p.hand(ME, &["Barbed Lightning"]);
     p.run(1);
-    assert_eq!((p.zone(spell), p.life(YOU)), (Zone::Hand, 20), "{}", p.log());
+    let offered = p.offered.borrow();
+    let can = |what: &str| offered.iter().any(|(_, m)| m == what);
+    // with a player to target it can be cast, and with no creature around not with entwine
+    assert!(can("cast Barbed Lightning") && !can("cast Barbed Lightning with Entwine"), "{offered:?}");
 }
 
 #[test]
