@@ -99,9 +99,9 @@ fn a_copied_discard_is_that_of_the_one_who_copied_it() {
     p.field(ME, &["Shark Pup"]);
     p.field(YOU, &["Arius, Flyby Trawler", "Marauding Mako"]);
     p.moves(YOU, &["attack Arius, Flyby Trawler"]);
-    p.moves(ME, &["use Shark Pup"]);
+    p.moves(ME, &["end", "use Shark Pup"]);
     p.run(2);
-    assert!(p.log().contains("discards"), "{}", p.log());
+    assert!(p.log().contains("me discards"), "{}", p.log());
     let mako = p.game.battlefield.iter().copied().find(|id| p.game.name(*id) == "Marauding Mako").expect("it is there");
     assert_eq!(counters(&p, mako), 0, "{}", p.log());
 }
