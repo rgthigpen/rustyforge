@@ -2098,10 +2098,22 @@ impl Game {
         self.discard_by(io, ids, None)
     }
 
-    /// `by` controls the spell or ability that says so.
+    /// Everyone discards their own. `by` controls the spell or ability that says so.
     pub(crate) fn discard_by(
         &mut self,
         io: Io<'_, '_>,
+        ids: &[CardId],
+        by: Option<PlayerId>,
+    ) -> Result<Vec<Obj>, Stop> {
+        self.discard_as(io, None, ids, by)
+    }
+
+    /// `who` discards all of them, even those of somebody else: "discard that card" of a copy that another player
+    /// controls. Java: `DiscardEffect`.
+    pub(crate) fn discard_as(
+        &mut self,
+        io: Io<'_, '_>,
+        who: Option<PlayerId>,
         ids: &[CardId],
         by: Option<PlayerId>,
     ) -> Result<Vec<Obj>, Stop> {
@@ -2110,14 +2122,14 @@ impl Game {
         let how = Arrival { how: Some(Moved::Discarded), by: behind, ..Arrival::default() };
         self.move_cards_with(io, ids, Zone::Graveyard, &how)?;
         for p in self.alive() {
-            let own: Vec<CardId> = ids.iter().copied().filter(|id| self.card(*id).owner == p).collect();
+            let own: Vec<CardId> = ids.iter().copied().filter(|id| who.unwrap_or(self.card(*id).owner) == p).collect();
             if !own.is_empty() {
                 self.note(Kind::Zone, |s| s.player(p).verb("discards").t(" ").cards(&own));
             }
         }
         for id in ids {
             let card = self.snap(*id);
-            let player = card.owner;
+            let player = who.unwrap_or(card.owner);
             self.player_mut(player).discarded += 1;
             let cause = Cause { card: Some(Arc::clone(&card)), player: Some(player), ..Cause::default() }
                 .with(Key::Cause, by.and_then(|_| self.cause_now()).map(Thing::Spell));
@@ -2126,7 +2138,8 @@ impl Game {
             cards.push(card);
         }
         for p in self.alive() {
-            let own: Vec<_> = cards.iter().filter(|c| c.owner == p).map(|c| Thing::Card(Arc::clone(c))).collect();
+            let own = cards.iter().filter(|c| who.unwrap_or(c.owner) == p);
+            let own: Vec<_> = own.map(|c| Thing::Card(Arc::clone(c))).collect();
             if !own.is_empty() {
                 let amount = own.len() as i32;
                 let cause = Cause { player: Some(p), amount, ..Cause::default() }

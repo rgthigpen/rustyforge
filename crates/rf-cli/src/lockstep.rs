@@ -19,7 +19,7 @@ use std::{fs, io};
 use rf_cards::CoreType;
 use rf_cards::cost::{Cost, CostKind, CostPart};
 use rf_cards::mana::ManaSymbol;
-use rf_engine::decide::{Paying, Refusal, Then};
+use rf_engine::decide::{CHANGE_DICE, Paying, Refusal, Then};
 use rf_engine::mana::ManaUse;
 use rf_engine::replace::Occasion;
 use rf_engine::rules::{
@@ -368,6 +368,8 @@ impl Follower {
         let listed: Vec<_> = state_players(&self.records[start..]).filter_map(|r| player(r.get(1))).collect();
         // and in a draw that is nobody. Java: `Player.intentionalDraw`
         let draw = priority.is_none() && g.winner == Some(None) && listed.is_empty();
+        // or the recorder stopped the game there: `Game.setGameOver`
+        let draw = draw || listed.is_empty() && g.turn as usize > LONGEST_GAME * g.player_ids().count();
         for p in g.alive().into_iter().filter(|p| !listed.contains(p) && !draw) {
             differences.push(format!("{} has lost in Java, not here", g.player(p).name));
         }
@@ -1731,8 +1733,9 @@ impl Follower {
             }
             // `PlayerControllerAi.divideShield` gives nobody anything, and random players leave it at that
             Question::Shield { .. } => number(0),
-            // `PlayerControllerAi.payCostDuringRoll` never pays, and random players leave it at that
+            // `PlayerControllerAi.chooseAbilityToModifyWith` never takes one, and random players leave it at that
             Question::ChangeRoll | Question::RollAgain => Some(Vec::new()),
+            Question::Choose(Wanted::Objects) if d.about.as_deref() == Some(CHANGE_DICE) => Some(Vec::new()),
             // they go on the stack next
             Question::OrderCopies => {
                 let window = self.records[self.at..self.until].iter().filter(|r| !r.used && r.kind() == "stack");

@@ -7,7 +7,7 @@ use rf_cards::{ApiType, TriggerType};
 
 use super::{Act, Io};
 use crate::cost::{Bill, Of};
-use crate::decide::{Choice, Question, Wanted};
+use crate::decide::{CHANGE_DICE, Choice, Question, Wanted};
 use crate::log::{Kind, said_rolls};
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::planechase::PlanarDie;
@@ -327,7 +327,8 @@ impl Game {
             let mut at = 0;
             if able.len() > 1 {
                 let choices = able.iter().map(|(id, _)| Choice::Card(*id)).collect();
-                let picked = self.ask(io, by, Question::Choose(Wanted::Objects), None, choices, 0, 1)?;
+                let (question, words) = (Question::Choose(Wanted::Objects), Some(CHANGE_DICE.to_owned()));
+                let picked = self.ask_about(io, by, question, None, choices, 0, 1, words)?;
                 let Some(&i) = picked.first() else { return Ok(()) };
                 at = i;
             }

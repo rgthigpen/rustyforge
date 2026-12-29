@@ -92,6 +92,20 @@ fn a_shark_pup_copies_what_a_shark_triggers() {
     assert_eq!(named(&p, "blood"), 2, "{}", p.log());
 }
 
+/// Java lets the player who controls the copy of "discard that card" do it, although the card is in another hand.
+#[test]
+fn a_copied_discard_is_that_of_the_one_who_copied_it() {
+    let mut p = with_lands();
+    p.field(ME, &["Shark Pup"]);
+    p.field(YOU, &["Arius, Flyby Trawler", "Marauding Mako"]);
+    p.moves(YOU, &["attack Arius, Flyby Trawler"]);
+    p.moves(ME, &["use Shark Pup"]);
+    p.run(2);
+    assert!(p.log().contains("discards"), "{}", p.log());
+    let mako = p.game.battlefield.iter().copied().find(|id| p.game.name(*id) == "Marauding Mako").expect("it is there");
+    assert_eq!(counters(&p, mako), 0, "{}", p.log());
+}
+
 #[test]
 fn a_shark_pup_leaves_other_triggers_alone() {
     let mut p = with_lands();

@@ -9,6 +9,9 @@ use crate::mana::ManaUse;
 use crate::rules::{Extra, Special, Way, Zone};
 use crate::state::{CardId, Game, PlayerId, Target};
 
+/// `Decision.about` when several cards could roll dice again or change a result, and one is picked, if any.
+pub const CHANGE_DICE: &str = "Change the dice with which card?";
+
 /// The words of the choices of [`Question::PayMana`] that are not mana abilities.
 pub const PAY_AUTO: &str = "Auto";
 pub const PAY_CANCEL: &str = "Cancel";
