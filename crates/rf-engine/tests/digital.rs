@@ -62,6 +62,21 @@ fn everybody_gets_back_what_they_own() {
     assert_eq!(p.game.card(angel).controller, YOU, "{}", p.log());
 }
 
+/// The players stay in their order, whoever uses the Path. Java: `ControlGainVariantEffect`.
+#[test]
+fn the_order_of_the_players_stays() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp"]);
+    p.field(YOU, &["Homeward Path"]);
+    let mine = p.put(ME, Zone::Graveyard, &["Grizzly Bears"])[0];
+    let theirs = p.put(YOU, Zone::Graveyard, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Raise Either"]);
+    p.moves(YOU, &["use Homeward Path"]);
+    p.moves(ME, &["main2", "cast Raise Either", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.zone(mine), p.zone(theirs)), (Zone::Battlefield, Zone::Graveyard), "{}", p.log());
+}
+
 #[test]
 fn only_so_many_untap() {
     let mut p = Position::new();

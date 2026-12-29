@@ -228,7 +228,21 @@ impl Game {
         let id = self.create(rules, p, Zone::Command, false);
         let time = self.tick();
         self.card_mut(id).timestamp = time;
-        self.player_mut(p).command.push(id);
+        let at = self.command_place(id).unwrap_or_default();
+        self.player_mut(p).command.insert(at, id);
+    }
+
+    /// Where a plane or the planar die goes in its owner's command zone: after the commanders that are in front and
+    /// after the die, and a plane after the planes too. `None` for any other card. Java: `Zone.add`.
+    pub(crate) fn command_place(&self, id: CardId) -> Option<usize> {
+        let is_die = |id: CardId| self.card(id).rules.name == "Planar Dice";
+        let is_plane = |id: CardId| self.card(id).rules.is(CoreType::Plane);
+        let plane = is_plane(id);
+        if !plane && !is_die(id) {
+            return None;
+        }
+        let before = |c: &&CardId| self.card(**c).commander || is_die(**c) || plane && is_plane(**c);
+        Some(self.player(self.card(id).owner).command.iter().take_while(before).count())
     }
 
     /// Turns the first plane of the deck face up and gives everybody the planar die, as the game begins. Java:

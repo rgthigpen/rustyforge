@@ -48,19 +48,17 @@ impl Act for Discover {
                     g.remember(ctx, [Target::Card(o)]);
                 }
                 let play = Play::free(up_to(n));
-                // Asking is right, as Java does, even if something forbids to cast it (as with Weathered Runestone and
-                // Drannith Magistrate): saying yes then starts nothing. By the rule for discover a card that was not cast is
-                // put into the hand. Java's `DiscoverEffect` leaves it in exile if a cast was wanted and did not happen
-                let (played, failed) = if play.ways(g, ctx, p, id).is_empty() {
+                // Java: `DiscoverEffect` asks even if something forbids to cast it (Weathered Runestone, Drannith Magistrate),
+                // and saying yes then starts nothing
+                let played = if play.ways(g, ctx, p, id).is_empty() {
                     let question = Question::May(format!("cast {} and not put it into the hand", g.name(id)));
-                    (Vec::new(), g.ask_yes(io, p, question, Some(ctx.source.obj.id))?)
+                    g.ask_yes(io, p, question, Some(ctx.source.obj.id))?;
+                    Vec::new()
                 } else {
-                    play.attempt(g, io, ctx, p, vec![id], Some(1))?
+                    play.play(g, io, ctx, p, vec![id], Some(1))?
                 };
-                if played.is_empty() {
-                    if failed {
-                        g.java_mistake("a card that is discovered and cannot be cast stays in exile");
-                    }
+                // not cast, for whatever reason, so it is put into the hand
+                if played.is_empty() && g.card(id).zone == Zone::Exile {
                     g.move_cards(io, &[id], Zone::Hand)?;
                 }
             }

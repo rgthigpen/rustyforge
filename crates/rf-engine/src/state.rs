@@ -1071,8 +1071,6 @@ pub struct Game {
     pub reversed: bool,
     /// Whether static abilities turn that around. Set by [`Game::refresh`].
     pub twisted: bool,
-    /// Who comes first in Java's list of players (`Game.ingamePlayers`).
-    pub first_seat: PlayerId,
     /// What is resolving right now.
     pub resolving_item: Option<Arc<StackItem>>,
     /// Spells that what is resolving has taken off the stack, as they were there.
@@ -1308,7 +1306,6 @@ impl Game {
             just_attached: Vec::new(),
             reversed: false,
             twisted: false,
-            first_seat: PlayerId(0),
             resolving_item: None,
             taken_off_stack: Vec::new(),
             countered: Vec::new(),
@@ -1635,9 +1632,8 @@ impl Game {
     /// The place of a player in the order in which Java goes through them (`Game.getPlayersInTurnOrder`). It does
     /// not begin with whose turn it is.
     pub(crate) fn place_of(&self, p: PlayerId) -> usize {
-        let n = self.players.len();
-        let seat = (usize::from(p.0) + n - usize::from(self.first_seat.0)) % n;
-        if self.goes_right() { n - 1 - seat } else { seat }
+        let seat = usize::from(p.0);
+        if self.goes_right() { self.players.len() - 1 - seat } else { seat }
     }
 
     /// Who decides for a player.
@@ -1864,16 +1860,9 @@ impl Game {
         })
     }
 
-    /// The players in the order in which Java keeps them, which is not always that of their seats. See `first_seat`.
-    pub(crate) fn seats(&self) -> impl Iterator<Item = PlayerId> + use<> {
-        let (n, first) = (self.players.len(), usize::from(self.first_seat.0));
-        (0..n).map(move |i| PlayerId(((i + first) % n) as u8))
-    }
-
     /// Java: `Game.getCardsIn`.
     pub fn cards_in(&self, zone: Zone) -> Vec<CardId> {
-        let from =
-            |list: fn(&Player) -> &Vec<CardId>| self.seats().flat_map(|p| list(self.player(p))).copied().collect();
+        let from = |list: fn(&Player) -> &Vec<CardId>| self.players.iter().flat_map(list).copied().collect();
         match zone {
             Zone::Library => from(|p| &p.library),
             Zone::Hand => from(|p| &p.hand),
@@ -1889,8 +1878,7 @@ impl Game {
             // one player's after the other's, as if each had an own battlefield
             Zone::Battlefield => {
                 let mut all = self.battlefield.clone();
-                let n = self.players.len();
-                all.sort_by_key(|id| (usize::from(self.card(*id).side.0) + n - usize::from(self.first_seat.0)) % n);
+                all.sort_by_key(|id| self.card(*id).side.0);
                 all
             }
             Zone::PhasedOut => self.phased.iter().map(|p| p.card).collect(),

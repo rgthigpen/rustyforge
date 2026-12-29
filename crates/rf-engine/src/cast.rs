@@ -1283,7 +1283,11 @@ impl Game {
                 Op::Charm { min, repeat, .. } => {
                     let open = self.open_modes(e, ctx).len();
                     let least = usize::try_from(self.amount(min, ctx, &[])).unwrap_or(0);
-                    open >= if *repeat || e.is_all_modes() { least.min(1) } else { least }
+                    match &e.op {
+                        // entwined, each of them needs its targets (CR 601.2c)
+                        Op::Charm { modes, .. } if e.is_all_modes() => open == modes.len(),
+                        _ => open >= if *repeat { least.min(1) } else { least },
+                    }
                 }
                 _ => true,
             };
@@ -1608,23 +1612,31 @@ impl Game {
         Ok((chosen && self.targets_what_it_must(&steps, ctx)).then_some(steps))
     }
 
-    /// Java: `StaticAbilityMustTarget.meetsMustTargetRestriction`, where one part of a spell that targets such
-    /// a card, or that cannot, is enough for all of them.
+    /// Java: `StaticAbilityMustTarget.meetsMustTargetRestriction`. The requirement is on the spell as a whole: one of
+    /// its parts that targets such a card is enough, or none of them being able to. A part that needs no target and got
+    /// none does not count (CR 601.2c).
     fn targets_what_it_must(&self, steps: &[Step], ctx: &Ctx) -> bool {
         let wanted = self.must_target(ctx);
-        let is = |t: &Target, f: &Filter| {
-            let Target::Card(o) = t else { return false };
-            self.on_battlefield(*o) && self.matches(f, &self.snap(o.id), ctx)
-        };
-        let mut parts = steps.iter().enumerate().filter(|(_, s)| s.effect.target.is_some()).peekable();
-        parts.peek().is_none()
-            || wanted.iter().all(|f| {
-                parts.clone().any(|(i, s)| {
-                    let Some(spec) = &s.effect.target else { return false };
-                    s.targets.iter().any(|t| is(t, f))
-                        || !self.legal_targets(spec, ctx, &steps[..i]).iter().any(|t| is(t, f))
-                })
-            })
+        wanted.iter().all(|f| {
+            let is = |t: &Target| {
+                let Target::Card(o) = t else { return false };
+                self.on_battlefield(*o) && self.matches(f, &self.snap(o.id), ctx)
+            };
+            let mut able = false;
+            for (i, s) in steps.iter().enumerate() {
+                let Some(spec) = &s.effect.target else { continue };
+                // another player chooses those
+                let optional = s.targets.is_empty() && self.amount(&spec.min, ctx, &steps[..i]) <= 0;
+                if spec.chooser.is_some() || optional {
+                    continue;
+                }
+                if s.targets.iter().any(is) {
+                    return true;
+                }
+                able = able || self.legal_targets(spec, ctx, &steps[..i]).iter().any(is);
+            }
+            !able
+        })
     }
 
     fn add_steps(
@@ -1659,7 +1671,7 @@ impl Game {
                     let times = |m: &(Arc<Effect>, String)| max / worth(m);
                     open = open.into_iter().flat_map(|m| std::iter::repeat_n(m, times(m))).collect();
                 }
-                let (min, max) = if e.is_all_modes() { (open.len(), open.len()) } else { (min, max) };
+                let (min, max) = if e.is_all_modes() { (modes.len(), modes.len()) } else { (min, max) };
                 if open.len() < min {
                     return Ok(false);
                 }

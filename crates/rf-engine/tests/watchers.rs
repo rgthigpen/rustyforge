@@ -70,6 +70,17 @@ fn a_discovery() {
     gains(watched("Discoveries", &[], &["Find Three"], &["cast Find Three", "yes", "Grizzly Bears"]), 3);
 }
 
+/// A discovered card that is not cast goes to the hand, even if the player wanted to cast it. Java: `DiscoverEffect`.
+#[test]
+fn a_discovery_that_cannot_be_cast() {
+    let mut p = watched("Discoveries", &[], &["Find Three"], &["cast Find Three", "yes"]);
+    p.field(YOU, &["Drannith Magistrate"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 23, "{}", p.log());
+    let hand: Vec<_> = p.game.player(ME).hand.iter().map(|id| p.game.name(*id)).collect();
+    assert_eq!(hand, ["Grizzly Bears"], "{}", p.log());
+}
+
 /// Java: `CostCollectEvidence` and `CostForage`.
 #[test]
 fn evidence_and_forage_as_costs() {
