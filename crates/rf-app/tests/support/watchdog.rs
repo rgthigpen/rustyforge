@@ -490,6 +490,13 @@ impl Spy for Watchdog {
                 .filter(|m| m.as_str().contains(' ') || !st.halves.contains(m.as_str()))
                 // an ability word that is also a card's name ("Disappear — At the beginning of...")
                 .filter(|m| !text[m.end()..].starts_with(" — "))
+                // the shield of a permanent that regenerates is called after it ("Walking Dead's Regeneration"), and what
+                // it does is called "Regeneration" where somebody chooses between two of them
+                .filter(|m| {
+                    let before = &text[..m.start()];
+                    let shield = ["'s ", "'s Regeneration: ", "'s Regeneration: Regeneration\",\"what\":\""];
+                    m.as_str() != "Regeneration" || !shield.iter().any(|s| before.ends_with(s))
+                })
                 // what a player chose in the open, such as a basic land type ("Cy chooses Island", "You choose Forest"); secret choices are
                 // logged as "chooses in secret" for the others
                 .filter(|m| !text[..m.start()].ends_with(" chooses ") && !text[..m.start()].ends_with(" choose "))
