@@ -150,6 +150,17 @@ fn main() {
         std::fs::write(file, serde_json::to_string_pretty(&list).expect("names")).expect("the index");
         return;
     }
+    // `--about` writes only the questions of triggered abilities that are about another card, and lists them
+    if std::env::args().any(|a| a == "--about") {
+        let library = Library::load(&res).expect("Forge's cards");
+        let names = about(&library, &out);
+        let file = out.join("index.json");
+        let mut list: Vec<String> =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap_or_default()).unwrap_or_default();
+        list.extend(names.into_iter().filter(|n| !list.contains(n)).collect::<Vec<_>>());
+        std::fs::write(file, serde_json::to_string_pretty(&list).expect("names")).expect("the index");
+        return;
+    }
     // `--commander` writes only the Commander draft's
     if std::env::args().any(|a| a == "--commander") {
         commander(&res, &out.with_file_name("limited"));
@@ -214,6 +225,7 @@ fn main() {
     }
     index.extend(choosing(&library, &out));
     index.extend(mana(&library, &out));
+    index.extend(about(&library, &out));
 
     // boards made by hand, such as `info-four`, which shows every kind of thing a player may know, stay listed
     let mut kept: Vec<String> = std::fs::read_dir(&out)
@@ -741,6 +753,48 @@ fn mana(library: &Library, out: &Path) -> Vec<String> {
     if let Some(grave) = lands.get(3).copied() {
         let abilities = (0..2).map(|i| Choice::MakeMana(grave, i)).collect();
         write("mana-4-ability", Question::Choose(Wanted::Ability), spell.into(), abilities, None);
+    }
+    written
+}
+
+/// Casts what it can at the next player, and writes down the first "may" question.
+struct Asked(PathBuf);
+
+impl Agent for Asked {
+    fn decide(&mut self, game: &Game, d: &Decision) -> Vec<usize> {
+        if d.player == PlayerId(0) && matches!(d.question, Question::May(_)) && !self.0.exists() {
+            std::fs::write(&self.0, view::ask(game, d, None).to_string()).expect("the fixture");
+        }
+        let wanted = |c: &Choice| matches!(c, Choice::Cast(_) | Choice::Player(PlayerId(1)));
+        d.choices.iter().position(wanted).map_or_else(|| (0..d.min).collect(), |i| vec![i])
+    }
+}
+
+/// Tergrid asks about the creature that was sacrificed: one opponent (`about-1-duel`) and three (`about-2-four`).
+fn about(library: &Library, out: &Path) -> Vec<String> {
+    let me = PlayerId(0);
+    let find = |name: &str| library.find(name).map_err(|e| eprintln!("{name}: {e:?}")).ok();
+    let mut written = Vec::new();
+    for (name, players) in [("about-1-duel", 2), ("about-2-four", 4)] {
+        let forests: Vec<Arc<CardRules>> = std::iter::repeat_n(find("Forest"), 10).flatten().collect();
+        let names = ["You", "Ada", "Ben", "Cleo"].into_iter().take(players);
+        let mut game = Game::new(library.clone(), names.map(|n| (n.to_owned(), forests.clone())).collect(), 3, true);
+        (game.turn, game.phase, game.active) = (5, Phase::Main1, me);
+        for p in game.player_ids().collect::<Vec<_>>() {
+            let creatures: &[&str] =
+                if p == me { &["Tergrid, God of Fright", "Vampire Nighthawk"] } else { &["Serra Angel"] };
+            for card in ["Swamp"; 5].iter().chain(creatures) {
+                find(card).map(|r| game.place(r, p, Zone::Battlefield));
+            }
+        }
+        find("Diabolic Edict").map(|r| game.place(r, me, Zone::Hand));
+        let file = out.join(format!("{name}.json"));
+        let _ = std::fs::remove_file(&file);
+        let mut agents: Vec<_> = (0..players).map(|_| Box::new(Asked(file.clone())) as Box<dyn Agent>).collect();
+        let _ = game.resume(&mut agents, 6);
+        if file.exists() {
+            written.push(name.to_owned());
+        }
     }
     written
 }

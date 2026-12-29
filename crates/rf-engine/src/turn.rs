@@ -174,6 +174,7 @@ impl Game {
     /// Goes on after an effect has begun the game again. Java: the loop in `GameAction.startGame`.
     fn restart(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
         (self.restarted, self.resolving, self.resolving_item) = (false, None, None);
+        self.asking_item = None;
         // what triggered since waits for the first upkeep
         let waiting = std::mem::take(&mut self.waiting);
         self.refresh();

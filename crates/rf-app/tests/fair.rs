@@ -322,23 +322,32 @@ fn a_board_that_was_not_so_is_found() {
     found(crooked(duel(), 91, change), "What you were shown on turn");
 }
 
-/// The host leaves out something that the player could have done.
+/// The host leaves out something that the player could have done. The cards are shuffled anew each time, so a game can
+/// be over before there was anything to leave out; then another one is played.
 #[test]
 fn a_choice_that_was_kept_back_is_found() {
-    let done = AtomicU32::new(0);
-    let change = move |m| {
-        Some(match m {
-            ToClient::Ask { mut ask } => {
-                let many = ask["priority"] == true && ask["choices"].as_array().is_some_and(|c| c.len() > 2);
-                if many && ask["trying"].is_null() && done.fetch_add(1, Ordering::SeqCst) == 2 {
-                    ask["choices"].as_array_mut().and_then(Vec::pop);
+    for seed in 95..105 {
+        let done = Arc::new(AtomicU32::new(0));
+        let count = Arc::clone(&done);
+        let change = move |m| {
+            Some(match m {
+                ToClient::Ask { mut ask } => {
+                    let many = ask["priority"] == true && ask["choices"].as_array().is_some_and(|c| c.len() > 2);
+                    if many && ask["trying"].is_null() && count.fetch_add(1, Ordering::SeqCst) == 2 {
+                        ask["choices"].as_array_mut().and_then(Vec::pop);
+                    }
+                    ToClient::Ask { ask }
                 }
-                ToClient::Ask { ask }
-            }
-            other => other,
-        })
-    };
-    found(crooked(duel(), 95, change), "What you were shown on turn");
+                other => other,
+            })
+        };
+        let checked = crooked(duel(), seed, change);
+        if checked.is_none() || done.load(Ordering::SeqCst) > 2 {
+            return found(checked, "What you were shown on turn");
+        }
+        eprintln!("seed {seed}: nothing was left out in this game");
+    }
+    panic!("nothing was left out in any game");
 }
 
 /// The player's fifth land or spell is taken for a pass.

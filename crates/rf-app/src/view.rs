@@ -407,10 +407,13 @@ impl<'a> Eyes<'a> {
     /// The spell or ability that is resolving, which is no longer on the stack: shown as an item of its own, by the same
     /// rules as the stack.
     fn resolving(&self) -> Value {
-        match &self.game.resolving_item {
-            Some(item) => self.stack_item(self.game.stack.len(), item),
-            None => Value::Null,
+        let Some(item) = resolving_item(self.game) else { return Value::Null };
+        let mut out = self.stack_item(self.game.stack.len(), item);
+        // the card that it is about, such as the one that was sacrificed
+        if let Some(about) = item.subject().and_then(|id| self.card(id)) {
+            out["about"] = about;
         }
+        out
     }
 
     fn stack_item(&self, i: usize, item: &rf_engine::state::StackItem) -> Value {
@@ -432,6 +435,11 @@ impl<'a> Eyes<'a> {
             "targets": targets,
         })
     }
+}
+
+/// What is resolving, or the triggered ability that somebody is asked whether to use.
+fn resolving_item(game: &Game) -> Option<&StackItem> {
+    game.resolving_item.as_deref().or(game.asking_item.as_deref())
 }
 
 /// How much mana of each kind is in a pool: W, U, B, R, G and colourless.
@@ -503,7 +511,7 @@ fn board_in(eyes: &Eyes, priority: Option<PlayerId>) -> Value {
         "stack": eyes.stack(),
     });
     // what is being resolved, if anything: it has left the stack, but a question about it is still about it
-    if game.resolving_item.is_some() {
+    if resolving_item(game).is_some() {
         board["resolving"] = eyes.resolving();
     }
     if game.planechase {

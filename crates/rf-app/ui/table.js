@@ -751,7 +751,9 @@ window.Table = (() => {
     const aimName = (t) => (t.player != null ? name(t.player) : t.item != null ? (board.stack[t.item]?.card?.name ?? "a spell") : t.name ?? "a hidden card");
     const first = g.multi ? 348 : 196;
     const n = items.length + (res ? 1 : 0) + (ghost ? 1 : 0);
-    const step = Math.min(35, n > 1 ? 300 / (n - 1) : 35);
+    // the card that what resolves is about lies below it, above the buttons: a high stack moves together for it
+    const lowest = 598;
+    const step = Math.min(35, n > 1 ? (res?.about ? lowest - 110 - first : 300) / (n - 1) : 35);
     const label = (y, who, what) => {
       // at most as wide as the room that the opponent's stops leave it; a long aim is cut with dots
       const e = el("div", "word stack-word", { right: px(208), left: "auto", top: px(y + 3), height: "30px", maxWidth: "190px", display: "flex", gap: "9px", fontSize: "21px", fontWeight: 600, zIndex: 760 });
@@ -787,12 +789,14 @@ window.Table = (() => {
       e.classList.add("resolving");
       const aims = res.targets.map(aimName);
       label(y, name(res.who), aims.length ? "resolving, at " + aims.join(", ") : "resolving");
-      // what it does, beside it: small, a few lines
-      if (res.text) {
+      // what it does, beside it: small, a few lines, unless the question says it already
+      if (res.text && !ctx.ask?.question?.includes(res.text)) {
         const said = el("div", "word stack-word resolving-text", { right: px(208), left: "auto", top: px(y + 40), width: "190px", whiteSpace: "normal", fontSize: "17px", lineHeight: "20px", display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: "3", overflow: "hidden", zIndex: 760, textAlign: "right" }, res.text);
         said.title = res.text;
         ctx.layer.append(said);
       }
+      // the card it is about, such as the one that was sacrificed
+      if (res.about) card(res.about, 105, { x: 1268, y: Math.min(y + 222, lowest), turn: -1.5, look: "pay", z: 755, upright: true, still: true }, ctx);
       for (const t of res.targets) {
         const to = aimAt(ctx, t);
         if (to) ctx.arrows.push([[1250, y + 60], to, 11, "hot"]);

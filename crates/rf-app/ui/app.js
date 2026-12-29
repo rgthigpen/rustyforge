@@ -257,6 +257,8 @@
       }
       return out;
     }
+    // yes or no, asked by a card that lies nowhere on the table (in a graveyard, say): it is shown as if on the stack
+    if (!t && shape(a) === "yesno" && a.source?.name && !a.board?.resolving && !drawnIds(ui.board).has(a.source.id)) out.ghost = { card: a.source, targets: [] };
     // a spell that an effect casts chooses its targets too, with no way back
     if (!t && a.asks === "Target" && a.source?.name) out.ghost = { card: a.source, targets: [] };
     if (t) {
@@ -567,6 +569,7 @@
     const s = String(text ?? "").replace(/:( \(|$)/, "$1");
     const line = el("div", "question");
     line.append(rich(s.length > 120 ? s.slice(0, 118).trimEnd() + "…" : s, 20));
+    if (s.length > 120) line.title = s;
     return line;
   }
 

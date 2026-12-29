@@ -159,7 +159,7 @@ impl Act for Balance {
         let cards: Vec<_> = players.iter().map(|p| fits(g, *p)).collect();
         let least = cards.iter().map(Vec::len).min().unwrap_or(0);
         let source = Some(ctx.source.obj.id);
-        let mut discarded = Vec::new();
+        let (mut discarded, mut gone) = (Vec::new(), Vec::new());
         for (p, own) in players.into_iter().zip(cards) {
             let n = own.len() - least;
             if n == 0 {
@@ -171,10 +171,11 @@ impl Act for Balance {
             } else {
                 let own: Vec<_> = own.into_iter().filter(|id| !g.cant_sacrifice(*id, None)).map(Choice::Card).collect();
                 let n = n.min(own.len());
-                let gone = g.ask_cards(io, p, Question::Sacrifice, source, own, n, n)?;
-                g.sacrifice(io, &gone)?;
+                g.chosen_before(&gone, own.is_empty());
+                gone.extend(g.ask_cards(io, p, Question::Sacrifice, source, own, n, n)?);
             }
         }
+        g.sacrifice(io, &gone)?;
         if !discarded.is_empty() {
             g.discard_by(io, &discarded, Some(ctx.you))?;
         }

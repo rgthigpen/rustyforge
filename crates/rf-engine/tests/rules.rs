@@ -3,11 +3,14 @@
 
 mod common;
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use common::{ME, Position, YOU, rules};
 use rf_cards::CoreType;
 use rf_engine::rules::{CounterKind, Face, Kw, Zone};
 use rf_engine::state::{CardId, Target};
-use rf_engine::{Choice, Outcome, PlayerId};
+use rf_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
 
 const LANDS: &[&str] = &["Mountain", "Mountain", "Forest", "Forest", "Plains", "Island", "Swamp", "Swamp"];
 
@@ -2752,4 +2755,55 @@ fn nobody_sacrifices_what_an_earlier_player_sacrificed() {
     let has = |id| (p.zone(id), p.game.card(id).controller, p.game.card(id).counters(&CounterKind::P1P1));
     assert_eq!(has(mummy), (Zone::Battlefield, YOU, 1), "{log}");
     assert_eq!(has(bear), (Zone::Battlefield, ME, 0), "{log}");
+}
+
+/// Everybody has chosen before anything is sacrificed, and then all of it goes at once: each Blood Artist sees the other
+/// one die, whoever comes first. In Java the first one is gone by the time the second one dies.
+#[test]
+fn what_each_player_sacrifices_goes_at_the_same_time() {
+    let mut p = Position::new();
+    p.field(ME, &["Rankle, Master of Pranks", "Blood Artist"]);
+    p.field(YOU, &["Blood Artist"]);
+    p.moves(
+        ME,
+        &["attack Rankle, Master of Pranks", "Each player sacrifices a creature.", "Blood Artist", "you", "you"],
+    );
+    p.moves(YOU, &["me", "me"]);
+    p.run(1);
+    let log = p.log();
+    assert_eq!(log.matches("Blood Artist triggers").count(), 4, "{log}");
+    // three from Rankle, two from my Blood Artist, and each player got two life
+    assert_eq!((p.life(ME), p.life(YOU)), (20, 17), "{log}");
+    assert!(p.game.java_bug.get().is_some_and(|what| what.contains("one player after the other")), "{log}");
+}
+
+/// Casts a spell at the other player, and writes down what each "may" question is about.
+struct Curious(Rc<RefCell<Vec<[String; 2]>>>);
+
+impl Agent for Curious {
+    fn decide(&mut self, g: &Game, d: &Decision) -> Vec<usize> {
+        if matches!(d.question, Question::May(_)) {
+            let item = g.asking_item.as_ref().expect("the ability that asks");
+            let about = item.subject().map_or("nothing", |id| g.name(id));
+            self.0.borrow_mut().push([item.ctx.source.rules.name.clone(), about.to_owned()]);
+        }
+        let wanted = |c: &Choice| matches!(c, Choice::Cast(_) | Choice::Player(YOU));
+        d.choices.iter().position(wanted).map_or_else(|| (0..d.min).collect(), |i| vec![i])
+    }
+}
+
+/// While somebody is asked whether to use a triggered ability, it is known which one it is and what card it is about, to
+/// be shown.
+#[test]
+fn an_optional_trigger_is_known_while_it_is_asked_about() {
+    let mut p = Position::new();
+    p.field(ME, &["Tergrid, God of Fright", "Swamp", "Swamp"]);
+    let bear = p.field(YOU, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Diabolic Edict"]);
+    let asked = Rc::default();
+    let agent = || Box::new(Curious(Rc::clone(&asked))) as Box<dyn Agent>;
+    p.game.resume(&mut [agent(), agent()], 1).expect("the turn ends");
+    assert_eq!(*asked.borrow(), [["Tergrid, God of Fright", "Grizzly Bears"]], "{}", p.log());
+    assert_eq!(p.game.card(bear).controller, ME, "{}", p.log());
+    assert!(p.game.asking_item.is_none());
 }

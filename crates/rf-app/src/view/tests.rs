@@ -1,5 +1,7 @@
 //! The window never gets what its player may not know.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use rf_cards::CoreType;
@@ -13,7 +15,7 @@ use rf_engine::state::CardId;
 use rf_engine::{Game, PlayerId};
 use serde_json::json;
 
-use rf_engine::decide::Choice;
+use rf_engine::decide::{Agent, Choice};
 use rf_engine::state::{Attack, Combat, Target};
 use rf_engine::{Decision, Question};
 
@@ -85,6 +87,13 @@ ManaCost:1
 Types:Artifact
 S:Mode$ Continuous | Affected$ Card.TopLibrary+YouCtrl | AffectedZone$ Library | MayLookAt$ Player | Description$ Play with the top card of your library revealed.
 Oracle:Play with the top card of your library revealed.
+
+Name:Draw Watcher
+ManaCost:1
+Types:Artifact
+T:Mode$ Drawn | ValidCard$ Card | TriggerZones$ Battlefield | OptionalDecider$ You | Execute$ TrigGain | TriggerDescription$ Whenever a player draws a card, you may gain 1 life.
+SVar:TrigGain:DB$ GainLife | Defined$ You | LifeAmount$ 1
+Oracle:Whenever a player draws a card, you may gain 1 life.
 ";
 
 const ME: PlayerId = PlayerId(0);
@@ -606,4 +615,39 @@ fn the_event_a_replacement_is_about_is_told_and_a_hidden_card_is_not_named() {
     let mut none = decision("");
     none.about = None;
     assert!(ask(&game, &none, None).get("about").is_none());
+}
+
+/// Answers as little as it can, and keeps what the window gets with each "may" question.
+struct Watches(Rc<RefCell<Vec<(PlayerId, serde_json::Value)>>>);
+
+impl Agent for Watches {
+    fn decide(&mut self, game: &Game, d: &Decision) -> Vec<usize> {
+        if matches!(d.question, Question::May(_)) {
+            self.0.borrow_mut().push((game.active, ask(game, d, None)["board"]["resolving"].clone()));
+        }
+        (0..d.min).collect()
+    }
+}
+
+/// Whoever is asked whether to use a triggered ability sees whose ability it is and the card that it is about, unless
+/// that card is hidden from them: what somebody else drew stays unknown.
+#[test]
+fn a_trigger_shows_what_it_is_about_only_to_those_who_may_know() {
+    let library = library();
+    let n = |name: &str, k: usize| vec![rules(&library, name); k];
+    let mine = [n("Beast In My Library", 6), n("Draw Watcher", 1)].concat();
+    let players = vec![("Me".into(), mine), ("Them".into(), n("Beast In Their Library", 6))];
+    let mut game = Game::new(library.clone(), players, 7, true);
+    put(&mut game, "Draw Watcher", Zone::Battlefield);
+    (game.turn, game.phase, game.active) = (1, Phase::Cleanup, THEM);
+    let seen = Rc::default();
+    let agent = || Box::new(Watches(Rc::clone(&seen))) as Box<dyn Agent>;
+    let _ = game.resume(&mut [agent(), agent()], 3);
+    let seen = seen.borrow();
+    let of = |p: PlayerId| &seen.iter().find(|(active, _)| *active == p).expect("somebody drew").1;
+    assert_eq!(of(ME)["card"]["name"], "Draw Watcher");
+    assert_eq!(of(ME)["about"]["name"], "Beast In My Library");
+    assert_eq!(of(THEM)["card"]["name"], "Draw Watcher");
+    assert_eq!(of(THEM)["about"], json!(null));
+    assert!(!of(THEM).to_string().contains("Beast In Their Library"));
 }

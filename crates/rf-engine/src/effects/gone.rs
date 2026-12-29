@@ -161,6 +161,25 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
 }
 
 impl Game {
+    /// What `p` can choose to sacrifice when each player sacrifices something, and those before chose `gone`. All of it
+    /// is sacrificed at the same time once everybody has chosen (CR 101.4).
+    ///
+    /// Java: `SacrificeEffect` lets each player sacrifice before the next one chooses, so that what is sacrificed first
+    /// does not see the rest go.
+    pub(super) fn can_sacrifice_after(&self, p: PlayerId, filter: &Filter, ctx: &Ctx, gone: &[CardId]) -> Vec<CardId> {
+        let mut own = self.find(Zone::Battlefield, filter, ctx);
+        own.retain(|id| self.card(*id).controller == p && !self.cant_sacrifice(*id, None));
+        self.chosen_before(gone, own.is_empty());
+        own
+    }
+
+    /// Notes that Java would have got rid of what earlier players chose by now, if the next one has a choice as well.
+    pub(super) fn chosen_before(&self, gone: &[CardId], nothing: bool) {
+        if !gone.is_empty() && !nothing {
+            self.java_mistake("what several players sacrifice goes one player after the other");
+        }
+    }
+
     /// Sacrifices or destroys cards, and says which of them that worked on, as they were.
     fn get_rid_of(&mut self, io: Io<'_, '_>, ids: &[CardId], how: Fate, by: PlayerId) -> Result<Vec<Obj>, Stop> {
         let before: Vec<_> = ids.iter().map(|id| self.obj(*id)).collect();
@@ -189,13 +208,9 @@ impl Act for Sacrifice {
             return Ok(());
         };
         let n = usize::try_from(g.amount(&self.amount, ctx, steps)).unwrap_or(0);
-        // nobody can sacrifice what arrived because of an earlier player's sacrifice
-        let before = g.find(Zone::Battlefield, filter, ctx);
+        let mut all = Vec::new();
         for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
-            let mut own = before.clone();
-            own.retain(|id| {
-                g.card(*id).zone == Zone::Battlefield && g.card(*id).controller == p && !g.cant_sacrifice(*id, None)
-            });
+            let own = g.can_sacrifice_after(p, filter, ctx, &all);
             let min = if self.optional && !self.strict { 0 } else { n };
             if self.strict && own.len() < min {
                 continue;
@@ -211,11 +226,12 @@ impl Act for Sacrifice {
                 let choices = own.into_iter().map(Choice::Card).collect();
                 g.ask_cards(io, p, Question::Sacrifice, Some(source.id), choices, min.min(most), most)?
             };
-            let chosen = g.in_graveyard_order(io, &chosen);
-            let gone = g.get_rid_of(io, &chosen, self.fate, ctx.you)?;
-            if self.remember {
-                g.remember(ctx, gone.into_iter().map(Target::Card));
-            }
+            all.extend(chosen);
+        }
+        let all = g.in_graveyard_order(io, &all);
+        let gone = g.get_rid_of(io, &all, self.fate, ctx.you)?;
+        if self.remember {
+            g.remember(ctx, gone.into_iter().map(Target::Card));
         }
         Ok(())
     }
@@ -251,12 +267,12 @@ impl Act for Combination {
         let source = ctx.source.obj;
         let n = usize::try_from(g.amount(&self.amount, ctx, steps)).unwrap_or(0);
         let before: Vec<_> = self.kinds.iter().map(|f| g.find(Zone::Battlefield, f, ctx)).collect();
+        let mut all = Vec::new();
         for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
-            let own = |g: &Game, id: &CardId| {
-                g.card(*id).zone == Zone::Battlefield && g.card(*id).controller == p && !g.cant_sacrifice(*id, None)
-            };
+            let own = |g: &Game, id: &CardId| g.card(*id).controller == p && !g.cant_sacrifice(*id, None);
             let mut kinds = before.clone();
             kinds.iter_mut().for_each(|list| list.retain(|id| own(g, id)));
+            g.chosen_before(&all, kinds.iter().all(Vec::is_empty));
             let mut chosen = Vec::new();
             for i in 0..kinds.len() {
                 let mut open = kinds[i].clone();
@@ -272,11 +288,12 @@ impl Act for Combination {
                 kinds.iter_mut().skip(i + 1).for_each(|list| list.retain(|id| !picked.contains(id)));
                 chosen.extend(picked);
             }
-            let chosen = g.in_graveyard_order(io, &chosen);
-            let gone = g.get_rid_of(io, &chosen, Fate::Sacrificed, ctx.you)?;
-            if self.remember {
-                g.remember(ctx, gone.into_iter().map(Target::Card));
-            }
+            all.extend(chosen);
+        }
+        let all = g.in_graveyard_order(io, &all);
+        let gone = g.get_rid_of(io, &all, Fate::Sacrificed, ctx.you)?;
+        if self.remember {
+            g.remember(ctx, gone.into_iter().map(Target::Card));
         }
         Ok(())
     }

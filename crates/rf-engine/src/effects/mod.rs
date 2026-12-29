@@ -375,7 +375,10 @@ impl Game {
                 self.said_nothing(item);
                 return Ok(false);
             }
-            if !self.pay_for_trigger(io, &t.clone(), &mut item.ctx, &item.steps, false)? {
+            self.asking_item = Some(Arc::new(item.clone()));
+            let goes_on = self.pay_for_trigger(io, &t.clone(), &mut item.ctx, &item.steps, false);
+            self.asking_item = None;
+            if !goes_on? {
                 self.said_nothing(item);
                 return Ok(false);
             }
@@ -806,20 +809,15 @@ impl Game {
             }
             Op::Sacrifice { who, filter, amount: n } => {
                 let n = count(self, n);
-                // nobody can sacrifice what arrived because of an earlier player's sacrifice, nor what that player
-                // sacrificed: in the graveyard it is its owner's again
-                let before = self.find(Zone::Battlefield, filter, ctx);
+                let mut gone = Vec::new();
                 for p in self.defined_players(who, ctx, steps) {
-                    let there =
-                        |id: &CardId| self.card(*id).zone == Zone::Battlefield && self.card(*id).controller == p;
-                    let mut own: Vec<_> = before.iter().copied().filter(there).collect();
-                    own.retain(|id| !self.cant_sacrifice(*id, None));
+                    let own = self.can_sacrifice_after(p, filter, ctx, &gone);
                     let n = n.min(own.len());
                     let choices = own.into_iter().map(Choice::Card).collect();
-                    let chosen = self.ask_cards(io, p, Question::Sacrifice, source, choices, n, n)?;
-                    let chosen = self.in_graveyard_order(io, &chosen);
-                    self.sacrifice(io, &chosen)?;
+                    gone.extend(self.ask_cards(io, p, Question::Sacrifice, source, choices, n, n)?);
                 }
+                let gone = self.in_graveyard_order(io, &gone);
+                self.sacrifice(io, &gone)?;
             }
             Op::Tap { what } => {
                 let mut tapped = Vec::new();

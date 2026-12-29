@@ -819,6 +819,14 @@ pub struct PendingTrigger {
 }
 
 impl StackItem {
+    /// The one other card that a triggered ability is about, such as the creature that died.
+    pub fn subject(&self) -> Option<CardId> {
+        let cause = self.trigger.as_ref().and(self.ctx.cause.as_ref())?;
+        let listed = cause.under(Key::Card).find_map(|t| if let Thing::Card(s) = t { Some(s) } else { None });
+        let id = cause.card.as_ref().or(listed)?.obj.id;
+        (id != self.ctx.source.obj.id).then_some(id)
+    }
+
     /// This as a target.
     pub(crate) fn as_target(&self, g: &Game) -> Target {
         match self.spell {
@@ -1073,6 +1081,9 @@ pub struct Game {
     pub twisted: bool,
     /// What is resolving right now.
     pub resolving_item: Option<Arc<StackItem>>,
+    /// A triggered ability that has left the stack, while its controller is asked whether to use it or pays for it. Only
+    /// to be shown: to the rules it is not [`Game::resolving_item`] yet.
+    pub asking_item: Option<Arc<StackItem>>,
     /// Spells that what is resolving has taken off the stack, as they were there.
     pub taken_off_stack: Vec<Arc<StackItem>>,
     /// Piles that were chosen, and guesses, in this turn. Java: `Game.getNumPiledGuessedSA`.
@@ -1307,6 +1318,7 @@ impl Game {
             reversed: false,
             twisted: false,
             resolving_item: None,
+            asking_item: None,
             taken_off_stack: Vec::new(),
             countered: Vec::new(),
             piles_this_turn: 0,
