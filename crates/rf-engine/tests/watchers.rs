@@ -1228,10 +1228,10 @@ fn what_rolled_a_die_is_copied() {
     gains(watched("Fights", &["Roll Copier"], &["Sure Roll"], &["cast Sure Roll"]), 4);
 }
 
-/// Java: `Card.getStoredRolls`. `RollDiceEffect.rerollDice` replaces only one of several that are the same.
+/// Java: `Card.getStoredRolls`. `RollDiceEffect.rerollDice` rolls those that are picked, also if they are the same.
 #[test]
 fn results_of_dice_are_stored() {
-    for (more, size) in [(&[][..], 6), (&["main2", "use Dice Keeper #1", "then yes", "then yes", "then yes"], 5)] {
+    for (more, size) in [(&[][..], 6), (&["main2", "use Dice Keeper #1", "then 1", "then 1", "then 1"], 4)] {
         let mut p = watched("Fights", &["Dice Keeper"], &[], &[&["use Dice Keeper"], more].concat());
         let keeper = find(&p, "Dice Keeper");
         p.run(1);
