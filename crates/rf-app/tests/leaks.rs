@@ -230,6 +230,11 @@ fn nothing_hidden_is_sent_to_a_watcher() {
                     if g >= games {
                         break;
                     }
+                    // one game alone, to look at it: `LEAK_WATCHED_ONLY=game`
+                    let only = std::env::var("LEAK_WATCHED_ONLY").ok().and_then(|v| v.parse::<usize>().ok());
+                    if only.is_some_and(|only| only != g) {
+                        continue;
+                    }
                     let (bad, messages, boards) = watched_game(&world, g);
                     let mut f = found.lock().unwrap();
                     f.0.extend(bad.into_iter().map(|b| format!("watched game {g}: {b}")));
@@ -287,13 +292,22 @@ fn watched_game(world: &Arc<rf_app::world::World>, g: usize) -> (Vec<String>, BT
     let watcher = &friends[n];
     watcher.client.spectate(ids[0]);
     let mut results = Vec::new();
-    let ended = wait_for(600, || {
+    // a table of four can take more than ten minutes on a slow machine that plays many games at once. As long as the
+    // watcher still gets something, the game goes on; the half hour is for one that never ends
+    let began = std::time::Instant::now();
+    let mut seen = (0, began);
+    let ended = wait_for(1800, || {
         results.extend(server.lock().take_results());
-        !results.is_empty()
-    });
+        let n = watcher.see(|got| got.spectated.len());
+        if n != seen.0 {
+            seen = (n, std::time::Instant::now());
+        }
+        !results.is_empty() || seen.1.elapsed() > std::time::Duration::from_secs(300)
+    }) && !results.is_empty();
+    eprintln!("watched game {g} {kind:?} {:.0?} {} boards", began.elapsed(), seen.0);
     let mut bad = dog.bad();
     if !ended || results[0].error.is_some() {
-        bad.push(format!("the match did not end well: {results:?}"));
+        bad.push(format!("the match did not end well after {:.0?}: {results:?}", began.elapsed()));
     }
     if !wait_for(20, || watcher.see(|got| got.spectating.iter().any(|s| !s.1))) {
         bad.push("the watcher was not told of the end".into());
