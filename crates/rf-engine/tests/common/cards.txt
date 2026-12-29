@@ -1700,3 +1700,28 @@ ManaCost:3 W W
 Types:Sorcery
 A:SP$ ChangeZoneAll | ChangeType$ Creature | Origin$ Battlefield | Destination$ Library | LibraryPosition$ -1 | SpellDescription$ Put all creatures on the bottom of their owners' libraries.
 Oracle:Put all creatures on the bottom of their owners' libraries.
+
+Name:Exsanguinate
+ManaCost:X B B
+Types:Sorcery
+A:SP$ LoseLife | Defined$ Player.Opponent | LifeAmount$ X | SubAbility$ DBGainLife | SpellDescription$ Each opponent loses X life. You gain life equal to the life lost this way.
+SVar:DBGainLife:DB$ GainLife | Defined$ You | LifeAmount$ AFLifeLost | StackDescription$ You gain life equal to the life lost this way.
+SVar:X:Count$xPaid
+SVar:AFLifeLost:Number$0
+Oracle:Each opponent loses X life. You gain life equal to the life lost this way.
+
+Name:Platinum Emperion
+ManaCost:8
+Types:Artifact Creature Golem
+PT:8/8
+S:Mode$ CantChangeLife | ValidPlayer$ You | Description$ Your life total can't change. (You can't gain or lose life. You can't pay any amount of life except 0.)
+Oracle:Your life total can't change. (You can't gain or lose life. You can't pay any amount of life except 0.)
+
+Name:Bloodletter of Aclazotz
+ManaCost:1 B B B
+Types:Creature Vampire Demon
+PT:2/4
+K:Flying
+R:Event$ LifeReduced | ValidPlayer$ Opponent | PlayerTurn$ True | ReplaceWith$ LoseTwice | ActiveZones$ Battlefield | Description$ If an opponent would lose life during your turn, they lose twice that much life instead. (Damage causes loss of life.)
+SVar:LoseTwice:DB$ ReplaceEffect | VarName$ Amount | VarValue$ ReplaceCount$Amount/Twice
+Oracle:Flying\nIf an opponent would lose life during your turn, they lose twice that much life instead. (Damage causes loss of life.)

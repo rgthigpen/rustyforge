@@ -756,11 +756,11 @@ impl Game {
             }
             Op::LoseLife { who, amount: n } => {
                 let n = amount(self, n);
-                let players = self.defined_players(who, ctx, steps);
-                for p in &players {
-                    self.lose_life(io, *p, n)?;
+                let mut lost = 0;
+                for p in self.defined_players(who, ctx, steps) {
+                    lost += self.lose_life(io, p, n)?;
                 }
-                ctx.life_lost = n * players.len() as i32;
+                ctx.life_lost = lost;
             }
             Op::Pump { what, power, toughness, kws, duration } => {
                 // Java: `PumpEffect`, whose `PumpZone$` is the battlefield if nothing else is said
