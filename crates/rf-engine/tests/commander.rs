@@ -606,8 +606,8 @@ fn what_would_happen_to_a_creature_happens_to_the_back_of_a_saga() {
 #[test]
 fn what_is_discovered_and_must_not_be_cast_is_offered_anyway_and_goes_into_the_hand() {
     // Java asks whether to cast it, and then cannot; here that is asking which way to cast it, and picking one. What was
-    // not cast goes into the hand, where Java leaves it in exile
-    for (answer, zone) in [("then cast Grizzly Bears", Zone::Hand), ("nothing", Zone::Hand)] {
+    // not cast goes into the hand
+    for answer in ["then cast Grizzly Bears", "nothing"] {
         let mut p = Position::new();
         p.field(ME, &["Forest", "Forest", "Forest", "Forest", "Forest"]);
         // I can only cast spells from my hand
@@ -616,8 +616,8 @@ fn what_is_discovered_and_must_not_be_cast_is_offered_anyway_and_goes_into_the_h
         p.hand(ME, &["Walk with the Ancestors"]);
         p.moves(ME, &["cast Walk with the Ancestors", answer]);
         p.run(1);
-        assert_eq!(p.zone(found), zone, "{answer}: {}", p.log());
-        assert_eq!(p.game.java_bug.get().is_some(), answer != "nothing", "{answer}: {}", p.log());
+        assert_eq!(p.zone(found), Zone::Hand, "{answer}: {}", p.log());
+        assert!(p.game.java_bug.get().is_none(), "{answer}: {}", p.log());
     }
 }
 

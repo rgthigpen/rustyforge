@@ -1426,9 +1426,9 @@ fn what_is_discovered_but_cannot_be_cast_goes_into_the_hand() {
         let moves = ["main1", "use Ellie and Alan, Paleontologists", "then cast A-Cobbled Lancer"];
         p.moves(ME, &moves[..if cast { 3 } else { 2 }]);
         p.run(1);
-        // what was not cast is put into the hand, where Java leaves it in exile if a cast was wanted
+        // what was not cast is put into the hand, also if a cast was wanted
         assert_eq!(p.zone(lancer), Zone::Hand, "{}", p.log());
-        assert_eq!(p.game.java_bug.get().is_some(), cast, "{}", p.log());
+        assert!(p.game.java_bug.get().is_none(), "{}", p.log());
     }
 }
 

@@ -79,7 +79,7 @@ fn brazen_bluff_lets_its_target_say_no() {
 }
 
 /// A discovered card that cannot be cast is offered anyway, and whoever says yes casts nothing: the rule for discover puts it into
-/// the hand then. Java leaves it in exile.
+/// the hand then. Java left it in exile until 0be73ee8.
 #[test]
 fn a_discovered_card_that_cannot_be_cast_goes_into_the_hand() {
     let mut p = Position::new();
@@ -91,7 +91,7 @@ fn a_discovered_card_that_cannot_be_cast_goes_into_the_hand() {
     p.run(1);
     let in_hand = p.game.player(ME).hand.iter().any(|id| p.game.name(*id) == "Grizzly Bears");
     assert!(in_hand, "{}", p.log());
-    assert!(p.game.java_bug.get().is_some_and(|w| w.contains("discovered")), "{}", p.log());
+    assert!(p.game.java_bug.get().is_none(), "{}", p.log());
 }
 
 /// A token that is a copy stores what it notes on itself and finds it there. Java reads what the card that was copied has
