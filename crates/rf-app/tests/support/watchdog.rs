@@ -69,7 +69,9 @@ fn identified(g: &Game, p: PlayerId, id: CardId, shown: &[CardId]) -> bool {
 
 impl Watchdog {
     pub fn new(world: &World, persons: Vec<bool>) -> Self {
-        let oracle = world.cards.all.iter().map(|c| (c.name.clone(), c.oracle.clone())).collect();
+        // the scripts write the end of a line as a backslash and an n, which would hide the word after it ("Lure the
+        // Unwary", which is not the card Lure)
+        let oracle = world.cards.all.iter().map(|c| (c.name.clone(), c.oracle.replace("\\n", "\n"))).collect();
         let keywords = world.cards.all.iter().map(|c| (c.name.clone(), c.keywords.join(" "))).collect();
         let n = persons.len() + 1;
         let state = State { known: vec![HashSet::new(); n], numbers: vec![HashMap::new(); n], ..State::default() };
