@@ -35,6 +35,8 @@ pub enum Rare {
     Commanders,
     /// How many of the results stored on the source are the same.
     SameRolls,
+    /// Those results together.
+    SumOfRolls,
     /// Something about the event that led to a delayed trigger.
     Spawned(Box<Amount>),
 }
@@ -79,6 +81,7 @@ impl Lower<'_> {
                     "NumPiledGuessedSA" => Rare::Piles,
                     "ColorsColorIdentity" => Rare::IdentityColors,
                     "MaxSameStoredRolls" => Rare::SameRolls,
+                    "StoredRollsSum" => Rare::SumOfRolls,
                     "ActivatedThisGame" if self.in_trigger() => Rare::TimesTriggered,
                     _ => return Ok(None),
                 })
@@ -179,6 +182,7 @@ impl Game {
                 noted.map_or(0, |(_, n)| *n)
             }
             Rare::Piles => self.piles_this_turn,
+            Rare::SumOfRolls => self.card(ctx.source.obj.id).marks.rolls.iter().sum(),
             Rare::SameRolls => {
                 let rolls = &self.card(ctx.source.obj.id).marks.rolls;
                 rolls.iter().map(|r| count(rolls.iter().filter(|o| *o == r).count())).max().unwrap_or(0)

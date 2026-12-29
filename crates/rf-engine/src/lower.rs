@@ -29,7 +29,7 @@ use crate::rules::{
     Activated, Affected, Alt, Alternative, Amount, Base, CardRules, Cmp, ColorChange, Condition, Cost, Count,
     CounterKind, Deed, Defined, Duration, Effect, Enters, Event, Extra, Filter, Fold, Fresh, Group, Kw, KwSet, MathOp,
     Measure, Milestone, Modifiers, OfCards, Op, Pay, PaysWith, Phase, PlayerFold, PlayerTrait, Price, Prop, Shared,
-    Spent, Static, Tag, TargetLimit, TargetSpec, Trait, Trigger, Unless, Use, Whose, Zone,
+    Spent, Static, Stored, Tag, TargetLimit, TargetSpec, Trait, Trigger, Unless, Use, Whose, Zone,
 };
 use crate::state::Paid;
 
@@ -85,7 +85,7 @@ pub fn is_cosmetic(key: &str) -> bool {
         || key.starts_with("AI")
         || key.ends_with("Prompt")
         || key.ends_with("Title")
-        || matches!(key, "Secondary" | "IsCurse" | "SacMessage" | "Image" | "NonBasicSpell" | "NoReveal" | "Reveal")
+        || matches!(key, "Secondary" | "IsCurse" | "SacMessage" | "Image" | "NonBasicSpell")
 }
 
 /// Parameters that scripts have and that Java reads nowhere for such a line, so they do nothing there
@@ -805,7 +805,10 @@ impl<'a> Lower<'a> {
     fn is_named_by_effect(self, name: &str) -> bool {
         let keys = ["ResultSVar", "ChosenSVar", "OtherSVar", "ExcessSVar"];
         let writes = |a: &Ability| {
-            let rolled = |c: &str| c.contains("RollDice<") && c.contains(&format!("/{name}>"));
+            let rolled = |c: &str| {
+                c.contains("RollDice<") && c.contains(&format!("/{name}>"))
+                    || c.contains("RemoveStoredRoll<") && c.contains(&format!("/{name}"))
+            };
             keys.iter().any(|k| a.params.get(k) == Some(name))
                 || a.params.get("Cost").is_some_and(rolled)
                 || a.api == ApiType::StoreSVar && a.params.get("SVar") == Some(name)
@@ -2482,6 +2485,10 @@ impl<'a> Lower<'a> {
                     Some("WhenNotPaid") => Some(false),
                     Some(w) => return Err(r.bad("UnlessResolveSubs", w)),
                 };
+                // nobody is asked whether results are uninstalled before another one is installed
+                let mut cost = cost;
+                cost.mandatory |=
+                    cost.parts.iter().any(|p| matches!(p.pay, Pay::StoredRoll { which: Stored::All, .. }));
                 Some(Unless {
                     cost,
                     cost_of,

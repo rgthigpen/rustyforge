@@ -5,7 +5,7 @@ use rf_cards::cost::{CostKind, CostPart};
 use rf_cards::mana::ManaSymbol;
 
 use crate::decide::{Choice, Decision, Paying, Question, Wanted};
-use crate::rules::{Amount, Cost, Count, CounterKind, Extra, Owners, Part, Pay, Pip, Said, What, Zone};
+use crate::rules::{Amount, Cost, Count, CounterKind, Extra, Owners, Part, Pay, Pip, Said, Stored, What, Zone};
 use crate::state::{CardId, Game};
 
 /// A card in a hand: its name and mana cost.
@@ -181,6 +181,10 @@ fn part_words(part: &Part, n: Option<i32>) -> Option<String> {
         Pay::Energy => format!("pay {count} energy"),
         Pay::Damage => format!("take {count} damage"),
         Pay::Mill => format!("mill {}", so_many("card")),
+        Pay::StoredRoll { which: Stored::All, .. } => "uninstall all results".to_owned(),
+        Pay::StoredRoll { which: Stored::One(Some(n)), .. } => format!("uninstall a {n}"),
+        Pay::StoredRoll { which: Stored::One(None), .. } => "uninstall a result".to_owned(),
+        Pay::StoredRoll { which: Stored::Changed(_), .. } => "reroll or change CARDNAME".to_owned(),
         Pay::Draw(_) if noun == Some("you") => format!("draw {}", so_many("card")),
         Pay::Sacrifice(what) => format!("sacrifice {}", these(what)?),
         Pay::SacrificeThis(_) => "sacrifice CARDNAME".to_owned(),
@@ -546,7 +550,7 @@ pub fn question(game: &Game, d: &Decision) -> String {
         Question::Gift => "Promise a gift?".to_owned(),
         Question::Target { what, .. } => format!("Target {what}:"),
         Question::RollAgain => "Roll these dice again:".to_owned(),
-        Question::ChangeRoll => "Change a result by one:".to_owned(),
+        Question::ChangeRoll => d.about.clone().unwrap_or_else(|| "Change a result by one:".to_owned()),
         Question::Shield { name, .. } => format!("How much of the shield for {name}?"),
         Question::Share { name, .. } => format!("How much to {name}?"),
         Question::Attack => "Attack with:".to_owned(),

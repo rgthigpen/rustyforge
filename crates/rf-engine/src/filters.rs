@@ -20,6 +20,8 @@ pub enum Fact {
     AttackedBattle,
     /// Its controller has not controlled it since the turn began.
     New,
+    /// It cannot be tapped for its own abilities because of that.
+    Sick,
     Monstrous,
     Renowned,
     EnchantedByAny(Filter),
@@ -206,6 +208,7 @@ impl Lower<'_> {
         let of = |text: &str| self.defined(text.trim());
         Ok(Some(match name {
             "firstTurnControlled" => Fact::New,
+            "isAbilitySick" => Fact::Sick,
             "dealtDamageThisTurn" => Fact::DealtDamage,
             "dealtDamageToYouThisTurn" => Fact::DealtDamageToYou,
             "attackingAlone" => Fact::AttackingAlone,
@@ -352,6 +355,7 @@ impl Game {
                 these(d).iter().any(on)
             }
             Fact::New => card.new,
+            Fact::Sick => self.sick(card.obj.id),
             Fact::DealtExcess => self.excess_this_turn.iter().any(|(o, _)| *o == card.obj),
             Fact::EnteredUnder(d) => self.defined_players(d, ctx, &[]).contains(&card.entered_under),
             Fact::CastAs(f) => card.cast.is_some() && self.spell_matches(f, &self.spell_it_was(card), ctx),

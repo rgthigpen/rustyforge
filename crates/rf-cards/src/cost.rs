@@ -73,6 +73,7 @@ cost_kinds! {
     Mill("Mill", 1..=1),
     FlipCoin("FlipCoin", 1..=1),
     RollDice("RollDice", 3..=4),
+    RemoveStoredRoll("RemoveStoredRoll", 3..=6),
     Discard("Discard", 2..=3),
     AddMana("AddMana", 2..=3),
     Sacrifice("Sac", 2..=3),

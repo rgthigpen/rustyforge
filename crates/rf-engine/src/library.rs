@@ -63,8 +63,17 @@ impl std::fmt::Debug for Library {
 impl Library {
     /// Loads everything from Forge's `res` folder.
     pub fn load(res: &Path) -> io::Result<Self> {
-        let cards = CardDb::load(res, "cardsfolder")?;
-        let tokens = CardDb::load(res, "tokenscripts")?.entries.into_iter().filter_map(|e| {
+        Self::read(res, CardDb::load)
+    }
+
+    /// The same with the mistakes that Forge's scripts have: to compare with Forge.
+    pub fn load_as_written(res: &Path) -> io::Result<Self> {
+        Self::read(res, CardDb::load_as_written)
+    }
+
+    fn read(res: &Path, load: fn(&Path, &str) -> io::Result<CardDb>) -> io::Result<Self> {
+        let cards = load(res, "cardsfolder")?;
+        let tokens = load(res, "tokenscripts")?.entries.into_iter().filter_map(|e| {
             let name = e.path.file_stem()?.to_str()?.to_owned();
             Some((name, e))
         });

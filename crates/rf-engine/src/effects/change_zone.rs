@@ -867,7 +867,7 @@ fn search(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<Op> {
     // a card that had to be of some kind is shown. Java: the end of `ChangeZoneEffect.changeHiddenOriginResolve`
     let of_a_kind =
         what.is_none() && landing.to != Zone::Battlefield && !matches!(r.get("ChangeType"), None | Some("" | "Card"));
-    let reveals = (of_a_kind || r.peek("Reveal").is_some()) && r.peek("NoReveal").is_none();
+    let reveals = r.get("NoReveal").is_none() & (of_a_kind | r.get("Reveal").is_some());
     let shuffles = r.peek("Shuffle") == Some("True");
     let landing = Landing { ends_spell: false, hidden: true, reveals, shuffles, ..landing };
     let nowhere = r.get("Destination").is_none();

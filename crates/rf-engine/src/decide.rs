@@ -11,6 +11,8 @@ use crate::state::{CardId, Game, PlayerId, Target};
 
 /// `Decision.about` when several cards could roll dice again or change a result, and one is picked, if any.
 pub const CHANGE_DICE: &str = "Change the dice with which card?";
+/// What Serum Powder asks before each decision about a mulligan.
+pub const SERUM_POWDER: &str = "exile your hand and draw that many cards";
 
 /// The words of the choices of [`Question::PayMana`] that are not mana abilities.
 pub const PAY_AUTO: &str = "Auto";

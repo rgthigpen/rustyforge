@@ -10,8 +10,8 @@ use crate::events::Happened;
 use crate::lower::{Lower, Lowered, Reader, any_zones};
 use crate::quirks::Quirk;
 use crate::rules::{
-    Activated, Amount, Condition, Cost, CounterKind, Defined, Event, Extra, Face, Filter, Kw, Pip, SaFilter, SpendAs,
-    Static, TargetLimit, TargetSpec, Trigger, Way, Zone,
+    Activated, Amount, Cmp, Condition, Cost, CounterKind, Defined, Event, Extra, Face, Filter, Kw, Part, Pay, Pip,
+    SaFilter, SpendAs, Static, TargetLimit, TargetSpec, Trigger, Way, Zone,
 };
 use crate::state::{AbilityKind, CardId, Cast, Cause, Ctx, Game, MovedTogether, PlayerId, Root, Snap, Step, Target};
 use crate::still::{Host, Laws};
@@ -29,18 +29,48 @@ pub struct Law {
     pub ignore: Option<Box<(Cost, Option<Filter>)>>,
 }
 
-/// An ability that lets somebody roll dice again, or change a result by one. Java:
-/// `StaticAbilityRollDiceMod`.
+/// What is done to a die that was rolled.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Altered {
+    Again,
+    /// Its result goes up by this much, or down as well.
+    By {
+        amount: Amount,
+        only_up: bool,
+    },
+    /// Its result becomes what the cost has written down under this name.
+    Becomes(String),
+}
+
+impl Altered {
+    /// Whether both are used at the same time: dice are rolled again first, then results change, then they are
+    /// exchanged.
+    pub(crate) fn is_like(&self, other: &Self) -> bool {
+        std::mem::discriminant(self) == std::mem::discriminant(other)
+    }
+}
+
+/// An ability that lets somebody roll dice again, or change what they show. Java: `StaticAbilityRollDiceMod`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RollMod {
-    pub reroll: bool,
+    pub how: Altered,
     /// Whose dice.
     pub players: Option<Filter>,
     pub cost: Option<Cost>,
     /// How often in a turn.
     pub limit: Option<i32>,
+    /// How often for dice that are rolled together.
+    pub per_roll: Option<usize>,
     /// One or more dice at once, and not only one.
     pub many: bool,
+    /// All that it can be used for, and its controller has no choice.
+    pub every: bool,
+    /// Only for dice with this many sides.
+    pub sides: Option<Amount>,
+    /// Only for a result like this.
+    pub result: Option<(Cmp, Amount)>,
+    /// Who rolls it again, if not the one who rolled it.
+    pub new_roller: Option<Defined>,
 }
 
 /// Filters that are left out match everything.
@@ -457,13 +487,44 @@ impl Lower<'_> {
                     unless_nearest: r.get("DefenderNotNearestToYouInChosenDirection").is_some(),
                 }],
                 M::CantBlock => vec![Rule::CantBlock(filter("ValidCard")?)],
-                M::RollDiceReroll | M::RollDiceIncrement => vec![Rule::RollMod(Box::new(RollMod {
-                    reroll: *mode == M::RollDiceReroll,
-                    players: filter("ValidPlayer")?,
-                    cost: r.get("Cost").map(|c| self.extra(c)).transpose()?,
-                    limit: r.get("ModsLimit").map(|n| n.parse().map_err(|_| r.bad("ModsLimit", n))).transpose()?,
-                    many: r.get("OneOrMore").is_some(),
-                }))],
+                M::RollDiceReroll | M::RollDiceIncrement | M::RollDiceReplace => {
+                    let cost = r.get("Cost").map(|c| self.extra(c)).transpose()?;
+                    let every = r.get("Mandatory").is_some();
+                    // one that has to be used is used for every die, once
+                    if every != r.get("AsManyAsPossible").is_some() || every && r.get("ModsLimitPerEvent").is_none() {
+                        return Err("param RollDice Mandatory".to_owned());
+                    }
+                    let how = match mode {
+                        M::RollDiceReroll => Altered::Again,
+                        M::RollDiceIncrement => Altered::By {
+                            amount: self.amount(r.get("ByAmount").unwrap_or("1"))?,
+                            only_up: r.get("CantDecrement").is_some(),
+                        },
+                        _ => {
+                            let name = r.need("NewResult")?;
+                            let writes = |p: &Part| matches!(&p.pay, Pay::StoredRoll { name: n, .. } if n == name);
+                            if !cost.as_ref().is_some_and(|c| c.parts.iter().any(writes)) {
+                                return Err(r.bad("NewResult", name));
+                            }
+                            Altered::Becomes(name.to_owned())
+                        }
+                    };
+                    vec![Rule::RollMod(Box::new(RollMod {
+                        how,
+                        players: filter("ValidPlayer")?,
+                        cost,
+                        limit: r.get("ModsLimit").map(|n| n.parse().map_err(|_| r.bad("ModsLimit", n))).transpose()?,
+                        per_roll: r
+                            .get("ModsLimitPerEvent")
+                            .map(|n| n.parse().map_err(|_| r.bad("ModsLimitPerEvent", n)))
+                            .transpose()?,
+                        many: r.get("OneOrMore").is_some(),
+                        every,
+                        sides: amount("Sides")?,
+                        result: r.get("ValidResult").map(|t| self.compare(t)).transpose()?,
+                        new_roller: r.get("NewRoller").map(|d| self.defined(d)).transpose()?,
+                    }))]
+                }
                 M::CantBlockBy => {
                     // these parts of a filter can be overruled by other abilities
                     let blocker = r.get("ValidBlocker").unwrap_or_default();

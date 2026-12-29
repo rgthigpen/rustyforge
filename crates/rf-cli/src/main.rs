@@ -315,7 +315,7 @@ fn number(args: &[&str], i: usize, default: Option<i64>) -> i64 {
 fn dump_all(res: &Path) -> io::Result<ExitCode> {
     let mut out = BufWriter::new(io::stdout().lock());
     for folder in FOLDERS {
-        dump::write(folder, &CardDb::load(res, folder)?, &mut out)?;
+        dump::write(folder, &CardDb::load_as_written(res, folder)?, &mut out)?;
     }
     out.flush()?;
     Ok(ExitCode::SUCCESS)
@@ -347,6 +347,10 @@ fn check(res: &Path, verbose: bool) -> io::Result<ExitCode> {
             println!("  {n:>6} {code:?}");
         }
         clean &= bad == 0;
+    }
+    for file in rf_cards::db::outdated_corrections(res)? {
+        println!("Forge has changed {file}, so its correction no longer fits");
+        clean = false;
     }
     Ok(if clean { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }

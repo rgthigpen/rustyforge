@@ -6,7 +6,7 @@ mod common;
 
 use std::path::PathBuf;
 
-use common::{ME, Position, YOU};
+use common::{ME, Position, YOU, dice};
 use rf_cards::compile::compile;
 use rf_cards::db::{CardDb, Entry};
 use rf_cards::script::RawCard;
@@ -137,6 +137,21 @@ fn a_misdirection_without_another_target_changes_nothing() {
     assert_eq!(p.zone(wurm), Zone::Graveyard, "{}", p.log());
 }
 
+/// It is still on the stack while it resolves (CR 608.2n), and has a single target.
+#[test]
+fn a_misdirection_can_take_the_place_of_the_target() {
+    let mut p = with_lands();
+    p.field(YOU, &["Craw Wurm"]);
+    p.hand(ME, &["Shock", "Misdirection"]);
+    p.hand(YOU, &["Misdirection"]);
+    // theirs would send the Shock elsewhere, and mine sends theirs to itself
+    p.moves(ME, &["cast Shock", "you"]);
+    p.moves(YOU, &["cast Misdirection", "Shock"]);
+    p.moves(ME, &["cast Misdirection", "Misdirection"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 18, "{}", p.log());
+}
+
 #[test]
 fn a_moratorium_stone_exiles_all_of_a_name() {
     let mut p = with_lands();
@@ -202,4 +217,201 @@ fn a_card_with_an_unknown_static_ability_is_refused() {
     let entry = Entry { path: PathBuf::new(), raw, card, problems, printed: Default::default() };
     let cards = Library::of(CardDb::of(vec![entry], types), Default::default());
     assert!(cards.find("Muddle").is_err());
+}
+
+/// Java looks at what it is face down, so not at the morph ability.
+#[test]
+fn a_face_down_creature_has_no_abilities() {
+    let mut p = with_lands();
+    p.field(ME, &["Muraganda Petroglyphs"]);
+    let bender = p.hand(ME, &["Willbender"])[0];
+    p.moves(ME, &["cast Willbender with FaceDown"]);
+    p.run(1);
+    assert_eq!(p.game.card(bender).now.power, 4, "{}", p.log());
+}
+
+/// What a die came to that `ME` rolled with Chicken à la King, for these cards and answers.
+fn rolled(mine: &[&str], theirs: &[&str], results: &[i32], answers: &[&str]) -> (i32, Position) {
+    let mut p = with_lands();
+    p.field(ME, &["Chicken à la King", "Storm Crow", "Dice Reader"]);
+    p.field(ME, mine);
+    p.field(YOU, theirs);
+    dice(results);
+    p.moves(ME, &[&["use Chicken à la King"], answers].concat());
+    p.run(1);
+    (p.life(ME) - 20, p)
+}
+
+#[test]
+fn a_clam_rolls_only_a_three_again() {
+    let (now, p) = rolled(&["Clam-I-Am"], &[], &[3, 3, 5], &["then 3", "then 3"]);
+    assert_eq!(now, 5, "{}", p.log());
+    // nobody is asked about anything else
+    let (now, p) = rolled(&["Clam-I-Am"], &[], &[4], &[]);
+    assert_eq!(now, 4, "{}", p.log());
+    assert!(!p.log().contains("Clam-I-Am:"), "{}", p.log());
+}
+
+#[test]
+fn a_squirrel_adds_one_to_a_die_of_anyone() {
+    let (now, p) = rolled(&["Snickering Squirrel"], &[], &[5], &["then 5"]);
+    assert_eq!(now, 6, "{}", p.log());
+    let mut p = with_lands();
+    p.field(ME, &["Chicken à la King", "Storm Crow", "Dice Reader"]);
+    let squirrel = p.field(YOU, &["Snickering Squirrel"])[0];
+    dice(&[2]);
+    p.moves(ME, &["use Chicken à la King"]);
+    p.moves(YOU, &["then 2"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 23, "{}", p.log());
+    assert!(p.game.card(squirrel).tapped);
+}
+
+#[test]
+fn a_scheme_adds_two_to_every_die_without_asking() {
+    let (now, p) = rolled(&["Squirrel-Powered Scheme"], &["Squirrel-Powered Scheme"], &[4], &[]);
+    assert_eq!(now, 6, "{}", p.log());
+    // two of them, and then a choice for what they came to
+    let mine = ["Squirrel-Powered Scheme", "Squirrel-Powered Scheme", "Snickering Squirrel"];
+    let (now, p) = rolled(&mine, &[], &[1], &["then 5"]);
+    assert_eq!(now, 6, "{}", p.log());
+}
+
+#[test]
+fn a_sprocketer_keeps_one_result_and_uses_it() {
+    let mut p = with_lands();
+    let knight = p.field(ME, &["Socketed Sprocketer", "Chicken à la King", "Storm Crow", "Dice Reader"])[0];
+    p.game.card_mut(knight).marks.rolls = vec![2, 5];
+    dice(&[6, 1]);
+    // the old results go without a question
+    p.moves(ME, &["use Socketed Sprocketer"]);
+    p.run(1);
+    assert_eq!(p.game.card(knight).marks.rolls, [6], "{}", p.log());
+    p.moves(ME, &["use Chicken à la King", "then 1"]);
+    p.run(2);
+    assert_eq!(p.life(ME), 32, "{}", p.log());
+    assert!(p.game.card(knight).marks.rolls.is_empty(), "{}", p.log());
+}
+
+#[test]
+fn a_sprocketer_draws_for_a_six_only() {
+    for (stored, drawn, left) in [(&[4, 6][..], 1, &[4][..]), (&[4, 5], 0, &[4, 5])] {
+        let mut p = with_lands();
+        let knight = p.field(ME, &["Socketed Sprocketer"])[0];
+        p.game.card_mut(knight).marks.rolls = stored.to_vec();
+        if drawn == 1 {
+            p.moves(ME, &["main2", "use Socketed Sprocketer #1"]);
+        }
+        p.run(1);
+        assert!(drawn == 1 || !p.offered.borrow().iter().any(|(_, what)| what.contains("Sprocketer #1")));
+        assert_eq!(p.game.card(knight).marks.rolls, left, "{}", p.log());
+    }
+}
+
+fn die(p: &Position) -> CardId {
+    p.game.battlefield.iter().copied().find(|id| p.game.name(*id) == "Die Token").expect("a die")
+}
+
+#[test]
+fn a_die_of_pippas_is_as_big_as_its_result() {
+    let mut p = with_lands();
+    p.field(ME, &["Pippa, Duchess of Dice"]);
+    dice(&[4]);
+    p.moves(ME, &["use Pippa, Duchess of Dice"]);
+    p.run(1);
+    let now = p.game.card(die(&p)).now;
+    assert_eq!((now.power, now.toughness), (4, 4), "{}", p.log());
+    // a die that lies there can be increased as well, by anyone
+    p.field(YOU, &["Snickering Squirrel"]);
+    p.moves(YOU, &["use Die Token", "then 4"]);
+    p.run(1);
+    let now = p.game.card(die(&p)).now;
+    assert_eq!((now.power, now.toughness), (5, 5), "{}", p.log());
+    assert_eq!(p.game.card(die(&p)).marks.rolls, [5]);
+}
+
+#[test]
+fn a_die_that_nothing_can_change_is_not_offered() {
+    let mut p = with_lands();
+    // the first is free and only for dice that are rolled, the other one is about dice of its controller
+    p.field(ME, &["Pippa, Duchess of Dice", "Squirrel-Powered Scheme"]);
+    p.field(YOU, &["Socketed Sprocketer"]);
+    dice(&[1]);
+    p.moves(ME, &["use Pippa, Duchess of Dice"]);
+    p.run(1);
+    assert_eq!(p.game.card(die(&p)).now.power, 3, "{}", p.log());
+    assert!(!p.offered.borrow().iter().any(|(_, what)| what.contains("Die Token")), "{}", p.log());
+}
+
+/// Whoever rolls a die again is the one who has rolled it. Java: `DieRollResult.setPlayer`.
+#[test]
+fn pippa_rolls_a_die_of_another_player() {
+    let mut p = with_lands();
+    let pippa = p.field(YOU, &["Pippa, Duchess of Dice", "Dice Reader"])[0];
+    p.field(ME, &["Chicken à la King", "Storm Crow", "Dice Reader"]);
+    dice(&[6, 2]);
+    p.moves(ME, &["use Chicken à la King"]);
+    p.moves(YOU, &["then 6"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (20, 22), "{}", p.log());
+    assert!(p.game.card(pippa).tapped);
+    // it has just entered, so it cannot be tapped
+    let mut p = with_lands();
+    p.field(ME, &["Chicken à la King", "Storm Crow"]);
+    let pippa = p.hand(ME, &["Pippa, Duchess of Dice"])[0];
+    dice(&[6]);
+    p.moves(ME, &["cast Pippa, Duchess of Dice", "main2", "use Chicken à la King"]);
+    p.run(1);
+    assert!(!p.game.card(pippa).tapped && !p.log().contains("Pippa, Duchess of Dice:"), "{}", p.log());
+}
+
+/// CR 701.20: what is taken from the top has to be shown if it has to be of a kind, and the others know it from then on.
+#[test]
+fn a_card_that_is_taken_for_what_it_is_is_shown() {
+    for (spell, shown) in [("Open Look", true), ("Impulse", false)] {
+        let mut p = with_lands();
+        for id in p.game.player(ME).library.clone() {
+            p.game.card_mut(id).zone = Zone::Nowhere;
+        }
+        p.game.player_mut(ME).library.clear();
+        let top = p.put(ME, Zone::Library, &["Hill Giant"; 9]);
+        p.hand(ME, &[spell]);
+        p.moves(ME, &[&format!("cast {spell}"), "Hill Giant"]);
+        p.run(1);
+        let taken = top.into_iter().find(|id| p.zone(*id) == Zone::Hand).expect("one is taken");
+        assert_eq!(p.game.knows_card(YOU, taken), shown, "{}", p.log());
+    }
+}
+
+/// One Flagbearer among all the targets is enough, whichever part of the spell it is a target of.
+#[test]
+fn a_later_part_of_a_spell_can_target_the_flagbearer() {
+    for second in ["Standard Bearer", "Craw Wurm"] {
+        let mut p = with_lands();
+        let bears = p.field(ME, &["Grizzly Bears"])[0];
+        let theirs = p.field(YOU, &["Standard Bearer", "Craw Wurm"]);
+        p.hand(ME, &["Two Marks"]);
+        p.moves(ME, &["cast Two Marks", "Grizzly Bears", second]);
+        p.run(1);
+        assert_eq!(counters(&p, bears), 1, "{}", p.log());
+        // it is the only one left that can be chosen in the end
+        assert_eq!((counters(&p, theirs[0]), counters(&p, theirs[1])), (1, 0), "{}", p.log());
+    }
+}
+
+/// Everybody does something in turn order, also after that was turned around (CR 101.4).
+#[test]
+fn everybody_acts_in_the_new_turn_order() {
+    for turned in [false, true] {
+        let mut p = Position::with_players(3);
+        p.field(ME, &["Upside Down", "Round of Drinks"]);
+        p.moves(
+            ME,
+            if turned { &["use Upside Down", "main2", "use Round of Drinks"] } else { &["use Round of Drinks"] },
+        );
+        p.run(1);
+        let log = p.log();
+        let at = |who: &str| log.find(&format!("{who} draws")).unwrap_or_else(|| panic!("nothing for {who}\n{log}"));
+        assert_eq!(at("third") < at("you"), turned, "{log}");
+    }
 }

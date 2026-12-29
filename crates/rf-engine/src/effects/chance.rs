@@ -13,9 +13,9 @@ use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::planechase::PlanarDie;
 use crate::quirks::Quirk;
 use crate::replace::{Attempt, Rolling, What};
-use crate::rules::{Amount, Defined, Effect, Op};
-use crate::state::{CardId, Cause, Ctx, Game, PlayerId, Step, Target};
-use crate::statics::{RollMod, Rule};
+use crate::rules::{Amount, Defined, Effect, Op, Stored};
+use crate::state::{CardId, Cause, Ctx, Game, Obj, PlayerId, Step, Target};
+use crate::statics::{Altered, RollMod, Rule};
 use crate::turn::Stop;
 use crate::watched::{Die, Flag, Key, Spell, Thing};
 
@@ -76,25 +76,42 @@ struct Flip {
     each: Option<Defined>,
 }
 
-/// A die as it was rolled and what it counts as. Java: `DieRollResult`.
+/// A die as it was rolled, what it counts as, and who has rolled it. Java: `DieRollResult`.
 #[derive(Clone, Copy)]
 pub(crate) struct Rolled {
     natural: i32,
     value: i32,
+    by: PlayerId,
+}
+
+impl Rolled {
+    pub(crate) fn new(n: i32, by: PlayerId) -> Self {
+        Self { natural: n, value: n, by }
+    }
 }
 
 /// What can be changed once it has been rolled.
 pub(crate) enum Faces<'a> {
     /// So many sides.
     Numbers(i32, &'a mut Vec<Rolled>),
-    Planar(&'a mut PlanarDie),
+    /// And who has rolled it.
+    Planar(&'a mut PlanarDie, &'a mut PlayerId),
+}
+
+/// What changes dice, with the ones it can be used for.
+type Usable = (CardId, RollMod, Vec<usize>);
+
+/// In the order in which they are used.
+fn kinds_of_change() -> [Altered; 3] {
+    [Altered::Again, Altered::By { amount: Amount::Fixed(0), only_up: false }, Altered::Becomes(String::new())]
 }
 
 impl Faces<'_> {
-    fn choices(&self) -> Vec<Choice> {
+    /// These of them.
+    fn choices(&self, which: &[usize]) -> Vec<Choice> {
         match self {
-            Self::Numbers(_, dice) => dice.iter().map(|d| Choice::Number(d.value)).collect(),
-            Self::Planar(side) => vec![Choice::Text(side.name().to_owned())],
+            Self::Numbers(_, dice) => which.iter().map(|i| Choice::Number(dice[*i].value)).collect(),
+            Self::Planar(side, _) => vec![Choice::Text(side.name().to_owned())],
         }
     }
 }
@@ -241,37 +258,42 @@ impl Game {
         if highest_only && rolls.len() > 1 {
             rolls.drain(..rolls.len() - 1);
         }
-        let mut dice: Vec<Rolled> = rolls.into_iter().map(|r| Rolled { natural: r, value: r }).collect();
+        let mut dice: Vec<Rolled> = rolls.into_iter().map(|r| Rolled::new(r, p)).collect();
         // Java counts from how many there were to be at first, and each die that is rolled again counts too
         self.player_mut(p).rolls += rolling.dice.max(0);
         let order = self.turn_order_from(p);
-        for by in &order {
-            self.modify_dice(io, *by, p, true, &mut Faces::Numbers(sides, &mut dice))?;
-        }
-        for by in &order {
-            self.modify_dice(io, *by, p, false, &mut Faces::Numbers(sides, &mut dice))?;
-        }
+        self.modify_dice(io, &order, &mut Faces::Numbers(sides, &mut dice))?;
         let naturals: Vec<i32> = dice.iter().map(|d| d.natural).collect();
         let mut rolls: Vec<i32> = dice.iter().map(|d| d.value).collect();
         self.swap_rolls(io, p, rolling.swaps, &mut rolls)?;
-        self.past_mut(p).rolls.extend(&rolls);
-        let before = self.player(p).rolls - n;
+        for (die, result) in dice.iter().zip(&rolls) {
+            self.past_mut(die.by).rolls.push(*result);
+        }
         // Java knows the ability without what its trigger asks, pays and checks, so a copy of it does none of that
         let by = self.resolving_item.as_ref().map(|i| crate::state::StackItem { bare: true, ..(**i).clone() });
         let by = by.map(|i| Arc::new(Spell::of(&i, Arc::clone(&i.ctx.source))));
-        let mut happen = |mode, amount, die| {
+        let happen = |g: &mut Self, p: PlayerId, mode, amount, die| {
             let flags = visits.then_some(Flag::Visiting).into_iter().collect();
             let cause = Cause { player: Some(p), amount, flags, die: Some(die), ..Cause::default() };
             let by = by.iter().cloned().map(Thing::Spell);
-            self.happen_watched(mode, cause.with(Key::Player, [Thing::Player(p)]).with(Key::SourceSA, by));
+            g.happen_watched(mode, cause.with(Key::Player, [Thing::Player(p)]).with(Key::SourceSA, by));
         };
-        for ((natural, result), number) in naturals.iter().copied().zip(&rolls).zip(before + 1..) {
-            let die = Die { sides, natural, number, ..Die::default() };
-            happen(TriggerType::RolledDie, result + modifier, die);
+        for (i, (die, result)) in dice.iter().zip(&rolls).enumerate() {
+            // which roll of the turn it is for that player
+            let number = if die.by == p {
+                self.player(p).rolls - n + i as i32 + 1
+            } else {
+                self.player(die.by).rolls - dice[i + 1..].iter().filter(|d| d.by == die.by).count() as i32
+            };
+            let what = Die { sides, natural: die.natural, number, ..Die::default() };
+            happen(self, die.by, TriggerType::RolledDie, result + modifier, what);
         }
-        if let Some(highest) = rolls.iter().max() {
-            let die = Die { sides, highest: highest + modifier, ..Die::default() };
-            happen(TriggerType::RolledDieOnce, rolls.iter().map(|r| r + modifier).sum(), die);
+        for who in order {
+            let own = || dice.iter().zip(&rolls).filter(|(die, _)| die.by == who).map(|(_, r)| r + modifier);
+            if let Some(highest) = own().max() {
+                let die = Die { sides, highest, ..Die::default() };
+                happen(self, who, TriggerType::RolledDieOnce, own().sum(), die);
+            }
         }
         Ok((rolls, naturals))
     }
@@ -284,20 +306,38 @@ impl Game {
         order
     }
 
-    /// The abilities of `by` that change what `roller` rolled, and that can be used. Java:
-    /// `StaticAbilityRollDiceMod.isValid`.
-    fn roll_mods(&self, by: PlayerId, roller: PlayerId, reroll: bool) -> Vec<(CardId, RollMod)> {
+    /// The abilities of `by` that do this to dice like these, and that can be used now. Java:
+    /// `StaticAbilityRollDiceMod.isValid`. `used` has those that were used for the same roll.
+    fn roll_mods(&self, by: PlayerId, like: &Altered, faces: &Faces<'_>, used: &[CardId]) -> Vec<Usable> {
         let mut able = Vec::new();
         self.each_law(
-            |rule| matches!(rule, Rule::RollMod(m) if m.reroll == reroll),
+            |rule| matches!(rule, Rule::RollMod(m) if m.how.is_like(like)),
             |rule, ctx| {
                 let Rule::RollMod(m) = rule else { return };
-                if ctx.you == by && self.fits_player(&m.players, roller, ctx) {
-                    able.push((ctx.source.obj.id, RollMod::clone(m)));
+                let id = ctx.source.obj.id;
+                if ctx.you != by || m.per_roll.is_some_and(|n| used.iter().filter(|u| **u == id).count() >= n) {
+                    return;
+                }
+                let has = |sides: i32| m.sides.as_ref().is_none_or(|n| self.amount(n, ctx, &[]) == sides);
+                let fits = |die: &Rolled| {
+                    let result = m.result.as_ref();
+                    self.fits_player(&m.players, die.by, ctx)
+                        && result.is_none_or(|(cmp, n)| cmp.test(die.value, self.amount(n, ctx, &[])))
+                };
+                let which: Vec<usize> = match faces {
+                    Faces::Numbers(sides, dice) if has(*sides) => (0..dice.len()).filter(|i| fits(&dice[*i])).collect(),
+                    // it has no result that is a number
+                    Faces::Planar(_, roller) if has(6) && m.result.is_none() => {
+                        self.fits_player(&m.players, **roller, ctx).then_some(0).into_iter().collect()
+                    }
+                    _ => Vec::new(),
+                };
+                if !which.is_empty() {
+                    able.push((id, RollMod::clone(m), which));
                 }
             },
         );
-        able.retain(|(id, m)| {
+        able.retain(|(id, m, _)| {
             let ctx = self.ctx(*id);
             let bill = Bill { ctx: &ctx, payer: by, of: Of::Effect, steps: None };
             let (turn, times) = self.card(*id).marks.changed_roll;
@@ -307,82 +347,198 @@ impl Game {
         able
     }
 
-    /// `by` uses what changes dice for as long as they want to. Java: `RollDiceEffect.doModifications`, which asks
-    /// again without end if somebody does not pay after all. Here that card is left out from then on.
+    /// Everybody uses what changes dice: first what rolls them again, then what changes a result, then what exchanges
+    /// it for another one. Java: `RollDiceEffect.rollDiceForPlayer`. The planar die is only rolled again.
     pub(crate) fn modify_dice(
         &mut self,
         io: Io<'_, '_>,
-        by: PlayerId,
-        roller: PlayerId,
-        reroll: bool,
+        order: &[PlayerId],
         faces: &mut Faces<'_>,
+    ) -> Result<(), Stop> {
+        let mut used = Vec::new();
+        for how in kinds_of_change() {
+            for by in order {
+                self.modify_dice_by(io, *by, &how, faces, &mut used, false)?;
+            }
+            if matches!(faces, Faces::Planar(..)) {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// `by` does this to dice for as long as they want to. Java: `RollDiceEffect.doModifications`, which asks again
+    /// without end if somebody does not pay after all. Here that card is left out from then on.
+    fn modify_dice_by(
+        &mut self,
+        io: Io<'_, '_>,
+        by: PlayerId,
+        like: &Altered,
+        faces: &mut Faces<'_>,
+        used: &mut Vec<CardId>,
+        // only what has a cost, for dice that are not being rolled
+        paid_only: bool,
     ) -> Result<(), Stop> {
         let mut unpaid = Vec::new();
         loop {
-            let mut able = self.roll_mods(by, roller, reroll);
-            able.retain(|(id, _)| !unpaid.contains(id));
+            let mut able = self.roll_mods(by, like, faces, used);
+            able.retain(|(id, m, _)| !unpaid.contains(id) && (!paid_only || m.cost.is_some()));
             if able.is_empty() {
                 return Ok(());
             }
-            let mut at = 0;
-            if able.len() > 1 {
-                let choices = able.iter().map(|(id, _)| Choice::Card(*id)).collect();
+            // what leaves no choice comes first, so that everything else is chosen for what the dice show then
+            let forced = able.iter().position(|(_, m, _)| m.every);
+            let mut at = forced.unwrap_or(0);
+            if forced.is_none() && able.len() > 1 {
+                let choices = able.iter().map(|(id, ..)| Choice::Card(*id)).collect();
                 let (question, words) = (Question::Choose(Wanted::Objects), Some(CHANGE_DICE.to_owned()));
                 let picked = self.ask_about(io, by, question, None, choices, 0, 1, words)?;
                 let Some(&i) = picked.first() else { return Ok(()) };
                 at = i;
             }
-            let (id, m) = able.swap_remove(at);
-            let choices = faces.choices();
-            let most = if m.many { choices.len() } else { 1 };
-            let question = if reroll { Question::RollAgain } else { Question::ChangeRoll };
-            let picked = self.ask(io, by, question, Some(id), choices, 0, most)?;
+            let (id, m, which) = able.swap_remove(at);
+            let by_how_much = match &m.how {
+                Altered::By { amount, .. } => self.amount(amount, &self.ctx(id), &[]),
+                _ => 0,
+            };
+            let picked: Vec<usize> = if m.every {
+                which
+            } else {
+                let choices = faces.choices(&which);
+                let most = if m.many { choices.len() } else { 1 };
+                let (question, words) = match &m.how {
+                    Altered::Again => (Question::RollAgain, None),
+                    Altered::By { only_up: true, .. } => {
+                        (Question::ChangeRoll, Some(format!("Increase a result by {by_how_much}:")))
+                    }
+                    Altered::By { .. } => (Question::ChangeRoll, None),
+                    Altered::Becomes(_) => {
+                        (Question::ChangeRoll, Some("Use an installed result instead of:".to_owned()))
+                    }
+                };
+                let picked = self.ask_about(io, by, question, Some(id), choices, 0, most, words)?;
+                picked.into_iter().map(|i| which[i]).collect()
+            };
             if picked.is_empty() {
                 return Ok(());
             }
+            let mut written = Vec::new();
             if let Some(cost) = &m.cost {
                 let ctx = self.ctx(id);
                 let bill = Bill { ctx: &ctx, payer: by, of: Of::Effect, steps: None };
-                if self.pay(io, cost, &bill, None)?.is_none() {
+                let Some(receipt) = self.pay(io, cost, &bill, None)? else {
                     unpaid.push(id);
                     continue;
-                }
+                };
+                written = receipt.rolled;
             }
+            used.push(id);
             if m.limit.is_some() {
                 let turn = self.turn;
                 let marks = &mut self.card_mut(id).marks;
                 let times = if marks.changed_roll.0 == turn { marks.changed_roll.1 } else { 0 };
                 marks.changed_roll = (turn, times + 1);
             }
+            let roller =
+                m.new_roller.as_ref().and_then(|d| self.defined_players(d, &self.ctx(id), &[]).first().copied());
             match faces {
-                Faces::Numbers(sides, dice) if reroll => {
+                Faces::Planar(side, own) => {
+                    **own = roller.unwrap_or(**own);
+                    **side = self.planar_side(io, **own);
+                }
+                Faces::Numbers(sides, dice) if m.how == Altered::Again => {
                     for i in picked {
-                        let new = self.roll_die(io, roller, *sides);
-                        self.player_mut(roller).rolls += 1;
-                        dice[i] = Rolled { natural: new, value: new };
+                        let own = roller.unwrap_or(dice[i].by);
+                        let new = self.roll_die(io, own, *sides);
+                        self.player_mut(own).rolls += 1;
+                        dice[i] = Rolled::new(new, own);
                     }
+                    let own = roller.or_else(|| dice.first().map(|d| d.by)).unwrap_or(by);
                     let now: Vec<i32> = dice.iter().map(|d| d.value).collect();
                     self.note(Kind::Other, |s| {
-                        s.card(id).t(": ").player(roller).verb("has").text(format!(" {} now", said_rolls(&now)))
+                        s.card(id).t(": ").player(own).verb("has").text(format!(" {} now", said_rolls(&now)))
                     });
                 }
                 Faces::Numbers(_, dice) => {
                     for i in picked {
-                        let choices = vec![Choice::Text("increase".to_owned()), Choice::Text("decrease".to_owned())];
-                        let either = Question::Choose(Wanted::Either);
-                        let up = self.ask(io, roller, either, Some(id), choices, 1, 1)? == [0];
                         let old = dice[i].value;
-                        dice[i].value += if up { 1 } else { -1 };
-                        let new = dice[i].value;
+                        let new = match &m.how {
+                            Altered::Becomes(name) => {
+                                written.iter().find(|(n, _)| n == name).map_or(old, |(_, result)| *result)
+                            }
+                            Altered::By { only_up: true, .. } => old + by_how_much,
+                            _ => {
+                                let choices = ["increase", "decrease"].map(|w| Choice::Text(w.to_owned())).to_vec();
+                                let either = Question::Choose(Wanted::Either);
+                                let up = self.ask(io, dice[i].by, either, Some(id), choices, 1, 1)? == [0];
+                                if up { old + by_how_much } else { old - by_how_much }
+                            }
+                        };
+                        dice[i].value = new;
                         self.note(Kind::Other, |s| s.card(id).text(format!(": {old} is now {new}")));
                     }
                 }
-                // only rolled again, nothing changes it by a number
-                Faces::Planar(side) => {
-                    **side = self.planar_side(io, roller);
-                }
             }
         }
+    }
+
+    // --- results that are stored on a card ---
+
+    /// Java: `Card.addStoredRolls`.
+    pub(crate) fn store_rolls(&mut self, on: Obj, results: &[i32]) {
+        if self.is_current(on) {
+            let stored = &mut self.card_mut(on.id).marks.rolls;
+            stored.extend(results);
+            stored.sort_unstable();
+        }
+    }
+
+    /// Whether `p` can roll a die again or change it, when it only lies there.
+    pub(crate) fn can_change_die(&self, p: PlayerId, sides: i32, die: Rolled) -> bool {
+        let mut dice = vec![die];
+        let faces = Faces::Numbers(sides, &mut dice);
+        kinds_of_change().iter().any(|how| self.roll_mods(p, how, &faces, &[]).iter().any(|(_, m, _)| m.cost.is_some()))
+    }
+
+    /// Does this to results that are stored on a card, and returns the one that it is about. `None` if nothing was
+    /// done after all. Java: `CostRemoveStoredRoll.payAsDecided`, which loses all of them whichever is removed.
+    pub(crate) fn pay_with_rolls(
+        &mut self,
+        io: Io<'_, '_>,
+        p: PlayerId,
+        on: CardId,
+        which: Stored,
+    ) -> Result<Option<i32>, Stop> {
+        let mut stored = self.card(on).marks.rolls.clone();
+        if which == Stored::All {
+            self.card_mut(on).marks.rolls.clear();
+            return Ok(Some(0));
+        }
+        let at = match which {
+            Stored::One(Some(n)) => stored.iter().position(|r| *r == n),
+            _ if stored.len() > 1 => {
+                let choices = stored.iter().copied().map(Choice::Number).collect();
+                self.ask(io, p, Question::Choose(Wanted::Number), Some(on), choices, 1, 1)?.first().copied()
+            }
+            _ => (!stored.is_empty()).then_some(0),
+        };
+        let Some(at) = at else { return Ok(None) };
+        let mut result = stored.remove(at);
+        if let Stored::Changed(sides) = which {
+            let mut dice = vec![Rolled::new(result, self.card(on).controller)];
+            let (mut used, mut again) = (Vec::new(), false);
+            for how in kinds_of_change() {
+                // once it is rolled, it is like any other die
+                self.modify_dice_by(io, p, &how, &mut Faces::Numbers(sides, &mut dice), &mut used, !again)?;
+                again |= !used.is_empty();
+            }
+            if used.is_empty() {
+                return Ok(None);
+            }
+            result = dice[0].value;
+        }
+        self.card_mut(on).marks.rolls = stored;
+        Ok(Some(result))
     }
 
     /// Exchanges results with the base power or toughness of cards. Java: the "Vedalken Exchange" of
@@ -489,10 +645,8 @@ impl Act for Roll {
             // everything the effect asks about is what the dice count as, with what is added to each
             let modified: Vec<i32> = finals.iter().map(|r| r + modifier).collect();
             let rolls = &modified;
-            if self.stores && g.is_current(ctx.source.obj) {
-                let stored = &mut g.card_mut(ctx.source.obj.id).marks.rolls;
-                stored.extend(rolls);
-                stored.sort_unstable();
+            if self.stores {
+                g.store_rolls(ctx.source.obj, rolls);
             }
             let count = |odd: bool| modified.iter().filter(|r| (*r % 2 != 0) == odd).count() as i32;
             if self.parity {

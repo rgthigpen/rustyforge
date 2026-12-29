@@ -34,6 +34,8 @@ struct MakeCard {
     imprint: bool,
     /// Which some abilities notice.
     conjures: bool,
+    /// Everyone sees what was made.
+    reveals: bool,
     /// Whoever makes it can also leave it.
     optional: bool,
     /// Turned face down where they arrive.
@@ -134,6 +136,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         remember: r.flag("RememberMade")?,
         imprint: r.flag("ImprintMade")?,
         conjures: r.flag("Conjure")?,
+        reveals: r.get("Reveal").is_some(),
         // Java only asks if there is a question
         optional: r.get("Optional").is_some() && r.get("OptionPrompt").is_some(),
         face_down: r.get("FaceDown").is_some(),
@@ -292,6 +295,9 @@ impl Act for MakeCard {
             }
             if self.remember {
                 g.remember(ctx, made.iter().copied().map(Target::Card).collect::<Vec<_>>());
+            }
+            if self.reveals {
+                g.show_everyone(p, &made.iter().map(|o| o.id).collect::<Vec<_>>());
             }
             let cards: Vec<_> = made.iter().map(|o| g.snap(o.id)).collect();
             if self.imprint {

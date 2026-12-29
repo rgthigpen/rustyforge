@@ -1617,7 +1617,7 @@ impl Game {
     }
 
     /// The direction of the turns. Java: `Game.getTurnOrder`.
-    fn goes_right(&self) -> bool {
+    pub(crate) fn goes_right(&self) -> bool {
         self.reversed != self.twisted
     }
 

@@ -24,6 +24,8 @@ struct Draw {
     remember: bool,
     /// Also what a replacement effect lets somebody draw instead.
     replaced: bool,
+    /// Everyone sees what was drawn.
+    reveals: bool,
 }
 
 /// Java: `DiscardEffect`.
@@ -115,8 +117,9 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 Some("AllReplaced") => (true, true),
                 Some(v) => return Err(r.bad("RememberDrawn", v)),
             };
-            if optional || up_to || remember {
-                let draw = Draw { who, amount, up_to, remember, replaced };
+            let reveals = r.get("Reveal").is_some();
+            if optional || up_to || remember || reveals {
+                let draw = Draw { who, amount, up_to, remember, replaced, reveals };
                 if optional || up_to { Op::Act(Arc::new(Optional(draw))) } else { Op::Act(Arc::new(draw)) }
             } else {
                 Op::Draw { who, amount }
@@ -245,6 +248,9 @@ impl Draw {
             let mut drawn = g.draw(io, p, n)?;
             if self.replaced {
                 drawn = std::mem::replace(&mut g.drawn_anyway, before).unwrap_or_default();
+            }
+            if self.reveals {
+                g.show_everyone(p, &drawn.iter().map(|o| o.id).collect::<Vec<_>>());
             }
             if self.remember {
                 g.remember(ctx, drawn.into_iter().map(Target::Card));

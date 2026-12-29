@@ -156,6 +156,7 @@ fn java_part(p: &CostPart) -> String {
         K::Mill => "Mill",
         K::FlipCoin => "FlipCoin",
         K::RollDice => "RollDice",
+        K::RemoveStoredRoll => "RemoveStoredRoll",
         K::Discard => "Discard",
         K::AddMana => "AddMana",
         K::Sacrifice => "Sacrifice",
@@ -195,6 +196,7 @@ fn java_part(p: &CostPart) -> String {
         | K::PutCardToLibFromSameGrave
         | K::PutCardToLibFromBattlefield => (arg(0), arg(2), arg(3)),
         K::RollDice => (arg(0), arg(1), arg(3)),
+        K::RemoveStoredRoll => (p.arg(3).unwrap_or("1").to_owned(), arg(1), arg(5)),
         K::PayLife => (arg(0), "card".to_owned(), arg(1)),
         K::GainLife | K::Draw => (arg(0), arg(1), null()),
         K::Unattach | K::RevealChosen => ("1".to_owned(), arg(0), arg(1)),

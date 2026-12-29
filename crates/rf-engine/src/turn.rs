@@ -218,6 +218,9 @@ impl Game {
                     }
                     Mulligan::Houston => false,
                 };
+                if can {
+                    self.use_serum_powder(io, p)?;
+                }
                 if !can || !self.ask_yes(io, p, Question::Mulligan, None)? {
                     break;
                 }
@@ -258,6 +261,24 @@ impl Game {
                     self.scry_now(io, p, 1)?;
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// "Any time you could mulligan and Serum Powder is in your hand, you may exile all the cards from your hand, then
+    /// draw that many cards." Java: `InputConfirmMulligan`, which knows the card by its name as well.
+    fn use_serum_powder(&mut self, io: Io<'_, '_>, p: PlayerId) -> Result<(), Stop> {
+        loop {
+            let hand = self.player(p).hand.clone();
+            let Some(powder) = hand.iter().find(|id| *self.card(**id).whole.name == *"Serum Powder") else { break };
+            let question = Question::May(crate::decide::SERUM_POWDER.to_owned());
+            if !self.ask_yes(io, p, question, Some(*powder))? {
+                break;
+            }
+            self.note(Kind::Game, |s| s.player(p).verb("exiles").t(" ").their(p).t(" hand with ").real(*powder));
+            self.move_cards(io, &hand, Zone::Exile)?;
+            let top: Vec<_> = self.player(p).library.iter().take(hand.len()).copied().collect();
+            self.move_cards(io, &top, Zone::Hand)?;
         }
         Ok(())
     }

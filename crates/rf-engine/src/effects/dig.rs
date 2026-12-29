@@ -69,6 +69,12 @@ struct Dig {
     imprint_moved: bool,
     forget_others: bool,
     hides: Hides,
+    /// Everyone sees all of them.
+    reveals: bool,
+    /// Everyone sees those that were chosen.
+    reveals_taken: bool,
+    /// This player sees them as well.
+    shown_to: Option<Defined>,
     /// No two of them with the same power.
     powers: bool,
     /// Who counts as having exiled them.
@@ -91,6 +97,8 @@ struct DigMultiple {
     again: Option<(Amount, Zone)>,
     /// Nothing is moved now.
     later: bool,
+    /// Everyone sees all of them, not only those that are taken.
+    reveals: bool,
     imprint_rest: bool,
 }
 
@@ -157,6 +165,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                     (n, to) => Some((l.amount(n.unwrap_or("1"))?, to.map_or(Ok(Zone::Battlefield), zone)?)),
                 },
                 later: r.flag("ChangeLater")?,
+                reveals: r.get("Reveal").is_some(),
                 imprint_rest: r.flag("ImprintRest")?,
             }))
         }
@@ -182,7 +191,7 @@ fn dig(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
         Ok::<_, String>((r.get(key).map_or(Ok(default), zone)?, position(r, position_key, -1)?))
     };
     // these only show cards to someone, or are there without Forge reading them
-    for key in ["NoLooking", "ForceRevealToController", "ForceReveal", "Mandatory", "ChangeType"] {
+    for key in ["NoLooking", "ForceRevealToController", "Mandatory", "ChangeType"] {
         r.get(key);
     }
     let remembered = r.get("RememberMovedToZone").unwrap_or_default();
@@ -228,6 +237,11 @@ fn dig(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
         imprint_revealed: r.flag("ImprintRevealed")?,
         imprint_moved: r.flag("Imprint")?,
         hides: Hides::read(r)?,
+        reveals: r.get("Reveal").is_some_and(|v| v.eq_ignore_ascii_case("True")),
+        reveals_taken: r.get("NoReveal").is_none()
+            && r.peek("ChangeValid").is_some()
+            && r.peek("ExileFaceDown").is_none(),
+        shown_to: r.get("ForceReveal").map(|d| l.defined_with(d, aim.targets)).transpose()?,
         exiler: r.get("DefinedExiler").map(|d| l.defined_with(d, aim.targets)).transpose()?,
         forget_others: r.flag("ForgetOtherRemembered")?,
     };
@@ -308,6 +322,12 @@ impl Act for Dig {
             g.look_at(ctx.you, &top);
             let revealed =
                 !self.reveal_optional || g.ask_yes(io, p, Question::May("reveal the cards".to_owned()), source)?;
+            if self.reveals || revealed && self.reveal_optional {
+                g.show_everyone(p, &top);
+            }
+            if let Some(q) = self.shown_to.as_ref().and_then(|d| g.defined_players(d, ctx, steps).first().copied()) {
+                g.look_at(q, &top);
+            }
             if revealed && self.remember_revealed {
                 g.remember(ctx, cards(g, &top));
             }
@@ -337,6 +357,13 @@ impl Act for Dig {
             let question = || Question::Find(format!("looked-at cards to put into {:?}", self.to.0));
             let choices = |ids: &[CardId]| ids.iter().copied().map(Choice::Card).collect::<Vec<_>>();
             let any = matches!(self.take, Take::AnyNumber);
+            // Java shows nobody what nobody chose, and what is chosen for its power
+            let shows = match self.take {
+                Take::All => false,
+                Take::Pairs => true,
+                _ if self.powers || self.random => false,
+                _ => self.reveals_taken || left.is_some(),
+            };
             let mut taken = if matches!(self.take, Take::All) {
                 open
             } else if matches!(self.take, Take::Pairs) {
@@ -376,6 +403,9 @@ impl Act for Dig {
                 let min = if any || self.optional { 0 } else { max };
                 g.ask_cards(io, chooser, question(), source, choices(&open), min, max)?
             };
+            if shows && !self.reveals {
+                g.show_everyone(chooser, &taken);
+            }
             if self.forget_others {
                 g.change_memory(ctx, |remembered, _| remembered.clear());
             }
@@ -463,6 +493,11 @@ impl Act for DigMultiple {
         let look = usize::try_from(g.amount(&self.look, ctx, steps)).unwrap_or(0);
         for p in g.defined_players(&self.who, ctx, steps) {
             let top: Vec<_> = g.player(p).library.iter().take(look).copied().collect();
+            if self.reveals {
+                g.show_everyone(p, &top);
+            } else {
+                g.look_at(p, &top);
+            }
             let mut taken: Vec<CardId> = Vec::new();
             let fits = |g: &Game, f: &Filter| {
                 top.iter().copied().filter(|id| g.matches(f, &g.snap(*id), ctx)).collect::<Vec<_>>()
@@ -477,6 +512,9 @@ impl Act for DigMultiple {
                 let max = choices.len().min(1);
                 let question = Question::Find(format!("cards to put into {:?}", self.to.0));
                 taken.extend(g.ask_cards(io, p, question, source, choices, needed, max)?);
+            }
+            if !self.reveals {
+                g.show_everyone(p, &taken);
             }
             let mut first = Vec::new();
             if let Some((n, to)) = &self.again

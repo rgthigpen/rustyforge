@@ -202,6 +202,10 @@ What is not yet as in Java, and what it would take to see it.
 | Discord, Lord of Disharmony that is exiled to pay for the copy its effect lets somebody cast (Necrotic Fumes) is no longer imprinted, so the ability is not copied | The effect's static trigger that forgets Discord waits until the ability has resolved, and `OriginalHost.inZoneBattlefield` still finds the card that left, so the ability is copied, and the next effect imprints Discord in exile (seed 99300, game 8). Static triggers here run at once |
 | Thoughtsteal Sprites offers "Vendilion Clique" from its spellbook | Its script says "Vendillion Clique", which no card has. `DraftEffect` then throws a NullPointerException one time in five and the game stops. The user decided on 2026-12-17 not to copy a crash |
 
+Results that are stored on a card (Centaur of Attention, Socketed Sprocketer) are taken away one at a time where a cost
+says so. In Java, removing one of them clears them all
+(`Card.replaceStoredRoll` empties the list that it is given, which is its own). This was read and not recorded.
+
 Monitor Monitor, Night Shift of the Living Dead and Xenosquirrels, which roll a die again or change a result
 (`RollDiceEffect.doModifications`), are read from Java only: Forge's AI and random players never use them. With one such
 ability a player is asked for the dice right away, and picking none declines it.
@@ -257,6 +261,13 @@ entry that came from reading alone turned out to be wrong. Mistakes of Forge's A
 | Interplanar Tunnel and Pools of Becoming do not put what they find on the bottom of the planar deck. The cards that are not planes go to the top, and so do the four planes that were found and not chosen, in the opposite order of how they were found. Spatial Merging and Norn's Seedcore do put the rest on the bottom. `ChangeZoneEffect.changeHiddenOriginResolve` ends in `moveTo(destination, card, 0, ...)` for every zone but the library, the battlefield and exile, so `LibraryPosition$ -1` is not looked at. `DigUntilEffect` moves the found ones with `FoundLibraryPosition$` and puts them one by one on top | What the cards say goes on the bottom does: Interplanar Tunnel's rest in a random order, the four planes that were found and not chosen with it (its script only remembers the cards that are not planes, so these are moved by the engine), and the three cards of Pools of Becoming | Seed 97000, game 112 |
 | Mount Keralia deals no damage when it is walked away from: the trigger counts the pressure counters on the plane in the planar deck, a new card that has none. `Player.leaveCurrentPlane` runs `PlaneswalkedFrom`, and `GameAction.changeZone` makes a new `Card` for the planar deck, which `CardCounters.PRESSURE` of the host finds when the trigger resolves | It deals damage for the counters that it had (CR 603.10a: it looks back in time) | Seed 97000, games 157, 165 and 183; seed 97200, game 348; rec-p6200, games 7, 15 and 61 |
 | Norn's Seedcore planeswalks to every plane that it ever found, not only to the new one, and a plane that is face up already is turned up again by a new card whose owner controls it until the turn changes. Its script never clears what `DigUntil` remembers (`RememberFound$` without a `Cleanup`), and `Player.planeswalkTo` moves each card to the command zone once more. When this is copied for a test run, the next difference is who controls such a plane after a turn changes (Java's `Player.currentPlanes` keeps the old card for some of them and gives only that one to the next planar controller: The Bean stays with its owner in game 234, The Matrix of Time does not in game 261); the rule for which is not worked out, and the engine does not copy any of it | It planeswalks to the plane that it found now ("planeswalk to it") | Seed 97200, games 147 and 256; seed 97400, game 234 |
+
+## Scripts we put right
+
+`crates/rf-cards/src/corrections.rs` has the scripts of Forge's that leave out or get wrong something that their card
+says: a missing {T} in a cost, "activate only as a sorcery", a second keyword under the same name. They are corrected as
+they are loaded. `rf lockstep` loads them as Forge wrote them (`Library::load_as_written`), because that is what a recorded
+game was played with. `rf check` names each correction that Forge no longer needs, and it can go then.
 
 ## Suspected bugs in Java
 

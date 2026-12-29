@@ -84,3 +84,92 @@ T:Mode$ DiscardedAll | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ T
 SVar:TrigPutCounter:DB$ PutCounter | Defined$ Self | CounterType$ P1P1 | CounterNum$ X
 SVar:X:TriggerCount$Amount
 K:Cycling:2
+
+Name:Muraganda Petroglyphs
+ManaCost:3 G
+Types:Enchantment
+S:Mode$ Continuous | Affected$ Creature.NoAbilities | AddPower$ 2 | AddToughness$ 2
+
+Name:Willbender
+ManaCost:1 U
+Types:Creature Human Wizard
+PT:1/2
+K:Morph:1 U
+T:Mode$ TurnFaceUp | ValidCard$ Card.Self | Execute$ TrigChange | TriggerZones$ Battlefield
+SVar:TrigChange:DB$ ChangeTargets | Different$ True | TargetType$ SpellAbility.singleTarget | ValidTgts$ Card,Emblem | TgtPrompt$ Select target spell or ability with a single target
+
+Name:Clam-I-Am
+ManaCost:2 U
+Types:Creature Clamfolk
+PT:2/2
+S:Mode$ RollDiceReroll | ValidPlayer$ You | Sides$ 6 | ValidResult$ EQ3
+
+Name:Snickering Squirrel
+ManaCost:B
+Types:Creature Squirrel Advisor
+PT:1/1
+S:Mode$ RollDiceIncrement | Cost$ tapXType<1/Card.Self/CARDNAME> | CantDecrement$ True | ValidPlayer$ Player
+
+Name:Squirrel-Powered Scheme
+ManaCost:2 B
+Types:Enchantment
+S:Mode$ RollDiceIncrement | ValidPlayer$ You | ByAmount$ 2 | ModsLimitPerEvent$ 1 | Mandatory$ True | AsManyAsPossible$ True | CantDecrement$ True
+
+Name:Socketed Sprocketer
+ManaCost:U
+Types:Artifact Creature Cyborg Knight
+PT:1/1
+A:AB$ RollDice | Cost$ T | UnlessCost$ RemoveStoredRoll<Remove/6/Result/All> | UnlessPayer$ You | UnlessSwitched$ True | StoreResults$ True
+S:Mode$ RollDiceReplace | Cost$ RemoveStoredRoll<Remove/6/Result> | NewResult$ Result | ValidPlayer$ You
+A:AB$ Draw | Cost$ RemoveStoredRoll<Remove/6/Result/1/6>
+
+Name:Pippa, Duchess of Dice
+ManaCost:2 G
+Types:Legendary Creature Human Noble
+PT:2/2
+A:AB$ RollDice | Cost$ 2 G T | ResultSVar$ Result | SubAbility$ Token
+SVar:Token:DB$ Token | TokenAmount$ 1 | TokenScript$ g_x_x_die | TokenPower$ Result | TokenToughness$ Result | RememberTokens$ True | SubAbility$ StoreResult
+SVar:StoreResult:DB$ Pump | Defined$ Remembered | StoreDieResult$ Result | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+S:Mode$ RollDiceReroll | Cost$ 2 U tapXType<1/Card.Self+!isAbilitySick/CARDNAME> | ValidPlayer$ Player | NewRoller$ You
+
+Name:Die Token
+ManaCost:no cost
+Colors:green
+Types:Creature Die
+PT:*/*
+S:Mode$ Continuous | CharacteristicDefining$ True | SetPower$ X | SetToughness$ X
+A:ST$ Pump | Cost$ RemoveStoredRoll<Replace/6/Result> | StoreDieResult$ Result | Activator$ Player
+SVar:X:Count$StoredRollsSum
+
+Name:Serum Powder
+ManaCost:3
+Types:Artifact
+A:AB$ Mana | Cost$ T | Produced$ C
+
+Name:Open Look
+ManaCost:G
+Types:Sorcery
+A:SP$ Dig | DigNum$ 3 | ChangeNum$ 1 | ChangeValid$ Creature | ForceRevealToController$ True
+
+Name:Dice Reader
+ManaCost:2
+Types:Artifact
+T:Mode$ RolledDie | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigGain
+SVar:TrigGain:DB$ GainLife | Defined$ You | LifeAmount$ X
+SVar:X:TriggerCount$Result
+
+Name:Two Marks
+ManaCost:G
+Types:Sorcery
+A:SP$ Charm | Choices$ DBMarkOne,DBMarkOther | MinCharmNum$ 2 | CharmNum$ 2
+SVar:DBMarkOne:DB$ PutCounter | ValidTgts$ Creature | CounterType$ P1P1 | SpellDescription$ Mark a creature.
+SVar:DBMarkOther:DB$ PutCounter | ValidTgts$ Creature | CounterType$ P1P1 | SpellDescription$ Mark another creature.
+
+Name:Upside Down
+Types:Artifact
+A:AB$ ReverseTurnOrder | Cost$ T | SpellDescription$ Reverse the game's turn order.
+
+Name:Round of Drinks
+Types:Artifact
+A:AB$ Draw | Cost$ T | Defined$ Player | NumCards$ 1 | SpellDescription$ Each player draws a card.

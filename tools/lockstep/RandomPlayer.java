@@ -768,7 +768,8 @@ class RandomPlayer extends PlayerControllerAi {
         }
         SpellAbility sa = ability instanceof WrappedAbility w ? w.getWrappedAbility() : ability;
         // dividing again has to keep the same shares
-        if (!sa.usesTargeting() || sa.isDividedAsYouChoose() || chance(0.2)) {
+        // and nobody can leave it as it is where it says "change the target"
+        if (!sa.usesTargeting() || sa.isDividedAsYouChoose() || !sa.getTargetRestrictions().isMandatory() && chance(0.2)) {
             return null;
         }
         TargetChoices old = sa.getTargets();

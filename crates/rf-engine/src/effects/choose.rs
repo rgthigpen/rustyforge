@@ -47,6 +47,14 @@ struct ChooseCard {
     remember: bool,
     imprint: bool,
     forget: bool,
+    reveals: Option<Shown>,
+}
+
+/// When everyone sees which cards were chosen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shown {
+    AtOnce,
+    AfterAll,
 }
 
 /// Cards that are chosen one after the other, where each says which others can follow.
@@ -278,13 +286,12 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 None => Vec::new(),
             };
             let basics = r.get("EachBasicType").is_some();
-            // only decides when others get to see it
-            for key in ["Secretly", "Reveal", "RevealTitle"] {
-                r.get(key);
-            }
+            r.get("RevealTitle");
+            let secret = r.get("Secretly").is_some();
             Arc::new(ChooseCard {
                 who,
                 from,
+                reveals: r.get("Reveal").map(|_| if secret { Shown::AfterAll } else { Shown::AtOnce }),
                 of_all: r.get("AllCards").is_some(),
                 filter: r.get("Choices").map(|f| l.filter(f)).transpose()?,
                 defined: r.get("DefinedCards").map(|d| l.defined_with(d, aim.targets)).transpose()?,
@@ -656,6 +663,8 @@ impl Act for ChooseCard {
         };
         let least = self.min.as_ref().map_or(most, |n| g.amount(n, ctx, steps));
         let mut chosen: Vec<Target> = Vec::new();
+        let mut by = Vec::new();
+        let ids = |own: &[Target]| cards(own).iter().map(|o| o.id).collect::<Vec<_>>();
         for p in if most > 0 { choosers } else { Vec::new() } {
             let mut open = all.clone();
             if let Some(by) = &self.controlled_by {
@@ -707,7 +716,14 @@ impl Act for ChooseCard {
                 // Java keeps them in a `HashMap` by the number of the player
                 map.sort_by_key(|(q, _)| q.0);
             }
-            chosen.extend(own);
+            if self.reveals == Some(Shown::AtOnce) {
+                g.show_everyone(p, &ids(&own));
+            }
+            chosen.extend(own.iter().copied());
+            by.push((p, own));
+        }
+        if self.reveals == Some(Shown::AfterAll) {
+            by.iter().for_each(|(p, own)| g.show_everyone(*p, &ids(own)));
         }
         g.chosen_mut(ctx).cards = cards(&chosen);
         if most <= 0 {
@@ -1237,6 +1253,7 @@ impl Act for ChooseNumber {
                 if let Some(Target::Player(q)) = by.first() {
                     guessed = Some((*q, g.choose_number(io, *q, ctx.source.obj.id, open.clone())?));
                 }
+                g.piles_this_turn += 1;
             }
         }
         let Some(then) = &self.secretly else { return Ok(()) };

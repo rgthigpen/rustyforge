@@ -50,6 +50,8 @@ struct Pump {
     /// Where they have to be.
     zones: Vec<Zone>,
     remember: bool,
+    /// This result of a die is stored on them.
+    stores: Option<Amount>,
     at_end: Option<AtEnd>,
     /// The controller can also leave it.
     optional: bool,
@@ -190,6 +192,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         duration: l.duration(r)?,
         zones: zones?,
         remember: r.flag("RememberPumped")?,
+        stores: r.get("StoreDieResult").map(|n| l.amount(n)).transpose()?,
         at_end: at_end::lower(l, r)?,
         optional: {
             r.get("OptionQuestion");
@@ -237,6 +240,7 @@ impl Pump {
             && self.blocks.is_none()
             && self.zones[..] == [Zone::Battlefield]
             && !self.remember
+            && self.stores.is_none()
             && !self.optional
             && self.at_end.is_none()
             && self.duration != Duration::Perpetual;
@@ -372,6 +376,10 @@ impl Act for Pump {
         };
         if !meant.is_empty() {
             g.at_end(&self.at_end, &meant, ctx);
+        }
+        if let Some(n) = &self.stores {
+            let result = g.amount(n, ctx, steps);
+            affected.iter().for_each(|o| g.store_rolls(*o, &[result]));
         }
         if self.remember {
             g.remember(ctx, affected.into_iter().map(Target::Card));

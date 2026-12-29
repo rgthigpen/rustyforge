@@ -14,7 +14,7 @@ use crate::cost::is_plain;
 use crate::rules::{
     ANY_COLOR, Activated, Alt, Amount, COLORLESS_MANA, Change, Cmp, Condition, Cost, Count, Defined, Duration, Effect,
     Event, Extra, Filter, Kinds, KwSet, Like, ManaSpec, More, Op, Owners, Part, Pay, PriceChange, Produced, Prop,
-    SaBase, SaFilter, SaProp, SpecialFor, Spent, Tag, Times, Together, Valid, What, Zone,
+    SaBase, SaFilter, SaProp, SpecialFor, Spent, Stored, Tag, Times, Together, Valid, What, Zone,
 };
 use crate::tallies::Tally;
 
@@ -479,6 +479,20 @@ impl Lower<'_> {
                 sides: part.arg(1).and_then(|n| n.parse().ok()).ok_or_else(missing)?,
                 name: part.arg(2).ok_or_else(missing)?.to_owned(),
             },
+            // the first argument is what happens and not how many
+            CostKind::RemoveStoredRoll => {
+                let which = match (part.arg(0), part.arg(3), part.arg(4)) {
+                    (Some("Remove"), Some("All"), None) => Stored::All,
+                    (Some("Remove"), None | Some("1"), None) => Stored::One(None),
+                    (Some("Remove"), Some("1"), Some(n)) => Stored::One(Some(n.parse().map_err(|_| missing())?)),
+                    (Some("Replace"), None | Some("1"), None) => {
+                        Stored::Changed(part.arg(1).and_then(|n| n.parse().ok()).ok_or_else(missing)?)
+                    }
+                    _ => return Err(missing()),
+                };
+                let pay = Pay::StoredRoll { which, name: part.arg(2).ok_or_else(missing)?.to_owned() };
+                return Ok(Some(Part { pay, amount: Amount::Fixed(1), said: Default::default() }));
+            }
             CostKind::AddMana => {
                 let kind = Colors::from_name(&crate::lower::color_name(part.arg(1).unwrap_or_default()));
                 Pay::AddMana(kind.filter(|c| c.count() == 1).ok_or_else(missing)?.0.trailing_zeros() as usize)

@@ -9,13 +9,15 @@ use crate::annals::Used;
 use crate::chars::shares;
 use crate::cost::{Bill, Of, Owed, waits_for_targets};
 use crate::decide::{Agent, Choice, Paying, Question, Wanted};
+use crate::effects::chance::Rolled;
 use crate::events::Arrival;
 use crate::log::Kind;
 use crate::mana::{ManaUse, Plan, Spend};
 use crate::quirks::Quirk;
 use crate::replace::{Attempt, Doing, What as About};
 use crate::rules::{
-    Amount, Cost, CounterKind, Filter, Kw, Owners, Part, Pay, Phase, Prop, Shared, Static, Tag, Together, What, Zone,
+    Amount, Cost, CounterKind, Filter, Kw, Owners, Part, Pay, Phase, Prop, Shared, Static, Stored, Tag, Together, What,
+    Zone,
 };
 use crate::state::{
     AbilityKind, AbilityRef, CardId, Cause, Ctx, Game, Mana, Moved, Paid, PaidFor, PlayerId, Root, Snap, StackItem,
@@ -74,7 +76,7 @@ fn asks_type(f: &Filter) -> bool {
 }
 
 impl Game {
-    fn sick(&self, id: CardId) -> bool {
+    pub(crate) fn sick(&self, id: CardId) -> bool {
         let c = self.card(id);
         if !c.rules.is(CoreType::Creature) || c.settled || self.has(id, Kw::Haste) {
             return false;
@@ -169,6 +171,17 @@ impl Game {
             Pay::Energy => self.count_on(Target::Player(bill.payer), &crate::poison::energy()) >= n,
             Pay::Damage | Pay::Discard(What::Hand) | Pay::Reveal(_, What::Hand) => true,
             Pay::Mill => count <= payer.library.len(),
+            Pay::StoredRoll { which, .. } => {
+                let stored = &card.marks.rolls;
+                match which {
+                    Stored::All => true,
+                    Stored::One(None) => !stored.is_empty(),
+                    Stored::One(Some(n)) => stored.contains(n),
+                    Stored::Changed(sides) => {
+                        stored.iter().any(|n| self.can_change_die(bill.payer, *sides, Rolled::new(*n, card.controller)))
+                    }
+                }
+            }
             Pay::Draw(who) => self.alive().into_iter().any(|p| self.player_matches(who, p, bill.ctx)),
             Pay::GainLife(who, players) => {
                 let possible = self.alive().into_iter().filter(|p| self.player_matches(who, *p, bill.ctx));
@@ -967,6 +980,10 @@ impl Game {
             Pay::Roll { sides, name } => {
                 let rolls = self.roll_for(io, p, (n, *sides, 0), 0, false, false)?;
                 receipt.rolled.push((name.clone(), rolls.iter().sum()));
+            }
+            Pay::StoredRoll { which, name } => {
+                let Some(result) = self.pay_with_rolls(io, p, id, *which)? else { return Ok(false) };
+                receipt.rolled.push((name.clone(), result));
             }
             Pay::Flip => {
                 for _ in 0..n {

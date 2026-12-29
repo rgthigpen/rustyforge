@@ -128,6 +128,7 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             | "c_x_x_a_horror"
             | "u_3_3_illusion_villain"
             | "plaguebearer_of_nurgle" => "Phyrexian Golem Token",
+            "g_x_x_die" => "Die Token",
             "u_0_1_starfish" => "Starfish Token",
             "w_1_1_a_clown_robot" => "Clown Robot Token",
             "c_a_food_sac" => "Food Token",
@@ -248,6 +249,10 @@ impl Agent for Scripted {
         !JAVA_AI.with(Cell::get)
     }
 
+    fn die(&mut self, _: &Game, _: i32) -> Option<i32> {
+        DICE.with(|q| q.borrow_mut().pop_front())
+    }
+
     fn planar_die(&mut self, _: &Game, _: PlayerId) -> Option<usize> {
         PLANAR.with(|q| q.borrow_mut().pop_front())
     }
@@ -321,6 +326,16 @@ pub fn like_forge_ai() {
 thread_local! {
     /// Which sides the planar die shows next, 0 to 5. The planeswalker symbol is 0, the chaos symbol 1.
     pub static PLANAR: RefCell<VecDeque<usize>> = const { RefCell::new(VecDeque::new()) };
+}
+
+thread_local! {
+    static DICE: RefCell<VecDeque<i32>> = const { RefCell::new(VecDeque::new()) };
+}
+
+/// Makes the next dice show these numbers, one after the other.
+#[allow(dead_code)]
+pub fn dice(results: &[i32]) {
+    DICE.with(|q| *q.borrow_mut() = results.iter().copied().collect());
 }
 
 /// Makes the planar die show these sides, one after the other.

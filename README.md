@@ -1,7 +1,7 @@
 # RustyForge
 
 RustyForge is a Magic: The Gathering game for the desktop, written in Rust. You can play and test decks against the
-computer or with friends online. It plays 34,237 of the 34,493 cards in its card library.
+computer or with friends online. It plays 34,242 of the 34,493 cards in its card library.
 
 ## Game types
 

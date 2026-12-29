@@ -89,6 +89,12 @@ const COUNTERS_REMAIN: [&str; 2] = ["Skullbriar, the Walking Grave", "Me, the Im
 /// Somebody has priority here after that. With the result, as [`other_result`] has it.
 const ALREADY_OVER: &str = "Java's game was already over";
 
+/// The AI's own choice of targets never asks `StaticAbilityMustTarget`, and nothing looks at it afterwards.
+const NO_FLAGBEARER: &str = "it did not target a Flagbearer that it had to target";
+
+/// `PlayerControllerAi.chooseNewTargetsFor` always answers with nothing.
+const KEPT_TARGET: &str = "it kept a target that it had to change";
+
 const REFUSED: &str = "it chose nothing although it was told that it had to";
 
 /// For each player. Java: `Record.MAX_TURNS`.
@@ -471,6 +477,8 @@ impl Follower {
             g.drawn.set(drawn.filter_map(|r| Some((r.get(1).to_owned(), r.get(2).parse().ok()?))));
         } else if self.refused_the_only_one(g, start, &differences) {
             self.fail(format!("{AI_ODDITY}{REFUSED}"));
+        } else if (self.at..start).any(|i| self.passed_flagbearer(g, i)) {
+            self.fail(format!("{AI_ODDITY}{NO_FLAGBEARER}"));
         } else if self.assigned_less_than_nothing(start) {
             self.blame_for_damage(g);
             self.fail(format!("{AI_ODDITY}{NEGATIVE_DAMAGE}"));
@@ -1349,6 +1357,8 @@ impl Follower {
             out.push(format!(
                 "{AI_ODDITY}it targeted a card in an opponent's graveyard that the ability does not allow"
             ));
+        } else if java != here && self.passed_flagbearer_with(g, kind, s.ctx.you, &java) {
+            out.push(format!("{AI_ODDITY}{NO_FLAGBEARER}"));
         } else if java != here {
             out.push(format!("targets of {name}: Java {targets}, here {here:?}"));
         }
@@ -1475,6 +1485,10 @@ impl Follower {
                 };
                 let Some(i) = (self.at..self.until).find(wanted) else { return Some(Vec::new()) };
                 let targets = self.records[i].get(3).to_owned();
+                if targets == "-" && d.min > 0 {
+                    self.fail(format!("{AI_ODDITY}{KEPT_TARGET}"));
+                    return None;
+                }
                 let Some(target) = targets.split(',').nth(*chosen).and_then(|t| self.target(t)) else {
                     self.records[i].used = true;
                     return Some(Vec::new());
@@ -1721,6 +1735,8 @@ impl Follower {
                     self.fail(format!("{AI_ODDITY}it kept the target a mode had the last time"));
                 } else if wanted.is_none() && self.target_has_left(g, d, i) {
                     self.fail(format!("{AI_ODDITY}it kept a target from before that has left its zone"));
+                } else if wanted.is_none() && self.passed_flagbearer(g, i) {
+                    self.fail(format!("{AI_ODDITY}{NO_FLAGBEARER}"));
                 }
                 wanted
             }
@@ -1890,6 +1906,8 @@ impl Follower {
                 }
                 number(share)
             }
+            // only a person can do that in Forge
+            Question::May(text) if text == rf_engine::decide::SERUM_POWDER => yes_no(false),
             Question::May(text) => {
                 // `PlayEffect` first asks which card to play, and Forge's AI can choose none of them. Then nothing asks
                 // whether to play it (Quicksilver Sea, seed 97000, game 25)
@@ -2163,7 +2181,8 @@ impl Follower {
                     .or_else(|| Some((0..d.min).collect())),
                 Paying::Exert => self.paid_with(d, "Exerted"),
                 Paying::GainControl => {
-                    self.paid_with(d, "ControlGainedCards").filter(|a| !a.is_empty()).or_else(|| self.gained(d))
+                    let paid = self.paid_with(d, "ControlGainedCards").filter(|a| !a.is_empty());
+                    paid.or_else(|| self.gained(d))
                 }
                 Paying::Forage => {
                     let for_mana = self.paid_with.iter().find(|(card, _)| Some(*card) == d.source);
@@ -3411,6 +3430,22 @@ impl Follower {
             })
     }
 
+    /// Whether what this line puts on the stack had to target a Flagbearer and does not.
+    fn passed_flagbearer(&self, g: &Game, i: usize) -> bool {
+        let r = &self.records[i];
+        let targets: Vec<_> = r.get(6).split([',', ';']).filter_map(|t| self.target(t.split('*').next()?)).collect();
+        r.kind() == "stack" && player(r.get(3)).is_some_and(|p| self.passed_flagbearer_with(g, r.get(1), p, &targets))
+    }
+
+    /// Whether these targets leave out every Flagbearer of the opponents.
+    fn passed_flagbearer_with(&self, g: &Game, kind: &str, by: PlayerId, targets: &[Target]) -> bool {
+        let bears = |id: CardId| g.card(id).rules.types.has_subtype("Flagbearer") && g.card(id).controller != by;
+        kind != "trigger"
+            && !targets.is_empty()
+            && g.battlefield.iter().any(|id| bears(*id))
+            && !targets.iter().any(|t| matches!(t, Target::Card(o) if bears(o.id)))
+    }
+
     /// Whether these differences are about a card for which Forge's AI chose nothing before this state, although it
     /// had to choose the only thing there was: `CloneAi.chooseSingleCard` with `AiChoiceLogic$ BestOppCtrl`. Nobody is
     /// asked about that here.
@@ -4221,6 +4256,13 @@ impl Agent for Seat {
             let java = f.java(source);
             if let Some(i) = f.find("attackcost", |r| Some(r.id(2)) == java) {
                 f.check_enlisted_land(i);
+            }
+            return;
+        }
+        if matches!(d.question, Question::NewTarget { chosen: 0, .. }) && d.min > 0 && !answer.is_empty() {
+            let java = d.source.and_then(|id| f.java(id));
+            if f.find("retarget", |r| Some(r.id(2)) == java && r.get(3) == "-").is_some() {
+                f.fail(format!("{AI_ODDITY}{KEPT_TARGET}"));
             }
             return;
         }
@@ -5061,7 +5103,7 @@ fn replay_all(res: &Path, folders: &[&str]) -> io::Result<Vec<Compared>> {
         files.extend(fs::read_dir(folder)?.filter_map(|e| Some(e.ok()?.path())).filter(|p| p.is_file()));
     }
     files.sort_by_key(|p| p.file_stem().and_then(|s| s.to_str()?.parse::<u32>().ok()));
-    let library = &Library::load(res)?;
+    let library = &Library::load_as_written(res)?;
     let threads = std::thread::available_parallelism().map_or(1, Into::into).min(files.len().div_ceil(50)).max(1);
     let next = AtomicUsize::new(0);
     let work = || -> io::Result<Vec<_>> {
@@ -5106,7 +5148,7 @@ pub fn exercised(res: &Path, what: Option<&str>, folders: &[&str]) -> io::Result
     let games = replay_all(res, folders)?;
     let seen: BTreeSet<&str> = games.iter().flat_map(|g| &g.cards).map(String::as_str).collect();
     let at_random: BTreeSet<&str> = games.iter().flat_map(|g| &g.at_random).map(String::as_str).collect();
-    let library = Library::load(res)?;
+    let library = Library::load_as_written(res)?;
     let playable: Vec<String> =
         library.cards.entries.iter().filter_map(|e| library.rules(e).ok()).map(|r| r.name).collect();
     let all = playable.len();
@@ -5143,7 +5185,7 @@ pub fn often_used(res: &Path, times: Option<usize>, folders: &[&str]) -> io::Res
         let cards = if times.is_some() { game.cards } else { game.commanders };
         cards.into_iter().for_each(|c| *games.entry(c).or_default() += 1);
     }
-    let library = Library::load(res)?;
+    let library = Library::load_as_written(res)?;
     let names = library.cards.entries.iter().filter_map(|e| library.rules(e).ok()).map(|r| r.name);
     let often = |n: &String| games.get(n).is_some_and(|had| *had >= times.unwrap_or(1));
     names.filter(often).for_each(|n| println!("{n}"));
@@ -5273,7 +5315,7 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
     println!("{} more match until Java made a card that cannot be played here yet", not_here.len());
     not_here.iter().filter(|_| verbose).for_each(|(name, why)| println!("  game {name}: {why}"));
     if let Some(known) = known {
-        let library = Library::load(res)?;
+        let library = Library::load_as_written(res)?;
         let known = fs::read_to_string(known)?;
         let known: BTreeSet<&str> = known.lines().collect();
         let playable = library.cards.entries.iter().filter_map(|e| library.rules(e).ok());

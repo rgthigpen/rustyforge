@@ -8,6 +8,7 @@
 //! - a reveal tells everybody, a look tells the player who looked;
 //! - shuffling a library makes all its cards unknown again, as nobody knows where they are.
 
+use crate::log::Kind;
 use crate::rules::Zone;
 use crate::state::{CardId, Game, PlayerId};
 
@@ -64,6 +65,16 @@ impl Game {
     pub(crate) fn reveal_cards(&mut self, ids: &[CardId]) {
         for id in ids {
             self.card_mut(*id).known = ALL;
+        }
+    }
+
+    /// Everyone is shown these cards of a hand or a library, which the log says. Java: `GameAction.reveal`.
+    pub(crate) fn show_everyone(&mut self, p: PlayerId, ids: &[CardId]) {
+        for id in ids {
+            if matches!(self.card(*id).zone, Zone::Hand | Zone::Library) {
+                self.reveal_cards(&[*id]);
+                self.note(Kind::Other, |s| s.player(p).verb("reveals").t(" ").real(*id));
+            }
         }
     }
 

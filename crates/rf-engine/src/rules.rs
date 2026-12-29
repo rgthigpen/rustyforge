@@ -1902,12 +1902,29 @@ pub enum Pay {
         sides: i32,
         name: String,
     },
+    /// Something is done to the results of dice that are stored on the source, and what comes of it is written down
+    /// under this name. Java: `CostRemoveStoredRoll`.
+    StoredRoll {
+        which: Stored,
+        name: String,
+    },
     /// Add mana of this kind.
     AddMana(usize),
     /// Half of the payer's life, rounded up.
     HalfLife,
     /// The payer gets counters.
     PlayerCounters(CounterKind),
+}
+
+/// What a cost does to results that are stored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stored {
+    /// All of them go.
+    All,
+    /// One goes, which has to be this one if it says so.
+    One(Option<i32>),
+    /// One of a die with so many sides is rolled again or changed with something that does that to dice.
+    Changed(i32),
 }
 
 impl Pay {
@@ -1935,7 +1952,7 @@ impl Pay {
             Self::AddMana(_) | Self::Choose(_) => 5,
             Self::PutCounters(..) | Self::PlayerCounters(_) => 6,
             Self::Flip => 22,
-            Self::Roll { .. } => 5,
+            Self::Roll { .. } | Self::StoredRoll { .. } => 5,
             Self::HalfLife | Self::Life | Self::Energy => 7,
             Self::Damage | Self::Counters(..) | Self::AnyCounters(..) | Self::GainControl(_) => 8,
             Self::ChooseColor => 8,

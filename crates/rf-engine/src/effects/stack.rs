@@ -420,7 +420,9 @@ impl Game {
                     }
                 }
                 // with nothing else to aim at, it keeps its targets
-                if let Some((targets, shares)) = self.choose_targets(io, you, &effect, &spec, &ctx, &steps[..i])? {
+                if let Some((targets, shares)) =
+                    self.choose_targets(io, you, &effect, &spec, &ctx, (&steps[..i], &[]))?
+                {
                     steps[i].controllers = self.controllers(&targets);
                     (steps[i].targets, steps[i].shares) = (targets, shares);
                 }

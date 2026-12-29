@@ -180,6 +180,14 @@ impl Act for ChangeTargets {
     }
 }
 
+/// Puts what is resolving on top of the stack, where it still is. Who does that takes it off again.
+fn put_back(g: &mut Game) -> bool {
+    let resolving = g.resolving_item.as_deref().cloned();
+    let there = resolving.is_some();
+    g.stack.extend(resolving);
+    there
+}
+
 fn can_target(g: &Game, item: &StackItem, part: usize, t: Target, others: &[Target]) -> bool {
     let spec = item.steps[part].effect.target.as_ref();
     spec.is_some_and(|spec| g.is_legal(t, spec, &item.ctx, &item.steps[..part], others))
@@ -187,12 +195,10 @@ fn can_target(g: &Game, item: &StackItem, part: usize, t: Target, others: &[Targ
 
 /// What a part could target, in the order of Java's `TargetRestrictions.getAllCandidates` and then of
 /// `ChangeTargetsEffect`: the players as they sit and not the active one first, then cards, then the stack from the
-/// top. The ability that is resolving is one of them, as it is still there in Java. A spell comes with the stack,
+/// top. What is resolving is one of them, as it is still there (CR 608.2n). A spell comes with the stack,
 /// but its card can be among the cards as well, which makes it twice as likely.
 fn open_targets(g: &mut Game, spec: &TargetSpec, item: &StackItem, part: usize) -> Vec<Target> {
-    let resolving = g.resolving_item.as_deref().filter(|i| i.spell.is_none()).cloned();
-    let there = resolving.is_some();
-    g.stack.extend(resolving);
+    let there = put_back(g);
     let legal = g.legal_targets(spec, &item.ctx, &item.steps[..part]);
     let stacked: Vec<_> = g.stack.iter().rev().map(|i| i.as_target(g)).filter(|t| legal.contains(t)).collect();
     if there {
@@ -233,6 +239,7 @@ fn choose_new(
     while new.len() < targets.len() {
         let mut open = open_targets(g, spec, &item, part);
         let mut listed = Vec::new();
+        let there = put_back(g);
         open.retain(|t| {
             // only chance makes a difference between a spell and its card
             if listed.contains(t) {
@@ -245,6 +252,9 @@ fn choose_new(
             }
             allowed && !new.contains(t) && can_target(g, &item, part, *t, &new)
         });
+        if there {
+            g.stack.pop();
+        }
         let choices = open.iter().map(|t| g.as_choice(*t)).collect();
         let least = usize::from((different || !new.is_empty()) && !open.is_empty());
         let question = Question::NewTarget { old: g.target_name(targets[new.len()]), chosen: new.len() };

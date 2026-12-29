@@ -954,7 +954,12 @@
         words.append(questionLine(a.question));
         const box = el("div", "dice");
         for (const c of cs) {
-          const b = el("button", "die" + (ui.picks.includes(c.i) ? " on" : ""), null, String(c.n));
+          // the planar die has faces and no numbers
+          const b = el("button", "die" + (ui.picks.includes(c.i) ? " on" : ""), null, c.n == null ? "" : String(c.n));
+          if (c.n == null) {
+            b.insertAdjacentHTML("beforeend", window.Skin.die(c.text));
+            b.setAttribute("aria-label", c.text);
+          }
           b.setAttribute("aria-pressed", String(ui.picks.includes(c.i)));
           b.onclick = () => togglePick(a, c);
           box.append(b);

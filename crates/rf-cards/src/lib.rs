@@ -8,6 +8,7 @@ mod macros;
 
 pub mod ability;
 pub mod compile;
+mod corrections;
 pub mod cost;
 pub mod db;
 pub mod editions;

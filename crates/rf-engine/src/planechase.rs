@@ -450,9 +450,10 @@ impl Game {
         }
         let Some(mut result) = results.first().copied() else { return Ok(PlanarDie::Blank) };
         // it can be rolled again like any other die
-        for by in self.turn_order_from(p) {
-            self.modify_dice(io, by, p, true, &mut Faces::Planar(&mut result))?;
-        }
+        let (mut roller, order) = (p, self.turn_order_from(p));
+        self.modify_dice(io, &order, &mut Faces::Planar(&mut result, &mut roller))?;
+        // who has rolled it last is the one who rolled it, but chaos is still about whoever began
+        let (first, p) = (p, roller);
         let mut event = Attempt::about_player(p, What::PlanarResult(result));
         if self.replace(io, &mut event)? == Some(Outcome::Updated)
             && let What::PlanarResult(d) = event.what
@@ -474,7 +475,7 @@ impl Game {
         let cause = Cause { player: Some(p), die: Some(die), ..Cause::default() }.with(Key::Player, [Thing::Player(p)]);
         self.happen_watched(TriggerType::RolledDieOnce, cause);
         if result == PlanarDie::Chaos {
-            self.chaos_ensues(p, None);
+            self.chaos_ensues(first, None);
         }
         Ok(result)
     }

@@ -90,6 +90,8 @@ struct Repeat {
 struct Generic {
     /// Only the one who chooses knows what. Only for the log.
     secret: bool,
+    /// It is a guess, which some cards count.
+    guess: bool,
     who: Defined,
     /// What each does and says, and when it can be chosen.
     choices: Vec<(Arc<Effect>, String, Vec<Condition>)>,
@@ -231,7 +233,6 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             r.get("ShowChoice");
             r.get("ShowCurrentCard");
             let secret = r.get("Secretly").is_some();
-            r.get("Guess");
             let who = match r.get("Defined") {
                 Some(d) => {
                     aim.mark();
@@ -247,6 +248,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             });
             Arc::new(Generic {
                 secret,
+                guess: r.get("Guess").is_some(),
                 who,
                 choices: choices.collect::<Lowered<_>>()?,
                 fallback: nested("FallbackAbility")?,
@@ -269,6 +271,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
 pub(crate) fn either(who: Defined, choices: Vec<(Arc<Effect>, String)>, fallback: Arc<Effect>) -> Arc<dyn Act> {
     Arc::new(Generic {
         secret: false,
+        guess: false,
         offered: None,
         sets_mode: false,
         who,
@@ -318,7 +321,8 @@ impl Game {
     pub(crate) fn in_turn_order(&self, mut players: Vec<PlayerId>, first: Option<PlayerId>) -> Vec<PlayerId> {
         let n = self.players.len();
         let first = usize::from(first.unwrap_or(self.active).0);
-        players.sort_by_key(|p| (usize::from(p.0) + n - first) % n);
+        let after = |p: &PlayerId| (usize::from(p.0) + n - first) % n;
+        players.sort_by_key(|p| if self.goes_right() { (n - after(p)) % n } else { after(p) });
         players
     }
 
@@ -626,7 +630,9 @@ impl Act for Generic {
                 }
             }
             Ok(())
-        })
+        })?;
+        g.piles_this_turn += i32::from(self.guess);
+        Ok(())
     }
 }
 

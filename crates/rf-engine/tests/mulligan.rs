@@ -167,3 +167,24 @@ fn the_cards_that_still_go_to_the_bottom() {
     assert_eq!(Vancouver.bottom_if_kept(3, false), 0);
     assert_eq!(Original.bottom_if_kept(1, false), 0);
 }
+
+#[test]
+fn a_serum_powder_exchanges_the_hand() {
+    // every card is one, so it is asked about before each question about a mulligan
+    for (answers, exiled) in [(&["no", "no"][..], 0), (&["yes", "no", "no"], 7), (&["yes", "yes", "no", "no"], 14)] {
+        let mut p = Position::new();
+        let one = vec![common::rules("Serum Powder"); 40];
+        p.game =
+            Game::new(common::library(&[]), vec![("me".to_owned(), one.clone()), ("you".to_owned(), one)], 1, true);
+        p.game.mulligan = Mulligan::London;
+        p.from_start = true;
+        p.moves(ME, answers);
+        p.moves(YOU, &["no", "no"]);
+        p.run(1);
+        let log = p.log();
+        assert_eq!(p.game.player(ME).exile.len(), exiled, "{log}");
+        assert_eq!(log.matches("me exiles their hand with Serum Powder").count() * 7, exiled, "{log}");
+        assert!(log.contains("me keeps 7"), "{log}");
+        assert_eq!(takes(&log, "me"), 0, "{log}");
+    }
+}

@@ -1,10 +1,12 @@
 //! Loads every script in a folder.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::{fs, io, thread};
 
 use crate::compile::{Card, compile};
+use crate::corrections;
 use crate::editions::{self, Edition, Printed};
 use crate::script::{Diagnostic, RawCard, RawFace};
 use crate::types::TypeLists;
@@ -93,10 +95,32 @@ pub fn pack(res: &Path, folder: &str) -> io::Result<String> {
     Ok(out)
 }
 
+/// The files whose correction ([`corrections`]) no longer fits what Forge has.
+pub fn outdated_corrections(res: &Path) -> io::Result<Vec<&'static str>> {
+    let mut paths = Vec::new();
+    for folder in ["cardsfolder", "tokenscripts"] {
+        collect(&res.join(folder), &mut paths)?;
+    }
+    let text = |file: &str| {
+        let path = paths.iter().find(|p| p.file_stem().is_some_and(|s| s == file))?;
+        fs::read_to_string(path).ok()
+    };
+    Ok(corrections::outdated(text))
+}
+
 impl CardDb {
     /// Loads `folder` (`cardsfolder` or `tokenscripts`) using the type lists in `res`. If there is a `<folder>.pack`
     /// ([`pack`]), the scripts are read from it instead.
     pub fn load(res: &Path, folder: &str) -> io::Result<Self> {
+        Self::read(res, folder, true)
+    }
+
+    /// The same with the mistakes that Forge's scripts have, which [`corrections`] puts right: to compare with Forge.
+    pub fn load_as_written(res: &Path, folder: &str) -> io::Result<Self> {
+        Self::read(res, folder, false)
+    }
+
+    fn read(res: &Path, folder: &str, correct: bool) -> io::Result<Self> {
         let editions = editions(res)?;
         let mut types = fs::read_to_string(res.join("lists/TypeLists.txt"))? + "\n";
         editions.iter().for_each(|e| types.push_str(&e.types));
@@ -118,16 +142,13 @@ impl CardDb {
         };
         scripts.sort_by(|a, b| a.0.cmp(&b.0));
 
-        let raws = parallel(&scripts, |(_, text)| {
-            let owned;
+        let raws = parallel(&scripts, |(path, text)| {
             let text = match text {
-                Text::File(path) => {
-                    owned = fs::read_to_string(path)?;
-                    &owned
-                }
-                Text::Packed(text) => *text,
+                Text::File(path) => Cow::Owned(fs::read_to_string(path)?),
+                Text::Packed(text) => Cow::Borrowed(*text),
             };
-            Ok::<_, io::Error>(RawCard::parse(text))
+            let text = if correct { corrections::correct(path, text) } else { text };
+            Ok::<_, io::Error>(RawCard::parse(&text))
         });
         let raws = raws.into_iter().collect::<io::Result<Vec<_>>>()?;
 

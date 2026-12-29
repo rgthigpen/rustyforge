@@ -918,7 +918,8 @@ impl Game {
             let given = listed.named.iter().find(has);
             // what it got for good is still there
             let now = &self.card(id).rules.named;
-            let own = now.iter().chain(&self.card(id).printed.named);
+            // and so is its own, if it is face down now
+            let own = now.iter().chain(&self.card(id).printed.named).chain(&self.card(id).whole.named);
             let given = given.filter(|n| !own.clone().any(|own| own.name == n.name));
             if let Some(n) = given.cloned() {
                 let gain = crate::rules::Gained { named: vec![n], ..Default::default() };
@@ -972,7 +973,7 @@ impl Game {
         // taking away every effect that follows
         let modal = spell.as_ref().is_some_and(|e| matches!(e.op, Op::Charm { .. }));
         for (_, effect, _) in spliced.iter().filter(|_| !modal) {
-            if !self.add_steps(io, p, effect, &ctx, &mut steps)? {
+            if !self.add_steps(io, p, effect, &ctx, &mut steps, &[])? {
                 return Ok(false);
             }
         }
@@ -1607,8 +1608,12 @@ impl Game {
         effect: &Arc<Effect>,
         ctx: &Ctx,
     ) -> Result<Option<Vec<Step>>, Stop> {
+        // nobody chooses a target for one part if another one has none
+        if !self.has_targets(effect, ctx) {
+            return Ok(None);
+        }
         let mut steps = Vec::new();
-        let chosen = self.add_steps(io, p, effect, ctx, &mut steps)?;
+        let chosen = self.add_steps(io, p, effect, ctx, &mut steps, &[])?;
         Ok((chosen && self.targets_what_it_must(&steps, ctx)).then_some(steps))
     }
 
@@ -1646,11 +1651,13 @@ impl Game {
         effect: &Arc<Effect>,
         ctx: &Ctx,
         steps: &mut Vec<Step>,
+        // what comes after all of this
+        later: &[&Arc<Effect>],
     ) -> Result<bool, Stop> {
         let mut next = Some(effect);
         while let Some(e) = next {
             let (targets, shares) = match &e.target {
-                Some(spec) => match self.choose_targets(io, p, e, spec, ctx, steps)? {
+                Some(spec) => match self.choose_targets(io, p, e, spec, ctx, (steps, later))? {
                     Some(chosen) => chosen,
                     None => return Ok(false),
                 },
@@ -1711,8 +1718,10 @@ impl Game {
                 // modes happen in printed order
                 picked.sort_unstable();
                 let ctx = &Ctx { mode_chooser: chooser.or(ctx.mode_chooser), ..ctx.clone() };
-                for i in picked {
-                    if !self.add_steps(io, p, &open[i].0, ctx, steps)? {
+                for (n, i) in picked.iter().enumerate() {
+                    let modes = picked[n + 1..].iter().map(|i| &open[*i].0);
+                    let later: Vec<_> = modes.chain(&e.next).chain(later.iter().copied()).collect();
+                    if !self.add_steps(io, p, &open[*i].0, ctx, steps, &later)? {
                         return Ok(false);
                     }
                 }
@@ -1738,7 +1747,8 @@ impl Game {
         effect: &Effect,
         spec: &TargetSpec,
         ctx: &Ctx,
-        steps: &[Step],
+        // the parts of the spell before this one, and what comes after it and what follows it
+        (steps, later): (&[Step], &[&Arc<Effect>]),
     ) -> Result<Option<Aimed>, Stop> {
         let p = match &spec.chooser {
             None => p,
@@ -1766,12 +1776,16 @@ impl Game {
         if legal.len() < min || max < min {
             return Ok(None);
         }
-        // with one target in all there is no other way to target what has to be
-        let only = max == 1 && steps.iter().all(|s| s.effect.target.is_none());
-        let last = std::iter::successors(effect.next.as_ref(), |e| e.next.as_ref()).all(|e| e.target.is_none());
-        for f in self.must_target(ctx).into_iter().filter(|_| only && last) {
+        // Java: `StaticAbilityMustTarget.filterMustTargetCards`. If neither an earlier part of the spell has such a target
+        // nor a later one can have it, there is no other way to target what has to be
+        for f in self.must_target(ctx).into_iter().filter(|_| max == 1 && spec.chooser.is_none()) {
             let is = |t: &Target| matches!(t, Target::Card(o) if self.on_battlefield(*o) && self.matches(&f, &self.snap(o.id), ctx));
-            if legal.iter().any(is) {
+            let rest = effect.next.iter().chain(later.iter().copied()).flat_map(|e| e.chain());
+            let needed = |spec: &&TargetSpec| spec.chooser.is_none() && self.amount(&spec.min, ctx, steps) > 0;
+            let mut rest = rest.filter_map(|e| e.target.as_ref()).filter(needed);
+            let elsewhere = steps.iter().flat_map(|s| &s.targets).any(is)
+                || rest.any(|spec| self.legal_targets(spec, ctx, steps).iter().any(is));
+            if !elsewhere && legal.iter().any(is) {
                 legal.retain(is);
             }
         }

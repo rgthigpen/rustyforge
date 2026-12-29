@@ -935,6 +935,8 @@ pub fn choose(g: &Game, d: &Decision, mem: &mut Memory) -> Option<Vec<usize>> {
             vec![0]
         }
         Question::Gift => Vec::new(),
+        // a hand that it would not keep is exchanged for another one of the same size
+        Question::May(text) if text == rf_engine::decide::SERUM_POWDER => mulligan(g, d, *mem.slot(me)),
         Question::May(text) => vec![may(g, d, text)],
         Question::PayUnless { text, paid, .. } => vec![pay_unless(g, d, text, *paid)],
         Question::PayAttack(_) => vec![0],
