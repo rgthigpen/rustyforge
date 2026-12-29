@@ -2731,3 +2731,25 @@ fn a_spell_is_only_offered_with_targets_for_all_of_it() {
         assert_eq!(can(&p, purge), able, "it leaves the graveyard before it has a target");
     }
 }
+
+/// Somebody sacrifices what an opponent owns. In that player's graveyard it is theirs again, and they come after: they
+/// can't sacrifice it a second time.
+#[test]
+fn nobody_sacrifices_what_an_earlier_player_sacrificed() {
+    let mut p = Position::new();
+    p.field(ME, &["Island"; 4]);
+    p.field(ME, &["Rankle, Master of Pranks", "Mikaeus, the Unhallowed", "Tergrid, God of Fright"]);
+    let mummy = p.field(YOU, &["Disposal Mummy"])[0];
+    let bear = p.field(YOU, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Control Magic"]);
+    p.moves(ME, &["cast Control Magic", "Disposal Mummy", "attack Rankle, Master of Pranks"]);
+    p.moves(ME, &["Each player sacrifices a creature.", "Disposal Mummy", "yes"]);
+    p.run(1);
+    let log = p.log();
+    assert_eq!(log.matches("sacrifices Disposal Mummy").count(), 1, "{log}");
+    assert_eq!(log.matches("sacrifices Grizzly Bears").count(), 1, "{log}");
+    // undying returns it to its owner, and Tergrid takes what the opponent sacrificed
+    let has = |id| (p.zone(id), p.game.card(id).controller, p.game.card(id).counters(&CounterKind::P1P1));
+    assert_eq!(has(mummy), (Zone::Battlefield, YOU, 1), "{log}");
+    assert_eq!(has(bear), (Zone::Battlefield, ME, 0), "{log}");
+}

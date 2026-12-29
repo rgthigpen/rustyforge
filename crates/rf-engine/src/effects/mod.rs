@@ -806,10 +806,13 @@ impl Game {
             }
             Op::Sacrifice { who, filter, amount: n } => {
                 let n = count(self, n);
-                // nobody can sacrifice what arrived because of an earlier player's sacrifice
+                // nobody can sacrifice what arrived because of an earlier player's sacrifice, nor what that player
+                // sacrificed: in the graveyard it is its owner's again
                 let before = self.find(Zone::Battlefield, filter, ctx);
                 for p in self.defined_players(who, ctx, steps) {
-                    let mut own: Vec<_> = before.iter().copied().filter(|id| self.card(*id).controller == p).collect();
+                    let there =
+                        |id: &CardId| self.card(*id).zone == Zone::Battlefield && self.card(*id).controller == p;
+                    let mut own: Vec<_> = before.iter().copied().filter(there).collect();
                     own.retain(|id| !self.cant_sacrifice(*id, None));
                     let n = n.min(own.len());
                     let choices = own.into_iter().map(Choice::Card).collect();
