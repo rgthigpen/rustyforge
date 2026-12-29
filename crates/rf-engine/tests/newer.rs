@@ -4,7 +4,14 @@
 #[allow(dead_code)]
 mod common;
 
-use common::{ME, Position, YOU, library};
+use std::path::PathBuf;
+
+use common::{ME, Position, YOU};
+use rf_cards::compile::compile;
+use rf_cards::db::{CardDb, Entry};
+use rf_cards::script::RawCard;
+use rf_cards::types::TypeLists;
+use rf_engine::library::Library;
 use rf_engine::rules::{CounterKind, Zone};
 use rf_engine::state::CardId;
 
@@ -36,7 +43,7 @@ fn bala_gives_schooling_to_the_other_creatures() {
     p.run(1);
     assert_eq!(counters(&p, bears), 1, "{}", p.log());
     assert_eq!(counters(&p, bala), 0, "{}", p.log());
-    assert_eq!(named(&p, "fish"), 1, "{}", p.log());
+    assert_eq!(named(&p, "dinosaur cat"), 1, "{}", p.log());
 }
 
 #[test]
@@ -170,10 +177,14 @@ fn a_centaur_rolls_the_picked_results_again() {
     assert_eq!(p.log().matches(" rolls ").count(), 2, "{}", p.log());
 }
 
+/// A line that cannot be read is not there, so the card must not be played without it.
 #[test]
-fn cards_that_ask_for_more_of_a_dice_ability_are_refused() {
-    let cards = library(&[]);
-    for name in ["Clam-I-Am", "Snickering Squirrel", "Socketed Sprocketer", "Pippa, Duchess of Dice"] {
-        assert!(cards.find(name).is_err(), "{name}");
-    }
+fn a_card_with_an_unknown_static_ability_is_refused() {
+    let (raw, problems) = RawCard::parse("Name:Muddle\nTypes:Enchantment\nS:Mode$ Muddles | ValidPlayer$ You");
+    let types = TypeLists::default();
+    let (card, more) = compile(&raw, &types, |_| None);
+    let problems = [problems, more].concat();
+    let entry = Entry { path: PathBuf::new(), raw, card, problems, printed: Default::default() };
+    let cards = Library::of(CardDb::of(vec![entry], types), Default::default());
+    assert!(cards.find("Muddle").is_err());
 }

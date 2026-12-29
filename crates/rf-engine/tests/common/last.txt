@@ -1670,24 +1670,16 @@ A:SP$ ChangeZone | Origin$ Library | Destination$ Battlefield | ChangeType$ Land
 Name:Night Shift of the Living Dead
 ManaCost:3 B
 Types:Enchantment
-K:After you roll a die, you may pay 1 life. If you do, increase or decrease the result by 1. Do this only once each turn.
-T:Mode$ TurnBegin | Execute$ ResetTurnCount | Static$ True
-SVar:ResetTurnCount:DB$ StoreSVar | SVar$ ModsThisTurn | Type$ Number | Expression$ 0
-T:Mode$ RolledDie | TriggerZones$ Battlefield | Execute$ TrigToken | ValidPlayer$ You | ValidResult$ EQ6 | TriggerDescription$ Whenever you roll a 6, create a 2/2 black Zombie Employee creature token.
+T:Mode$ RolledDie | TriggerZones$ Battlefield | Execute$ TrigToken | ValidPlayer$ You | ValidResult$ EQ6
 SVar:TrigToken:DB$ Token | TokenScript$ b_2_2_zombie_employee
-SVar:RollModificationsLimit:1
-SVar:ModsThisTurn:Number$0
-SVar:RollModifyCost:PayLife<1>
+S:Mode$ RollDiceIncrement | ModsLimit$ 1 | Cost$ PayLife<1> | ValidPlayer$ You
 
 Name:Xenosquirrels
 ManaCost:1 B
 Types:Creature Alien Squirrel
 PT:0/0
 K:etbCounter:P1P1:2
-K:After you roll a die, you may remove a +1/+1 counter from Xenosquirrels. If you do, increase or decrease the result by 1.
-SVar:RollModifyCost:SubCounter<1/P1P1>
-SVar:RollModificationsLimit:None
-SVar:ModsThisTurn:Number$0
+S:Mode$ RollDiceIncrement | Cost$ SubCounter<1/P1P1> | ValidPlayer$ You
 
 Name:Miss Highwater
 ManaCost:2 B B
@@ -1841,15 +1833,9 @@ Name:Monitor Monitor
 ManaCost:2 U U
 Types:Creature Human Employee
 PT:2/5
-# The reroll effect does not work with planar dice currently
-T:Mode$ ChangesZone | ValidCard$ Card.Self | Origin$ Any | Destination$ Battlefield | Execute$ TrigOpenAttraction | TriggerDescription$ When CARDNAME enters the battlefield, open an Attraction.
+T:Mode$ ChangesZone | ValidCard$ Card.Self | Origin$ Any | Destination$ Battlefield | Execute$ TrigOpenAttraction
 SVar:TrigOpenAttraction:DB$ OpenAttraction
-T:Mode$ TurnBegin | Execute$ ResetTurnCount | Static$ True
-SVar:ResetTurnCount:DB$ StoreSVar | SVar$ ModsThisTurn | Type$ Number | Expression$ 0
-K:Once each turn, you may pay {1} to reroll one or more dice you rolled.
-SVar:RollModificationsLimit:1
-SVar:ModsThisTurn:Number$0
-SVar:RollRerollCost:1
+S:Mode$ RollDiceReroll | ModsLimit$ 1 | Cost$ 1 | ValidPlayer$ You | OneOrMore$ True
 
 Name:Arboria
 ManaCost:2 G G
