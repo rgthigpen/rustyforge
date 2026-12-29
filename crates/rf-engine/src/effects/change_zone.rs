@@ -1230,6 +1230,8 @@ impl Search {
             {
                 g.player_mut(p).reigns.push(Reign { by, combat: false, begun: true, for_good: false });
             }
+            // whoever searches a library sees what is in it before they choose
+            g.look_at(decider, &open);
             // only searches of one's own library count
             g.past_mut(p).searches += i32::from(decider == p);
             // Java: `ChangeZoneEffect.handleCastWhileSearching`. What was cast cannot be found
