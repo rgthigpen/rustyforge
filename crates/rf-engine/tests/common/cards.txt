@@ -1725,3 +1725,52 @@ K:Flying
 R:Event$ LifeReduced | ValidPlayer$ Opponent | PlayerTurn$ True | ReplaceWith$ LoseTwice | ActiveZones$ Battlefield | Description$ If an opponent would lose life during your turn, they lose twice that much life instead. (Damage causes loss of life.)
 SVar:LoseTwice:DB$ ReplaceEffect | VarName$ Amount | VarValue$ ReplaceCount$Amount/Twice
 Oracle:Flying\nIf an opponent would lose life during your turn, they lose twice that much life instead. (Damage causes loss of life.)
+
+Name:Solarion
+ManaCost:7
+Types:Artifact Creature Construct
+PT:0/0
+K:Sunburst
+A:AB$ MultiplyCounter | Cost$ T | Defined$ Self | CounterType$ P1P1 | SpellDescription$ Double the number of +1/+1 counters on CARDNAME.
+SVar:NoZeroToughnessAI:True
+SVar:NeedsToPlayVar:Z GE1
+SVar:Z:Count$UniqueManaColorsProduced.ByUntappedSources
+DeckHas:Ability$Counters
+DeckHints:Ability$Proliferate
+Oracle:Sunburst (This enters with a +1/+1 counter on it for each color of mana spent to cast it.)\n{T}: Double the number of +1/+1 counters on Solarion.
+
+Name:Vorel of the Hull Clade
+ManaCost:1 G U
+Types:Legendary Creature Human Merfolk
+PT:1/4
+A:AB$ MultiplyCounter | Cost$ G U T | ValidTgts$ Artifact,Creature,Land | TgtPrompt$ Select target artifact, creature, or land | StackDescription$ SpellDescription | SpellDescription$ Double the number of each kind of counter on target artifact, creature, or land.
+DeckHints:Ability$Counters
+Oracle:{G}{U}, {T}: Double the number of each kind of counter on target artifact, creature, or land.
+
+Name:Mikey & Leo, Chaos & Order
+ManaCost:GW GW
+Types:Legendary Creature Mutant Ninja Turtle
+PT:2/2
+T:Mode$ CounterAdded | ValidCard$ Creature.YouCtrl | ValidSource$ You | TriggerZones$ Battlefield | Execute$ TrigDraw | ActivationLimit$ 1 | TriggerDescription$ Whenever you put a counter on a creature you control, draw a card. This ability triggers only once each turn.
+SVar:TrigDraw:DB$ Draw
+Oracle:Whenever you put a counter on a creature you control, draw a card. This ability triggers only once each turn.
+
+Name:Shang-Chi and the Ten Rings
+ManaCost:1 W U
+Types:Legendary Creature Human Warrior Hero
+PT:2/2
+K:First Strike
+T:Mode$ Drawn | ValidCard$ Card.YouCtrl | TriggerZones$ Battlefield | Execute$ TrigPutCounter | TriggerDescription$ Whenever you draw a card, put a +1/+1 counter on NICKNAME.
+SVar:TrigPutCounter:DB$ PutCounter | Defined$ Self | CounterType$ P1P1 | CounterNum$ 1
+T:Mode$ CounterAdded | ValidCard$ Card.Self | TriggerZones$ Battlefield | CounterType$ P1P1 | CounterAmount$ EQ10 | Execute$ TrigDraw | TriggerDescription$ When the tenth +1/+1 counter is put on NICKNAME, you draw five cards and gain 5 life.
+SVar:TrigDraw:DB$ Draw | NumCards$ 5 | SubAbility$ DBGainLife
+SVar:DBGainLife:DB$ GainLife | Defined$ You | LifeAmount$ 5
+Oracle:First strike\nWhenever you draw a card, put a +1/+1 counter on Shang-Chi.\nWhen the tenth +1/+1 counter is put on Shang-Chi, you draw five cards and gain 5 life.
+
+Name:Vampire Hexmage
+ManaCost:B B
+Types:Creature Vampire Shaman
+PT:2/1
+K:First Strike
+A:AB$ RemoveCounter | Cost$ Sac<1/CARDNAME> | ValidTgts$ Permanent | CounterType$ All | CounterNum$ All | SpellDescription$ Remove all counters from target permanent.
+Oracle:First strike\nSacrifice Vampire Hexmage: Remove all counters from target permanent.
