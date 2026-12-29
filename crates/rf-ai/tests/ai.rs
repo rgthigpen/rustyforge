@@ -350,3 +350,17 @@ fn plays_a_land_even_when_mana_is_worth_nothing() {
     p.game.resume(&mut agents, until).expect("played");
     assert_eq!(p.zone(land), Zone::Battlefield, "{}", p.log());
 }
+
+/// Anyone can start to change the result of a die that lies there. The AI never wants to, and must not begin again and
+/// again.
+#[test]
+fn leaves_the_dice_as_they_are() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest", "Forest", "Forest", "Island", "Island", "Island"]);
+    p.field(ME, &["Pippa, Duchess of Dice", "Snickering Squirrel"]);
+    p.field(YOU, &["Snickering Squirrel"]);
+    common::dice(&[4, 3, 5, 2, 6]);
+    let picked = play(&mut p, 6);
+    assert!(p.board(ME).contains(&"Die Token"), "{}", p.log());
+    assert!(picked.len() < 60, "{} choices: {picked:?}", picked.len());
+}
