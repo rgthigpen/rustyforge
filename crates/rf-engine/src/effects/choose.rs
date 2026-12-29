@@ -617,7 +617,7 @@ impl Game {
     fn all_cards(&self) -> Vec<CardId> {
         let zones = [Zone::Graveyard, Zone::Hand, Zone::Library, Zone::Battlefield, Zone::Exile, Zone::Command];
         let mut all = Vec::new();
-        for p in self.seats() {
+        for p in self.player_ids() {
             for zone in zones {
                 let of = |id: &CardId| {
                     let card = self.card(*id);

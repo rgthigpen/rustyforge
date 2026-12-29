@@ -39,6 +39,14 @@ fn the_first_plane_is_face_up_and_everybody_has_the_planar_die() {
     assert_eq!(p.zone(p.game.player(YOU).planar_deck[0]), Zone::PlanarDeck);
 }
 
+/// In a command zone the planar die comes first, then the planes. Java: `Zone.add`.
+#[test]
+fn the_die_is_in_front_of_the_planes() {
+    let (mut p, _, _) = table(&["Akoum", "Plain Plane"], &["Plain Plane"]);
+    p.run(1);
+    assert_eq!(command(&p, ME), ["Planar Dice", "Akoum"], "{}", p.log());
+}
+
 #[test]
 fn phenomena_on_top_of_the_deck_go_to_the_bottom_before_the_first_plane() {
     let (mut p, mine, _) = table(&["Chaotic Aether", "Interplanar Tunnel", "Akoum"], &[]);

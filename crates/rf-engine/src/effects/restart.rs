@@ -84,7 +84,6 @@ impl Game {
         self.cards = old.cards;
         self.battlefield = old.battlefield;
         self.phased = old.phased;
-        self.first_seat = old.first_seat;
         self.rng = old.rng;
         self.drawn = old.drawn;
         self.timestamp = old.timestamp;

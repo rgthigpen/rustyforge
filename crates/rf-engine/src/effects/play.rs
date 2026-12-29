@@ -361,23 +361,9 @@ impl Play {
         io: Io<'_, '_>,
         ctx: &Ctx,
         p: PlayerId,
-        cards: Vec<CardId>,
-        amount: Option<i32>,
-    ) -> Result<Vec<CardId>, Stop> {
-        Ok(self.attempt(g, io, ctx, p, cards, amount)?.0)
-    }
-
-    /// The same, and whether something could not be cast although somebody wanted to.
-    pub(super) fn attempt(
-        &self,
-        g: &mut Game,
-        io: Io<'_, '_>,
-        ctx: &Ctx,
-        p: PlayerId,
         mut cards: Vec<CardId>,
         amount: Option<i32>,
-    ) -> Result<(Vec<CardId>, bool), Stop> {
-        let mut failed = false;
+    ) -> Result<Vec<CardId>, Stop> {
         let source = Some(ctx.source.obj.id);
         let mut played = Vec::new();
         if self.spell.is_some() {
@@ -490,10 +476,9 @@ impl Play {
                 if was_down && !self.copy && g.show_face(id, Face::Original) {
                     g.refresh();
                 }
-                failed = true;
             }
         }
-        Ok((played, failed))
+        Ok(played)
     }
 
     /// Java: `AbilityUtils.getSpellsFromPlayEffect`.

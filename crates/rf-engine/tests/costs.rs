@@ -106,6 +106,18 @@ fn entwine_does_everything() {
     assert_eq!((p.zone(bear), p.life(YOU)), (Zone::Graveyard, 17), "{}", p.log());
 }
 
+/// Entwined, every mode needs its targets (CR 601.2c). Java: `CharmEffect.makeChoices`.
+#[test]
+fn no_entwine_without_a_target_for_each_mode() {
+    let mut p = with(&["Mountain"; 5]);
+    p.hand(ME, &["Barbed Lightning"]);
+    p.run(1);
+    let offered = p.offered.borrow();
+    let can = |what: &str| offered.iter().any(|(_, m)| m == what);
+    // with a player to target it can be cast, and with no creature around not with entwine
+    assert!(can("cast Barbed Lightning") && !can("cast Barbed Lightning with Entwine"), "{offered:?}");
+}
+
 #[test]
 fn prices_change() {
     // two artifacts make Frogmite cost {2}

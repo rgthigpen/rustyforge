@@ -663,6 +663,32 @@ fn opponents_have_to_target_a_flagbearer() {
     }
 }
 
+/// The requirement is on the spell as a whole: a part that cannot target a Flagbearer does not make up for one that can.
+/// Whoever chooses the Wurm has to choose the Flagbearer instead.
+#[test]
+fn one_part_of_a_spell_has_to_target_the_flagbearer() {
+    let mut p = with_lands();
+    p.field(ME, &["Grizzly Bears"]);
+    p.field(YOU, &["Standard Bearer", "Craw Wurm"]);
+    p.hand(ME, &["Prey Upon"]);
+    p.moves(ME, &["cast Prey Upon", "Grizzly Bears", "Craw Wurm"]);
+    p.run(1);
+    assert!(!p.board(YOU).contains(&"Standard Bearer"), "{}", p.log());
+    assert!(p.board(ME).contains(&"Grizzly Bears"), "{}", p.log());
+}
+
+/// A part that needs no target and got none does not count (CR 601.2c).
+#[test]
+fn up_to_one_may_be_nothing_beside_a_flagbearer() {
+    let mut p = with_lands();
+    p.field(YOU, &["Standard Bearer"]);
+    p.hand(ME, &["Spare Shot"]);
+    p.moves(ME, &["cast Spare Shot", "nothing"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 21, "{}", p.log());
+    assert!(p.board(YOU).contains(&"Standard Bearer"), "{}", p.log());
+}
+
 // --- becoming attached and unattached ---
 
 #[test]

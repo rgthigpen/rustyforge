@@ -822,9 +822,12 @@ impl Game {
             if card.token && !copy && !matches!(to, Zone::Battlefield | Zone::Stack) {
                 continue;
             }
-            if let Some(list) = self.zone_list(card.owner, to) {
+            let owner = card.owner;
+            let place = (to == Zone::Command).then(|| self.command_place(part)).flatten();
+            if let Some(list) = self.zone_list(owner, to) {
                 match usize::try_from(how.position) {
                     Ok(at) if matches!(to, Zone::Library | Zone::PlanarDeck) => list.insert(at.min(list.len()), part),
+                    _ if place.is_some() => list.insert(place.unwrap_or_default(), part),
                     // commanders come before everything else there
                     _ if to == Zone::Command && !planar => list.insert(0, part),
                     _ => list.push(part),

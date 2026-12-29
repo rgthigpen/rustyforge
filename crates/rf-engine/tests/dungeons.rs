@@ -267,6 +267,15 @@ fn only_creatures_without_abilities_count_as_such() {
     assert_eq!((power(field[1]), power(field[2])), (4, 1));
 }
 
+/// An activated ability is one, also if it only costs mana. Java: `Card.hasNoAbilities`.
+#[test]
+fn an_ability_that_costs_only_mana_is_one() {
+    let mut p = with_lands();
+    let field = p.field(ME, &["Plain Pride", "Flame Spirit"]);
+    p.run(1);
+    assert_eq!(p.game.card(field[1]).now.power, 2);
+}
+
 /// Java: `Trigger.meetsRequirementsOnTriggeredObjects`.
 #[test]
 fn increment_compares_the_mana_with_power_and_toughness() {
