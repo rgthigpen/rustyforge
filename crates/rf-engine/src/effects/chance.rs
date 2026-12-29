@@ -307,7 +307,8 @@ impl Game {
         able
     }
 
-    /// `by` uses what changes dice for as long as they want to. Java: `RollDiceEffect.doModifications`.
+    /// `by` uses what changes dice for as long as they want to. Java: `RollDiceEffect.doModifications`, which asks
+    /// again without end if somebody does not pay after all. Here that card is left out from then on.
     pub(crate) fn modify_dice(
         &mut self,
         io: Io<'_, '_>,
@@ -316,8 +317,10 @@ impl Game {
         reroll: bool,
         faces: &mut Faces<'_>,
     ) -> Result<(), Stop> {
+        let mut unpaid = Vec::new();
         loop {
             let mut able = self.roll_mods(by, roller, reroll);
+            able.retain(|(id, _)| !unpaid.contains(id));
             if able.is_empty() {
                 return Ok(());
             }
@@ -340,6 +343,7 @@ impl Game {
                 let ctx = self.ctx(id);
                 let bill = Bill { ctx: &ctx, payer: by, of: Of::Effect, steps: None };
                 if self.pay(io, cost, &bill, None)?.is_none() {
+                    unpaid.push(id);
                     continue;
                 }
             }
