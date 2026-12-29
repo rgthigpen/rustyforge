@@ -1,0 +1,113 @@
+# Tests every pull request; both jobs must pass before it can be merged (a ruleset of the repository says so).
+#
+# What a pull request brings is somebody else's code, so it runs with nothing worth taking: `pull_request` and never
+# `pull_request_target`, no secrets, and a token that can only read. The long tests, whole matches and drafts online,
+# are left to the release (release.yml), which runs everything.
+name: Pull request
+
+on:
+  pull_request:
+  # by hand, to try the checks themselves
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# a new push to a pull request ends the run of the one before
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # the same as in release.yml
+  RUST: 1.100.1
+
+jobs:
+  engine:
+    name: Engine and AI
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - &code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - &commit
+        name: The commit of Forge that the cards come from
+        id: forge
+        run: echo "commit=$(tr -d '[:space:]' < crates/rf-app/FORGE_COMMIT)" >> "$GITHUB_OUTPUT"
+
+      # the scripts must arrive as they are, line endings and all
+      - &endings
+        name: No line ending conversion
+        run: git config --global core.autocrlf false
+
+      - &cards
+        name: Forge's res folder, and nothing else of Forge
+        uses: actions/checkout@v4
+        with:
+          repository: Card-Forge/forge
+          ref: ${{ steps.forge.outputs.commit }}
+          path: forge
+          sparse-checkout: /forge-gui/res/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - &rust
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: ${{ env.RUST }}
+          components: rustfmt, clippy
+
+      # what the last release built of the libraries; nothing is saved from here
+      - &cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: cards
+          save-if: false
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Tests
+        run: cargo test --no-fail-fast
+        env:
+          FORGE_RES: ${{ github.workspace }}/forge/forge-gui/res
+
+  app:
+    name: App
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - *code
+      - *commit
+      - *endings
+      - *cards
+      - *rust
+      - *cache
+
+      - name: Clippy
+        run: cargo clippy -p rf-app -p rf-net --no-default-features --all-targets -- -D warnings
+
+      # every file of tests but the long ones, so that a new file is run without being named here
+      - name: Tests
+        run: |
+          long=" commander_draft event_online online room_matches saved side tour "
+          tests=()
+          for file in crates/rf-app/tests/*.rs; do
+            name=$(basename "$file" .rs)
+            [[ $long == *" $name "* ]] || tests+=(--test "$name")
+          done
+          cargo test -p rf-app --no-default-features --no-fail-fast --lib "${tests[@]}"
+          cargo test -p rf-net --no-fail-fast
+        env:
+          FORGE_RES: ${{ github.workspace }}/forge/forge-gui/res
+          # a few games are enough to see that nothing hidden is sent; the release plays more
+          LEAK_GAMES: 4
+          LEAK_CAREFUL: 2
+          LEAK_WATCHED: 4
