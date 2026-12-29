@@ -1,5 +1,6 @@
 //! Counters on permanents and players, what they do by themselves, and who notices them.
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, LazyLock};
 
 use rf_cards::compile::compile;
@@ -15,15 +16,19 @@ use crate::log::Kind;
 use crate::lower::{activated, simple};
 use crate::replace::{self, Attempt, Occasion, Outcome, Replacement};
 use crate::rules::{
-    AbilityChange, Activated, Alternative, Amount, Base, CardRules, Cost, CounterKind, Defined, Event, Filter, Gained,
-    Kinds, KwSet, Like, Losing, Op, Produced, Prop, Valid, Zone,
+    AbilityChange, Activated, Alternative, Amount, Base, CardRules, Cmp, Cost, CounterKind, Defined, Event, Filter,
+    Gained, Kinds, KwSet, Like, Losing, Op, Produced, Prop, Valid, Zone,
 };
 use crate::state::{CardId, Cause, Ctx, Game, PlayerId, Snap, Step, Target};
 use crate::turn::Stop;
-use crate::watched::{Flag, Key, Thing};
+use crate::watched::{Flag, Key, Test, Thing};
 
 /// Counters to be put on something, as one effect hands them out.
 pub(crate) type Puts = Vec<(Target, CounterKind, i32)>;
+
+/// As many counters of a kind as anything can have. Whoever doubles them every turn gets there, and what is worked out
+/// from them still has to fit in a number.
+const MOST: i32 = 1_000_000_000;
 
 /// What a kind of counter makes of what it is on, apart from its size. Java: `Card.createCounterStatic`.
 fn effects_of(kind: &CounterKind, n: i32) -> Vec<What> {
@@ -133,7 +138,7 @@ impl Act for LoseShield {
 
 fn change(counters: &mut Vec<(CounterKind, i32)>, kind: &CounterKind, n: i32) {
     match counters.iter_mut().find(|(k, _)| k == kind) {
-        Some((_, have)) => *have += n,
+        Some((_, have)) => *have = have.saturating_add(n),
         None => counters.push((kind.clone(), n)),
     }
     counters.retain(|(_, n)| *n > 0);
@@ -167,8 +172,8 @@ impl Game {
     /// Puts counters on a card without anything noticing.
     pub(crate) fn raise_counters(&mut self, id: CardId, kind: &CounterKind, n: i32) {
         // this also takes them away
-        let room = self.most_counters(id, kind).map(|most| most - self.card(id).counters(kind));
-        let n = room.filter(|_| n > 0).map_or(n, |room| n.min(room.max(0)));
+        let room = self.most_counters(id, kind).map_or(MOST, |most| most.min(MOST)) - self.card(id).counters(kind);
+        let n = if n > 0 { n.min(room.max(0)) } else { n };
         if n == 0 {
             return;
         }
@@ -241,8 +246,11 @@ impl Game {
                 && let replace::What::Counters { list, .. } = event.what
             {
                 let capped = list.into_iter().map(|(kind, n)| {
-                    let n = most.map_or(n, |most| n.min(most - self.count_on(t, &kind)));
-                    (t, kind, n)
+                    let has = self.count_on(t, &kind);
+                    if n > MOST - has {
+                        self.java_mistake("so many counters that their number becomes negative");
+                    }
+                    (t, kind, n.min(most.map_or(MOST, |most| most.min(MOST)) - has))
                 });
                 together.extend(capped.filter(|(.., n)| *n > 0).collect::<Vec<_>>());
             }
@@ -321,13 +329,7 @@ impl Game {
                 .with(key, g.as_thing(t))
                 .with(Key::Source, [Thing::Player(by)])
         };
-        // one event for each counter, but only if an ability looks for them: there can be millions of counters
-        if self.anything_triggers(|e| *e == Event::Watched(TriggerType::CounterAdded)) {
-            for i in 1..=n {
-                let one = cause(self, now - n + i);
-                self.happen(Happened::Watched(TriggerType::CounterAdded), one);
-            }
-        }
+        self.each_counter(TriggerType::CounterAdded, kind, n, |i| now - n + 1 + i, cause);
         let first = match t {
             Target::Card(o) => {
                 let snap = self.snap(o.id);
@@ -341,6 +343,52 @@ impl Game {
         };
         let once = cause(self, n).flag(Flag::FirstTime, first);
         self.happen_watched(TriggerType::CounterAddedOnce, once);
+    }
+
+    /// Says for each of `n` counters that it was put on or taken off, one after the other. `amount` is how many there
+    /// are after each.
+    ///
+    /// Java does so for every one (`Card.addCounterInternal`). But there can be millions, and nearly all abilities that
+    /// look for this want another kind (a Saga its lore counters), or one number, or trigger only once each turn. So
+    /// only those counters are told of that some ability could care about.
+    fn each_counter(
+        &mut self,
+        mode: TriggerType,
+        kind: &CounterKind,
+        n: i32,
+        amount: impl Fn(i32) -> i32,
+        cause: impl Fn(&Self, i32) -> Cause,
+    ) {
+        let event = Event::Watched(mode);
+        if !self.anything_triggers(|e| *e == event) {
+            return;
+        }
+        let there = self.cards.iter().flat_map(|c| &c.rules.triggers).chain(self.delayed.iter().map(|d| &d.trigger));
+        let gone = self.departed.iter().flat_map(|s| &s.rules.triggers);
+        let gone = gone.chain(self.lost_triggers.iter().map(|(_, t)| t));
+        let (mut every, mut heard) = (false, BTreeSet::new());
+        for t in there.chain(gone).filter(|t| t.event == event) {
+            if t.tests.iter().any(|test| matches!(test, Test::Counter(k) if k != kind)) {
+                continue;
+            }
+            let exact = t.tests.iter().find_map(|test| match test {
+                Test::Amount(Cmp::Eq, n) => Some(*n),
+                _ => None,
+            });
+            match (exact, t.per_turn) {
+                // the numbers go up or down by one
+                (Some(m), _) => {
+                    heard.extend(Some((m - amount(0)) * (amount(1) - amount(0))).filter(|i| (0..n).contains(i)))
+                }
+                (None, Some(most)) => heard.extend(0..n.min(i32::try_from(most).unwrap_or(n))),
+                (None, None) => every = true,
+            }
+        }
+        let which: Box<dyn Iterator<Item = i32>> = if every { Box::new(0..n) } else { Box::new(heard.into_iter()) };
+        for i in which {
+            let one = cause(self, amount(i));
+            self.happen(Happened::Watched(mode), one);
+        }
     }
 
     /// Takes off as many as there are and says how many that were.
@@ -361,10 +409,7 @@ impl Game {
                 .with(Key::Card, g.as_thing(t))
                 .with(Key::Player, by.map(Thing::Player))
         };
-        for left in (had - n..had).rev() {
-            let one = cause(self, left);
-            self.happen_watched(TriggerType::CounterRemoved, one);
-        }
+        self.each_counter(TriggerType::CounterRemoved, kind, n, |i| had - 1 - i, cause);
         // whatever took the last one
         if suspended && !self.is_suspended(id) {
             self.play_suspended(id);
