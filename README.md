@@ -65,6 +65,8 @@ cargo run --profile checked -- stress 10000        # random decks, checking the 
 tools/check.sh                                     # everything, before a change goes in
 ```
 
+Every pull request is tested on GitHub (`.github/workflows/pull-request.yml`) and has to pass before it is merged.
+
 [docs/PORTING.md](docs/PORTING.md) explains how cards are added and how the recorded games are made and checked.
 [docs/RELEASING.md](docs/RELEASING.md) explains how a release is made.
 
