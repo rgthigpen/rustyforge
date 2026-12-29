@@ -8,7 +8,7 @@ use std::sync::Arc;
 use rf_cards::{CoreType, TriggerType};
 
 use crate::decide::{Choice, Question, Wanted};
-use crate::effects::Io;
+use crate::effects::{Faces, Io};
 use crate::events::Arrival;
 use crate::log::Kind;
 use crate::replace::{Attempt, Outcome, What};
@@ -413,34 +413,32 @@ impl Game {
 
     /// Java: `PlanarDice.roll`.
     pub(crate) fn roll_planar(&mut self, io: Io<'_, '_>, p: PlayerId) -> Result<PlanarDie, Stop> {
-        let (mut rolls, mut ignore) = (1, 0);
-        let mut event = Attempt::about_player(p, What::PlanarRoll { rolls, ignore });
+        let (mut rolls, mut chosen) = (1, Vec::new());
+        let mut event = Attempt::about_player(p, What::PlanarRoll { rolls, chosen: Vec::new() });
         if self.replace(io, &mut event)? == Some(Outcome::Updated)
-            && let What::PlanarRoll { rolls: r, ignore: i } = event.what
+            && let What::PlanarRoll { rolls: r, chosen: c } = event.what
         {
-            (rolls, ignore) = (r, i);
+            (rolls, chosen) = (r, c);
         }
-        let mut results = Vec::new();
-        for _ in 0..rolls {
-            let i = self.planar_roll_number(io, p);
-            self.player_mut(p).rolls += 1;
-            results.push(match i {
-                0 => PlanarDie::Planeswalk,
-                1 => PlanarDie::Chaos,
-                _ => PlanarDie::Blank,
-            });
-        }
-        for _ in 0..ignore {
-            if results.len() < 2 {
-                break;
+        let mut results: Vec<_> = (0..rolls).map(|_| self.planar_side(io, p)).collect();
+        // whoever a replacement effect names leaves some of them out
+        for (chooser, n) in chosen {
+            for _ in 0..n {
+                if results.len() < 2 {
+                    break;
+                }
+                let choices = results.iter().map(|d| Choice::Text(d.name().to_owned())).collect();
+                let question = Question::Choose(Wanted::Name);
+                let words = Some("Ignore which planar die roll?".to_owned());
+                let picked = self.ask_about(io, chooser, question, None, choices, 1, 1, words)?;
+                results.remove(picked.first().copied().unwrap_or(0));
             }
-            let choices = results.iter().map(|d| Choice::Text(d.name().to_owned())).collect();
-            let question = Question::Choose(Wanted::Name);
-            let words = Some("Ignore which planar die roll?".to_owned());
-            let picked = self.ask_about(io, p, question, None, choices, 1, 1, words)?;
-            results.remove(picked.first().copied().unwrap_or(0));
         }
         let Some(mut result) = results.first().copied() else { return Ok(PlanarDie::Blank) };
+        // it can be rolled again like any other die
+        for by in self.turn_order_from(p) {
+            self.modify_dice(io, by, p, true, &mut Faces::Planar(&mut result))?;
+        }
         let mut event = Attempt::about_player(p, What::PlanarResult(result));
         if self.replace(io, &mut event)? == Some(Outcome::Updated)
             && let What::PlanarResult(d) = event.what
@@ -454,13 +452,10 @@ impl Game {
         let cause = Cause { player: Some(p), amount: result.number(), ..Cause::default() }
             .with(Key::Player, [Thing::Player(p)]);
         self.happen_watched(TriggerType::PlanarDice, cause);
-        // the planar die is also a die with six sides, which nothing says anything about
-        for _ in 0..rolls {
-            let die = Die { sides: 6, ..Die::default() };
-            let cause =
-                Cause { player: Some(p), die: Some(die), ..Cause::default() }.with(Key::Player, [Thing::Player(p)]);
-            self.happen_watched(TriggerType::RolledDie, cause);
-        }
+        // the planar die is also a die with six sides, which nothing says anything about. One, however many were rolled
+        let die = Die { sides: 6, ..Die::default() };
+        let cause = Cause { player: Some(p), die: Some(die), ..Cause::default() }.with(Key::Player, [Thing::Player(p)]);
+        self.happen_watched(TriggerType::RolledDie, cause);
         let die = Die { sides: 6, ..Die::default() };
         let cause = Cause { player: Some(p), die: Some(die), ..Cause::default() }.with(Key::Player, [Thing::Player(p)]);
         self.happen_watched(TriggerType::RolledDieOnce, cause);
@@ -468,6 +463,17 @@ impl Game {
             self.chaos_ensues(p, None);
         }
         Ok(result)
+    }
+
+    /// One roll of the planar die. Java: `PlanarDice.rollAction`.
+    pub(crate) fn planar_side(&mut self, io: Io<'_, '_>, p: PlayerId) -> PlanarDie {
+        let i = self.planar_roll_number(io, p);
+        self.player_mut(p).rolls += 1;
+        match i {
+            0 => PlanarDie::Planeswalk,
+            1 => PlanarDie::Chaos,
+            _ => PlanarDie::Blank,
+        }
     }
 
     /// Which of the six sides came up, 0 to 5.

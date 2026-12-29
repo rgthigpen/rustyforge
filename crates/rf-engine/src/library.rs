@@ -8,6 +8,7 @@ use std::sync::{Arc, RwLock};
 
 use rf_cards::compile::{Face, compile};
 use rf_cards::db::{CardDb, Entry};
+use rf_cards::script::Code;
 
 use crate::lower::{CARD, Missing, lower};
 use crate::rules::CardRules;
@@ -117,7 +118,15 @@ impl Shelf {
 
     /// The rules of a card, or everything that is missing to play it.
     pub fn rules(&self, entry: &Entry) -> Result<CardRules, Vec<Missing>> {
-        let mut rules = lower(&entry.card, &self.types, &|name| self.token(name))?;
+        // a line that could not be read is not there, so the card would be played without it. Java passes over
+        // repeated parameters and lines of a kind it does not know as well
+        let lost = entry.problems.iter().filter(|p| !matches!(p.code, Code::DuplicateParam | Code::UnknownLine));
+        let lost: Vec<_> = lost.map(|p| format!("script {:?} {}", p.code, p.detail)).collect();
+        let lowered = lower(&entry.card, &self.types, &|name| self.token(name));
+        if !lost.is_empty() {
+            return Err(lost.into_iter().chain(lowered.err().into_iter().flatten()).collect());
+        }
+        let mut rules = lowered?;
         for face in &mut rules.faces {
             Arc::make_mut(face).printed = entry.printed.clone();
         }

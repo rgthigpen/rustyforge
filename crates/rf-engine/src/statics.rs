@@ -29,9 +29,24 @@ pub struct Law {
     pub ignore: Option<Box<(Cost, Option<Filter>)>>,
 }
 
+/// An ability that lets somebody roll dice again, or change a result by one. Java:
+/// `StaticAbilityRollDiceMod`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RollMod {
+    pub reroll: bool,
+    /// Whose dice.
+    pub players: Option<Filter>,
+    pub cost: Option<Cost>,
+    /// How often in a turn.
+    pub limit: Option<i32>,
+    /// One or more dice at once, and not only one.
+    pub many: bool,
+}
+
 /// Filters that are left out match everything.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Rule {
+    RollMod(Box<RollMod>),
     CantAttack {
         card: Option<Filter>,
         whom: Option<Filter>,
@@ -442,6 +457,13 @@ impl Lower<'_> {
                     unless_nearest: r.get("DefenderNotNearestToYouInChosenDirection").is_some(),
                 }],
                 M::CantBlock => vec![Rule::CantBlock(filter("ValidCard")?)],
+                M::RollDiceReroll | M::RollDiceIncrement => vec![Rule::RollMod(Box::new(RollMod {
+                    reroll: *mode == M::RollDiceReroll,
+                    players: filter("ValidPlayer")?,
+                    cost: r.get("Cost").map(|c| self.extra(c)).transpose()?,
+                    limit: r.get("ModsLimit").map(|n| n.parse().map_err(|_| r.bad("ModsLimit", n))).transpose()?,
+                    many: r.get("OneOrMore").is_some(),
+                }))],
                 M::CantBlockBy => {
                     // these parts of a filter can be overruled by other abilities
                     let blocker = r.get("ValidBlocker").unwrap_or_default();
@@ -991,6 +1013,7 @@ impl Game {
     /// Whether a static ability stops `blocker` from blocking `attacker`.
     pub(crate) fn cant_block_by(&self, attacker: &Snap, blocker: &Snap) -> bool {
         attacker.now.kws.has(Kw::Unblockable)
+            || attacker.marks.diving
             || self.guarded_from_blocks(attacker, blocker)
             || self.any_law(None, |rule, ctx| match rule {
                 Rule::CantBlockBy { attacker: a, blocker: b, relative, blocker_relative, defender } => {

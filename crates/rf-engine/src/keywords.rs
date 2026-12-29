@@ -283,6 +283,10 @@ fn lines(keyword: Keyword, details: &str) -> Option<String> {
             &format!("{HITS_PLAYER} | IsPresent$ Card.Self+!IsRenowned"),
             &format!("DB$ PutCounter | Defined$ Self | CounterType$ P1P1 | CounterNum$ {n} | Renown$ True"),
         ),
+        K::Schooling => trigger(
+            "Mode$ SpellCast | ValidActivatingPlayer$ You | TriggerZones$ Battlefield",
+            "AB$ Token | Cost$ SubCounter<1/P1P1> | TokenScript$ u_1_1_fish",
+        ),
         K::Soulshift => trigger(
             &format!("{DIES} | OptionalDecider$ You | ValidCard$ Card.Self"),
             &format!("DB$ ChangeZone | Origin$ Graveyard | Destination$ Hand | ValidTgts$ Spirit.YouOwn+cmcLE{n}"),

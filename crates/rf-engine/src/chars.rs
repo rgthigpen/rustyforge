@@ -219,6 +219,7 @@ impl Game {
             Prop::Suspected => card.marks.suspected,
             Prop::Solved => card.marks.solved,
             Prop::Harnessed => card.marks.harnessed,
+            Prop::Diving => card.marks.diving,
             p @ (Prop::CrewedThisTurn | Prop::SaddledThisTurn | Prop::CrewedBySource) => self.rode(p, card, ctx),
             Prop::Remembered => self.remembers(ctx, Target::Card(card.obj)),
             Prop::ChosenPlayer | Prop::Seat(_) => false,
@@ -787,7 +788,6 @@ impl Game {
             }
             Count::IgnoredRolls => match ctx.attempt.as_ref().map(|e| &e.what) {
                 Some(What::Roll(r)) => r.ignored,
-                Some(What::PlanarRoll { ignore, .. }) => *ignore,
                 _ => 0,
             },
             Count::Combats => i32::try_from(self.combats).unwrap_or(i32::MAX),

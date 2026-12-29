@@ -558,3 +558,25 @@ fn a_communal_deck_nobody_named_is_made_at_random_to_the_size_of_the_rule() {
     assert!(deck.len() >= 20 && phenomena <= 4, "{} cards, {phenomena} phenomena", deck.len());
     assert!(p.game.player(YOU).planar_deck.is_empty());
 }
+
+#[test]
+fn an_ichor_elixir_rolls_two_planar_dice_and_one_is_left_out() {
+    let (mut p, _, _) = table(&["Plain Plane"], &[]);
+    p.field(ME, &["Ichor Elixir"]);
+    planar_rolls(&[0, 1]);
+    p.moves(ME, &["main1", "use Planar Dice", "then Planeswalk"]);
+    p.run(1);
+    assert!(p.log().contains("the planar die: Chaos"), "{}", p.log());
+    assert_eq!(p.game.player(ME).rolls, 2, "{}", p.log());
+}
+
+#[test]
+fn a_monitor_monitor_rolls_the_planar_die_again() {
+    let (mut p, _, _) = table(&["Plain Plane"], &[]);
+    p.field(ME, &["Monitor Monitor", "Island"]);
+    planar_rolls(&[2, 1]);
+    p.moves(ME, &["main1", "use Planar Dice", "then Blank"]);
+    p.run(1);
+    assert!(p.log().contains("the planar die: Chaos"), "{}", p.log());
+    assert_eq!(p.game.player(ME).rolls, 2, "{}", p.log());
+}

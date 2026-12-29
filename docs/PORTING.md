@@ -202,12 +202,9 @@ What is not yet as in Java, and what it would take to see it.
 | Discord, Lord of Disharmony that is exiled to pay for the copy its effect lets somebody cast (Necrotic Fumes) is no longer imprinted, so the ability is not copied | The effect's static trigger that forgets Discord waits until the ability has resolved, and `OriginalHost.inZoneBattlefield` still finds the card that left, so the ability is copied, and the next effect imprints Discord in exile (seed 99300, game 8). Static triggers here run at once |
 | Thoughtsteal Sprites offers "Vendilion Clique" from its spellbook | Its script says "Vendillion Clique", which no card has. `DraftEffect` then throws a NullPointerException one time in five and the game stops. The user decided on 2026-12-17 not to copy a crash |
 
-Night Shift of the Living Dead and Xenosquirrels, which change a die after it was rolled, are played as their text
-says, and not as `RollDiceEffect.rollDiceForPlayer` does it. Two things there are different, both from reading only:
-whoever picked a die is asked again until they pay, so a game with Forge's AI never goes on, and a die that was changed
-is gone from the list that `SubsForEach`, `UseDifferenceBetweenRolls` and `StoreResults` use. Here a player is asked
-once for each of the cards, and the die stays. No recorded game can have these two cards.
-Monitor Monitor, which rolls dice again, has neither problem, but Forge's AI and random players never pay for it.
+Monitor Monitor, Night Shift of the Living Dead and Xenosquirrels, which roll a die again or change a result
+(`RollDiceEffect.doModifications`), are read from Java only: Forge's AI and random players never use them. With one such
+ability a player is asked for the dice right away, and picking none declines it.
 
 ## Booster draft and sealed
 

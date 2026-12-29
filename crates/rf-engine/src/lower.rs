@@ -1068,9 +1068,7 @@ impl<'a> Lower<'a> {
                 )
                 | (Some(ReplacementType::Scry | ReplacementType::Proliferate), "Num")
                 | (Some(ReplacementType::PayLife), "Amount") => count(Count::Replaced),
-                (Some(ReplacementType::RollDice | ReplacementType::RollPlanarDice), "Ignore") => {
-                    count(Count::IgnoredRolls)
-                }
+                (Some(ReplacementType::RollDice), "Ignore") => count(Count::IgnoredRolls),
                 _ => Err(missing()),
             },
             "TriggerRemembered" if self.recalls => match e.body.as_str() {
@@ -1476,10 +1474,15 @@ impl<'a> Lower<'a> {
                 return Err("filter about what was attached to it".to_owned());
             }
         }
-        // filters do not know which effect asks, so there can be only one with targets
+        // filters do not know which effect asks, so there can be only one with targets. The abilities of the card
+        // itself are used one at a time, so as long as nothing else has targets there is no doubt either
         let svars = self.face.svars.iter().filter_map(|(_, s)| if let SVar::Ability(a) = s { Some(a) } else { None });
-        let targeting = svars.chain(&self.face.abilities).filter(|a| a.params.contains("ValidTgts")).count();
-        if about == Defined::TargetedCards && targeting > 1 {
+        let targets = |a: &&rf_cards::ability::Ability| a.params.contains("ValidTgts");
+        let below = svars.filter(targets).count();
+        if about == Defined::TargetedCards
+            && below > 0
+            && below + self.face.abilities.iter().filter(targets).count() > 1
+        {
             return Err(format!("filter {name} with several targets"));
         }
         // alone it means just that card
@@ -1596,6 +1599,7 @@ impl<'a> Lower<'a> {
             "IsSuspected" => return yes(Prop::Suspected),
             "IsSolved" => return yes(Prop::Solved),
             "harnessed" => return yes(Prop::Harnessed),
+            "IsDiving" => return yes(Prop::Diving),
             "CrewedThisTurn" => return yes(Prop::CrewedThisTurn),
             "SaddledThisTurn" => return yes(Prop::SaddledThisTurn),
             "CrewedBySourceThisTurn" => return yes(Prop::CrewedBySource),
@@ -4230,15 +4234,6 @@ impl<'a> Lower<'a> {
             "While you're searching your library, you may cast CARDNAME from your library." => {
                 rules.cast_when_searching = true;
             }
-            // Java: `RollDiceEffect.getRerollCards`
-            "Once each turn, you may pay {1} to reroll one or more dice you rolled." => {
-                rules.rolls_again = Some(self.extra("1")?);
-            }
-            // Java: `RollDiceEffect.getIncrementCards`
-            "After you roll a die, you may pay 1 life. If you do, increase or decrease the result by 1. Do this only \
-             once each turn." => rules.changes_rolls = Some((self.extra("PayLife<1>")?, true)),
-            "After you roll a die, you may remove a +1/+1 counter from Xenosquirrels. If you do, increase or decrease \
-             the result by 1." => rules.changes_rolls = Some((self.extra("SubCounter<1/P1P1>")?, false)),
             "The number of loyalty counters on CARDNAME is equal to the number of Beebles you control." => {
                 rules.loyalty_is = Some(self.filter("Beeble.YouCtrl")?);
             }

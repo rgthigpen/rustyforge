@@ -1,5 +1,5 @@
 //! Creatures that crew, saddle or station something, and what a permanent can be besides: suspected,
-//! solved, harnessed. Java: `AlterAttributeEffect`, `MagicStack.add` and `StaticAbilityTapPowerValue`.
+//! solved, harnessed, diving. Java: `AlterAttributeEffect`, `MagicStack.add` and `StaticAbilityTapPowerValue`.
 
 use std::sync::{Arc, LazyLock};
 
@@ -40,6 +40,7 @@ pub enum Attribute {
     Suspected,
     Solved,
     Harnessed,
+    Diving,
 }
 
 /// What only triggers about these ask for.
@@ -188,6 +189,7 @@ impl Game {
                 }
             }
             Attribute::Harnessed => self.card_mut(id).marks.harnessed = on,
+            Attribute::Diving => self.card_mut(id).marks.diving = on,
             Attribute::Solved => self.card_mut(id).marks.solved = on,
         }
         if what == Attribute::Solved {

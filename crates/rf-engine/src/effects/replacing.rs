@@ -93,13 +93,11 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>) -> Lowered<Optio
             );
             Arc::new(match r.get("VarType").unwrap_or("amount") {
                 "amount" if fits => Change::Amount(l.amount(value)?),
-                "amount" if name == "Ignore" && matches!(event, T::RollDice | T::RollPlanarDice) => {
-                    Change::Ignored(l.amount(value)?)
-                }
+                "amount" if name == "Ignore" && event == T::RollDice => Change::Ignored(l.amount(value)?),
                 "PlanarDice" if name == "Result" && event == T::PlanarDiceResult => Change::PlanarResult(
                     crate::planechase::PlanarDie::named(value).ok_or_else(|| r.bad("VarValue", value))?,
                 ),
-                "Map" if name == "IgnoreChosen" && event == T::RollDice => {
+                "Map" if name == "IgnoreChosen" && matches!(event, T::RollDice | T::RollPlanarDice) => {
                     Change::Chosen(l.defined(r.need("VarKey")?)?, l.amount(value)?)
                 }
                 "CardSet" if name == "DicePTExchanges" && event == T::RollDice => Change::Swaps(l.defined(value)?),
@@ -147,10 +145,8 @@ impl Act for Change {
             }
             Self::Ignored(n) => {
                 let n = g.amount(n, ctx, steps);
-                match ctx.attempt.as_deref_mut() {
-                    Some(Attempt { what: What::Roll(r), .. }) => r.ignored = n,
-                    Some(Attempt { what: What::PlanarRoll { ignore, .. }, .. }) => *ignore = n,
-                    _ => {}
+                if let Some(Attempt { what: What::Roll(r), .. }) = ctx.attempt.as_deref_mut() {
+                    r.ignored = n;
                 }
             }
             Self::PlanarResult(die) => {
@@ -160,9 +156,14 @@ impl Act for Change {
             }
             Self::Chosen(who, n) => {
                 let (who, n) = (g.defined_players(who, ctx, steps), g.amount(n, ctx, steps));
-                if let Some(Attempt { what: What::Roll(r), .. }) = ctx.attempt.as_deref_mut() {
-                    r.chosen.retain(|(p, _)| !who.contains(p));
-                    r.chosen.extend(who.into_iter().map(|p| (p, n)));
+                let chosen = match ctx.attempt.as_deref_mut() {
+                    Some(Attempt { what: What::Roll(r), .. }) => Some(&mut r.chosen),
+                    Some(Attempt { what: What::PlanarRoll { chosen, .. }, .. }) => Some(chosen),
+                    _ => None,
+                };
+                if let Some(chosen) = chosen {
+                    chosen.retain(|(p, _)| !who.contains(p));
+                    chosen.extend(who.into_iter().map(|p| (p, n)));
                 }
             }
             Self::Swaps(card) => {

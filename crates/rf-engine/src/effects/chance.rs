@@ -10,10 +10,12 @@ use crate::cost::{Bill, Of};
 use crate::decide::{Choice, Question, Wanted};
 use crate::log::{Kind, said_rolls};
 use crate::lower::{Aim, Lower, Lowered, Reader};
+use crate::planechase::PlanarDie;
 use crate::quirks::Quirk;
 use crate::replace::{Attempt, Rolling, What};
 use crate::rules::{Amount, Defined, Effect, Op};
 use crate::state::{CardId, Cause, Ctx, Game, PlayerId, Step, Target};
+use crate::statics::{RollMod, Rule};
 use crate::turn::Stop;
 use crate::watched::{Die, Flag, Key, Spell, Thing};
 
@@ -72,6 +74,29 @@ struct Flip {
     named: Option<String>,
     /// One flip for each of these players, who are remembered while the effects happen.
     each: Option<Defined>,
+}
+
+/// A die as it was rolled and what it counts as. Java: `DieRollResult`.
+#[derive(Clone, Copy)]
+pub(crate) struct Rolled {
+    natural: i32,
+    value: i32,
+}
+
+/// What can be changed once it has been rolled.
+pub(crate) enum Faces<'a> {
+    /// So many sides.
+    Numbers(i32, &'a mut Vec<Rolled>),
+    Planar(&'a mut PlanarDie),
+}
+
+impl Faces<'_> {
+    fn choices(&self) -> Vec<Choice> {
+        match self {
+            Self::Numbers(_, dice) => dice.iter().map(|d| Choice::Number(d.value)).collect(),
+            Self::Planar(side) => vec![Choice::Text(side.name().to_owned())],
+        }
+    }
 }
 
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
@@ -180,9 +205,7 @@ impl Game {
         Ok(self.roll_dice(io, p, sizes, ignored, highest_only, visits)?.0)
     }
 
-    /// Like [`Game::roll_for`], and also the results as an effect that rolls them sees them. Java gives its
-    /// `SubsForEach`, `NoteDoubles`, `ChosenSVar`, `UseDifferenceBetweenRolls` and `StoreResults` the list from before
-    /// results were traded with a Vedalken Squirrel-Whacker, and its total and the triggers the traded ones.
+    /// Like [`Game::roll_for`], and also what came up before anything changed it.
     pub(crate) fn roll_dice(
         &mut self,
         io: Io<'_, '_>,
@@ -218,15 +241,21 @@ impl Game {
         if highest_only && rolls.len() > 1 {
             rolls.drain(..rolls.len() - 1);
         }
-        self.roll_again(io, p, sides, &mut rolls)?;
-        let naturals = rolls.clone();
-        self.change_rolls(io, p, &mut rolls)?;
-        let listed = rolls.clone();
+        let mut dice: Vec<Rolled> = rolls.into_iter().map(|r| Rolled { natural: r, value: r }).collect();
+        // Java counts from how many there were to be at first, and each die that is rolled again counts too
+        self.player_mut(p).rolls += rolling.dice.max(0);
+        let order = self.turn_order_from(p);
+        for by in &order {
+            self.modify_dice(io, *by, p, true, &mut Faces::Numbers(sides, &mut dice))?;
+        }
+        for by in &order {
+            self.modify_dice(io, *by, p, false, &mut Faces::Numbers(sides, &mut dice))?;
+        }
+        let naturals: Vec<i32> = dice.iter().map(|d| d.natural).collect();
+        let mut rolls: Vec<i32> = dice.iter().map(|d| d.value).collect();
         self.swap_rolls(io, p, rolling.swaps, &mut rolls)?;
         self.past_mut(p).rolls.extend(&rolls);
-        // Java counts from how many there were to be at first
-        let before = self.player(p).rolls + rolling.dice - n;
-        self.player_mut(p).rolls += rolling.dice.max(0);
+        let before = self.player(p).rolls - n;
         // Java knows the ability without what its trigger asks, pays and checks, so a copy of it does none of that
         let by = self.resolving_item.as_ref().map(|i| crate::state::StackItem { bare: true, ..(**i).clone() });
         let by = by.map(|i| Arc::new(Spell::of(&i, Arc::clone(&i.ctx.source))));
@@ -236,7 +265,7 @@ impl Game {
             let by = by.iter().cloned().map(Thing::Spell);
             self.happen_watched(mode, cause.with(Key::Player, [Thing::Player(p)]).with(Key::SourceSA, by));
         };
-        for ((natural, result), number) in naturals.into_iter().zip(&rolls).zip(before + 1..) {
+        for ((natural, result), number) in naturals.iter().copied().zip(&rolls).zip(before + 1..) {
             let die = Die { sides, natural, number, ..Die::default() };
             happen(TriggerType::RolledDie, result + modifier, die);
         }
@@ -244,80 +273,109 @@ impl Game {
             let die = Die { sides, highest: highest + modifier, ..Die::default() };
             happen(TriggerType::RolledDieOnce, rolls.iter().map(|r| r + modifier).sum(), die);
         }
-        Ok((rolls, listed))
+        Ok((rolls, naturals))
     }
 
-    /// Pays to roll some of the dice again. Java: the reroll phase of `RollDiceEffect.rollDiceForPlayer`.
-    fn roll_again(&mut self, io: Io<'_, '_>, p: PlayerId, sides: i32, rolls: &mut [i32]) -> Result<(), Stop> {
-        for id in self.battlefield.clone() {
-            let card = self.card(id);
-            let Some(cost) = card.rules.rolls_again.clone().filter(|_| card.controller == p) else { continue };
-            let ctx = self.ctx(id);
-            let bill = Bill { ctx: &ctx, payer: p, of: Of::Effect, steps: None };
-            if self.card(id).marks.changed_roll == self.turn || !self.can_pay(&cost, &bill) {
-                continue;
-            }
-            let choices: Vec<_> = rolls.iter().copied().map(Choice::Number).collect();
-            let picked = self.ask(io, p, Question::RollAgain, Some(id), choices, 0, rolls.len())?;
-            if picked.is_empty() || self.pay(io, &cost, &bill, None)?.is_none() {
-                continue;
-            }
-            self.card_mut(id).marks.changed_roll = self.turn;
-            for i in picked {
-                rolls[i] = self.roll_die(io, p, sides);
-            }
-            rolls.sort_unstable();
-            self.note(Kind::Other, |s| {
-                s.card(id).t(": ").player(p).verb("has").text(format!(" {} now", said_rolls(rolls)))
-            });
-        }
-        Ok(())
+    /// The players still in the game, beginning with this one. Java: `Game.getPlayersInTurnOrder`.
+    pub(crate) fn turn_order_from(&self, p: PlayerId) -> Vec<PlayerId> {
+        let mut order = self.alive();
+        let at = order.iter().position(|q| *q == p).unwrap_or(0);
+        order.rotate_left(at);
+        order
     }
 
-    /// Pays to change results by one. Java: the modification phase of `RollDiceEffect.rollDiceForPlayer`, which never
-    /// ends if somebody does not pay after all, so that is only asked once here.
-    fn change_rolls(&mut self, io: Io<'_, '_>, p: PlayerId, rolls: &mut [i32]) -> Result<(), Stop> {
-        let mut changed = vec![false; rolls.len()];
+    /// The abilities of `by` that change what `roller` rolled, and that can be used. Java:
+    /// `StaticAbilityRollDiceMod.isValid`.
+    fn roll_mods(&self, by: PlayerId, roller: PlayerId, reroll: bool) -> Vec<(CardId, RollMod)> {
+        let mut able = Vec::new();
+        self.each_law(
+            |rule| matches!(rule, Rule::RollMod(m) if m.reroll == reroll),
+            |rule, ctx| {
+                let Rule::RollMod(m) = rule else { return };
+                if ctx.you == by && self.fits_player(&m.players, roller, ctx) {
+                    able.push((ctx.source.obj.id, RollMod::clone(m)));
+                }
+            },
+        );
+        able.retain(|(id, m)| {
+            let ctx = self.ctx(*id);
+            let bill = Bill { ctx: &ctx, payer: by, of: Of::Effect, steps: None };
+            let (turn, times) = self.card(*id).marks.changed_roll;
+            let used = if turn == self.turn { times } else { 0 };
+            m.limit.is_none_or(|n| used < n) && m.cost.as_ref().is_none_or(|c| self.can_pay(c, &bill))
+        });
+        able
+    }
+
+    /// `by` uses what changes dice for as long as they want to. Java: `RollDiceEffect.doModifications`.
+    pub(crate) fn modify_dice(
+        &mut self,
+        io: Io<'_, '_>,
+        by: PlayerId,
+        roller: PlayerId,
+        reroll: bool,
+        faces: &mut Faces<'_>,
+    ) -> Result<(), Stop> {
         loop {
-            let mut able = Vec::new();
-            for id in self.battlefield.clone().into_iter().filter(|id| self.card(*id).controller == p) {
-                let Some((cost, once)) = self.card(id).rules.changes_rolls.clone() else { continue };
+            let mut able = self.roll_mods(by, roller, reroll);
+            if able.is_empty() {
+                return Ok(());
+            }
+            let mut at = 0;
+            if able.len() > 1 {
+                let choices = able.iter().map(|(id, _)| Choice::Card(*id)).collect();
+                let picked = self.ask(io, by, Question::Choose(Wanted::Objects), None, choices, 0, 1)?;
+                let Some(&i) = picked.first() else { return Ok(()) };
+                at = i;
+            }
+            let (id, m) = able.swap_remove(at);
+            let choices = faces.choices();
+            let most = if m.many { choices.len() } else { 1 };
+            let question = if reroll { Question::RollAgain } else { Question::ChangeRoll };
+            let picked = self.ask(io, by, question, Some(id), choices, 0, most)?;
+            if picked.is_empty() {
+                return Ok(());
+            }
+            if let Some(cost) = &m.cost {
                 let ctx = self.ctx(id);
-                let bill = Bill { ctx: &ctx, payer: p, of: Of::Effect, steps: None };
-                let open = !once || self.card(id).marks.changed_roll != self.turn;
-                if open && self.can_pay(&cost, &bill) {
-                    able.push((id, cost));
+                let bill = Bill { ctx: &ctx, payer: by, of: Of::Effect, steps: None };
+                if self.pay(io, cost, &bill, None)?.is_none() {
+                    continue;
                 }
             }
-            // a result is only changed by each of them once, one after the other
-            let mut any = false;
-            for (id, cost) in able {
-                let (mut open, mut places): (Vec<i32>, Vec<usize>) = (Vec::new(), Vec::new());
-                for (i, r) in rolls.iter().enumerate().filter(|(i, _)| !changed[*i]) {
-                    if !open.contains(r) {
-                        open.push(*r);
-                        places.push(i);
+            if m.limit.is_some() {
+                let turn = self.turn;
+                let marks = &mut self.card_mut(id).marks;
+                let times = if marks.changed_roll.0 == turn { marks.changed_roll.1 } else { 0 };
+                marks.changed_roll = (turn, times + 1);
+            }
+            match faces {
+                Faces::Numbers(sides, dice) if reroll => {
+                    for i in picked {
+                        let new = self.roll_die(io, roller, *sides);
+                        self.player_mut(roller).rolls += 1;
+                        dice[i] = Rolled { natural: new, value: new };
+                    }
+                    let now: Vec<i32> = dice.iter().map(|d| d.value).collect();
+                    self.note(Kind::Other, |s| {
+                        s.card(id).t(": ").player(roller).verb("has").text(format!(" {} now", said_rolls(&now)))
+                    });
+                }
+                Faces::Numbers(_, dice) => {
+                    for i in picked {
+                        let choices = vec![Choice::Text("increase".to_owned()), Choice::Text("decrease".to_owned())];
+                        let either = Question::Choose(Wanted::Either);
+                        let up = self.ask(io, roller, either, Some(id), choices, 1, 1)? == [0];
+                        let old = dice[i].value;
+                        dice[i].value += if up { 1 } else { -1 };
+                        let new = dice[i].value;
+                        self.note(Kind::Other, |s| s.card(id).text(format!(": {old} is now {new}")));
                     }
                 }
-                let choices = open.iter().copied().map(Choice::Number).collect();
-                let Some(&at) = self.ask(io, p, Question::ChangeRoll, Some(id), choices, 0, 1)?.first() else {
-                    continue;
-                };
-                let ctx = self.ctx(id);
-                let bill = Bill { ctx: &ctx, payer: p, of: Of::Effect, steps: None };
-                if self.pay(io, &cost, &bill, None)?.is_none() {
-                    continue;
+                // only rolled again, nothing changes it by a number
+                Faces::Planar(side) => {
+                    **side = self.planar_side(io, roller);
                 }
-                self.card_mut(id).marks.changed_roll = self.turn;
-                let choices = vec![Choice::Text("increase".to_owned()), Choice::Text("decrease".to_owned())];
-                let up = self.ask(io, p, Question::Choose(Wanted::Either), Some(id), choices, 1, 1)? == [0];
-                rolls[places[at]] += if up { 1 } else { -1 };
-                self.note(Kind::Other, |s| s.card(id).text(format!(": {} is now {}", open[at], rolls[places[at]])));
-                changed[places[at]] = true;
-                any = true;
-            }
-            if !any || changed.iter().all(|c| *c) {
-                return Ok(());
             }
         }
     }
@@ -421,11 +479,14 @@ impl Act for Roll {
             }
             let modifier = g.amount(&self.modifier, ctx, steps);
             let ignored = g.amount(&self.ignored, ctx, steps);
-            let (finals, rolls) = g.roll_dice(io, p, (n, sides, modifier), ignored, self.highest_only, self.visits)?;
+            let (finals, naturals) =
+                g.roll_dice(io, p, (n, sides, modifier), ignored, self.highest_only, self.visits)?;
+            // everything the effect asks about is what the dice count as, with what is added to each
             let modified: Vec<i32> = finals.iter().map(|r| r + modifier).collect();
+            let rolls = &modified;
             if self.stores && g.is_current(ctx.source.obj) {
                 let stored = &mut g.card_mut(ctx.source.obj.id).marks.rolls;
-                stored.extend(rolls.iter().map(|r| r + modifier));
+                stored.extend(rolls);
                 stored.sort_unstable();
             }
             let count = |odd: bool| modified.iter().filter(|r| (*r % 2 != 0) == odd).count() as i32;
@@ -434,7 +495,7 @@ impl Act for Roll {
                 ctx.set("OddResults", count(true));
             }
             if self.count_highest {
-                ctx.set("MaxRolls", rolls.iter().filter(|r| **r == sides).count() as i32);
+                ctx.set("MaxRolls", naturals.iter().filter(|r| **r == sides).count() as i32);
             }
             if self.different {
                 let different: std::collections::BTreeSet<_> = modified.iter().collect();
@@ -442,7 +503,7 @@ impl Act for Roll {
             }
             let mut total: i32 = modified.iter().sum();
             if self.difference {
-                total = rolls.last().unwrap_or(&0) - rolls.first().unwrap_or(&0);
+                total = rolls.iter().max().unwrap_or(&0) - rolls.iter().min().unwrap_or(&0);
             }
             totals.push((p, total));
             if let Some(name) = &self.total {
@@ -450,6 +511,7 @@ impl Act for Roll {
             }
             if let Some(name) = &self.chosen {
                 let mut different = rolls.clone();
+                different.sort_unstable();
                 different.dedup();
                 let chosen = g.choose_number(io, p, ctx.source.obj.id, different)?;
                 ctx.set(name, chosen);
@@ -460,15 +522,16 @@ impl Act for Roll {
             }
             if self.doubles {
                 let mut shown = rolls.clone();
+                shown.sort_unstable();
                 shown.dedup();
                 // only noted once the effects of the results have happened
                 if shown.len() < rolls.len() {
-                    self.resolve(g, io, ctx, steps, &rolls, total)?;
+                    self.resolve(g, io, ctx, steps, rolls, total)?;
                     ctx.set("Doubles", 1);
                     continue;
                 }
             }
-            self.resolve(g, io, ctx, steps, &rolls, total)?;
+            self.resolve(g, io, ctx, steps, rolls, total)?;
             if self.visits {
                 g.visit_attractions(p, total);
             }
@@ -483,32 +546,25 @@ impl Act for Roll {
 }
 
 impl Roll {
-    /// Java: `RollDiceEffect.rerollDice`, which keeps the new results by the old ones. So only one of several that
-    /// were the same is replaced, by the last of their new results.
+    /// Java: `RollDiceEffect.rerollDice`. Those picked are rolled together, without the effects of the results.
     fn roll_again(&self, g: &mut Game, io: Io<'_, '_>, ctx: &Ctx, p: PlayerId, sides: i32) -> Result<(), Stop> {
         let source = ctx.source.obj;
         if !g.is_current(source) {
             return Ok(());
         }
-        let mut again = Vec::new();
-        for old in g.card(source.id).marks.rolls.clone() {
-            if g.ask_yes(io, p, Question::May(format!("roll the {old} again")), Some(source.id))? {
-                again.push(old);
-            }
-        }
-        let mut new = std::collections::BTreeMap::new();
-        for old in again {
-            let roll = g.roll_for(io, p, (1, sides, 0), 0, false, false)?;
-            new.insert(old, roll.iter().sum::<i32>());
-        }
-        let stored = &mut g.card_mut(source.id).marks.rolls;
-        for (old, roll) in new {
-            if let Some(at) = stored.iter().position(|r| *r == old) {
-                stored.remove(at);
-            }
-            stored.push(roll);
-        }
+        let mut stored = g.card(source.id).marks.rolls.clone();
+        let choices: Vec<_> = stored.iter().copied().map(Choice::Number).collect();
+        let picked = g.ask(io, p, Question::RollAgain, Some(source.id), choices, 0, stored.len())?;
+        let n = i32::try_from(picked.len()).unwrap_or(0);
+        let new = g.roll_for(io, p, (n, sides, 0), 0, false, false)?;
+        let mut i = 0;
+        stored.retain(|_| {
+            i += 1;
+            !picked.contains(&(i - 1))
+        });
+        stored.extend(new);
         stored.sort_unstable();
+        g.card_mut(source.id).marks.rolls = stored;
         Ok(())
     }
 

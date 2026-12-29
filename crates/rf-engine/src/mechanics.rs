@@ -38,6 +38,8 @@ pub struct Marks {
     pub suspected: bool,
     pub solved: bool,
     pub harnessed: bool,
+    /// Can't be blocked until it deals combat damage while attacking.
+    pub diving: bool,
     /// The room of this dungeon that its owner is in.
     pub room: Option<usize>,
     /// Who protects this battle.
@@ -47,8 +49,8 @@ pub struct Marks {
     /// The sector it is in, and the one that was chosen for what it does. Both begin with 1.
     pub sector: u8,
     pub chosen_sector: u8,
-    /// The turn in which it last changed the result of a die.
-    pub changed_roll: u32,
+    /// The turn in which it last changed the result of a die, and how often in that turn.
+    pub changed_roll: (u32, i32),
     /// An Attraction that was visited this turn.
     pub visited: bool,
     /// It was turned face up this turn.

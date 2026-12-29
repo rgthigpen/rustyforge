@@ -251,6 +251,12 @@ impl Game {
             if sum > 0 && source.now.kws.has(Kw::Lifelink) {
                 self.gain_life_from(io, source.controller, sum, Some(Arc::clone(&source)))?;
             }
+            // diving ends with combat damage that is dealt while attacking
+            let attacks =
+                || self.combat.as_ref().is_some_and(|c| c.attacks.iter().any(|a| a.attacker.id == source.obj.id));
+            if sum > 0 && combat && source.marks.diving && self.is_current(source.obj) && attacks() {
+                self.card_mut(source.obj.id).marks.diving = false;
+            }
         }
         for (o, n) in lethal {
             let n = if self.card(o.id).deathtouched { 1 } else { n };

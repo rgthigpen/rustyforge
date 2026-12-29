@@ -29,8 +29,9 @@ struct ChangeTargets {
 enum To {
     /// Every part is pointed at this, if it can be, or only one target of all.
     Magnet { what: Defined, single: bool },
-    /// Any that match, seen from an old target.
-    Chosen(Option<Filter>),
+    /// Any that match, seen from an old target. With `different`, another one than there was, and that there has to
+    /// be one if it can.
+    Chosen { only: Option<Filter>, different: bool },
     /// Any that match, for every part or for none.
     Random(Option<Filter>),
 }
@@ -45,7 +46,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         Some(d) => To::Magnet { what: l.defined(d)?, single },
         None if single => return Err("param ChangeTargets ChangeSingleTarget".to_owned()),
         None if r.flag("RandomTarget")? => To::Random(filter("RandomTargetRestriction")?),
-        None => To::Chosen(filter("TargetRestriction")?),
+        None => To::Chosen { only: filter("TargetRestriction")?, different: r.flag("Different")? },
     };
     if !aim.targets {
         // the target says what it is
@@ -160,9 +161,9 @@ impl Act for ChangeTargets {
                         aim(g, at, part, vec![new], &mut new_ones);
                     }
                 }
-                To::Chosen(only) => {
+                To::Chosen { only, different } => {
                     for part in parts {
-                        if let Some(new) = choose_new(g, io, chooser, at, part, only.as_ref(), ctx)? {
+                        if let Some(new) = choose_new(g, io, chooser, at, part, (only.as_ref(), *different), ctx)? {
                             aim(g, at, part, new, &mut new_ones);
                         }
                     }
@@ -217,7 +218,7 @@ fn choose_new(
     chooser: PlayerId,
     at: usize,
     part: usize,
-    only: Option<&Filter>,
+    (only, different): (Option<&Filter>, bool),
     ctx: &Ctx,
 ) -> Result<Option<Vec<Target>>, Stop> {
     let item = g.stack[at].clone();
@@ -238,11 +239,14 @@ fn choose_new(
                 return false;
             }
             listed.push(*t);
-            let allowed = only.is_none_or(|f| g.target_matches(f, *t, &seen));
+            let mut allowed = only.is_none_or(|f| g.target_matches(f, *t, &seen));
+            if different {
+                allowed &= !targets.contains(t) && g.would_hold(&item, *t);
+            }
             allowed && !new.contains(t) && can_target(g, &item, part, *t, &new)
         });
         let choices = open.iter().map(|t| g.as_choice(*t)).collect();
-        let least = usize::from(!new.is_empty() && !open.is_empty());
+        let least = usize::from((different || !new.is_empty()) && !open.is_empty());
         let question = Question::NewTarget { old: g.target_name(targets[new.len()]), chosen: new.len() };
         let picked = g.ask(io, chooser, question, Some(about), choices, least, 1)?;
         let Some(i) = picked.first() else { return Ok(None) };
@@ -272,6 +276,17 @@ fn aim(g: &mut Game, at: usize, part: usize, targets: Vec<Target>, new_ones: &mu
 }
 
 impl Game {
+    /// Whether an Aura spell that targeted this could be attached to it. True for everything else. Java:
+    /// `GameEntity.canBeAttached`, asked by `ChangeTargetsEffect`.
+    fn would_hold(&self, item: &StackItem, t: Target) -> bool {
+        let Some(id) = item.spell.filter(|id| self.card(*id).rules.types.has_subtype("Aura")) else { return true };
+        match t {
+            Target::Card(o) => self.can_attach_for(item.ctx.you, id, None, o.id, false),
+            Target::Player(p) => self.can_enchant(item.ctx.you, id, None, p),
+            Target::Ability(_) => true,
+        }
+    }
+
     fn as_choice(&self, t: Target) -> Choice {
         match t {
             Target::Card(o) => Choice::Card(o.id),

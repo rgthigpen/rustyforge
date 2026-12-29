@@ -28,6 +28,7 @@ mod blocking;
 mod cards;
 mod cascade;
 pub(crate) mod chance;
+pub(crate) use chance::Faces;
 mod change_zone;
 mod choose;
 pub(crate) mod cipher;

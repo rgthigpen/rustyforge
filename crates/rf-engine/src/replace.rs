@@ -409,10 +409,11 @@ pub enum What {
     LoseGame(Loss),
     WinGame,
     Roll(Rolling),
-    /// The planar die, and how many of it, and how many results are left out.
+    /// The planar die, how many of it, and who leaves out results.
     PlanarRoll {
         rolls: i32,
-        ignore: i32,
+        /// Who leaves out how many of the results, as with [`Rolling::chosen`].
+        chosen: Vec<(PlayerId, i32)>,
     },
     PlanarResult(crate::planechase::PlanarDie),
     /// Whether the die said so.

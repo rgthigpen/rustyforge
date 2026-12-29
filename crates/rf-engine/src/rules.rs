@@ -460,6 +460,7 @@ pub enum Prop {
     Suspected,
     Solved,
     Harnessed,
+    Diving,
     /// Crewed or saddled the source this turn.
     CrewedThisTurn,
     SaddledThisTurn,
@@ -2972,11 +2973,6 @@ pub struct CardRules {
     pub hits_creatures: bool,
     /// Only colored mana is spent on X, and one of each color.
     pub colors_of_x: bool,
-    /// After its controller rolls a die, this can be paid to change the result by one, and whether that is done only
-    /// once each turn.
-    pub changes_rolls: Option<(Cost, bool)>,
-    /// What its controller can pay once each turn to roll dice again.
-    pub rolls_again: Option<Cost>,
     /// Its controller can cast it while searching a library that it is in.
     pub cast_when_searching: bool,
     /// It divides the battlefield into sectors.

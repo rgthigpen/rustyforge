@@ -44,6 +44,7 @@ pub(super) fn lower(_: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         "Suspect" | "Suspected" => Attribute::Suspected,
         "Solve" | "Solved" => Attribute::Solved,
         "Harnessed" => Attribute::Harnessed,
+        "Dives" | "Diving" => Attribute::Diving,
         other => return Err(r.bad("Attributes", other)),
     };
     let text = r.get("SpellDescription").unwrap_or("change it");
