@@ -43,6 +43,8 @@ cargo tauri signer generate -w ~/rustyforge-updater.key
    and tests the engine, the app and online play, in several jobs at once (`tools/app-tests.sh`). If all of it passes, it
    makes the draft release `vX.Y.Z` with the installers and `latest.json`. Its description lists what changed since
    the last release, one line for each commit (`tools/release.sh notes`); edit it in the draft if you want.
+   Push no change of `.github/workflows` until the draft is there: GitHub does not let the workflow make a release of a
+   commit whose workflows are not those of `main` ("Resource not accessible by integration").
 4. Download the installers from the draft and try them on a computer you have. Check that the main menu shows the
    version, that cards load, that a game starts, and that two computers can play online (one opens a table, the
    other joins with the code; on two different networks if you can, such as one on a phone's hotspot). To test an update, install the previous release first, then
