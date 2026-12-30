@@ -38,8 +38,9 @@ cargo tauri signer generate -w ~/rustyforge-updater.key
 2. For new cards: put the new Forge commit in `crates/rf-app/FORGE_COMMIT`, in a checkout of Forge at that commit
    run `rf playable` here to see what the engine plays now (and `cargo test` with `FORGE_RES` pointing to it), and
    commit. The workflow takes the cards from that commit.
-3. Push, then run the workflow: `gh workflow run release.yml` (or Actions, Release, Run workflow). It checks the
-   code and tests (the engine, the app and online play), packs the cards, builds the installers on macOS (Apple silicon and Intel), Windows and Linux, and
+3. Push, then run the workflow: `gh workflow run release.yml` (or Actions, Release, Run workflow). It packs the
+   cards and builds the installers on macOS (Apple silicon and Intel), Windows and Linux. Beside that it checks the code
+   and tests the engine, the app and online play, in several jobs at once (`tools/app-tests.sh`). If all of it passes, it
    makes the draft release `vX.Y.Z` with the installers and `latest.json`. Its description lists what changed since
    the last release, one line for each commit (`tools/release.sh notes`); edit it in the draft if you want.
 4. Download the installers from the draft and try them on a computer you have. Check that the main menu shows the

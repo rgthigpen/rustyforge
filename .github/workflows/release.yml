@@ -20,22 +20,28 @@ env:
   RUST: 1.100.1
 
 jobs:
+  # packs the cards; the tests run beside it and beside the installers, and the draft waits for all of them
   cards:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - &code
+        uses: actions/checkout@v4
 
-      - name: The commit of Forge that the cards come from
+      - &commit
+        name: The commit of Forge that the cards come from
         id: forge
         run: echo "commit=$(tr -d '[:space:]' < crates/rf-app/FORGE_COMMIT)" >> "$GITHUB_OUTPUT"
 
       # the scripts must arrive as they are, line endings and all
-      - name: No line ending conversion
+      - &endings
+        name: No line ending conversion
         run: git config --global core.autocrlf false
 
-      - name: Forge's res folder, and nothing else of Forge
+      - &cards
+        name: Forge's res folder, and nothing else of Forge
         uses: actions/checkout@v4
         with:
           repository: Card-Forge/forge
@@ -44,33 +50,15 @@ jobs:
           sparse-checkout: /forge-gui/res/
           sparse-checkout-cone-mode: false
 
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - &rust
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: ${{ env.RUST }}
           components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-
-      - name: Format
-        run: cargo fmt --all --check
-
-      # the default members of the workspace: everything but the app, which needs a display and a web view to build
-      - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
-
-      - name: Tests
-        run: cargo test
-        env:
-          FORGE_RES: ${{ github.workspace }}/forge/forge-gui/res
-
-      # the app and online play, which the default members leave out: without the window, which needs a web view
-      - name: Clippy of the app
-        run: cargo clippy -p rf-app -p rf-net --no-default-features --all-targets -- -D warnings
-
-      - name: Tests of the app
-        run: cargo test -p rf-app -p rf-net --no-default-features
-        env:
-          FORGE_RES: ${{ github.workspace }}/forge/forge-gui/res
+        with:
+          shared-key: pack
 
       - name: Pack the cards
         run: tools/ship.sh pack
@@ -87,6 +75,74 @@ jobs:
           path: ship/res
           retention-days: 1
           if-no-files-found: error
+
+  # the default members of the workspace: everything but the app, which needs a display and a web view to build
+  engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - *code
+      - *commit
+      - *endings
+      - *cards
+      - *rust
+
+      # pull-request.yml starts from what this one and `app` keep
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: engine
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Tests
+        run: cargo test --no-fail-fast
+        env:
+          FORGE_RES: ${{ github.workspace }}/forge/forge-gui/res
+
+  # which parts there are is only written in the script
+  parts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      parts: ${{ steps.parts.outputs.parts }}
+    steps:
+      - *code
+      - id: parts
+        run: echo "parts=$(tools/app-tests.sh parts)" >> "$GITHUB_OUTPUT"
+
+  # the app and online play, which the default members leave out: without the window, which needs a web view
+  app:
+    needs: parts
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.parts.outputs.parts) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - *code
+      - *commit
+      - *endings
+      - *cards
+      - *rust
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: app
+          save-if: ${{ matrix.part == 'rest' }}
+
+      - name: Clippy
+        if: matrix.part == 'rest'
+        run: cargo clippy -p rf-app -p rf-net --no-default-features --all-targets -- -D warnings
+
+      - name: Tests
+        run: tools/app-tests.sh ${{ matrix.part }}
+        env:
+          FORGE_RES: ${{ github.workspace }}/forge/forge-gui/res
 
   installers:
     needs: cards
@@ -181,7 +237,8 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [cards, installers]
+    # all of them must have passed
+    needs: [cards, engine, parts, app, installers]
     if: ${{ !inputs.trial }}
     runs-on: ubuntu-latest
     permissions:
