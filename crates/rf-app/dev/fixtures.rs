@@ -161,6 +161,17 @@ fn main() {
         std::fs::write(file, serde_json::to_string_pretty(&list).expect("names")).expect("the index");
         return;
     }
+    // `--many` writes only the attacks of many different creatures, and lists them
+    if std::env::args().any(|a| a == "--many") {
+        let library = Library::load(&res).expect("Forge's cards");
+        let names = fighting(&library, &out, true);
+        let file = out.join("index.json");
+        let mut list: Vec<String> =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap_or_default()).unwrap_or_default();
+        list.extend(names.into_iter().filter(|n| !list.contains(n)).collect::<Vec<_>>());
+        std::fs::write(file, serde_json::to_string_pretty(&list).expect("names")).expect("the index");
+        return;
+    }
     // `--commander` writes only the Commander draft's
     if std::env::args().any(|a| a == "--commander") {
         commander(&res, &out.with_file_name("limited"));
@@ -219,7 +230,7 @@ fn main() {
     for old in listed(&out, "fight") {
         let _ = std::fs::remove_file(out.join(format!("{old}.json")));
     }
-    index.extend(fighting(&library, &out));
+    index.extend(fighting(&library, &out, false));
     for old in listed(&out, "ask") {
         let _ = std::fs::remove_file(out.join(format!("{old}.json")));
     }
@@ -473,7 +484,7 @@ fn fight(d: &Decision) -> Vec<usize> {
     }
 }
 
-fn fighting(library: &Library, out: &Path) -> Vec<String> {
+fn fighting(library: &Library, out: &Path, many: bool) -> Vec<String> {
     let me = PlayerId(0);
     let mut written = Vec::new();
     let Ok(mountain) = library.find("Mountain") else { return written };
@@ -558,6 +569,49 @@ fn fighting(library: &Library, out: &Path) -> Vec<String> {
             ask["picked"] = json!(picked);
         }
     };
+
+    // many different creatures that attack one of three opponents, and one that attacks another; and those that attack you
+    if many {
+        const CROWD: [&str; 10] = [
+            "Serra Angel",
+            "Grizzly Bears",
+            "Llanowar Elves",
+            "Goblin Guide",
+            "Savannah Lions",
+            "Monastery Swiftspear",
+            "Shivan Dragon",
+            "Hill Giant",
+            "Air Elemental",
+            "Juggernaut",
+        ];
+        for (name, from, kind) in [("fight-many-1-sent", me, "Attack"), ("fight-many-2-block", PlayerId(1), "Block")] {
+            let players = if from == me { &["You", "Ada", "Ben", "Cleo"][..] } else { &["You", "Opponent"] };
+            let mut game = new_game(players);
+            for p in 0..players.len() as u8 {
+                lands(&mut game, PlayerId(p), 4);
+                put(&mut game, PlayerId(p), "Wall of Wood", 1);
+            }
+            for c in CROWD {
+                put(&mut game, from, c, 1);
+            }
+            put(&mut game, from, "token:goblin", 4);
+            let sent = send(&[
+                ("Serra Angel", 1, Some("Cleo")),
+                ("Grizzly Bears", 1, Some("Ada")),
+                ("Llanowar Elves", 1, Some("Ada")),
+                ("Goblin Guide", 1, Some("Ada")),
+                ("Savannah Lions", 1, Some("Ada")),
+                ("Monastery Swiftspear", 1, Some("Ada")),
+                ("Shivan Dragon", 1, Some("Ada")),
+                ("Hill Giant", 1, Some("Ada")),
+                ("Air Elemental", 1, Some("Ada")),
+                ("Juggernaut", 1, Some("Ada")),
+                ("Goblin Token", 4, Some("Ada")),
+            ]);
+            run(&mut game, from, name, kind, if kind == "Attack" { &sent } else { &none });
+        }
+        return written;
+    }
 
     // a crowd of Goblins and a few others, against a player with a planeswalker
     let mut game = new_game(&["You", "Opponent"]);

@@ -5,6 +5,7 @@
 //! application data) and, only to read, those in Forge's decks folder. Java: `DeckSerializer`, `ForgeConstants`,
 //! `ForgeProfileProperties`.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use rf_cards::CoreType;
@@ -37,6 +38,15 @@ impl Line {
             (Some(set), Some(art)) => format!("{}|{set}|{art}", self.name),
             (Some(set), None) => format!("{}|{set}", self.name),
             _ => self.name.clone(),
+        }
+    }
+
+    /// What the window asks for to show the printing the line names (see `pics::Want`): `c|name||SET|[123]`, or
+    /// `a|...` for its art only.
+    pub fn picture(&self, kind: char) -> String {
+        match &self.set {
+            Some(set) => format!("{kind}|{}||{set}|{}", self.name, self.art.as_deref().unwrap_or_default()),
+            None => format!("{kind}|{}|", self.name),
         }
     }
 }
@@ -143,19 +153,26 @@ impl Deck {
         from.iter().filter_map(|l| cards.get(&l.name)).fold(Colors::NONE, |c, card| c.union(card.identity))
     }
 
-    /// The card that lies on top of the deck: its commander, else its first planeswalker, else what it has most of,
-    /// the costliest first.
-    pub fn top(&self, cards: &Cards) -> Option<String> {
+    /// The card that lies on top of the deck, in the printing that most of its copies are: its commander, else its first
+    /// planeswalker, else what it has most of, the costliest first.
+    pub fn top(&self, cards: &Cards) -> Option<&Line> {
         if let Some(first) = self.commander.first() {
-            return Some(first.name.clone());
+            return Some(first);
         }
+        // a card has a line for each of its printings
+        let mut copies: HashMap<&str, usize> = HashMap::new();
+        for l in &self.main {
+            *copies.entry(&l.name).or_default() += l.count;
+        }
+        let shown = |name: &str| self.main.iter().rev().filter(|l| l.name == name).max_by_key(|l| l.count);
         let known = || self.main.iter().filter_map(|l| Some((l, cards.get(&l.name)?)));
         if let Some((l, _)) = known().find(|(_, c)| c.is(CoreType::Planeswalker)) {
-            return Some(l.name.clone());
+            return shown(&l.name);
         }
         let spells = known().filter(|(_, c)| !c.is(CoreType::Land));
-        let best = spells.max_by_key(|(l, c)| (l.count, c.mana_value, std::cmp::Reverse(l.name.clone())));
-        best.or_else(|| known().next()).map(|(l, _)| l.name.clone())
+        let best =
+            spells.max_by_key(|(l, c)| (copies[l.name.as_str()], c.mana_value, std::cmp::Reverse(l.name.clone())));
+        best.or_else(|| known().next()).and_then(|(l, _)| shown(&l.name))
     }
 }
 
@@ -356,9 +373,10 @@ pub fn forge_decks_dir(res: &Path) -> Option<PathBuf> {
 /// What the window shows of a deck.
 pub fn summary(source: Source, path: &str, deck: &Deck, cards: &Cards) -> Value {
     let colors = deck.identity(cards);
-    let top = deck.top(cards).and_then(|name| {
-        let c = cards.get(&name)?;
-        Some(json!({ "name": c.name, "cost": c.cost, "types": c.types, "colors": letters(c.colors), "img": format!("c|{}|", c.name) }))
+    let top = deck.top(cards).and_then(|line| {
+        let c = cards.get(&line.name)?;
+        let line = Line { name: c.name.clone(), ..line.clone() };
+        Some(json!({ "name": c.name, "cost": c.cost, "types": c.types, "colors": letters(c.colors), "img": line.picture('c') }))
     });
     json!({
         "id": format!("{}:{path}", source.key()),
@@ -408,6 +426,22 @@ mod tests {
         let again = Deck::parse(&deck.text(), "other");
         assert_eq!(again, deck);
         assert_eq!(Deck::parse("[Main]\n1 Island\n", "Nameless").name, "Nameless");
+    }
+
+    #[test]
+    fn the_card_on_top_is_the_printing_the_deck_has() {
+        let Some(w) = crate::stats::tests::world() else { return };
+        let shown = |text: &str| {
+            let deck = Deck::parse(text, "Test");
+            summary(Source::Own, "test.dck", &deck, &w.cards)["top"]["img"].as_str().map(str::to_owned)
+        };
+        let shows = |text: &str, img: &str| assert_eq!(shown(text).as_deref(), Some(img), "{text}");
+        shows("[Commander]\n1 Edgar Markov|C17|[36]\n[Main]\n4 Shock\n", "c|Edgar Markov||C17|[36]");
+        shows("[Commander]\n1 Edgar Markov|C17\n", "c|Edgar Markov||C17|");
+        shows("[Commander]\n1 Edgar Markov\n", "c|Edgar Markov|");
+        // without a commander: the printing that most copies are, the first of them if there are as many of each
+        shows("[Main]\n1 Shock|M19|[156]\n3 Shock|M21|[159]\n3 Duress\n", "c|Shock||M21|[159]");
+        shows("[Main]\n2 Shock|M19|[156]\n2 Shock|M21|[159]\n3 Duress\n", "c|Shock||M19|[156]");
     }
 
     #[test]

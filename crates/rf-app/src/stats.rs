@@ -95,14 +95,14 @@ pub fn makes(world: &World, name: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, OnceLock};
 
     use super::*;
 
     /// Forge's `res` folder (`FORGE_RES`, else the checkout next to this one); without it the tests check nothing.
-    fn world() -> Option<Arc<World>> {
+    pub(crate) fn world() -> Option<Arc<World>> {
         static WORLD: OnceLock<Option<Arc<World>>> = OnceLock::new();
         WORLD
             .get_or_init(|| {

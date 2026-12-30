@@ -42,6 +42,8 @@ async function catalogNow() {
   c.decks = [...own, ...c.decks].filter((d) => !goneDecks.has(d.id));
   // the skin that is loaded is the one that is saved
   c.settings.skin = window.Skins.id;
+  // ?attacks=each: every attacker has an arrow of its own
+  if (params.get("attacks")) c.settings.attacks = params.get("attacks");
   // ?friends=…: the app can do draft and sealed with friends (friends-mock.js)
   c.draftOnline = params.has("friends");
   // the planes the engine can play (the app answers with all of them), and the setup table of Planechase:

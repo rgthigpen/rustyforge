@@ -93,6 +93,7 @@
     window.Motion.use(s.moves);
     ui.scale = { small: 0.85, large: 1.15 }[s.card_size] ?? 1;
     ui.fill = s.shape === "fill";
+    ui.eachAttack = s.attacks === "each";
     stage.classList.toggle("fill", ui.fill);
     if (!ui.screen) draw();
   }

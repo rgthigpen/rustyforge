@@ -373,6 +373,9 @@ window.Settings = (() => {
     row(layer, "mulligan", x2, y2 + 92, lw2, pick(["london", "vancouver", "paris", "original", "houston"].map((m) => [m, m[0].toUpperCase() + m.slice(1)]), rule, "mulligan"));
   }
 
+  // many attackers of one player: one arrow, or one for each
+  const attacks = (s) => pick([["together", "together"], ["each", "one each"]], s.attacks ?? "together", "attacks");
+
   // the rows of the table's settings
   function tableRows(layer, x, y, lw, step) {
     const s = api.state.settings;
@@ -380,7 +383,8 @@ window.Settings = (() => {
     row(layer, "summoning sick", x, y + step, lw, pick([["faded", "faded"], ["grey", "grey"], ["marked", "marked"]], s.sick, "sick"));
     row(layer, "table shape", x, y + step * 2, lw, pick([["keep", "keep"], ["fill", "fill window"]], s.shape, "shape"));
     row(layer, "card size", x, y + step * 3, lw, pick(["small", "usual", "large"], s.card_size, "card_size"));
-    row(layer, "log", x, y + step * 4, lw, pick(["hidden", "beside"], s.log, "log"));
+    row(layer, "attack arrows", x, y + step * 4, lw, attacks(s));
+    row(layer, "log", x, y + step * 5, lw, pick(["hidden", "beside"], s.log, "log"));
   }
 
   // ---- Playing ---------------------------------------------------------------------------------------------
@@ -492,7 +496,8 @@ window.Settings = (() => {
 
     // the rest
     row(layer, "moves", 790, 470, 120, pick(["at once", "quick", "slow"], s.moves, "moves"));
-    row(layer, "log", 790, 516, 120, pick(["hidden", "beside"], s.log, "log"));
+    row(layer, "attack arrows", 790, 516, 120, attacks(s));
+    row(layer, "log", 790, 562, 120, pick(["hidden", "beside"], s.log, "log"));
     layer.append(el("span", "slabel", { left: "790px", top: "696px" }, "skin"));
     skins(layer, 910, 657, 150, 62, 22);
     layer.append(api.button("Back", 24, 838, "corner", () => { api.state.screen = "settings"; api.host.draw(); }));

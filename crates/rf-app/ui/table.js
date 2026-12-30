@@ -335,7 +335,7 @@ window.Table = (() => {
     const gap = 14;
     const total = widths.reduce((a, b) => a + b, 0) + gap * (ps.length - 1);
     const squeeze = ps.length > 1 && total > x1 - x0 ? (total - (x1 - x0)) / (ps.length - 1) : 0;
-    let x = x0;
+    let x = x0, covered = -Infinity;
     ps.forEach((p, i) => {
       const w = widths[i];
       const c = p.cards[0];
@@ -354,10 +354,14 @@ window.Table = (() => {
         if (one.img !== c.img) one = { ...one, img: c.img };
         card(one, size, { x: cx - size / 2 + (deep - 1 - k) * 4, y: y - (deep - 1 - k) * 3, turn: lean(ctx), z: z + k, bare: k < deep - 1 }, ctx);
       }
+      const half = (c.tapped ? h : size) / 2;
       for (const other of p.cards) {
         // arrows leave a pile from its edge, so that its count stays in view
         ctx.boxes.set(other.id, c.tapped ? [h / 2, size / 2] : [size / 2, h / 2]);
+        // where a row is tight, the card before lies over its left side: from where it can be seen
+        if (covered > cx - half) ctx.covered.set(other.id, covered + Math.min(12, (cx + half - covered) / 2));
       }
+      covered = cx + half;
       if (n > 1) {
         if (isFront(c)) {
           const fig = size * (n > 99 ? 0.52 : 0.7);
@@ -905,8 +909,24 @@ window.Table = (() => {
   // how thick an arrow is for this many creatures
   const thick = (base, n) => Math.min(base + 8, base + Math.log2(n) * 1.8);
 
+  // where each of many arrows ends: side by side across the way they come, in the order they start, so that none cross
+  function fan(list, to) {
+    const mid = [0, 1].map((k) => list.reduce((s, f) => s + f.at[k], 0) / list.length);
+    // arrows are bent (`arrows`), so they come in turned a little from the straight line
+    const dx = to[0] - mid[0], dy = to[1] - mid[1];
+    const way = [dx / 2 + dy * 0.18, dy / 2 - dx * 0.18], d = Math.hypot(...way) || 1;
+    const across = [-way[1] / d, way[0] / d];
+    // from which side of the straight line it comes, as an angle
+    const side = (f) => { const v = [f.at[0] - to[0], f.at[1] - to[1]]; return (v[1] * dx - v[0] * dy) / (Math.hypot(...v) || 1); };
+    const apart = Math.min(14, 72 / (list.length - 1));
+    return [...list].sort((a, b) => side(a) - side(b)).map((f, i) => {
+      const off = (i - (list.length - 1) / 2) * apart;
+      return [f, [to[0] + across[0] * off, to[1] + across[1] * off]];
+    });
+  }
+
   // attacks with hot arrows, blocks with steel ones: one for each pile, not for each creature. A defender that more
-  // than three piles attack gets one thick thread from the middle of them.
+  // than three piles attack gets one thick thread from the middle of them, unless the settings want one for each.
   function combat(ctx, board) {
     const attacks = new Map(), blocks = new Map();
     for (const p of board.players) for (const c of p.battlefield) {
@@ -917,7 +937,8 @@ window.Table = (() => {
         const [hw, hh] = ctx.boxes.get(c.id) ?? [0, 0];
         const dx = to[0] - mid[0], dy = to[1] - mid[1], d = Math.hypot(dx, dy) || 1;
         const r = Math.max(0, Math.min(hw / (Math.abs(dx) / d || 1e-9), hh / (Math.abs(dy) / d || 1e-9)) - 10);
-        return [mid[0] + (dx / d) * r, mid[1] + (dy / d) * r];
+        // never from under the card before it, which would seem to be the one that attacks
+        return [Math.max(mid[0] + (dx / d) * r, ctx.covered.get(c.id) ?? -Infinity), mid[1] + (dy / d) * r];
       };
       if (c.attacking) {
         const t = c.attacking;
@@ -945,6 +966,10 @@ window.Table = (() => {
         const apart = window.Skin.lines.spread ?? 0;
         if (apart) list.sort((a, b) => a.at[0] - b.at[0]);
         for (const [i, f] of list.entries()) ctx.arrows.push([f.at, [to[0] + (i - (list.length - 1) / 2) * apart, to[1]], thick(15, f.n), "hot"]);
+        continue;
+      }
+      if (ctx.eachAttack) {
+        for (const [f, end] of fan(list, to)) ctx.arrows.push([f.at, end, thick(Math.max(8, 17 - list.length), f.n), "hot"]);
         continue;
       }
       const n = list.reduce((s, f) => s + f.n, 0);
@@ -1078,9 +1103,9 @@ window.Table = (() => {
     // what the question lets be clicked, and how it is lit: app.js
     const play = ui.play ?? {};
     const ctx = {
-      layer, at: new Map(), boxes: new Map(), lives: new Map(), stackAt: [], arrows: [], laid: 0, ask: ui.ask, picture: ui.picture, openZone: ui.openZone,
+      layer, at: new Map(), boxes: new Map(), covered: new Map(), lives: new Map(), stackAt: [], arrows: [], laid: 0, ask: ui.ask, picture: ui.picture, openZone: ui.openZone,
       lit: play.lit ?? lights(ui.ask), marks: play.marks, litPlayers: play.litPlayers, playerTips: play.playerTips, onCard: play.onCard, onPlayer: play.onPlayer, ghost: play.ghost, tips: play.tips,
-      extraArrows: play.arrows, arrowsSeen: ui.arrowsSeen, byId: cardsOf(board), onItem: play.onItem, litItems: play.litItems,
+      extraArrows: play.arrows, eachAttack: ui.eachAttack, arrowsSeen: ui.arrowsSeen, byId: cardsOf(board), onItem: play.onItem, litItems: play.litItems,
       me: board?.me, watching: board?.watching, awayText: ui.awayText, onRemove: ui.onRemove, canRemove: ui.canRemove, goal: ui.goal, stopsOf: ui.stopsOf, onStop: ui.onStop, onStopWindow: ui.openStops, scale: ui.scale ?? 1,
     };
     if (board) {

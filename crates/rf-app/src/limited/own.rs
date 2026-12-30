@@ -272,7 +272,7 @@ impl Limited {
         cube.art
             .get_or_init(|| {
                 let deck = Deck::parse(&format!("[Main]\n{}\n", cube.main.join("\n")), &cube.name);
-                deck.top(&self.world.cards).map(|n| format!("a|{n}|"))
+                deck.top(&self.world.cards).map(|l| l.picture('a'))
             })
             .clone()
     }

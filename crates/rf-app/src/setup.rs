@@ -222,6 +222,8 @@ pub struct Settings {
     pub shape: String,
     /// `small`, `usual` or `large`.
     pub card_size: String,
+    /// Many attackers of one player or planeswalker get one arrow `together`, or one arrow `each`.
+    pub attacks: String,
     /// The log is `hidden` until asked for, or lies `beside` the table.
     pub log: String,
     /// The deck builder's search results are pulled down over the deck.
@@ -262,6 +264,7 @@ impl Default for Settings {
             sick: text("marked"),
             shape: text("keep"),
             card_size: text("usual"),
+            attacks: text("together"),
             log: text("hidden"),
             browse: false,
             apart: false,
