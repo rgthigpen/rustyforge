@@ -89,6 +89,8 @@ impl GameStops {
 pub struct Facts {
     /// Something is on the stack.
     pub stack: bool,
+    /// What is on top of it is a triggered ability.
+    pub trigger: bool,
     /// The only things to do are to pass and to tap for mana.
     pub only_mana: bool,
     /// "Pass the turn" was said for this turn.
@@ -109,6 +111,10 @@ pub fn quiet(f: &Facts, settings: &Settings) -> bool {
         return true;
     }
     if f.stack {
+        // "Pass the turn" lets triggers resolve: what they ask, such as a target, is a question of its own
+        if f.passing_turn && f.trigger {
+            return true;
+        }
         // "passing a spell: just pass": what is on the stack resolves when there is nothing to do about it
         return !settings.ask_pass && f.only_mana;
     }
@@ -125,7 +131,7 @@ mod tests {
     }
 
     fn facts(stack: bool, only_mana: bool, stop: bool) -> Facts {
-        Facts { stack, only_mana, passing_turn: false, until_mine: false, stop }
+        Facts { stack, trigger: false, only_mana, passing_turn: false, until_mine: false, stop }
     }
 
     #[test]
@@ -182,6 +188,13 @@ mod tests {
         assert!(quiet(&f, &settings()));
         let f = Facts { passing_turn: true, ..facts(true, false, true) };
         assert!(!quiet(&f, &settings()));
+    }
+
+    #[test]
+    fn passing_the_turn_lets_triggers_resolve() {
+        let on_top = Facts { trigger: true, ..facts(true, false, true) };
+        assert!(!quiet(&on_top, &settings()));
+        assert!(quiet(&Facts { passing_turn: true, ..on_top }, &settings()));
     }
 
     #[test]

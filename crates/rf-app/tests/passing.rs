@@ -1,5 +1,6 @@
 //! "Pass until my turn" is one click: nothing is asked for priority again before the turn of the one who said it,
-//! whoever's turns come first and whatever they cast.
+//! whoever's turns come first and whatever they cast. "Pass the turn" is one click as well when only triggers are put
+//! on the stack.
 
 #[path = "support/mod.rs"]
 mod support;
@@ -20,10 +21,13 @@ use serde_json::Value;
 
 const ME: PlayerId = PlayerId(0);
 
-/// Answers priority on another player's turn with `reply`, and all else as plainly as it can.
+/// Answers priority with `reply`, on their own turn or on those of the others, and all else as plainly as it can.
 struct Clicker {
     tx: mpsc::Sender<Answer>,
     reply: Reply,
+    on_mine: bool,
+    /// What else was asked.
+    others: Mutex<Vec<String>>,
     /// Each question of priority: the turn, whose it was, and how many things were on the stack.
     asked: Mutex<Vec<(u64, u64, usize)>>,
 }
@@ -38,9 +42,11 @@ impl Line for Clicker {
             let active = board["active"].as_u64().unwrap_or(0);
             let stack = board["stack"].as_array().map_or(0, Vec::len);
             self.asked.lock().unwrap().push((board["turn"].as_u64().unwrap_or(0), active, stack));
-            if active != 0 {
+            if (active == 0) == self.on_mine {
                 reply = self.reply.clone();
             }
+        } else {
+            self.others.lock().unwrap().push(ask["question"].as_str().unwrap_or("").to_owned());
         }
         let _ = self.tx.send(Answer { q, reply });
     }
@@ -48,14 +54,20 @@ impl Line for Clicker {
     fn over(&self, _: Over) {}
 }
 
+const NAMES: [&str; 4] = ["Me", "Ada", "Ben", "Cleo"];
+
+fn table(world: &World) -> Game {
+    let rules = |name: &str| world.library.find(name).expect(name);
+    let names = NAMES;
+    let decks = names.map(|n| (n.to_owned(), vec![rules("Forest"); 20])).to_vec();
+    Game::new(world.library.clone(), decks, 3, true)
+}
+
 /// Ada, Ben and Cleo have a turn each and cast what they hold, then I have mine: when I was asked for priority.
 fn three_turns(world: &World, reply: Reply) -> Vec<(u64, u64, usize)> {
     let rules = |name: &str| world.library.find(name).expect(name);
-    let names = ["Me", "Ada", "Ben", "Cleo"];
-    let decks = names.map(|n| (n.to_owned(), vec![rules("Forest"); 20])).to_vec();
-    let mut game = Game::new(world.library.clone(), decks, 3, true);
-    // my turn is about to end: the next one is Ada's
-    (game.turn, game.phase, game.active) = (4, Phase::Cleanup, ME);
+    let mut game = table(world);
+    (game.turn, game.phase, game.active) = (4, Phase::Cleanup, PlayerId(1));
     for p in game.player_ids().collect::<Vec<_>>() {
         for name in ["Forest", "Forest", "Forest"] {
             game.place(rules(name), p, Zone::Battlefield);
@@ -66,8 +78,15 @@ fn three_turns(world: &World, reply: Reply) -> Vec<(u64, u64, usize)> {
             }
         }
     }
+    let line = play(&mut game, reply, false, 4);
+    let creatures = |p: u8| game.battlefield.iter().filter(|c| game.card(**c).controller == PlayerId(p)).count();
+    assert!((1..4).all(|p| creatures(p) > 4), "everybody cast something");
+    line.asked.lock().unwrap().clone()
+}
+
+fn play(game: &mut Game, reply: Reply, on_mine: bool, turns: u32) -> Arc<Clicker> {
     let (tx, answers) = mpsc::channel();
-    let line = Arc::new(Clicker { tx, reply, asked: Mutex::default() });
+    let line = Arc::new(Clicker { tx, reply, on_mine, others: Mutex::default(), asked: Mutex::default() });
     let ctl = Arc::new(Ctl::default());
     let mut people = vec![Some((line.clone() as Arc<dyn Line>, ctl.clone(), Arc::default()))];
     people.extend([None, None, None]);
@@ -77,7 +96,7 @@ fn three_turns(world: &World, reply: Reply) -> Vec<(u64, u64, usize)> {
         answers,
         stop: Arc::new(AtomicBool::new(false)),
         me: ME,
-        table: Arc::new(Table::local(names.map(str::to_owned).to_vec(), people, &Default::default())),
+        table: Arc::new(Table::local(NAMES.map(str::to_owned).to_vec(), people, &Default::default())),
         ctl,
         online: false,
         stops: Arc::new(Mutex::new(GameStops::start(4, &settings))),
@@ -86,22 +105,48 @@ fn three_turns(world: &World, reply: Reply) -> Vec<(u64, u64, usize)> {
     });
     let mut agents: Vec<Box<dyn Agent>> = vec![Box::new(seat)];
     agents.extend((1..4).map(|_| Box::new(Simple::default()) as Box<dyn Agent>));
-    let until = game.turn + 4;
+    let until = game.turn + turns;
     game.resume(&mut agents, until).expect("played");
-    let creatures = |p: u8| game.battlefield.iter().filter(|c| game.card(**c).controller == PlayerId(p)).count();
-    assert!((1..4).all(|p| creatures(p) > 4), "everybody cast something");
-    line.asked.lock().unwrap().clone()
+    line
 }
 
 #[test]
 fn one_click_passes_the_turns_of_all_the_others() {
     let Some(world) = support::world() else { return eprintln!("no cards here") };
     let others = |asked: &[(u64, u64, usize)]| asked.iter().filter(|(_, active, _)| *active != 0).count();
-    let mine = |asked: &[(u64, u64, usize)]| asked.iter().any(|(_, active, _)| *active == 0);
+    let mine = |asked: &[(u64, u64, usize)]| asked.last().is_some_and(|(turn, active, _)| (*turn, *active) == (8, 0));
     // passed one by one: at stops on each of their turns, and for what they cast
     let one_by_one = three_turns(&world, Reply::Pick(vec![0]));
     assert!(others(&one_by_one) > 6 && one_by_one.iter().any(|(_, _, stack)| *stack > 0), "{one_by_one:?}");
     let once = three_turns(&world, Reply::PassTurn);
     assert_eq!(others(&once), 1, "{once:?}");
     assert!(mine(&once), "asked again on my own turn: {once:?}");
+}
+
+#[test]
+fn passing_the_turn_lets_triggers_resolve_and_asks_what_they_need() {
+    let Some(world) = support::world() else { return eprintln!("no cards here") };
+    let rules = |name: &str| world.library.find(name).expect(name);
+    let my_turn = |reply: Reply| {
+        let mut game = table(&world);
+        (game.turn, game.phase, game.active) = (4, Phase::Cleanup, ME);
+        // with a land there is always something else to do than to pass. At the beginning of my upkeep a token, and of my
+        // combat a counter on a creature that I choose
+        for name in ["Forest", "Tendershoot Dryad", "Luminarch Aspirant"] {
+            game.place(rules(name), ME, Zone::Battlefield);
+        }
+        // and at the end of the turn, a trigger of somebody else
+        game.place(rules("Wound Reflection"), PlayerId(1), Zone::Battlefield);
+        let line = play(&mut game, reply, true, 1);
+        let board: Vec<_> = game.battlefield.iter().map(|c| (game.name(*c), game.card(*c).token)).collect();
+        assert_eq!(board.iter().filter(|(_, token)| *token).count(), 1, "it triggered: {board:?}");
+        let asked =
+            line.asked.lock().unwrap().iter().filter(|(_, active, _)| *active == 0).copied().collect::<Vec<_>>();
+        (asked, line.others.lock().unwrap().clone())
+    };
+    let (one_by_one, _) = my_turn(Reply::Pick(vec![0]));
+    assert!(one_by_one.iter().filter(|(_, _, stack)| *stack > 0).count() >= 3, "{one_by_one:?}");
+    let (once, others) = my_turn(Reply::PassTurn);
+    assert_eq!(once.len(), 1, "{once:?}");
+    assert!(others.iter().any(|q| q.starts_with("Target creature")), "{others:?}");
 }

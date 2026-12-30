@@ -55,7 +55,7 @@ pub struct Over {
 /// How long priority is passed without asking, once a person said so.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Passing {
-    /// "Pass the turn": until this turn is over, unless something is on the stack.
+    /// "Pass the turn": until this turn is over. Triggers resolve, but it stops for spells and activated abilities.
     Turn(u32),
     /// "Pass until my turn": through the turns of all the others, whatever they do. What is no question of priority, such
     /// as how to block, is asked all the same. Java: `YieldController.setMarker`, without its interrupts.
@@ -252,6 +252,7 @@ impl Seat {
     fn quiet(&self, game: &Game, d: &Decision) -> bool {
         let facts = Facts {
             stack: !game.stack.is_empty(),
+            trigger: game.stack.last().is_some_and(|top| top.trigger.is_some()),
             only_mana: d.choices.iter().all(|c| matches!(c, Choice::Pass | Choice::MakeMana(..))),
             passing_turn: self.passing == Some(Passing::Turn(game.turn)),
             until_mine: self.passing == Some(Passing::UntilMine),
@@ -265,7 +266,11 @@ impl Seat {
     fn stops_for_stack(&mut self, game: &Game) -> bool {
         let Some(top) = game.stack.last() else { return false };
         let here = (game.stack.len(), top.ctx.source.obj);
-        let passes = self.passing == Some(Passing::UntilMine);
+        let passes = match self.passing {
+            Some(Passing::UntilMine) => true,
+            Some(Passing::Turn(turn)) => turn == game.turn && top.trigger.is_some(),
+            None => false,
+        };
         if top.ctx.you == self.me || self.shown_top == Some(here) || !self.settings().stack_stop || passes {
             return false;
         }
