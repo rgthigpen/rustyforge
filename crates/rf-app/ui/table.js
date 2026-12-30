@@ -755,9 +755,11 @@ window.Table = (() => {
     const aimName = (t) => (t.player != null ? name(t.player) : t.item != null ? (board.stack[t.item]?.card?.name ?? "a spell") : t.name ?? "a hidden card");
     const first = g.multi ? 348 : 196;
     const n = items.length + (res ? 1 : 0) + (ghost ? 1 : 0);
-    // the card that what resolves is about lies below it, above the buttons: a high stack moves together for it
+    // the card that what resolves is about lies below it, above the buttons, and so does the menu of what it asks: a
+    // high stack moves together for them
     const lowest = 598;
-    const step = Math.min(35, n > 1 ? (res?.about ? lowest - 110 - first : 300) / (n - 1) : 35);
+    const room = Math.min(res?.about ? lowest - 110 - first : 300, ctx.menuLines ? 670 - ctx.menuLines * 38 - first : 300);
+    const step = Math.min(35, n > 1 ? Math.max(0, room) / (n - 1) : 35);
     const label = (y, who, what) => {
       // at most as wide as the room that the opponent's stops leave it; a long aim is cut with dots
       const e = el("div", "word stack-word", { right: px(208), left: "auto", top: px(y + 3), height: "30px", maxWidth: "190px", display: "flex", gap: "9px", fontSize: "21px", fontWeight: 600, zIndex: 760 });
@@ -791,6 +793,7 @@ window.Table = (() => {
       ctx.stackAt[items.length] = [1320, y + 60];
       const e = card(res.card, 150, { x: 1246, y, turn: 0, look: "target", z: 750, upright: true, still: true }, ctx);
       e.classList.add("resolving");
+      ctx.resolving = { id: res.card?.id, x: 1321, y: y + 105 };
       const aims = res.targets.map(aimName);
       label(y, name(res.who), aims.length ? "resolving, at " + aims.join(", ") : "resolving");
       // what it does, beside it: small, a few lines, unless the question says it already
@@ -800,6 +803,7 @@ window.Table = (() => {
         ctx.layer.append(said);
       }
       // the card it is about, such as the one that was sacrificed
+      if (res.about) ctx.resolving.about = { left: 1262, top: Math.min(y + 222, lowest), w: 117, h: 147 };
       if (res.about) card(res.about, 105, { x: 1268, y: Math.min(y + 222, lowest), turn: -1.5, look: "pay", z: 755, upright: true, still: true }, ctx);
       for (const t of res.targets) {
         const to = aimAt(ctx, t);
@@ -1105,7 +1109,7 @@ window.Table = (() => {
     const ctx = {
       layer, at: new Map(), boxes: new Map(), covered: new Map(), lives: new Map(), stackAt: [], arrows: [], laid: 0, ask: ui.ask, picture: ui.picture, openZone: ui.openZone,
       lit: play.lit ?? lights(ui.ask), marks: play.marks, litPlayers: play.litPlayers, playerTips: play.playerTips, onCard: play.onCard, onPlayer: play.onPlayer, ghost: play.ghost, tips: play.tips,
-      extraArrows: play.arrows, eachAttack: ui.eachAttack, arrowsSeen: ui.arrowsSeen, byId: cardsOf(board), onItem: play.onItem, litItems: play.litItems,
+      extraArrows: play.arrows, eachAttack: ui.eachAttack, menuLines: ui.menuLines, arrowsSeen: ui.arrowsSeen, byId: cardsOf(board), onItem: play.onItem, litItems: play.litItems,
       me: board?.me, watching: board?.watching, awayText: ui.awayText, onRemove: ui.onRemove, canRemove: ui.canRemove, goal: ui.goal, stopsOf: ui.stopsOf, onStop: ui.onStop, onStopWindow: ui.openStops, scale: ui.scale ?? 1,
     };
     if (board) {

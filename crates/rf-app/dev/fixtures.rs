@@ -161,6 +161,17 @@ fn main() {
         std::fs::write(file, serde_json::to_string_pretty(&list).expect("names")).expect("the index");
         return;
     }
+    // `--vote` writes only the votes, and lists them
+    if std::env::args().any(|a| a == "--vote") {
+        let library = Library::load(&res).expect("Forge's cards");
+        let names = vote(&library, &out);
+        let file = out.join("index.json");
+        let mut list: Vec<String> =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap_or_default()).unwrap_or_default();
+        list.extend(names.into_iter().filter(|n| !list.contains(n)).collect::<Vec<_>>());
+        std::fs::write(file, serde_json::to_string_pretty(&list).expect("names")).expect("the index");
+        return;
+    }
     // `--many` writes only the attacks of many different creatures, and lists them
     if std::env::args().any(|a| a == "--many") {
         let library = Library::load(&res).expect("Forge's cards");
@@ -237,6 +248,7 @@ fn main() {
     index.extend(choosing(&library, &out));
     index.extend(mana(&library, &out));
     index.extend(about(&library, &out));
+    index.extend(vote(&library, &out));
 
     // boards made by hand, such as `info-four`, which shows every kind of thing a player may know, stay listed
     let mut kept: Vec<String> = std::fs::read_dir(&out)
@@ -845,6 +857,48 @@ fn about(library: &Library, out: &Path) -> Vec<String> {
         let file = out.join(format!("{name}.json"));
         let _ = std::fs::remove_file(&file);
         let mut agents: Vec<_> = (0..players).map(|_| Box::new(Asked(file.clone())) as Box<dyn Agent>).collect();
+        let _ = game.resume(&mut agents, 6);
+        if file.exists() {
+            written.push(name.to_owned());
+        }
+    }
+    written
+}
+
+/// Writes down the first vote.
+struct Voter(PathBuf);
+
+impl Agent for Voter {
+    fn decide(&mut self, game: &Game, d: &Decision) -> Vec<usize> {
+        if d.player == PlayerId(0) && d.question == Question::Choose(Wanted::Vote) && !self.0.exists() {
+            std::fs::write(&self.0, view::ask(game, d, None).to_string()).expect("the fixture");
+        }
+        (0..d.min).collect()
+    }
+}
+
+/// An opponent's Coercive Portal has everybody vote while the table is crowded: one opponent (`vote-1-duel`) and three
+/// (`vote-2-four`).
+fn vote(library: &Library, out: &Path) -> Vec<String> {
+    let find = |name: &str| library.find(name).map_err(|e| eprintln!("{name}: {e:?}")).ok();
+    let mut written = Vec::new();
+    for (name, players) in [("vote-1-duel", 2), ("vote-2-four", 4)] {
+        let forests: Vec<Arc<CardRules>> = std::iter::repeat_n(find("Forest"), 10).flatten().collect();
+        let names = ["You", "Ada", "Ben", "Cleo"].into_iter().take(players);
+        let mut game = Game::new(library.clone(), names.map(|n| (n.to_owned(), forests.clone())).collect(), 3, true);
+        // Ada's turn is about to begin
+        (game.turn, game.phase, game.active) = (5, Phase::Untap, PlayerId(1));
+        for p in game.player_ids().collect::<Vec<_>>() {
+            let creatures = ["Grizzly Bears", "Serra Angel", "Craw Wurm", "Hill Giant", "Llanowar Elves"];
+            let artifacts = ["Sol Ring", "Arcane Signet", "Howling Mine", "Mind Stone"];
+            let portal = (p == PlayerId(1)).then_some("Coercive Portal");
+            for card in ["Forest"; 4].into_iter().chain(creatures).chain(artifacts).chain(portal) {
+                find(card).map(|r| game.place(r, p, Zone::Battlefield));
+            }
+        }
+        let file = out.join(format!("{name}.json"));
+        let _ = std::fs::remove_file(&file);
+        let mut agents: Vec<_> = (0..players).map(|_| Box::new(Voter(file.clone())) as Box<dyn Agent>).collect();
         let _ = game.resume(&mut agents, 6);
         if file.exists() {
             written.push(name.to_owned());

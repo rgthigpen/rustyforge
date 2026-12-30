@@ -61,4 +61,12 @@ assert.ok(at.left + menu.w <= beside.x - beside.w / 2, JSON.stringify(at));
 const both = place(beside, menu, [words, { left: 600, top: 380, w: 180, h: 190 }]);
 assert.ok(both.top + menu.h <= beside.y - beside.h / 2, JSON.stringify(both));
 
+// what the card that is being resolved asks is under it, in the corner where the question is written; and to the left of
+// the card that lies there
+const big = { x: 1321, y: 453, w: 150, h: 210 }, asks = { left: 876, top: 540, w: 360, h: 32 };
+const vote = { w: 110, h: 64 };
+assert.deepStrictEqual(place(big, vote, [asks], true), { left: 1266, top: 566 });
+const aside = place(big, vote, [asks, { left: 1262, top: 570, w: 117, h: 147 }], true);
+assert.ok(aside.left + vote.w < 1246 && aside.top >= 572, JSON.stringify(aside));
+
 console.log("mana: ok");

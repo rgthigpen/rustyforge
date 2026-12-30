@@ -1236,6 +1236,9 @@
   // the questions that are a menu next to a card, and the card: the one that asks, or whose mana abilities are offered
   const hasMenu = (a) => ["mana", "menu"].includes(shape(a));
   const askedCard = (a) => (shape(a) === "mana" ? a.choices[0]?.card ?? a.source?.id : a.source?.id);
+  // how many lines the menu has that what is being resolved asks: it goes under that card, large in the corner, and
+  // not beside the small one, which may be anywhere on the table
+  const cornerLines = (a) => (hasMenu(a) && a.board?.resolving?.card?.id != null && askedCard(a) === a.board.resolving.card.id ? a.choices.length : 0);
 
   // the ways a card can be played or used, next to it; over the enlarged card that the mouse is on (#raised, 5000).
   // A question that is asked next to its card is this menu too, and cannot be closed
@@ -1297,7 +1300,8 @@
   }
 
   // remembers where the permanents are, and puts the open menu beside its card: where it is, or where it lies on the
-  // stack or is being cast, or where it was; else in the middle of the table under the card's name
+  // stack or is being cast, or where it was; else in the middle of the table under the card's name. What is being
+  // resolved asks where it lies large, in the corner
   function placeWays(ctx) {
     const mine = new Set();
     for (const p of (ui.play?.board ?? ui.board)?.players ?? []) {
@@ -1312,14 +1316,15 @@
     if (!box) return;
     // a card that lies in a pile of a graveyard or elsewhere has left the table
     const board = ui.play?.board ?? ui.board;
+    const corner = ui.menuLines > 0 && ctx.resolving?.id === box.of;
     const stacked = [...(board?.stack ?? []).map((it) => it.card), board?.resolving?.card, ui.play?.ghost?.card].some((c) => c?.id === box.of);
-    let card = (mine.has(box.of) || stacked ? cardRect(box.of, ctx) : null) ?? ui.lastAt.get(box.of);
+    let card = (corner ? { ...ctx.resolving, w: 150, h: 210 } : null) ?? (mine.has(box.of) || stacked ? cardRect(box.of, ctx) : null) ?? ui.lastAt.get(box.of);
     if (!card) {
       card = { x: 720, y: 450, w: 0, h: 0 };
       const name = window.Table.cardsOf(ui.board ?? { players: [] }).get(box.of)?.name ?? ui.ask?.source?.name;
       if (name) box.prepend(el("div", "way-name", null, name));
     }
-    const { left, top } = window.Mana.place(card, { w: box.offsetWidth, h: box.offsetHeight }, written());
+    const { left, top } = window.Mana.place(card, { w: box.offsetWidth, h: box.offsetHeight }, corner && ctx.resolving.about ? [...written(), ctx.resolving.about] : written(), corner);
     box.style.left = px(left);
     box.style.top = px(top);
   }
@@ -1851,6 +1856,7 @@
     window.Motion.table();
     ui.play = play();
     ui.goal = goalShown();
+    ui.menuLines = cornerLines(ui.ask);
     drawn = window.Table.draw(stage, ui);
     // once the time of a tournament's round is over: how many turns are left
     const turns = window.Menus.room.tour() && !ui.watching && !ui.over ? window.Tour.turnsWords(window.Tour.state?.more_turns) : null;

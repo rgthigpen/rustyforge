@@ -27,8 +27,10 @@ window.Mana = (() => {
 
   // where a menu of this size goes: beside its card (`card`: the middle and how wide and high it shows), to the right
   // if there is room, else to the left; over a card in the hand, which is low. All of it stays on the table, and where it
-  // can be it keeps off what is written (`keep`, as rectangles): then on the other side, over the card or under it
-  function place(card, menu, keep = []) {
+  // can be it keeps off what is written (`keep`, as rectangles): then on the other side, over the card or under it.
+  // Beside the card that is being resolved, in the corner (`corner`), it goes under the card, or to the left of what
+  // lies there: where the question is written and other questions have their buttons
+  function place(card, menu, keep = [], corner = false) {
     const within = (v, most) => Math.max(EDGE, Math.min(v, most - EDGE));
     const x = (left) => within(left, W - menu.w), y = (top) => within(top, H - menu.h);
     const middle = x(card.x - menu.w / 2);
@@ -37,7 +39,8 @@ window.Mana = (() => {
     const right = card.x + card.w / 2 + 6, left = card.x - card.w / 2 - 6 - menu.w;
     const side = (l) => ({ left: x(l), top: y(card.y - menu.h / 2) });
     const sides = right + menu.w <= W - EDGE ? [side(right), side(left)] : [side(left)];
-    const all = card.y > 700 ? [above] : [...sides, above, below];
+    const lower = { left: x(left), top: y(below.top + 12) };
+    const all = corner ? [below, lower, ...sides, above] : card.y > 700 ? [above] : [...sides, above, below];
     const self = { left: card.x - card.w / 2, top: card.y - card.h / 2, w: card.w, h: card.h };
     return all.find((at) => ![self, ...keep].some((r) => over(at, menu, r))) ?? all[0];
   }
