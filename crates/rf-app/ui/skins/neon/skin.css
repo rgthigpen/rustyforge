@@ -71,6 +71,8 @@ body { background: var(--room); color: var(--ink); font-family: var(--face); }
 
 .life { font-family: var(--gothic); text-shadow: var(--engraved); scale: .68; transform-origin: 0 55%; }
 .life[style*="text-align: right"] { transform-origin: 100% 55%; }
+/* the same size and place without a scale, so that what stands beside it knows how wide it is */
+.life[style*="static"] { scale: none; font-size: 65.3px !important; margin: 5.5px 0 12.8px !important; }
 .word { text-shadow: var(--shadow); }
 .count { font-family: var(--gothic); color: #f4fbff; -webkit-text-stroke: 9px var(--black); paint-order: stroke fill; }
 

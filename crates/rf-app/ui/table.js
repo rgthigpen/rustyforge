@@ -448,6 +448,17 @@ window.Table = (() => {
     return e;
   }
 
+  // the damage that each of your commanders has dealt to an opponent, small beside their life: "(7)", and one more for a
+  // partner, as 21 has to come from one of them. They stand above each other where there is little room
+  function dealt(ctx, p, size, narrow) {
+    const by = p.commander_damage.filter((d) => d.by === ctx.me && d.n > 0);
+    if (!by.length) return null;
+    const lines = narrow && by.length > 1;
+    const e = el("span", "word dealt", { position: "static", fontSize: px(lines ? 20 : size), fontWeight: 600, lineHeight: 1.1, color: "var(--ink-other)", whiteSpace: "pre" }, lines ? by.map((d) => `(${d.n})`).join("\n") : `(${by.map((d) => d.n).join(", ")})`);
+    e.title = by.map((d) => `${d.name} ${d.n} of 21`).join("\n");
+    return e;
+  }
+
   const COUNTER = { ENERGY: ["E", "var(--energy)"], POISON: ["P", "var(--poison)"] };
 
   // counters on a player, one under the other
@@ -567,14 +578,19 @@ window.Table = (() => {
       commandZone(ctx, p, 252, 22, 46, { label: true });
       const after = backs(ctx, p.hand - (p.seen?.length ?? 0), 560, -52, 62, 34, 7, p.id);
       [...(p.seen ?? []), ...p.shown].forEach((c, i) => card(c, 72, { x: after + 10 + i * 64, y: -20, turn: -3 + i * 2.5, z: 48, eye: true }, ctx));
-      const life = el("div", "life", { left: px(936), top: px(-14), width: px(190), textAlign: "right", fontSize: "150px", fontWeight: 700, color: p.lost ? "var(--lost)" : "var(--ink-dim)", zIndex: 30 }, String(p.life));
+      const life = el("div", "life", { right: px(W - 1126), top: px(-14), textAlign: "right", fontSize: "150px", fontWeight: 700, color: p.lost ? "var(--lost)" : "var(--ink-dim)", zIndex: 30 }, String(p.life));
       ctx.layer.append(lifeTotal(ctx, life, p.id));
       ctx.lives.set(p.id, [1080, 80]);
       word(ctx, p.name, 936, 148, { size: 25, weight: 600, fg }).style.width = "190px";
       ctx.layer.lastChild.style.textAlign = "right";
       avatar(ctx, p, 46, 1136, 136);
       awayMark(ctx, p, ctx.stacked ? 840 : 936, 178, true);
-      playerCounters(ctx, p, 1140, 40, 26);
+      const hit = dealt(ctx, p, 30);
+      if (hit) {
+        Object.assign(hit.style, { position: "absolute", left: px(1134), top: px(76), zIndex: 30 });
+        ctx.layer.append(hit);
+      }
+      playerCounters(ctx, p, 1140, hit && p.counters.length > 1 ? 40 - 39 * (p.counters.length - 1) : 40, 26);
       // under a stack its words reach in from the right, so the stops (and what is said of who is away, which stands in
       // their place) stop short of them
       if (!ctx.awayText?.(p.id)) stopLine(ctx, p, 796, 190, ctx.stacked ? 234 : 330);
@@ -600,13 +616,20 @@ window.Table = (() => {
     avatar(ctx, p, 32, x0 + 26 + Math.min(120, 14 * [...p.name].length + 12), ny - 4);
     const who = el(ctx.onPlayer?.(p.id) ? "button" : "div", null, { position: "absolute", left: px(x0 + 26), top: px(ny), color: fg, zIndex: 300 });
     who.append(el("span", "word", { position: "static", display: "block", font: "600 25px/1 var(--face)" }, p.name));
-    who.append(el("span", "life", { position: "static", display: "block", marginTop: "-10px", fontSize: "96px", fontWeight: 700, letterSpacing: "-2px" }, String(p.life)));
-    who.setAttribute("aria-label", `${p.name}, ${p.life} life`);
+    const line = el("span", null, { display: "flex", alignItems: "baseline", gap: "5px" });
+    line.append(el("span", "life", { position: "static", display: "block", marginTop: "-10px", fontSize: "96px", fontWeight: 700, letterSpacing: "-2px" }, String(p.life)));
+    const hit = dealt(ctx, p, 24, true);
+    // (an old browser that does not know the second lines them up by the first number)
+    line.style.alignItems = "last baseline";
+    if (hit) line.append(hit);
+    who.append(line);
+    who.setAttribute("aria-label", `${p.name}, ${p.life} life` + (hit ? `, ${hit.title.replaceAll("\n", ", ")}` : ""));
     ctx.layer.append(lifeTotal(ctx, who, p.id));
     ctx.lives.set(p.id, [x0 + 62, ny + 56]);
     // (clear of the life, however wide a skin writes it)
     awayMark(ctx, p, x0 + 136, ny + 2);
-    playerCounters(ctx, p, x0 + 118, ny + 34, 22);
+    // (clear of the commander damage beside the life, if that is more than one line, or if there are more of them)
+    playerCounters(ctx, p, x0 + 118 + (hit && p.counters.length + hit.textContent.split("\n").length > 2 ? 62 : 0), ny + 34, 22);
     stopLine(ctx, p, x0 + 26, ny + 112, 114, { size: 14, align: "left", lines: 3 });
     if (p.monarch) word(ctx, "Monarch", x0 + 26, ny - 20, { size: 17, fg: "var(--gold)" });
     commandZone(ctx, p, x0 + 92, 30, 40);

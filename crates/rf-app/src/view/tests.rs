@@ -651,3 +651,17 @@ fn a_trigger_shows_what_it_is_about_only_to_those_who_may_know() {
     assert_eq!(of(THEM)["about"], json!(null));
     assert!(!of(THEM).to_string().contains("Beast In Their Library"));
 }
+
+#[test]
+fn commander_damage_says_whose_commander_dealt_it() {
+    let mut game = game();
+    let by = [ME, THEM].map(|p| (0..game.cards.len() as u32).map(CardId).find(|id| game.card(*id).owner == p).unwrap());
+    // theirs hit me, and mine hit them, also while somebody else controls it
+    game.card_mut(by[0]).controller = THEM;
+    game.player_mut(ME).commander_damage.push((by[1], 6));
+    game.player_mut(THEM).commander_damage.push((by[0], 14));
+    let view = board(&game, ME, None);
+    let damage = |p: usize| view["players"][p]["commander_damage"][0].clone();
+    assert_eq!((&damage(0)["by"], &damage(0)["n"]), (&json!(1), &json!(6)));
+    assert_eq!((&damage(1)["by"], &damage(1)["n"]), (&json!(0), &json!(14)));
+}

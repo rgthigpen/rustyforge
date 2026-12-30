@@ -326,7 +326,10 @@ impl<'a> Eyes<'a> {
             .commander_damage
             .iter()
             .filter(|(_, n)| *n > 0)
-            .map(|(id, n)| json!({ "from": self.num(*id), "name": game.card(*id).whole.name, "n": n }))
+            .map(|(id, n)| {
+                let c = game.card(*id);
+                json!({ "from": self.num(*id), "name": c.whole.name, "by": c.owner.0, "n": n })
+            })
             .collect();
         json!({
             "id": p.0,
