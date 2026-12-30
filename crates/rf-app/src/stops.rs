@@ -93,12 +93,17 @@ pub struct Facts {
     pub only_mana: bool,
     /// "Pass the turn" was said for this turn.
     pub passing_turn: bool,
+    /// "Pass until my turn" was said, and it is not their turn yet.
+    pub until_mine: bool,
     /// The player whose turn it is has a stop at this step.
     pub stop: bool,
 }
 
 /// Whether priority is passed without asking.
 pub fn quiet(f: &Facts, settings: &Settings) -> bool {
+    if f.until_mine {
+        return true;
+    }
     // with "only mana abilities: pass", mana alone is not worth stopping for: there is nothing to spend it on
     if !settings.mana_stop && f.only_mana {
         return true;
@@ -120,7 +125,7 @@ mod tests {
     }
 
     fn facts(stack: bool, only_mana: bool, stop: bool) -> Facts {
-        Facts { stack, only_mana, passing_turn: false, stop }
+        Facts { stack, only_mana, passing_turn: false, until_mine: false, stop }
     }
 
     #[test]
@@ -177,6 +182,14 @@ mod tests {
         assert!(quiet(&f, &settings()));
         let f = Facts { passing_turn: true, ..facts(true, false, true) };
         assert!(!quiet(&f, &settings()));
+    }
+
+    #[test]
+    fn passing_until_ones_own_turn_skips_the_stack_too() {
+        for stack in [false, true] {
+            let f = Facts { until_mine: true, ..facts(stack, false, true) };
+            assert!(quiet(&f, &settings()));
+        }
     }
 
     #[test]

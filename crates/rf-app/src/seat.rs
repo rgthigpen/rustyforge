@@ -52,6 +52,16 @@ pub struct Over {
     pub score: Value,
 }
 
+/// How long priority is passed without asking, once a person said so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Passing {
+    /// "Pass the turn": until this turn is over, unless something is on the stack.
+    Turn(u32),
+    /// "Pass until my turn": through the turns of all the others, whatever they do. What is no question of priority, such
+    /// as how to block, is asked all the same. Java: `YieldController.setMarker`, without its interrupts.
+    UntilMine,
+}
+
 /// What a person's side sends back.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -134,8 +144,8 @@ pub struct Seat {
     /// (`ask_for_blocks`); and the last ones, to start from again if they were not allowed.
     blocks: Option<Vec<(CardId, CardId)>>,
     planned: Vec<(CardId, CardId)>,
-    /// Pass without asking until this turn is over, unless something is on the stack.
-    pass_turn: Option<u32>,
+    /// Pass without asking for a while.
+    passing: Option<Passing>,
     /// With `RUSTYFORGE_DUMP=dir`, every question is also written there, for the page to be looked at without the
     /// app (`dev/dev.html`), and how many were.
     dump: Option<(std::path::PathBuf, usize)>,
@@ -219,7 +229,7 @@ impl Seat {
             attacked: Vec::new(),
             blocks: None,
             planned: Vec::new(),
-            pass_turn: None,
+            passing: None,
             dump,
             replay: VecDeque::new(),
             tries: chance::seed(),
@@ -243,7 +253,8 @@ impl Seat {
         let facts = Facts {
             stack: !game.stack.is_empty(),
             only_mana: d.choices.iter().all(|c| matches!(c, Choice::Pass | Choice::MakeMana(..))),
-            passing_turn: self.pass_turn == Some(game.turn),
+            passing_turn: self.passing == Some(Passing::Turn(game.turn)),
+            until_mine: self.passing == Some(Passing::UntilMine),
             stop: self.stops.lock().is_ok_and(|s| s.stops_at(usize::from(game.active.0), game.phase)),
         };
         stops::quiet(&facts, &self.settings())
@@ -254,11 +265,23 @@ impl Seat {
     fn stops_for_stack(&mut self, game: &Game) -> bool {
         let Some(top) = game.stack.last() else { return false };
         let here = (game.stack.len(), top.ctx.source.obj);
-        if top.ctx.you == self.me || self.shown_top == Some(here) || !self.settings().stack_stop {
+        let passes = self.passing == Some(Passing::UntilMine);
+        if top.ctx.you == self.me || self.shown_top == Some(here) || !self.settings().stack_stop || passes {
             return false;
         }
         self.shown_top = Some(here);
         true
+    }
+
+    /// "Pass until my turn" is over once a turn begins that this person plays: theirs, or that of a player they control.
+    fn passed_enough(&mut self, game: &Game) {
+        if self.passing == Some(Passing::UntilMine) && self.plays_turn(game) {
+            self.passing = None;
+        }
+    }
+
+    fn plays_turn(&self, game: &Game) -> bool {
+        game.who_decides(game.active) == usize::from(self.me.0)
     }
 
     /// Waits before priority is passed without asking, so that the turn can be followed.
@@ -588,13 +611,14 @@ impl Agent for Seat {
         let generation = self.undo.generation();
         if generation != self.generation {
             self.generation = generation;
-            (self.refusal, self.refused, self.blocks, self.pass_turn) = (None, None, None, None);
+            (self.refusal, self.refused, self.blocks, self.passing) = (None, None, None, None);
             self.attacked.clear();
             self.planned.clear();
             self.replay.clear();
             (self.said, self.kept) = (None, None);
         }
         self.table.observe(game);
+        self.passed_enough(game);
         // picked together with the mana ability that asks: not shown, so it is no place to take an answer back to
         if let Some(answer) = self.kept_answer(d) {
             return answer;
@@ -666,7 +690,9 @@ impl Agent for Seat {
                     return answer;
                 }
                 Reply::PassTurn if d.question == Question::Priority => {
-                    self.pass_turn = Some(game.turn);
+                    // on their own turn it is that turn; on another's, every turn until their own
+                    self.passing =
+                        Some(if self.plays_turn(game) { Passing::Turn(game.turn) } else { Passing::UntilMine });
                     return vec![0];
                 }
                 Reply::Undo => {
@@ -711,6 +737,7 @@ impl Agent for Seat {
     fn has_priority(&mut self, game: &Game, player: PlayerId, choices: &[Choice]) -> bool {
         self.table.handed(usize::from(player.0), game);
         self.kept = None;
+        self.passed_enough(game);
         if player == self.me && choices.len() == 1 && !self.done() && self.stops_for_stack(game) {
             self.table.observe(game);
             let d = Decision {
