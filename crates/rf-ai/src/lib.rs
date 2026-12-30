@@ -28,6 +28,7 @@ pub mod plan;
 pub mod planes;
 pub mod playout;
 pub mod prof;
+pub mod vote;
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -37,7 +38,7 @@ use std::time::{Duration, Instant};
 
 use rf_cards::CoreType;
 use rf_engine::agents::Simple;
-use rf_engine::decide::{Agent, Choice, Decision, Question};
+use rf_engine::decide::{Agent, Choice, Decision, Question, Wanted};
 use rf_engine::rng::JavaRandom;
 use rf_engine::rules::{Phase, Zone};
 use rf_engine::state::{Asking, CardId, Game, Midway, PlayerId};
@@ -191,6 +192,9 @@ impl Agent for Probe {
     fn decide(&mut self, g: &Game, d: &Decision) -> Vec<usize> {
         let usual = match answer::choose(g, d, &mut self.memory) {
             Some(a) => a,
+            None if d.question == Question::Choose(Wanted::Vote) => {
+                vote::vote(g, d, &JavaRandom::new(i64::from(g.turn)))
+            }
             None => self.inner.decide(g, d),
         };
         let few = d.max == 1 && d.min <= 1 && !d.choices.is_empty() && (d.choices.len() > 1 || d.min == 0);
@@ -1268,6 +1272,7 @@ impl Ai {
                     _ => (0..d.max.min(d.choices.len())).collect(),
                 }
             }
+            Question::Choose(Wanted::Vote) => vote::vote(g, d, &self.rng),
             _ => {
                 let _t = prof::span("answer::choose (other)");
                 match answer::choose(g, d, &mut self.memory) {

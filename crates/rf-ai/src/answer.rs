@@ -50,11 +50,11 @@ impl Memory {
 
 // --- what a card is ---
 
-fn mv(g: &Game, id: CardId) -> i64 {
+pub(crate) fn mv(g: &Game, id: CardId) -> i64 {
     g.card(id).rules.mana_cost.as_ref().map_or(0, |m| i64::from(m.mana_value()))
 }
 
-fn is(g: &Game, id: CardId, t: CoreType) -> bool {
+pub(crate) fn is(g: &Game, id: CardId, t: CoreType) -> bool {
     g.card(id).rules.is(t)
 }
 
@@ -98,7 +98,7 @@ fn value(g: &Game, me: PlayerId, id: CardId) -> i64 {
     50 + 30 * mv(g, id)
 }
 
-fn cards_of(d: &Decision) -> Vec<(usize, CardId)> {
+pub(crate) fn cards_of(d: &Decision) -> Vec<(usize, CardId)> {
     d.choices
         .iter()
         .enumerate()
@@ -583,7 +583,7 @@ fn targets(g: &Game, d: &Decision, harmful: bool) -> Vec<usize> {
     order
 }
 
-fn strongest_opponent(g: &Game, me: PlayerId, players: &[PlayerId]) -> Option<PlayerId> {
+pub(crate) fn strongest_opponent(g: &Game, me: PlayerId, players: &[PlayerId]) -> Option<PlayerId> {
     let power = |p: PlayerId| -> i64 {
         let field: i64 =
             g.battlefield.iter().filter(|id| g.card(**id).controller == p).map(|id| value(g, me, *id)).sum();
@@ -730,7 +730,7 @@ fn keyword(d: &Decision) -> Vec<usize> {
 }
 
 /// Protection from what the opponents have most of.
-fn protection(g: &Game, d: &Decision) -> Vec<usize> {
+pub(crate) fn protection(g: &Game, d: &Decision) -> Vec<usize> {
     let me = d.player;
     let mut counts = [0i64; 5];
     for id in
@@ -745,7 +745,7 @@ fn protection(g: &Game, d: &Decision) -> Vec<usize> {
         }
     }
     let rank = |c: &Choice| match c {
-        Choice::Text(t) => color_of_text(t).map_or(-1, |k| counts[k]),
+        Choice::Text(t) | Choice::Mode(t) => color_of_text(t).map_or(-1, |k| counts[k]),
         _ => -1,
     };
     let best = (0..d.choices.len()).max_by_key(|i| (rank(&d.choices[*i]), std::cmp::Reverse(*i)));

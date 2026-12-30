@@ -172,6 +172,8 @@ bad choice has to be made.
 | Leaves most of the 2,423 cards whose scripts say `AI:RemoveDeck:All` out of the decks it builds, because it cannot play them well | `CardAiHints` | Counted |
 | Never activates an ability of an effect in the command zone: Discord, Lord of Disharmony never casts a copy, and the same is so for Channel and Guardian Angel. The random player of the recorder uses them since Discord was added | `ComputerUtilAbility.getAvailableCards` takes command zone cards only if they are not immutable or are emblems | Read in Java; seed 98100, 325 end steps with Discord and no copy |
 | Repeats actions only because they are free: moves a free equipment such as Lightning Greaves back and forth between two creatures, over and over, which gains nothing and slows the game. Seen by the user in Forge and XMage | Not traced in Java yet | Seen in play |
+| Votes against itself. For a card to exile or destroy (Council's Judgment) it takes the best one offered, its own as well, or joins the first vote, even one for its own card. It gives an opponent the extra turn of Plea for Power. Asked by an opponent's Capital Punishment first, it always votes for death, because no votes yet count as enough of them | `ComputerUtil.vote`: `Judgment`, `Always`, `DeathOrTaxes` (`tokens >= 0`) | Read in Java |
+| Blows up the table with Coercive Portal whenever there are a few opponents: it weighs its own creatures against the permanents of all opponents together, not of one | `ComputerUtil.vote`, `CarnageOrHomage` | Read in Java |
 
 ## 8. Not explained yet
 

@@ -944,6 +944,17 @@ pub enum Asking {
     Blocks { player: PlayerId, combat: Box<Combat>, asked: usize },
 }
 
+/// A vote, as those who vote may know it.
+#[derive(Clone, Debug)]
+pub struct Voting {
+    /// Whose spell or ability it is.
+    pub by: PlayerId,
+    /// What the script tells Forge's AI about it. Java: `AILogic`, which `ComputerUtil.vote` reads.
+    pub logic: Option<String>,
+    /// The votes until now, unless they are secret.
+    pub cast: Vec<(crate::decide::Choice, PlayerId)>,
+}
+
 /// Where a play-out goes on from, and with what answer to the question that it began at.
 #[derive(Clone, Debug)]
 pub enum Midway {
@@ -1109,6 +1120,8 @@ pub struct Game {
     /// The first question of the attack or the blocks of a player while it is asked, for a copy of the game that is
     /// played on from it, see [`Midway`]. Nothing in the rules reads it.
     pub asking: Option<Asking>,
+    /// The vote that is going on, for the AI. Nothing in the rules reads it.
+    pub voting: Option<Voting>,
     /// What a copy that is played on from a combat question answers it with (taken when it is used).
     pub midway: Option<Midway>,
     pub at_end_of_combat: Vec<PendingTrigger>,
@@ -1333,6 +1346,7 @@ impl Game {
             pending: Vec::new(),
             ordering: None,
             asking: None,
+            voting: None,
             midway: None,
             at_end_of_combat: Vec::new(),
             leave_watches: Vec::new(),

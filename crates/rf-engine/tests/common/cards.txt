@@ -1830,3 +1830,12 @@ SVar:PaySac:DB$ LoseLife | LifeAmount$ 3 | Defined$ Targeted | UnlessCost$ Sac<1
 SVar:PayDiscard:DB$ LoseLife | LifeAmount$ 3 | Defined$ Targeted | UnlessCost$ Discard<1/Card> | UnlessPayer$ Targeted | SpellDescription$ You lose 3 life unless you discard a card.
 SVar:LoseLifeFallback:DB$ LoseLife | Defined$ Targeted | LifeAmount$ 3
 Oracle:{T}: Target player loses 3 life unless they sacrifice a nonland permanent or discard a card.\n{3}{B}: Untap Tergrid's Lantern.
+
+Name:Coercive Portal
+ManaCost:4
+Types:Artifact
+T:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | Execute$ TrigVote | TriggerZones$ Battlefield | TriggerDescription$ Will of the council — At the beginning of your upkeep, starting with you, each player votes for carnage or homage.
+SVar:TrigVote:DB$ Vote | Defined$ Player | Choices$ DBDestroyAll,DBDraw | VoteTiedAbility$ DBDraw | AILogic$ CarnageOrHomage
+SVar:DBDestroyAll:DB$ Sacrifice | SacValid$ Self | SubAbility$ DBDestroy | SpellDescription$ Carnage
+SVar:DBDestroy:DB$ DestroyAll | ValidCards$ Permanent.nonLand | ValidDescription$ all nonland permanents
+SVar:DBDraw:DB$ Draw | Defined$ You | SpellDescription$ Homage

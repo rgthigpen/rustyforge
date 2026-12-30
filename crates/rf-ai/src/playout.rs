@@ -23,13 +23,13 @@ use std::time::{Duration, Instant};
 
 use rf_engine::Outcome;
 use rf_engine::agents::Simple;
-use rf_engine::decide::{Agent, Choice, Decision, Question};
+use rf_engine::decide::{Agent, Choice, Decision, Question, Wanted};
 use rf_engine::rng::JavaRandom;
 use rf_engine::rules::Phase;
 use rf_engine::state::{Game, Midway, PlayerId};
 
 use crate::eval::{DeckStats, Eval};
-use crate::{Ai, Pin, answer, attack, block, varies};
+use crate::{Ai, Pin, answer, attack, block, varies, vote};
 
 /// How the play-outs are shared among the options.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -169,6 +169,7 @@ impl Agent for Fast {
                 Some(answer) => answer,
                 None => self.simple.decide(g, d),
             },
+            Question::Choose(Wanted::Vote) => vote::vote(g, d, &self.rng),
             _ => match answer::choose(g, d, &mut self.memory) {
                 Some(answer) => answer,
                 None => self.simple.decide(g, d),

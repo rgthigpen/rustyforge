@@ -10,7 +10,7 @@ use crate::cost::{Bill, Of};
 use crate::decide::{Choice, Question, Wanted};
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{Amount, Condition, Defined, Effect, Filter, Op, Zone};
-use crate::state::{CardId, Cause, Ctx, Game, PlayerId, StackItem, Step, Target};
+use crate::state::{CardId, Cause, Ctx, Game, PlayerId, StackItem, Step, Target, Voting};
 use crate::turn::Stop;
 use crate::watched::Spell;
 
@@ -655,6 +655,9 @@ pub(crate) fn stored_for(p: PlayerId) -> String {
 #[derive(Debug)]
 struct Vote {
     who: Defined,
+    /// Nobody knows how the others voted until all have.
+    secret: bool,
+    logic: Option<String>,
     /// Nobody can vote for themselves.
     others: bool,
     options: Options,
@@ -780,7 +783,6 @@ pub(super) fn lower_more(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'
             })
         }
         ApiType::Vote => {
-            r.get("Secretly");
             r.get("VoteMessage");
             let who = match r.get("Defined") {
                 Some(d) => {
@@ -804,6 +806,8 @@ pub(super) fn lower_more(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'
             let count = r.get("StoreVoteNum").is_some();
             Arc::new(Vote {
                 who,
+                secret: r.get("Secretly").is_some(),
+                logic: r.get("AILogic").map(str::to_owned),
                 others: r.get("VotePlayer") == Some("Other"),
                 options,
                 up_to: r.get("UpTo").is_some(),
@@ -868,6 +872,7 @@ impl Act for Vote {
         let first = voters.contains(&ctx.you).then_some(ctx.you);
         let mut votes: Vec<Vec<PlayerId>> = vec![Vec::new(); choices.len()];
         let controls = g.player_ids().find(|p| g.player(*p).votes.controls);
+        g.voting = Some(Voting { by: ctx.you, logic: self.logic.clone(), cast: Vec::new() });
         for p in g.in_turn_order(voters, first) {
             let open: Vec<_> =
                 (0..choices.len()).filter(|i| !(self.others && choices[*i] == Choice::Player(p))).collect();
@@ -884,9 +889,13 @@ impl Act for Vote {
                 let picked = g.ask(io, controls.unwrap_or(p), asked, Some(source), options, min, 1)?;
                 if let Some(i) = picked.first() {
                     votes[open[*i]].push(p);
+                    if let Some(v) = g.voting.as_mut().filter(|_| !self.secret) {
+                        v.cast.push((choices[open[*i]].clone(), p));
+                    }
                 }
             }
         }
+        g.voting = None;
         let cast: Vec<_> = votes.iter().filter(|by| !by.is_empty()).cloned().collect();
         g.happen_watched(TriggerType::Vote, Cause { votes: cast, ..Cause::default() });
         let most = votes.iter().map(Vec::len).max().unwrap_or(0);
