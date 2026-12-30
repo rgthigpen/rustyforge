@@ -355,6 +355,11 @@ pub trait Agent {
     /// with an error, so people should be asked again before this returns.
     fn decide(&mut self, game: &Game, decision: &Decision) -> Vec<usize>;
 
+    /// Several players are asked at the same time, and this is what this one will be asked: an agent that waits for a
+    /// person shows it now. [`Agent::decide`] follows with the same question once the `before` players who are asked
+    /// with it, and whose answers are written down first, have answered. The game stays as it is until all have.
+    fn ahead(&mut self, _game: &Game, _decision: &Decision, _before: usize) {}
+
     /// This player has priority. Called before any question about it, even if there is none.
     /// True if every other player has to pass again before anything resolves.
     fn has_priority(&mut self, _game: &Game, _player: PlayerId, _choices: &[Choice]) -> bool {

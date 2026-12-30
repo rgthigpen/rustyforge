@@ -1,7 +1,7 @@
 //! The flow of a game: turns, priority and state-based actions.
 
 use crate::log::Kind;
-use crate::mulligan::{HOUSTON_TUCK, Mulligan};
+use crate::mulligan::Mulligan;
 use crate::watched::{Key, Thing};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -188,100 +188,6 @@ impl Game {
     /// Hands out opening hands. The libraries may have been shuffled already.
     fn opening_hands(&mut self, io: Io<'_, '_>, shuffle: bool) -> Result<(), Stop> {
         self.hushed(None, |g| g.deal_opening_hands(io, shuffle))
-    }
-
-    /// Java: `MulliganService.perform`, with the rule that `Game::mulligan` names.
-    fn deal_opening_hands(&mut self, io: Io<'_, '_>, shuffle: bool) -> Result<(), Stop> {
-        // Java: `MulliganService.initializeMulligans`: the first mulligan costs no card
-        let free = self.players.len() > 2 || self.variant == crate::commander::Variant::Brawl;
-        let rule = self.mulligan;
-        for p in self.alive() {
-            let mut mulligans = 0;
-            let hand_size = usize::try_from(self.player(p).hand_size).unwrap_or(0);
-            // Java: `HoustonMulligan.beforeFirstMulligan` draws the cards that it puts back
-            let mut draw = if rule == Mulligan::Houston { hand_size + HOUSTON_TUCK } else { hand_size };
-            loop {
-                if shuffle || mulligans > 0 {
-                    let hand = self.player(p).hand.clone();
-                    self.move_cards(io, &hand, Zone::Library)?;
-                    self.shuffle(io, p);
-                }
-                let top: Vec<_> = self.player(p).library.iter().take(draw).copied().collect();
-                self.move_cards(io, &top, Zone::Hand)?;
-                // Java: `canMulligan` of each rule
-                let can = match rule {
-                    Mulligan::London => mulligans < hand_size,
-                    Mulligan::Vancouver | Mulligan::Paris => !self.player(p).hand.is_empty(),
-                    Mulligan::Original => {
-                        let hand = &self.player(p).hand;
-                        let lands = hand.iter().filter(|id| self.card(**id).rules.is(CoreType::Land)).count();
-                        mulligans == 0 && (lands == 0 || lands == hand.len())
-                    }
-                    Mulligan::Houston => false,
-                };
-                if can {
-                    self.use_serum_powder(io, p)?;
-                }
-                if !can || !self.ask_yes(io, p, Question::Mulligan, None)? {
-                    break;
-                }
-                mulligans += 1;
-                // Java: `handSizeAfterNextMulligan`
-                draw = match rule {
-                    Mulligan::Vancouver | Mulligan::Paris => (hand_size + usize::from(free)).saturating_sub(mulligans),
-                    _ => hand_size,
-                };
-                self.note(Kind::Game, |s| s.player(p).verb("takes").t(" a mulligan"));
-            }
-            // Java: `LondonMulligan.tuckCardsDuringMulligan`, `HoustonMulligan.keep`
-            let n = match rule {
-                Mulligan::London | Mulligan::Houston => rule.bottom_if_kept(mulligans, free),
-                _ => 0,
-            };
-            if rule == Mulligan::London || n > 0 {
-                let choices: Vec<_> = self.player(p).hand.iter().copied().map(Choice::Card).collect();
-                let n = n.min(choices.len());
-                let bottom = self.ask_cards(io, p, Question::Bottom, None, choices, n, n)?;
-                for id in bottom {
-                    let how = crate::events::Arrival { position: -1, ..Default::default() };
-                    self.move_cards_with(io, &[id], Zone::Library, &how)?;
-                }
-            }
-            let kept = self.player(p).hand.len();
-            self.note(Kind::Game, |s| {
-                s.player(p).verb("keeps").text(format!(" {kept} card{}", if kept == 1 { "" } else { "s" }))
-            });
-        }
-        if rule == Mulligan::Vancouver {
-            // Java: `VancouverMulligan.afterMulligan`, for every player once all have kept, the first player first
-            let mut order = self.alive();
-            let at = order.iter().position(|p| *p == self.active).unwrap_or(0);
-            order.rotate_left(at);
-            for p in order {
-                if usize::try_from(self.player(p).hand_size).unwrap_or(0) > self.player(p).hand.len() {
-                    self.scry_now(io, p, 1)?;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// "Any time you could mulligan and Serum Powder is in your hand, you may exile all the cards from your hand, then
-    /// draw that many cards." Java: `InputConfirmMulligan`, which knows the card by its name as well.
-    fn use_serum_powder(&mut self, io: Io<'_, '_>, p: PlayerId) -> Result<(), Stop> {
-        loop {
-            let hand = self.player(p).hand.clone();
-            let Some(powder) = hand.iter().find(|id| *self.card(**id).whole.name == *"Serum Powder") else { break };
-            let question = Question::May(crate::decide::SERUM_POWDER.to_owned());
-            if !self.ask_yes(io, p, question, Some(*powder))? {
-                break;
-            }
-            self.note(Kind::Game, |s| s.player(p).verb("exiles").t(" ").their(p).t(" hand with ").real(*powder));
-            self.move_cards(io, &hand, Zone::Exile)?;
-            let top: Vec<_> = self.player(p).library.iter().take(hand.len()).copied().collect();
-            self.move_cards(io, &top, Zone::Hand)?;
-        }
-        Ok(())
     }
 
     /// Each player circles two colors on every Cryptic Spires, if that was not done as the deck was built. Java:
@@ -1454,6 +1360,21 @@ impl Game {
         } else {
             Err(Stop::IllegalAnswer(format!("{:?}: {answer:?}", decision.question)))
         }
+    }
+
+    /// Asks several players at the same time: each hears their question before anybody has answered. The answers are in
+    /// the order of the questions, and nothing of the game changes in between.
+    pub(crate) fn ask_together(&self, io: Io<'_, '_>, asked: &[Decision]) -> Result<Vec<Vec<usize>>, Stop> {
+        for (before, d) in asked.iter().filter(|d| d.forced().is_none()).enumerate() {
+            io[self.who_decides(d.player)].ahead(self, d, before);
+        }
+        asked
+            .iter()
+            .map(|d| {
+                let (question, choices) = (d.question.clone(), d.choices.clone());
+                self.ask_about(io, d.player, question, d.source, choices, d.min, d.max, d.about.clone())
+            })
+            .collect()
     }
 
     /// Asks for cards out of `choices`, which must all be [`Choice::Card`].

@@ -11,7 +11,7 @@ use rf_cards::script::RawCard;
 use rf_cards::types::{TypeLine, TypeLists};
 use rf_engine::library::Library;
 use rf_engine::rules::{CardRules, Face, Zone};
-use rf_engine::state::CardId;
+use rf_engine::state::{CardId, Unrevealed};
 use rf_engine::{Game, PlayerId};
 use serde_json::json;
 
@@ -191,6 +191,28 @@ fn no_card_of_another_hand_or_of_a_library() {
     let view = board(&game, ME, None);
     assert_eq!(view["players"][1]["hand"], 2);
     assert_eq!(view["players"][1]["hand_cards"].as_array().map(Vec::len), Some(0));
+}
+
+/// While the opening hands are chosen the others are as they were when the first hands were dealt.
+#[test]
+fn what_others_do_with_their_opening_hands_is_not_seen() {
+    let mut game = game();
+    let before = board(&game, ME, None)["players"][1].clone();
+    let of = |p: &rf_engine::state::Player| Unrevealed {
+        hand: p.hand.len(),
+        library: p.library.len(),
+        exile: p.exile.len(),
+    };
+    game.opening = Some(game.players.iter().map(of).collect());
+    put(&mut game, "Beast In Their Library", Zone::Exile);
+    let hand = game.player(THEM).hand[0];
+    game.player_mut(THEM).hand.remove(0);
+    game.player_mut(THEM).library.push(hand);
+    assert_eq!(board(&game, ME, Some(THEM))["players"][1], before);
+    assert_eq!(board(&game, ME, Some(THEM))["priority"], serde_json::Value::Null);
+    assert_eq!(board(&game, THEM, None)["players"][1]["hand"], 1);
+    game.opening = None;
+    assert_eq!(board(&game, ME, None)["players"][1]["hand"], 1);
 }
 
 #[test]

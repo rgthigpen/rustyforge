@@ -3,7 +3,7 @@
 //! questions and see what it would tap and trigger; it is only done once they confirm.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
@@ -105,6 +105,9 @@ pub struct Ctl {
     pub news: AtomicBool,
     /// What they said when somebody asked to take an answer back: 0 nothing yet, 1 yes, 2 no.
     pub vote: std::sync::atomic::AtomicU8,
+    /// The number of the last question that they answered: several people can be asked at the same time, and the game
+    /// takes their answers one after the other (`Agent::ahead`).
+    pub answered: AtomicU64,
 }
 
 /// How often the same question is asked again after answers that are none.
@@ -169,6 +172,8 @@ pub struct Seat {
     /// The kind of mana that was picked together with a mana ability of this card: it answers the next question, if
     /// that is which kind of mana this card makes, and is forgotten whatever the next question is.
     kept: Option<(CardId, u8)>,
+    /// What was asked while others were asked as well, before the engine waits for the answer.
+    early: Option<Value>,
 }
 
 /// What a seat is made from.
@@ -240,6 +245,7 @@ impl Seat {
             shown_top: None,
             said: None,
             kept: None,
+            early: None,
         }
     }
 
@@ -302,10 +308,14 @@ impl Seat {
     }
 
     /// Sends a question, numbered, to whoever is at the other end of the line.
-    fn show(&mut self, game: &Game, mut ask: Value) {
+    fn show(&mut self, game: &Game, ask: Value) {
+        self.undo.asked(game, self.me);
+        self.put(game, ask);
+    }
+
+    fn put(&mut self, game: &Game, mut ask: Value) {
         // what was held back of the table for this person is older than the question
         self.table.hold_off(self.me);
-        self.undo.asked(game, self.me);
         self.q += 1;
         ask["q"] = json!(self.q);
         if let Ok(stops) = self.stops.lock() {
@@ -324,6 +334,19 @@ impl Seat {
             ask["at"] = json!(at);
         }
         self.line.ask(ask);
+    }
+
+    /// Forgets what was kept of a game that was begun anew to take an answer back: it is of another game.
+    fn begun_anew(&mut self) {
+        let generation = self.undo.generation();
+        if generation != self.generation {
+            self.generation = generation;
+            (self.refusal, self.refused, self.blocks, self.passing) = (None, None, None, None);
+            self.attacked.clear();
+            self.planned.clear();
+            self.replay.clear();
+            (self.said, self.kept, self.early) = (None, None, None);
+        }
     }
 
     /// Waits for the answer to the question that is asked: answers to others are dropped. Meanwhile the others are
@@ -608,20 +631,27 @@ impl Agent for Seat {
         self.ctl.conceded.load(Ordering::SeqCst)
     }
 
+    /// The question is shown at once, while others are asked too; [`Agent::decide`] takes the answer.
+    fn ahead(&mut self, game: &Game, d: &Decision, _before: usize) {
+        self.begun_anew();
+        self.out = game.player_ids().map(|p| game.player(p).lost).collect();
+        if self.stop.load(Ordering::SeqCst) || self.done() {
+            return;
+        }
+        self.table.observe(game);
+        let ask = self.question(game, d);
+        self.put(game, ask.clone());
+        self.table.asks(self.me, self.q);
+        self.early = Some(ask);
+    }
+
     fn decide(&mut self, game: &Game, d: &Decision) -> Vec<usize> {
         if self.stop.load(Ordering::SeqCst) {
             return give_up();
         }
-        // the game was begun anew to take an answer back: what was kept of it is of another game
-        let generation = self.undo.generation();
-        if generation != self.generation {
-            self.generation = generation;
-            (self.refusal, self.refused, self.blocks, self.passing) = (None, None, None, None);
-            self.attacked.clear();
-            self.planned.clear();
-            self.replay.clear();
-            (self.said, self.kept) = (None, None);
-        }
+        self.begun_anew();
+        let early = self.early.take();
+        self.table.taken(self.me);
         self.table.observe(game);
         self.passed_enough(game);
         // picked together with the mana ability that asks: not shown, so it is no place to take an answer back to
@@ -646,8 +676,17 @@ impl Agent for Seat {
         if self.done() {
             return Self::plain(d);
         }
-        let ask = self.question(game, d);
-        self.show(game, ask.clone());
+        let ask = match early {
+            Some(ask) => {
+                self.undo.asked(game, self.me);
+                ask
+            }
+            None => {
+                let ask = self.question(game, d);
+                self.show(game, ask.clone());
+                ask
+            }
+        };
         self.table.watch(game, Some(self.me));
         let mut next = None;
         let mut refused_answers = 0;

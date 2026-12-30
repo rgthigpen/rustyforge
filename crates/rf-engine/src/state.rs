@@ -944,6 +944,14 @@ pub enum Asking {
     Blocks { player: PlayerId, combat: Box<Combat>, asked: usize },
 }
 
+/// How many cards a player had in each place when the first hands were dealt.
+#[derive(Clone, Copy, Debug)]
+pub struct Unrevealed {
+    pub hand: usize,
+    pub library: usize,
+    pub exile: usize,
+}
+
 /// A vote, as those who vote may know it.
 #[derive(Clone, Debug)]
 pub struct Voting {
@@ -1120,6 +1128,9 @@ pub struct Game {
     /// The first question of the attack or the blocks of a player while it is asked, for a copy of the game that is
     /// played on from it, see [`Midway`]. Nothing in the rules reads it.
     pub asking: Option<Asking>,
+    /// While the opening hands are chosen: what the others may see of each player, by seat. Nobody is told what somebody
+    /// else decided before everybody has kept a hand.
+    pub opening: Option<Vec<Unrevealed>>,
     /// The vote that is going on, for the AI. Nothing in the rules reads it.
     pub voting: Option<Voting>,
     /// What a copy that is played on from a combat question answers it with (taken when it is used).
@@ -1346,6 +1357,7 @@ impl Game {
             pending: Vec::new(),
             ordering: None,
             asking: None,
+            opening: None,
             voting: None,
             midway: None,
             at_end_of_combat: Vec::new(),

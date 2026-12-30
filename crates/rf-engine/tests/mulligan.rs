@@ -5,7 +5,7 @@ mod common;
 
 use common::{ME, Position, YOU};
 use rf_engine::rules::Zone;
-use rf_engine::{Game, Mulligan};
+use rf_engine::{Agent, Decision, Game, Mulligan, PlayerId, Question};
 
 /// A game from the start in which `ME` answers the mulligan questions as `mine` and
 /// everybody else keeps. Returns how many cards `ME` kept, and the log.
@@ -187,4 +187,60 @@ fn a_serum_powder_exchanges_the_hand() {
         assert!(log.contains("me keeps 7"), "{log}");
         assert_eq!(takes(&log, "me"), 0, "{log}");
     }
+}
+
+/// Writes down when it is asked, and takes `mulligans` before it keeps.
+struct Together {
+    p: PlayerId,
+    mulligans: usize,
+    said: std::rc::Rc<std::cell::RefCell<Vec<String>>>,
+}
+
+impl Agent for Together {
+    fn ahead(&mut self, _: &Game, d: &Decision, _: usize) {
+        self.said.borrow_mut().push(format!("ask {} {:?}", self.p.0, d.question));
+    }
+
+    fn decide(&mut self, game: &Game, d: &Decision) -> Vec<usize> {
+        if matches!(d.question, Question::Mulligan | Question::Bottom) {
+            self.said.borrow_mut().push(format!("answer {} {:?}", self.p.0, d.question));
+            assert!(game.opening.is_some());
+            let log: Vec<String> = game.log.iter().flatten().map(ToString::to_string).collect();
+            assert!(!log.iter().any(|l| l.contains("keeps") || l.contains("mulligan")), "{log:?}");
+        }
+        if d.question == Question::Mulligan {
+            let yes = self.mulligans > 0;
+            self.mulligans = self.mulligans.saturating_sub(1);
+            return vec![usize::from(!yes)];
+        }
+        (0..d.min).collect()
+    }
+}
+
+#[test]
+fn all_are_asked_before_anybody_answers_and_told_once_all_have_kept() {
+    let mut p = deck_of(Mulligan::London, 20, 20);
+    let said = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let mut agents: Vec<Box<dyn Agent>> = [(ME, 0), (YOU, 1)]
+        .into_iter()
+        .map(|(p, mulligans)| Box::new(Together { p, mulligans, said: said.clone() }) as Box<dyn Agent>)
+        .collect();
+    p.game.play(&mut agents, 1).expect("a turn");
+    assert_eq!(
+        *said.borrow(),
+        [
+            // (who goes first is asked first)
+            "ask 1 Mulligan",
+            "ask 0 Mulligan",
+            "answer 1 Mulligan",
+            "answer 0 Mulligan",
+            "ask 1 Mulligan",
+            "answer 1 Mulligan",
+            "ask 1 Bottom",
+            "answer 1 Bottom",
+        ]
+    );
+    assert!(p.game.opening.is_none());
+    let log = p.game.log.iter().flatten().map(|l| l.to_string()).collect::<Vec<_>>().join("\n");
+    assert!(log.contains("me keeps 7 cards") && log.contains("you keeps 6 cards"), "{log}");
 }

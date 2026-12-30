@@ -669,6 +669,8 @@ fn check(world: &World, proof: &Proof, seen: &Seen, end: Instant) -> Result<(), 
         known: HashMap::new(),
         tried: false,
         mana: false,
+        pending: None,
+        early: None,
         doubt: None,
         end,
     }));
@@ -706,6 +708,7 @@ fn check(world: &World, proof: &Proof, seen: &Seen, end: Instant) -> Result<(), 
             r.live.truncate(cut);
             r.until = cut;
             (r.tried, r.mana) = (false, false);
+            (r.pending, r.early) = (None, None);
             match copies.back() {
                 Some((copy, step, done)) => {
                     (game, r.next, fresh) = (copy.clone(), *step, false);
@@ -833,6 +836,9 @@ struct Reading {
     tried: bool,
     /// They said with a mana ability which kind of mana it is to make.
     mana: bool,
+    /// What the player is asked while others are asked too, until their answer comes, and as it was shown to them.
+    pending: Option<Decision>,
+    early: Option<Asked>,
     /// The turn of the first answer that was given for the player, or is another than theirs, though they had not given
     /// up. That is so when nobody else is left; it is not if they are asked anything later.
     doubt: Option<u32>,
@@ -885,6 +891,17 @@ impl Reading {
         self.shown.insert(self.pos, shown);
     }
 
+    /// The same while somebody else is asked: the player may have a question of their own (`Agent::ahead`).
+    fn look_early(&mut self, game: &Game) {
+        let pending = self.pending.clone();
+        self.look(game, pending.as_ref());
+        if pending.is_some() {
+            let here = self.shown.get(&self.pos).into_iter().flatten();
+            let last = here.filter_map(|(s, _)| s.ask.as_ref()).rfind(|a| !a.notice).cloned();
+            self.early = last.or(self.early.take());
+        }
+    }
+
     /// Goes to the next entry: all that was shown at this one must have been so.
     fn step(&mut self, game: &Game, step: Step, acts: Option<PlayerId>) {
         if self.shown.remove(&self.pos).is_some_and(|s| s.iter().any(|(_, found)| !found)) {
@@ -916,11 +933,12 @@ impl Reading {
 
     /// Whether the answer in the tape is the one that the player gave.
     fn mine(&mut self, game: &Game, d: &Decision, answer: &[usize]) {
+        let early = self.early.take();
         if self.gave_up() {
             return;
         }
         let here = self.shown.get(&self.pos).into_iter().flatten();
-        let last = here.filter_map(|(s, _)| s.ask.as_ref()).rfind(|a| !a.notice).cloned();
+        let last = here.filter_map(|(s, _)| s.ask.as_ref()).rfind(|a| !a.notice).cloned().or(early);
         let (tried, mana) = (self.tried, std::mem::take(&mut self.mana));
         let Some(ask) = last else {
             // not asked: they passed as their stops say, blocks are declared all at once, and what was answered while an
@@ -1034,6 +1052,16 @@ impl Reader {
 }
 
 impl Agent for Reader {
+    /// A question that is shown to the player before the answers of others who are asked with them (`undo::Kept`).
+    fn ahead(&mut self, game: &Game, d: &Decision, before: usize) {
+        let mut r = self.open();
+        if self.me != r.me || r.wanted.is_some() || r.next + before < r.until || r.over() {
+            return;
+        }
+        (r.pending, r.early) = (Some(d.clone()), None);
+        r.look_early(game);
+    }
+
     fn decide(&mut self, game: &Game, d: &Decision) -> Vec<usize> {
         let mut r = self.open();
         if r.wanted.is_some() || r.over() {
@@ -1042,8 +1070,12 @@ impl Agent for Reader {
         if let Some(step) = r.again() {
             return if let Step::Decide { answer, .. } = step { answer } else { give_up() };
         }
-        let mine = (self.me == r.me).then_some(d);
-        r.look(game, mine);
+        if self.me == r.me {
+            r.pending = None;
+            r.look(game, Some(d));
+        } else {
+            r.look_early(game);
+        }
         if r.backs.contains(&r.pos) {
             let (pos, known) = (r.pos, (game.rng.place(), view::known_to(game, self.me)));
             r.known.insert(pos, known);
@@ -1065,7 +1097,7 @@ impl Agent for Reader {
         if self.me == r.me {
             r.mine(game, d, &answer);
         }
-        let acts = undo::acts(d, &answer).then_some(d.player);
+        let acts = undo::acts(game, d, &answer, self.person).then_some(d.player);
         r.step(game, step, acts);
         answer
     }

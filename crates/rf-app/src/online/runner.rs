@@ -226,6 +226,7 @@ pub fn play_recorded(
         Some(g) => table.watched_from(g, &arts),
         None => table,
     });
+    let people: Vec<bool> = entries.iter().map(|e| matches!(e.who, Who::Person(_))).collect();
     let mut agents: Vec<Box<dyn Agent>> = Vec::new();
     for (i, e) in entries.into_iter().enumerate() {
         let me = PlayerId(i as u8);
@@ -254,7 +255,8 @@ pub fn play_recorded(
         .into_iter()
         .enumerate()
         .map(|(i, inner)| {
-            let kept = Kept { inner, undo: Arc::clone(&undo), table: Arc::clone(&table), me: PlayerId(i as u8) };
+            let (undo, table, me) = (Arc::clone(&undo), Arc::clone(&table), PlayerId(i as u8));
+            let kept = Kept { inner, undo, table, me, person: people[i] };
             Box::new(kept) as Box<dyn Agent>
         })
         .collect();

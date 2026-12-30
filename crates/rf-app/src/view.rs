@@ -256,6 +256,8 @@ impl<'a> Eyes<'a> {
         let game = self.game;
         let player = game.player(p);
         let mine = p == self.me;
+        // nobody sees what somebody else did with their opening hand before everybody has kept one
+        let unrevealed = game.opening.as_ref().filter(|_| !mine).and_then(|o| o.get(usize::from(p.0)));
         let hand: Vec<Value> = if mine {
             player.hand.iter().filter(|id| game.card(**id).zone == Zone::Hand).map(|id| self.face(*id)).collect()
         } else {
@@ -286,6 +288,7 @@ impl<'a> Eyes<'a> {
         let exile: Vec<Value> = player
             .exile
             .iter()
+            .take(unrevealed.map_or(usize::MAX, |u| u.exile))
             .map(|id| {
                 let mut card = self.any(*id);
                 if self.game.card(*id).face.is_down() && self.knows(*id) {
@@ -340,12 +343,12 @@ impl<'a> Eyes<'a> {
             "life": player.life,
             "counters": counters(&player.counters),
             "pool": pool,
-            "hand": player.hand.len(),
+            "hand": unrevealed.map_or(player.hand.len(), |u| u.hand),
             "hand_cards": hand,
             "shown": shown,
             // cards this player saw in that hand and still knows; they are part of the "hand" count
             "seen": seen,
-            "library": player.library.len(),
+            "library": unrevealed.map_or(player.library.len(), |u| u.library),
             "top": top,
             "graveyard": graveyard,
             "exile": exile,
@@ -509,7 +512,7 @@ fn board_in(eyes: &Eyes, priority: Option<PlayerId>) -> Value {
         "phase": format!("{:?}", game.phase),
         "step": step(game.phase),
         "active": game.active.0,
-        "priority": priority.map(|p| p.0),
+        "priority": priority.filter(|p| *p == me || game.opening.is_none()).map(|p| p.0),
         "players": players,
         "stack": eyes.stack(),
     });

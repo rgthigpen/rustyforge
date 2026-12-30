@@ -814,7 +814,11 @@ fn waited_for_in_every_question(
                 std::thread::sleep(Duration::from_millis(500));
                 let now = latest.lock().unwrap().clone();
                 for (j, l) in now.iter().enumerate().filter(|(j, _)| *j != me) {
-                    let told = matches!(l, Latest::Watch(w) if w["id"] == me && w["name"].as_str().is_some_and(|n| !n.is_empty()));
+                    // everybody has a question of their own about the opening hand, or hears that others do
+                    let opening = sort == "Mulligan" || sort == "Bottom";
+                    let told = opening
+                        && (*l == Latest::Asked || matches!(l, Latest::Watch(w) if w["name"] == "the others"))
+                        || matches!(l, Latest::Watch(w) if w["id"] == me && w["name"].as_str().is_some_and(|n| !n.is_empty()));
                     if !told {
                         wrong
                             .lock()

@@ -53,6 +53,9 @@ struct Watcher {
 #[derive(Default)]
 struct Sent {
     last: Option<String>,
+    /// The number of a question that they were asked at the same time as others (`Agent::ahead`), until the game takes
+    /// the answer or it is known that they gave one.
+    open: Option<u64>,
     /// Who was said to be away to somebody who is asked.
     away: Vec<usize>,
     at: Option<Instant>,
@@ -87,6 +90,18 @@ pub struct Table {
     /// The journal of the game: each message says where in it it belongs (`at`), which stays on this computer
     /// (`net::Remote`).
     undo: Option<Arc<Undo>>,
+}
+
+impl Watcher {
+    /// Whether they still think about a question that they were asked at the same time as others.
+    fn thinks(&self) -> bool {
+        self.sent.lock().is_ok_and(|s| s.open.is_some_and(|q| q != self.ctl.answered.load(Ordering::SeqCst)))
+    }
+
+    /// Whether they have just answered such a question, which the game has not taken yet: said once.
+    fn just_answered(&self) -> bool {
+        !self.thinks() && self.sent.lock().is_ok_and(|mut s| s.open.take().is_some())
+    }
 }
 
 impl Table {
@@ -166,7 +181,7 @@ impl Table {
             return;
         }
         self.observe_outsider(game);
-        let waiting = asked.map(|p| json!({ "id": p.0, "name": self.names[usize::from(p.0)] }));
+        let waiting = self.waits_for(game, asked, None);
         let board = eyes.lock().unwrap_or_else(|e| e.into_inner()).board(game, asked);
         let mut message = json!({ "board": board, "waiting": waiting, "away": self.away_list() });
         if let Some(text) = result {
@@ -236,6 +251,41 @@ impl Table {
         }
     }
 
+    /// This player was asked question `q` while others are asked too: they keep it until they answer.
+    pub fn asks(&self, p: PlayerId, q: u64) {
+        self.set_open(p, Some(q));
+    }
+
+    /// The game waits for the answer of this player now, as for any other.
+    pub fn taken(&self, p: PlayerId) {
+        self.set_open(p, None);
+    }
+
+    fn set_open(&self, p: PlayerId, q: Option<u64>) {
+        if let Some(Some(w)) = self.watchers.get(usize::from(p.0))
+            && let Ok(mut sent) = w.sent.lock()
+        {
+            sent.open = q;
+            sent.last = None;
+        }
+    }
+
+    /// Who is waited for, as this player is told, or somebody who only watches (`None`). Who has kept their opening
+    /// hand and who thinks about another one is not told before everybody has kept.
+    fn waits_for(&self, game: &Game, asked: Option<PlayerId>, me: Option<usize>) -> Value {
+        let Some(p) = asked else { return Value::Null };
+        let named = |p: PlayerId| json!({ "id": p.0, "name": self.names[usize::from(p.0)] });
+        if game.opening.is_none() {
+            return named(p);
+        }
+        let others: Vec<PlayerId> =
+            game.player_ids().filter(|p| Some(usize::from(p.0)) != me && !game.player(*p).lost).collect();
+        match others[..] {
+            [only] => named(only),
+            _ => json!({ "id": null, "name": if me.is_some() { "the others" } else { "the players" } }),
+        }
+    }
+
     /// The game is over: what was held back is dropped and nothing more is sent, so that the end of the game is the last
     /// thing each person was told (it is sent again to one who comes back).
     pub fn close(&self) {
@@ -270,6 +320,10 @@ impl Table {
                 }
                 continue;
             }
+            // they have a question of their own
+            if w.thinks() {
+                continue;
+            }
             self.tell(game, i, w, asked, false);
         }
     }
@@ -289,7 +343,7 @@ impl Table {
         }
         for (i, w) in self.watchers.iter().enumerate() {
             let Some(w) = w else { continue };
-            if asked == Some(PlayerId(i as u8)) {
+            if asked == Some(PlayerId(i as u8)) || w.thinks() {
                 // the question stays; only who is away is said again
                 if stale {
                     let list = self.away_list();
@@ -301,7 +355,7 @@ impl Table {
                 continue;
             }
             let held = w.sent.lock().is_ok_and(|s| s.waiting);
-            if held || stale {
+            if w.just_answered() || held || stale {
                 self.tell(game, i, w, asked, true);
             }
         }
@@ -330,6 +384,7 @@ impl Table {
         for w in self.watchers.iter().flatten() {
             if let Ok(mut sent) = w.sent.lock() {
                 sent.last = None;
+                sent.open = None;
             }
         }
         self.changed();
@@ -397,8 +452,7 @@ impl Table {
         }
         let _ = held;
         let away = self.away_list();
-        let waiting =
-            asked.filter(|_| self.names_who).map(|p| json!({ "id": p.0, "name": self.names[usize::from(p.0)] }));
+        let waiting = self.waits_for(game, asked.filter(|_| self.names_who), Some(i));
         let board = self.view(PlayerId(i as u8)).board(game, asked);
         let message = json!({ "board": board, "waiting": waiting, "away": away });
         let soon = sent.at.is_some_and(|t| t.elapsed() < EVERY);

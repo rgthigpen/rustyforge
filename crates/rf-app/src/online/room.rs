@@ -851,6 +851,8 @@ impl Room {
                 // an answer that the game does not take at once is no use: too many, and they are refused
                 if tx.try_send(Answer { q, reply }).is_err() {
                     self.strike(key);
+                } else {
+                    p.ctl.answered.store(q, Ordering::SeqCst);
                 }
             }
             ToHost::Prefs(prefs) => {
@@ -1816,6 +1818,7 @@ impl Room {
         p.answers = Some(tx);
         p.book = Arc::default();
         p.ctl.conceded.store(false, Ordering::SeqCst);
+        p.ctl.answered.store(0, Ordering::SeqCst);
         p.line.forget();
         if let Ok(settings) = p.settings.lock()
             && let Ok(mut stops) = p.stops.lock()
@@ -2176,6 +2179,7 @@ impl Room {
             if p.seat.is_some_and(|s| m.has(s)) {
                 p.answers = None;
                 p.ctl.conceded.store(false, Ordering::SeqCst);
+                p.ctl.answered.store(0, Ordering::SeqCst);
             }
         }
         self.broadcast();

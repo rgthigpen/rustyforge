@@ -113,10 +113,13 @@ pub fn read(text: &str, most: usize) -> Option<Vec<Entry>> {
 }
 
 /// Whether an answer is anything but passing priority.
-pub fn acts(d: &Decision, answer: &[usize]) -> bool {
+///
+/// What a computer decides about its opening hand is no act either: nobody learns of it before all have kept, and it
+/// only decides the same again. A person would be asked again.
+pub fn acts(game: &Game, d: &Decision, answer: &[usize], person: bool) -> bool {
     let passes =
         d.question == Question::Priority && answer.first().is_some_and(|i| d.choices.get(*i) == Some(&Choice::Pass));
-    !passes
+    !passes && (person || game.opening.is_none())
 }
 
 /// Whether something new was seen or left to chance between two moments of a game, by who knows these cards.
@@ -376,6 +379,21 @@ impl Undo {
         None
     }
 
+    /// Whether a question that is asked at the same time as others, `before` of which are answered first, is asked now
+    /// and not only played again. What was told of the log is set back as in [`Undo::replayed`].
+    fn asks_ahead(&self, game: &Game, table: &Table, before: usize) -> bool {
+        let mut j = self.journal();
+        if j.next + before < j.until {
+            return false;
+        }
+        let back = j.back.take();
+        drop(j);
+        if let Some((who, log)) = back {
+            table.played_again(game, who, log);
+        }
+        true
+    }
+
     fn record(&self, step: Step) {
         let mut j = self.journal();
         // what comes after an answer that is taken back is never played
@@ -407,9 +425,17 @@ pub struct Kept {
     pub undo: Arc<Undo>,
     pub table: Arc<Table>,
     pub me: PlayerId,
+    /// A person sits here.
+    pub person: bool,
 }
 
 impl Agent for Kept {
+    fn ahead(&mut self, game: &Game, d: &Decision, before: usize) {
+        if self.undo.asks_ahead(game, &self.table, before) {
+            self.inner.ahead(game, d, before);
+        }
+    }
+
     fn decide(&mut self, game: &Game, d: &Decision) -> Vec<usize> {
         match self.undo.replayed(game, &self.table) {
             Some(Step::Decide { answer, .. }) => {
@@ -427,7 +453,8 @@ impl Agent for Kept {
             j.points.extend(open);
         }
         drop(j);
-        self.undo.record(Step::Decide { p: d.player, answer: answer.clone(), acts: acts(d, &answer) });
+        let acts = acts(game, d, &answer, self.person);
+        self.undo.record(Step::Decide { p: d.player, answer: answer.clone(), acts });
         answer
     }
 

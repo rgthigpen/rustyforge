@@ -198,7 +198,7 @@ fn seated(replies: &[Reply]) -> (Kept, Arc<Scripted>, Arc<Undo>) {
         settings: Arc::new(Mutex::new(settings)),
         undo: undo.clone(),
     });
-    (Kept { inner: Box::new(seat), undo: undo.clone(), table, me: ME }, line, undo)
+    (Kept { inner: Box::new(seat), undo: undo.clone(), table, me: ME, person: true }, line, undo)
 }
 
 fn paying(land: CardId) -> Decision {

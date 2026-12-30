@@ -160,8 +160,9 @@ fn a_local_game_asks_what_it_asked() {
 
 /// How many questions, and their hash, as the last commit recorded them. The log is not in the questions any more
 /// (only how many entries there are), which changed the hash once. Words changed it again: what is paid to stop an effect
-/// is named, and choices start with a capital.
-const BEFORE: (usize, u64) = (83, 0xe9c2_208b_251e_ef3d);
+/// is named, and choices start with a capital. And the other player has their first hand too while the opening hand is
+/// chosen.
+const BEFORE: (usize, u64) = (83, 0x95f0_344c_58a3_6b2e);
 
 /// The decks of the recorded game: random ones of that time, kept so that a change to how random decks are made does not
 /// change the game.
