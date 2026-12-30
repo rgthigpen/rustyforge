@@ -17,7 +17,7 @@ use crate::seat::Reply;
 use crate::setup::{Settings, StopSet};
 
 /// The version of these messages.
-pub const PROTOCOL: u32 = 11;
+pub const PROTOCOL: u32 = 12;
 
 /// A client may send this many messages that are not understood or not allowed; the next one drops it.
 pub const MOST_BAD: u32 = 36;

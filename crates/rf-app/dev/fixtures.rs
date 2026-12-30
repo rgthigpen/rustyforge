@@ -1003,6 +1003,68 @@ fn choosing(library: &Library, out: &Path) -> Vec<String> {
         .filter(|id| game.card(*id).rules.types.supertypes.contains(&Supertype::Basic))
         .collect();
     write("ask-03-search", ask(&game, Question::Find("cards to put into Hand".into()), passage, cards(&lands), 0, 1));
+    // a search of a big library for any card: more than are seen at once
+    let mut tutor = game.clone();
+    let big = [
+        "Sol Ring",
+        "Demonic Tutor",
+        "Grave Titan",
+        "Command Tower",
+        "Bolas's Citadel",
+        "Gutterbones",
+        "Hornet Queen",
+        "Skullclamp",
+        "Mind Stone",
+        "Smothering Tithe",
+        "Arcane Signet",
+        "Phyrexian Arena",
+        "Victimize",
+        "Damnation",
+        "Toxic Deluge",
+        "Overgrown Tomb",
+        "Godless Shrine",
+        "Temple Garden",
+        "Birds of Paradise",
+        "Llanowar Elves",
+        "Eternal Witness",
+        "Sun Titan",
+        "Swords to Plowshares",
+        "Path to Exile",
+        "Vindicate",
+        "Anguished Unmaking",
+        "Assassin's Trophy",
+        "Cultivate",
+        "Farseek",
+        "Reanimate",
+        "Animate Dead",
+        "Necromancy",
+        "Sign in Blood",
+        "Night's Whisper",
+        "Read the Bones",
+        "Solemn Simulacrum",
+        "Burnished Hart",
+        "Wood Elves",
+        "Zulaport Cutthroat",
+        "Blood Artist",
+        "Viscera Seer",
+        "Phyrexian Altar",
+        "Bojuka Bog",
+        "Reliquary Tower",
+        "Exotic Orchard",
+        "Thragtusk",
+        "Avenger of Zendikar",
+        "Craterhoof Behemoth",
+    ];
+    for name in big {
+        put(&mut tutor, me, name, Zone::Library);
+    }
+    for name in ["Swamp", "Forest", "Plains"].repeat(4) {
+        put(&mut tutor, me, name, Zone::Library);
+    }
+    let whole = cards(&tutor.player(me).library.to_vec());
+    let find = || Question::Find("cards to put into Hand".into());
+    write("ask-29-tutor", ask(&tutor, find(), preordain, whole.clone(), 0, 1));
+    write("ask-30-tutor-three", ask(&tutor, find(), preordain, whole, 0, 3));
     // scry 2, then the order of what stays; surveil 3
     let top: Vec<_> = game.player(me).library.iter().take(3).copied().collect();
     write("ask-04-scry", ask(&game, Question::ScryBottom, preordain, cards(&top[..2]), 0, 2));

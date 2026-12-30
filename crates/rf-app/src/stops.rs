@@ -97,13 +97,15 @@ pub struct Facts {
     pub passing_turn: bool,
     /// "Pass until my turn" was said, and it is not their turn yet.
     pub until_mine: bool,
+    /// "Resolve stack" was said about what is on the stack.
+    pub resolving: bool,
     /// The player whose turn it is has a stop at this step.
     pub stop: bool,
 }
 
 /// Whether priority is passed without asking.
 pub fn quiet(f: &Facts, settings: &Settings) -> bool {
-    if f.until_mine {
+    if f.until_mine || f.resolving {
         return true;
     }
     // with "only mana abilities: pass", mana alone is not worth stopping for: there is nothing to spend it on
@@ -131,7 +133,7 @@ mod tests {
     }
 
     fn facts(stack: bool, only_mana: bool, stop: bool) -> Facts {
-        Facts { stack, trigger: false, only_mana, passing_turn: false, until_mine: false, stop }
+        Facts { stack, trigger: false, only_mana, passing_turn: false, until_mine: false, resolving: false, stop }
     }
 
     #[test]

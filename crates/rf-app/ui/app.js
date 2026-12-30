@@ -22,6 +22,8 @@
     n: null,
     // what is typed to find a name or a type among many; the table looked at instead of the cards spread over it
     query: "",
+    // how far the cards of a search are scrolled
+    spreadTop: 0,
     peek: false,
     // why the last attack or blocks were not allowed, shown by the card until then
     noteUntil: 0,
@@ -605,14 +607,14 @@
   }
 
   // where n cards lie in rows between `left` and `right` from `top`: as big as they can be while they fit in `high`,
-  // the rows as even as they can be; past what fits they go on, and the spread scrolls
-  function lay(n, top, left = 64, right = 1130, most = 168, high = 700) {
+  // the rows as even as they can be, with `words` of room under each; past what fits they go on, and the spread scrolls
+  function lay(n, top, left = 64, right = 1130, most = 168, high = 700, words = 30) {
     const count = Math.max(n, 1);
     const fit = (size) => {
       const gap = Math.round(size * 0.16);
       const most = Math.max(1, Math.floor((right - left + gap) / (size + gap)));
       const rows = Math.ceil(count / most);
-      return { size, gap, rows, per: Math.ceil(count / rows), rowH: size * 1.4 + gap + 30 };
+      return { size, gap, rows, per: Math.ceil(count / rows), rowH: size * 1.4 + gap + words };
     };
     const sizes = [168, 150, 132, 116, 104, 92, 80].filter((s) => s <= most);
     const L = sizes.map(fit).find((f) => f.rows * f.rowH <= high) ?? fit(sizes[sizes.length - 1]);
@@ -661,12 +663,49 @@
 
   // PICKING: any number of the cards, which are lifted; the molten button takes them
   function pickCards(a, inner, ctx) {
+    if (window.Looks.searches(a)) return searchCards(a, inner, ctx);
     const L = lay(a.choices.length, 150);
     a.choices.forEach((c, k) => {
       const [x, y] = L.at(k);
       item(c, x, y, L.size, ctx, { picked: ui.picks.includes(c.i), onclick: () => togglePick(a, c) });
     });
     inner.style.minHeight = px(Math.max(900, 150 + L.rows * L.rowH + 40));
+  }
+
+  // SEARCHING a library: its cards by name; many of them have a box to type in, and scroll under it
+  function searchCards(a, inner, ctx) {
+    const many = a.choices.length > 12;
+    const layer = el("div", many ? "search-cards" : "spread-layer");
+    inner.append(layer);
+    const top = many ? 30 : 150;
+    const fill = () => {
+      layer.replaceChildren();
+      const list = window.Looks.shown(a.choices, ui.query, ui.picks);
+      const L = lay(list.length, top, 64, 1130, 168, many ? 610 : 700, 0);
+      list.forEach((c, k) => {
+        const [x, y] = L.at(k);
+        item(c, x, y, L.size, { ...ctx, layer }, { picked: ui.picks.includes(c.i), onclick: () => togglePick(a, c) });
+      });
+      // room under the last row
+      if (many) layer.append(el("div", null, { position: "absolute", left: "0px", top: px(top + L.rows * L.rowH), width: "1px", height: "1px" }));
+    };
+    if (many) {
+      const box = el("div", "pick-find", { left: "66px", top: "136px" });
+      box.insertAdjacentHTML("beforeend", window.Skin.glass(34));
+      inner.append(box);
+      const input = finder(box, () => { ui.spreadTop = 0; fill(); });
+      // Enter picks the first card that fits, and takes it once it is picked
+      input.onkeydown = (e) => {
+        if (e.key !== "Enter" || e.repeat) return;
+        const first = ui.query.trim() ? window.Looks.found(window.Looks.byName(a.choices), ui.query)[0] : null;
+        if (first && !ui.picks.includes(first.i)) togglePick(a, first);
+        else if (ui.picks.length && picksOk(a)) sendPicks(a);
+      };
+      // where it was scrolled to stays when a card is picked
+      layer.onscroll = () => { ui.spreadTop = layer.scrollTop; };
+      requestAnimationFrame(() => { layer.scrollTop = ui.spreadTop; });
+    }
+    fill();
   }
 
   // SCRY and SURVEIL: two places, the top of the library and the bottom or the graveyard; a card clicked goes over
@@ -698,18 +737,8 @@
     return input;
   }
 
-  // the choices that fit what is typed, those that start with it first
-  function found(list, text) {
-    const q = ui.query.trim().toLowerCase();
-    if (!q) return list;
-    const starts = [], has = [];
-    for (const c of list) {
-      const t = text(c).toLowerCase();
-      if (t.startsWith(q)) starts.push(c);
-      else if (t.includes(q)) has.push(c);
-    }
-    return [...starts, ...has];
-  }
+  // the choices that fit what is typed
+  const found = (list, text) => window.Looks.found(list, ui.query, text);
 
   // MODES and other words: the card that asks, big, and the choices as lines struck beside it; a long list is searched
   function lineUp(a, inner, ctx, s) {
@@ -1027,6 +1056,12 @@
       for (const c of rest) words.append(choice(c, () => reply([c.i])));
       const stacked = ui.board?.stack?.length > 0;
       if (pass) panel.append(act(stacked ? "Resolve" : "Pass", () => reply([pass.i])));
+      // all of a stack at once: over the molten button, where a single thing on it needs no more than that
+      if (pass && ui.board?.stack?.length > 1) {
+        const all = second("Resolve stack", () => sent("resolve_stack"));
+        all.classList.add("all-stack");
+        panel.append(all);
+      }
       const mine = ui.board?.active === ui.board?.me;
       panel.append(second(mine ? "Pass the turn" : "Pass until my turn", () => sent("pass_turn")));
     } else {
@@ -1924,6 +1959,7 @@
     ui.ways = null;
     ui.ordering = null;
     ui.query = "";
+    ui.spreadTop = 0;
     ui.peek = false;
     if (a.stops) ui.stops = a.stops;
     if (a.asks !== "Attack") ui.at = null;

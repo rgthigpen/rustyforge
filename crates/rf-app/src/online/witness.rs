@@ -978,7 +978,7 @@ impl Reading {
                 self.tried = ask.trying;
                 ask.trying || !d.allows(&[*pick]) || answer == [*pick]
             }
-            Reply::PassTurn => d.question != Question::Priority || answer == [0],
+            Reply::PassTurn | Reply::ResolveStack => d.question != Question::Priority || answer == [0],
             // blocks go by numbers of cards, which are not kept: the board shows them
             Reply::Blocks(_) | Reply::Confirm | Reply::Cancel | Reply::Undo => true,
         };

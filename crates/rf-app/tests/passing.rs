@@ -1,6 +1,6 @@
 //! "Pass until my turn" is one click: nothing is asked for priority again before the turn of the one who said it,
 //! whoever's turns come first and whatever they cast. "Pass the turn" is one click as well when only triggers are put
-//! on the stack.
+//! on the stack. "Resolve stack" is one click for each stack, and passes nothing else.
 
 #[path = "support/mod.rs"]
 mod support;
@@ -149,4 +149,36 @@ fn passing_the_turn_lets_triggers_resolve_and_asks_what_they_need() {
     let (once, others) = my_turn(Reply::PassTurn);
     assert_eq!(once.len(), 1, "{once:?}");
     assert!(others.iter().any(|q| q.starts_with("Target creature")), "{others:?}");
+}
+
+#[test]
+fn resolving_the_stack_passes_for_that_stack_only() {
+    let Some(world) = support::world() else { return eprintln!("no cards here") };
+    let rules = |name: &str| world.library.find(name).expect(name);
+    let stacked = |asked: &[(u64, u64, usize)]| asked.iter().filter(|(_, _, n)| *n > 0).count();
+    let empty = |asked: &[(u64, u64, usize)]| asked.iter().filter(|(_, _, n)| *n == 0).count();
+    // three tokens at the beginning of my upkeep, and of my combat two counters: two stacks of several things
+    let my_turn = |reply: Reply| {
+        let mut game = table(&world);
+        (game.turn, game.phase, game.active) = (4, Phase::Cleanup, ME);
+        for (name, n) in [("Forest", 1), ("Tendershoot Dryad", 3), ("Luminarch Aspirant", 2)] {
+            for _ in 0..n {
+                game.place(rules(name), ME, Zone::Battlefield);
+            }
+        }
+        let line = play(&mut game, reply, true, 1);
+        assert_eq!(game.battlefield.iter().filter(|c| game.card(**c).token).count(), 3, "all of it resolved");
+        line.asked.lock().unwrap().iter().filter(|(_, active, _)| *active == 0).copied().collect::<Vec<_>>()
+    };
+    let one_by_one = my_turn(Reply::Pick(vec![0]));
+    let once = my_turn(Reply::ResolveStack);
+    assert_eq!(stacked(&one_by_one), 5, "{one_by_one:?}");
+    assert_eq!(stacked(&once), 2, "{once:?}");
+    // the stops of the turn are as they were
+    assert!(empty(&once) > 0 && empty(&once) == empty(&one_by_one), "{once:?} {one_by_one:?}");
+    // what the others cast one after the other is a stack each, also when nobody else had a say in between
+    let one_by_one = three_turns(&world, Reply::Pick(vec![0]));
+    let once = three_turns(&world, Reply::ResolveStack);
+    assert!(stacked(&one_by_one) > 3, "{one_by_one:?}");
+    assert_eq!(once, one_by_one);
 }

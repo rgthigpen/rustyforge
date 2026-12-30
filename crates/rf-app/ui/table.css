@@ -87,6 +87,7 @@ body[data-sick=marked] .card .sickmark { display: block; }
 .act.small > span { font-size: 44px; }
 .act[disabled] { cursor: default; }
 .second { right: 4px; bottom: 18px; width: 268px; height: 46px; font-size: 25px; font-weight: 600; text-align: center !important; }
+.second.all-stack { bottom: 200px; width: 190px; }
 .corner { position: absolute; bottom: 16px; height: 46px; padding: 0 8px !important; font-size: 23px; font-weight: 600; }
 
 .overlay { position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; }
@@ -121,6 +122,8 @@ body[data-sick=marked] .card .sickmark { display: block; }
 .spread-name { font-size: 34px; text-align: center !important; }
 .spread-layer { left: 0; top: 0; width: 1440px; height: 900px; pointer-events: none; }
 .spread-layer > * { pointer-events: auto; }
+.search-cards { left: 0; top: 206px; width: 1170px; height: 636px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.search-cards::-webkit-scrollbar { display: none; }
 .under { position: absolute; text-align: center; white-space: normal; line-height: 1.15; pointer-events: none; }
 .lines { display: flex; flex-direction: column; gap: 10px; }
 .lines.many-lines { display: block; columns: 3; column-gap: 28px; }

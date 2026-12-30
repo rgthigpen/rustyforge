@@ -819,6 +819,12 @@ fn pass_turn(table: State<'_, Table>, q: u64) -> Result<(), String> {
     send(&table, q, Reply::PassTurn)
 }
 
+/// Passes until the stack is empty.
+#[tauri::command]
+fn resolve_stack(table: State<'_, Table>, q: u64) -> Result<(), String> {
+    send(&table, q, Reply::ResolveStack)
+}
+
 fn send(table: &Table, q: u64, reply: Reply) -> Result<(), String> {
     if let Some(j) = table.joined.lock().map_err(error)?.as_ref() {
         return if j.client.answer(q, reply) { Ok(()) } else { Err("The host can't be reached.".to_owned()) };
@@ -2160,6 +2166,7 @@ fn main() {
             undo,
             undo_vote,
             pass_turn,
+            resolve_stack,
             game_log,
             leave,
             quit_match,

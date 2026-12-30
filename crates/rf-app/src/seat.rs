@@ -70,6 +70,8 @@ pub enum Reply {
     /// All blocks at once: which creature blocks which attacker, by the numbers the question gave them.
     Blocks(Vec<(u32, u32)>),
     PassTurn,
+    /// Pass until the stack is empty.
+    ResolveStack,
     /// Do what is being tried.
     Confirm,
     /// Take back what is being tried.
@@ -149,6 +151,10 @@ pub struct Seat {
     planned: Vec<(CardId, CardId)>,
     /// Pass without asking for a while.
     passing: Option<Passing>,
+    /// "Resolve stack": priority is passed until the stack is empty, whatever is added to it. Which stack that is
+    /// (`Game::stack_was_empty`): the next one is asked about again. What else was said about passing stays.
+    /// Java: `YieldController.setAutoPassUntilStackEmpty`, without interrupts.
+    resolving: Option<u32>,
     /// With `RUSTYFORGE_DUMP=dir`, every question is also written there, for the page to be looked at without the
     /// app (`dev/dev.html`), and how many were.
     dump: Option<(std::path::PathBuf, usize)>,
@@ -235,6 +241,7 @@ impl Seat {
             blocks: None,
             planned: Vec::new(),
             passing: None,
+            resolving: None,
             dump,
             replay: VecDeque::new(),
             tries: chance::seed(),
@@ -262,9 +269,15 @@ impl Seat {
             only_mana: d.choices.iter().all(|c| matches!(c, Choice::Pass | Choice::MakeMana(..))),
             passing_turn: self.passing == Some(Passing::Turn(game.turn)),
             until_mine: self.passing == Some(Passing::UntilMine),
+            resolving: self.resolves(game),
             stop: self.stops.lock().is_ok_and(|s| s.stops_at(usize::from(game.active.0), game.phase)),
         };
         stops::quiet(&facts, &self.settings())
+    }
+
+    /// Whether "Resolve stack" was said about the stack as it is now.
+    fn resolves(&self, game: &Game) -> bool {
+        !game.stack.is_empty() && self.resolving == Some(game.stack_was_empty)
     }
 
     /// Whether this person is to be stopped for what is on top of the stack: an opponent's spell or ability that they
@@ -277,7 +290,12 @@ impl Seat {
             Some(Passing::Turn(turn)) => turn == game.turn && top.trigger.is_some(),
             None => false,
         };
-        if top.ctx.you == self.me || self.shown_top == Some(here) || !self.settings().stack_stop || passes {
+        if top.ctx.you == self.me
+            || self.shown_top == Some(here)
+            || !self.settings().stack_stop
+            || passes
+            || self.resolves(game)
+        {
             return false;
         }
         self.shown_top = Some(here);
@@ -341,7 +359,8 @@ impl Seat {
         let generation = self.undo.generation();
         if generation != self.generation {
             self.generation = generation;
-            (self.refusal, self.refused, self.blocks, self.passing) = (None, None, None, None);
+            (self.refusal, self.refused, self.blocks) = (None, None, None);
+            (self.passing, self.resolving) = (None, None);
             self.attacked.clear();
             self.planned.clear();
             self.replay.clear();
@@ -737,6 +756,10 @@ impl Agent for Seat {
                     // on their own turn it is that turn; on another's, every turn until their own
                     self.passing =
                         Some(if self.plays_turn(game) { Passing::Turn(game.turn) } else { Passing::UntilMine });
+                    return vec![0];
+                }
+                Reply::ResolveStack if d.question == Question::Priority => {
+                    self.resolving = (!game.stack.is_empty()).then_some(game.stack_was_empty);
                     return vec![0];
                 }
                 Reply::Undo => {

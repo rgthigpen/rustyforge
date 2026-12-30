@@ -8,6 +8,7 @@
 //   number dice                        a stepper, or dice that are picked and then confirmed
 //   table                              cards, players and spells clicked where they are (or a word in the corner)
 //   lines search names spread scry piles   over the darkened table
+//   (cards searched for in a library are spread by name; many of them have a box to type in)
 //   stack                              the window that orders, or picks the replacement that applies first (order.js)
 window.Looks = (() => {
   // the buttons of a question that is yes or no: the molten one is the first choice, the underlined one the second
@@ -99,5 +100,29 @@ window.Looks = (() => {
     return { label: again && k ? `Reroll ${k}` : again ? "Reroll" : "Change", ready: k > 0, none: again ? "Keep them" : "No change" };
   }
 
-  return { YES, COLOR, PICKED_IN_ORDER, shape, menuLines, dice };
+  // cards searched for in a library lie by name, not in the order of the library
+  const searches = (a) => a.choices.some((c) => c.zone === "Library");
+  const nameOf = (c) => c.face?.name ?? c.text ?? "";
+  const byName = (choices) => choices.slice().sort((a, b) => nameOf(a).localeCompare(nameOf(b)) || a.i - b.i);
+
+  // the choices that fit what is typed, those that start with it first
+  function found(list, typed, text = nameOf) {
+    const q = typed.trim().toLowerCase();
+    if (!q) return list;
+    const starts = [], has = [];
+    for (const c of list) {
+      const t = text(c).toLowerCase();
+      if (t.startsWith(q)) starts.push(c);
+      else if (t.includes(q)) has.push(c);
+    }
+    return [...starts, ...has];
+  }
+
+  // the cards of a search to show: those that fit, and after them those that are picked, which stay in sight
+  function shown(choices, typed, picks) {
+    const list = found(byName(choices), typed);
+    return [...list, ...byName(choices).filter((c) => picks.includes(c.i) && !list.includes(c))];
+  }
+
+  return { YES, COLOR, PICKED_IN_ORDER, shape, menuLines, dice, searches, byName, found, shown };
 })();

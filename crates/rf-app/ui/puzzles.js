@@ -211,26 +211,29 @@
     return layer;
   }
 
-  // the goal over the table is as large as fits left of the first card (at x 200), on two lines if one would be small
-  const ROOM = 164, FULL = 30, SMALL = 22;
-  function fit(w) {
+  // the goal over the table (and whose turn it is, or who is waited for) is as large as fits left of the first card (at
+  // x 200, or what `room` says), on two lines if one would be small; the second goes above, or `down`
+  const FULL = 30, SMALL = 22;
+  function fit(w, ROOM = 164, down = false) {
     const top = parseFloat(w.style.top);
+    // the goal starts big; the other words are as large as the skin has them
+    const full = w.classList.contains("pz-ask") ? FULL : parseFloat(getComputedStyle(w).fontSize) || FULL;
     const size = (s) => w.style.setProperty("font-size", px(s), "important");
     const run = () => {
       if (!w.isConnected) return;
       Object.assign(w.style, { whiteSpace: "nowrap", width: "", lineHeight: "", top: px(top) });
-      let one = FULL;
+      let one = full;
       size(one);
       while (one > 8 && w.offsetWidth > ROOM) size((one -= 1));
-      if (one >= SMALL) return;
+      if (one >= Math.min(SMALL, full)) return;
       Object.assign(w.style, { whiteSpace: "normal", width: px(ROOM), lineHeight: "1.15" });
-      let two = FULL;
+      let two = full;
       size(two);
       // a word that is too long for a line of its own pushes the box's content out; a glyph may overhang by a few
       while (two > one && (w.scrollWidth > ROOM + 4 || w.offsetHeight > 2.6 * 1.15 * two)) size((two -= 1));
       if (two < one * 1.2) { Object.assign(w.style, { whiteSpace: "nowrap", width: "", lineHeight: "" }); size(one); return; }
       // it grows upwards: the crack is below
-      w.style.top = px(top - Math.round(1.15 * two));
+      if (!down) w.style.top = px(top - Math.round(1.15 * two));
     };
     run();
     // again once the skin's font is there: it is not as wide as what stood in for it

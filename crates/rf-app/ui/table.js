@@ -782,7 +782,11 @@ window.Table = (() => {
     // high stack moves together for them
     const lowest = 598;
     const room = Math.min(res?.about ? lowest - 110 - first : 300, ctx.menuLines ? 670 - ctx.menuLines * 38 - first : 300);
-    const step = Math.min(35, n > 1 ? Math.max(0, room) / (n - 1) : 35);
+    // "Resolve stack" stands between several things and the molten button: they move together for it, as far as their
+    // names can still be read
+    const several = items.length > 1 && !res && !ghost && ctx.ask?.priority;
+    const most = Math.min(35, n > 1 ? Math.max(0, room) / (n - 1) : 35);
+    const step = several ? Math.min(most, Math.max(22, (440 - first) / (n - 1))) : most;
     const label = (y, who, what) => {
       // at most as wide as the room that the opponent's stops leave it; a long aim is cut with dots
       const e = el("div", "word stack-word", { right: px(208), left: "auto", top: px(y + 3), height: "30px", maxWidth: "190px", display: "flex", gap: "9px", fontSize: "21px", fontWeight: 600, zIndex: 760 });
@@ -910,9 +914,11 @@ window.Table = (() => {
     const whose = board.waiting ?? (mineTurn ? "Your turn" : `${active.name}'s turn`);
     // a puzzle says what it asks in place of "Your turn"; a click shows the rest
     const goal = mineTurn && ctx.goal;
-    const w = el(goal ? "button" : "div", "whose" + (goal ? " pz-ask" : ""), { left: "24px", top: px(g.crackY(24) + (g.multi && !window.Skin.lines.lean ? 52 : -68)), fontSize: "30px", fontWeight: 700, transform: `rotate(${rot}deg)`, zIndex: 20 }, goal ? goal.text : whose);
+    const w = el(goal ? "button" : "div", "whose" + (goal ? " pz-ask" : ""), { left: "24px", top: px(g.crackY(24) + (g.multi ? 52 : -68)), fontSize: "30px", fontWeight: 700, transform: `rotate(${rot}deg)`, zIndex: 20 }, goal ? goal.text : whose);
     ctx.layer.append(w);
-    if (goal) { w.onclick = goal.show; window.Puzzles.fit(w); }
+    if (goal) w.onclick = goal.show;
+    // left of the first card, whoever it names: under the steps with several opponents, whose cards reach the crack
+    window.Puzzles.fit(w, g.multi ? 264 : 164, g.multi);
     const set = board.watching ? [] : ctx.stopsOf?.(active.id) ?? defaultStops(active.id === board.me);
     const who = mineTurn ? "your turns" : `${active.name}'s turns`;
     STEPS.forEach(([name, big, long], i) => {

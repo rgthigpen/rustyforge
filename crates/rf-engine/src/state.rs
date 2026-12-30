@@ -1110,6 +1110,9 @@ pub struct Game {
     /// How often each ability that nobody can stop has triggered since the stack was empty. Java:
     /// `MagicStack.triggerRepeats`.
     pub repeats: std::collections::BTreeMap<(CardId, String), u32>,
+    /// How often somebody had priority with nothing on the stack: while it stays the same, the stack is still the same
+    /// one, with whatever was added to it.
+    pub stack_was_empty: u32,
     /// What has been countered since something began to resolve.
     pub countered: Vec<Arc<StackItem>>,
     /// What is being paid for.
@@ -1347,6 +1350,7 @@ impl Game {
             countered: Vec::new(),
             piles_this_turn: 0,
             repeats: std::collections::BTreeMap::new(),
+            stack_was_empty: 0,
             paying_item: None,
             turn: 0,
             active: PlayerId(0),

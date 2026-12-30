@@ -6,7 +6,7 @@ globalThis.window = { Table: { el: () => ({}), px: (n) => n + "px" } };
 require("./mana.js");
 require("./looks.js");
 require("./order.js");
-const { YES, PICKED_IN_ORDER, shape, menuLines, dice } = window.Looks;
+const { YES, PICKED_IN_ORDER, shape, menuLines, dice, searches, byName, shown } = window.Looks;
 const { ENDS, moved, answer } = window.Order;
 
 // ---- the questions, as `view::ask` words them -----------------------------------------------------------------------
@@ -222,5 +222,18 @@ for (const c of sentAfter(2, 0)) under.push(c);
 assert.deepStrictEqual(under, ["library", "C", "A", "B"]);
 // the others are used or moved first to last
 for (const asks of ["OpeningHand", "Arrange"]) assert.deepStrictEqual(ENDS[asks].slice(1, 3), ["First", "Last"]);
+
+// a search shows the cards of the library by name, not in its order; what is typed narrows it, what is picked stays
+const shelf = ["Swamp", "Sol Ring", "Forest", "Solemn Simulacrum", "Forest", "Gemstone Array"].map((name, i) => ({ i, zone: "Library", text: `${name} {2}`, face: { name } }));
+const seen = (typed, picks = []) => shown(shelf, typed, picks).map((c) => c.i);
+assert.ok(searches({ choices: shelf }) && !searches({ choices: [{ i: 0, zone: "Graveyard" }] }));
+assert.deepStrictEqual(byName(shelf).map((c) => c.i), [2, 4, 5, 1, 3, 0]);
+assert.deepStrictEqual(shelf.map((c) => c.i), [0, 1, 2, 3, 4, 5]);
+assert.deepStrictEqual(seen(""), [2, 4, 5, 1, 3, 0]);
+// the names that start with it first
+assert.deepStrictEqual(seen(" SO "), [1, 3]);
+assert.deepStrictEqual(seen("s"), [1, 3, 0, 2, 4, 5]);
+assert.deepStrictEqual(seen("ring", [0, 1]), [1, 0]);
+assert.deepStrictEqual(seen("nothing"), []);
 
 console.log("looks: ok");

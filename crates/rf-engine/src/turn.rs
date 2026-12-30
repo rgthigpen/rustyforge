@@ -860,6 +860,7 @@ impl Game {
             }
             if self.stack.is_empty() {
                 self.repeats.clear();
+                self.stack_was_empty += 1;
             }
             if self.player(player).lost {
                 // CR 800.4a: priority goes on to the next player, and the others who passed may be all that are left
