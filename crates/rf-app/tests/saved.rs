@@ -82,11 +82,13 @@ impl Moving {
 
     /// Comes to the server that took its place, with the token.
     fn come_to(&self, server: &Server) {
+        // what the person says once they hear from the new server waits until it goes there
+        let mut now = self.way.lock().unwrap();
         let way = carry(server, &self.name, &self.to_client, &self.token, &self.welcomed);
         let token = self.token.lock().unwrap().clone();
         assert!(token.is_some(), "{} was never welcomed", self.name);
         way.inner.send(&proto::write(&ToHost::Hello { token, owner: None, again: false }));
-        *self.way.lock().unwrap() = way;
+        *now = way;
     }
 }
 
