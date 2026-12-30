@@ -705,32 +705,44 @@ fn a_commander_draft_of_six_plays_at_tables() {
     // they are never ready for the second round before the test says it, and it cannot begin while their deck is changed.
     // Their match is over when they have heard of it: the server has it before they do, and somebody who has not heard
     // looks done with a match that is still to come.
-    party.go(600, "their match", |p| p.robots[0].state().is_some_and(|s| event_client::playing(&s)));
+    // They are the first who plays and has drafted another commander: what is in the packs is chance, and a pool can
+    // have a single one.
+    let named = |cards: &[Card]| cards.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
+    let others = |s: &State| {
+        let old = named(&s.deck_commanders);
+        base.limited.commander_choices(&s.pool).leaders.iter().any(|l| !old.contains(&l.card.name))
+    };
+    let who = std::cell::Cell::new(None);
+    party.go(600, "the match of somebody with another commander", |p| {
+        let theirs = |r: &Robot| r.state().is_some_and(|s| event_client::playing(&s) && others(&s));
+        who.set(p.robots.iter().position(theirs));
+        who.get().is_some()
+    });
+    let who = who.get().expect("somebody");
     let done = |p: &Party| {
-        let s = p.robots[0].now();
+        let s = p.robots[who].now();
         !s.table.pods.is_empty() && !event_client::playing(&s)
     };
     let end = Instant::now() + Duration::from_secs(600);
     while !done(&party) {
         assert!(Instant::now() < end, "never: their own game; {:#?}", party.summary());
-        for r in &mut party.robots[1..] {
+        for (_, r) in party.robots.iter_mut().enumerate().filter(|(i, _)| *i != who) {
             r.act();
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    party.robots[0].holds(true);
+    party.robots[who].holds(true);
     party.go(600, "the first round", |p| p.played() == 1);
     // people sit together as far as the tables allow
     let (_, pods) = party.server.lock().event_rounds();
-    let computer: Vec<bool> = party.robots[0].now().people.iter().map(|p| p.computer).collect();
+    let computer: Vec<bool> = party.robots[who].now().people.iter().map(|p| p.computer).collect();
     let sizes: Vec<usize> = pods[0].tables.iter().map(|t| t.seats.iter().filter(|s| !computer[**s]).count()).collect();
     assert_eq!(sizes, [3, 2]);
     // a commander that is changed for the next round is nobody else's to know before it begins
-    let you = party.robots[0].me();
-    let named = |cards: &[Card]| cards.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
-    let old = named(&party.robots[0].now().deck_commanders);
-    let pool = party.robots[0].now().pool;
-    let r = &party.robots[0];
+    let you = party.robots[who].me();
+    let old = named(&party.robots[who].now().deck_commanders);
+    let pool = party.robots[who].now().pool;
+    let r = &party.robots[who];
     let id = r.id();
     let mut tried = Vec::new();
     let changed = base.limited.commander_choices(&pool).leaders.iter().any(|other| {
@@ -754,14 +766,14 @@ fn a_commander_draft_of_six_plays_at_tables() {
         got != old
     });
     assert!(changed, "a pool of three packs has another commander beside {old:?}: {tried:#?}");
-    let new = named(&party.robots[0].now().deck_commanders);
+    let new = named(&party.robots[who].now().deck_commanders);
     std::thread::sleep(Duration::from_millis(600));
     for r in &party.robots {
         assert_eq!(named(&r.now().table.commanders[you]), old, "{}", r.me());
     }
-    let deck = party.robots[0].screens(|x| x.suggest(&id)).expect("a deck round the new one");
-    party.robots[0].screens(|x| x.ready(&id, &deck)).expect("ready with it");
-    party.robots[0].holds(false);
+    let deck = party.robots[who].screens(|x| x.suggest(&id)).expect("a deck round the new one");
+    party.robots[who].screens(|x| x.ready(&id, &deck)).expect("ready with it");
+    party.robots[who].holds(false);
     party.go(900, "the second round", |p| p.played() == 2);
     assert!(party.wait(10, |p| p.robots.iter().all(|r| named(&r.now().table.commanders[you]) == new)), "{new:?}");
     party.go(1500, "the end", |p| p.everybody_sees(Stage::Over));
