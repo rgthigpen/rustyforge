@@ -141,6 +141,13 @@ struct Point {
     log: usize,
 }
 
+/// A moment of the game ([`Undo::mark`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Mark {
+    step: usize,
+    tape: usize,
+}
+
 #[derive(Default)]
 struct Journal {
     steps: Vec<Step>,
@@ -349,6 +356,18 @@ impl Undo {
     /// How long the tape is: what is shown now is of the game as it was after so many entries.
     pub fn place(&self) -> usize {
         self.journal().tape.len()
+    }
+
+    /// Where the game is now, for what a player says that is not written down.
+    pub fn mark(&self) -> Mark {
+        let j = self.journal();
+        Mark { step: j.steps.len(), tape: j.tape.len() }
+    }
+
+    /// Whether what was said at `mark` was not taken back since: the game never went back to that step or before it.
+    pub fn stands(&self, mark: Mark) -> bool {
+        let j = self.journal();
+        !j.tape.iter().skip(mark.tape).any(|e| matches!(e, Entry::Back(_, to) if *to <= mark.step))
     }
 
     /// The whole tape, as text.
@@ -588,6 +607,29 @@ mod tests {
         assert_eq!(read(&text, 12), None);
         assert_eq!(read("p*99999999999", 1000), None);
         assert_eq!(read("p q", 1000), None);
+    }
+
+    /// What a player said stands when somebody goes back to a later moment, and not when the game went back to before it,
+    /// also if it has come further again since.
+    #[test]
+    fn what_was_said_stands_unless_the_game_went_back_before_it() {
+        let undo = written(5);
+        let mark = undo.mark();
+        for _ in 0..5 {
+            undo.record(Step::Priority(false));
+        }
+        assert!(undo.stands(mark));
+        undo.journal().wanted = Some(8);
+        undo.rewind();
+        assert!(undo.stands(mark));
+        undo.journal().wanted = Some(5);
+        undo.rewind();
+        assert!(!undo.stands(mark));
+        for _ in 0..5 {
+            undo.record(Step::Priority(false));
+        }
+        assert!(!undo.stands(mark));
+        assert!(undo.stands(undo.mark()));
     }
 
     /// Once the game goes another way than before, what was written down after is forgotten, and so are the answers
