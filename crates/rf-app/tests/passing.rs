@@ -1,6 +1,7 @@
 //! "Pass until my turn" is one click: nothing is asked for priority again before the turn of the one who said it,
 //! whoever's turns come first and whatever they cast. "Pass the turn" is one click as well when only triggers are put
-//! on the stack. "Resolve stack" is one click for each stack, and passes nothing else.
+//! on the stack. "Resolve stack" is one click for each stack, and passes nothing else. The end of a combat is shown
+//! before another one.
 
 #[path = "support/mod.rs"]
 mod support;
@@ -32,6 +33,11 @@ struct Clicker {
     others: Mutex<Vec<String>>,
     /// Each question of priority: the turn, whose it was, and how many things were on the stack.
     asked: Mutex<Vec<(u64, u64, usize)>>,
+    /// Attacks with this creature once, plays a land when it can, and passes the turn once it was asked for an attack
+    /// this often.
+    attacker: Option<(&'static str, usize)>,
+    /// Then also: the step of each question, and the life of the player who is attacked.
+    steps: Mutex<Vec<(String, u64)>>,
 }
 
 impl Line for Clicker {
@@ -39,7 +45,21 @@ impl Line for Clicker {
         let q = ask["q"].as_u64().unwrap_or(0);
         let min = ask["min"].as_u64().unwrap_or(0) as usize;
         let mut reply = Reply::Pick((0..min).collect());
-        if ask["priority"] == true {
+        if let Some((name, passes)) = self.attacker {
+            let board = &ask["board"];
+            let step = if ask["priority"] == true { &board["phase"] } else { &ask["asks"] };
+            let mut steps = self.steps.lock().unwrap();
+            steps.push((step.as_str().unwrap_or("").to_owned(), board["players"][1]["life"].as_u64().unwrap_or(0)));
+            let attacks = steps.iter().filter(|(step, _)| step == "Attack").count();
+            let choices = ask["choices"].as_array().cloned().unwrap_or_default();
+            let with =
+                |c: &Value| c["kind"] == "play" || attacks == 1 && c["text"].as_str().is_some_and(|t| t.contains(name));
+            reply = match choices.iter().position(with) {
+                Some(i) => Reply::Pick(vec![i]),
+                None if ask["priority"] == true && attacks == passes => Reply::PassTurn,
+                None => Reply::Pick((0..min).collect()),
+            };
+        } else if ask["priority"] == true {
             let board = &ask["board"];
             let active = board["active"].as_u64().unwrap_or(0);
             let stack = board["stack"].as_array().map_or(0, Vec::len);
@@ -90,8 +110,19 @@ fn three_turns(world: &World, reply: Reply, idle: bool) -> Vec<(u64, u64, usize)
 }
 
 fn play(game: &mut Game, reply: Reply, on_mine: bool, turns: u32) -> Arc<Clicker> {
+    play_as(game, reply, on_mine, turns, None)
+}
+
+fn play_as(
+    game: &mut Game,
+    reply: Reply,
+    on_mine: bool,
+    turns: u32,
+    attacker: Option<(&'static str, usize)>,
+) -> Arc<Clicker> {
     let (tx, answers) = mpsc::channel();
-    let line = Arc::new(Clicker { tx, reply, on_mine, others: Mutex::default(), asked: Mutex::default() });
+    let (others, asked, steps) = Default::default();
+    let line = Arc::new(Clicker { tx, reply, on_mine, others, asked, attacker, steps });
     let ctl = Arc::new(Ctl::default());
     let mut people = vec![Some((line.clone() as Arc<dyn Line>, ctl.clone(), Arc::default()))];
     people.extend([None, None, None]);
@@ -200,6 +231,36 @@ fn resolving_the_stack_passes_for_that_stack_only() {
     let once = three_turns(&world, Reply::ResolveStack, false);
     assert!(stacked(&one_by_one) > 3, "{one_by_one:?}");
     assert_eq!(once, one_by_one);
+}
+
+/// What an attack did is seen before the question about the next one, also with nothing to do but pass. Only when
+/// another combat comes right after it, and not once the turn is passed.
+#[test]
+fn the_end_of_a_combat_is_shown_before_another() {
+    let Some(world) = support::world() else { return eprintln!("no cards here") };
+    let rules = |name: &str| world.library.find(name).expect(name);
+    let my_turn = |leader: &str, land: &str, passes: usize| {
+        let mut game = table(&world);
+        (game.turn, game.phase, game.active) = (4, Phase::Cleanup, ME);
+        for name in [leader, "Craw Wurm", "Hill Giant"] {
+            game.place(rules(name), ME, Zone::Battlefield);
+        }
+        game.place(rules(land), ME, Zone::Hand);
+        let line = play_as(&mut game, Reply::Pick(vec![0]), true, 1, Some(("Craw Wurm", passes)));
+        let steps = line.steps.lock().unwrap().clone();
+        let from = steps.iter().position(|(step, _)| step == "Attack").expect("asked for an attack");
+        steps[from..].iter().map(|(step, life)| format!("{step} {life}")).collect::<Vec<_>>()
+    };
+    // no mana: nothing to do but pass
+    let (moraug, tapped) = ("Moraug, Fury of Akoum", "Tranquil Cove");
+    assert_eq!(my_turn(moraug, tapped, 9), ["Attack 20", "EndCombat 13", "Attack 13"]);
+    // with a land there is always something else to do than to pass
+    let seen = ["Attack 20", "DeclareBlockers 20", "EndCombat 13", "Attack 13", "Main2 13"];
+    assert_eq!(my_turn(moraug, "Forest", 9), seen);
+    assert_eq!(my_turn(moraug, "Forest", 1), ["Attack 20", "DeclareBlockers 20", "Attack 13"]);
+    // one combat only: as ever
+    assert_eq!(my_turn("Hill Giant", "Forest", 9), ["Attack 20", "DeclareBlockers 20", "Main2 14"]);
+    assert_eq!(my_turn("Hill Giant", tapped, 9), ["Attack 20"]);
 }
 
 /// What two people at a table of four did, in order.

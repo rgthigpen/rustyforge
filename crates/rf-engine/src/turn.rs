@@ -383,6 +383,12 @@ impl Game {
         (next, quiet)
     }
 
+    /// Whether another combat comes right after this phase. Java: `PhaseHandler.hasExtraPhaseAfter`
+    pub fn combat_follows(&self) -> bool {
+        let extra = self.extra_phases.iter().rfind(|(after, ..)| *after == self.phase);
+        extra.is_some_and(|(_, next, _)| *next == Phase::BeginCombat)
+    }
+
     /// For playing ahead on a copy of the game (the AI's play-outs): from a position where `who` has priority, plays on
     /// to the end of the turn, as [`Game::resume`] would have, with `who` getting priority first and nobody having
     /// passed. Not for a position in the middle of a combat damage step, or in the middle of a resolution.

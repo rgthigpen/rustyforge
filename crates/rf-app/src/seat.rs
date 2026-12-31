@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use rf_engine::decide::{Choice, Refusal, Then};
+use rf_engine::rules::Phase;
 use rf_engine::state::CardId;
 use rf_engine::{Agent, Decision, Game, PlayerId, Question};
 use serde::{Deserialize, Serialize};
@@ -173,6 +174,8 @@ pub struct Seat {
     /// The last thing of an opponent on the stack that this person was stopped for (`Settings::stack_stop`): how
     /// deep the stack was and what it came from.
     shown_top: Option<(usize, rf_engine::state::Obj)>,
+    /// The combat this person was last stopped at the end of, because another follows: how many were over before it.
+    shown_combat: Option<i32>,
     /// The choice and kind of mana of the last reply, if it named one.
     said: Option<(usize, u8)>,
     /// The kind of mana that was picked together with a mana ability of this card: it answers the next question, if
@@ -250,6 +253,7 @@ impl Seat {
             undo: w.undo,
             generation: 0,
             shown_top: None,
+            shown_combat: None,
             said: None,
             kept: None,
             early: None,
@@ -299,6 +303,30 @@ impl Seat {
             return false;
         }
         self.shown_top = Some(here);
+        true
+    }
+
+    /// Whether this person is to be stopped at the end of a combat they attacked in, because another combat comes right
+    /// after it: otherwise the next question can be about another attack, and what this one did was never seen. Once for
+    /// each combat.
+    fn stops_between_combats(&mut self, game: &Game) -> bool {
+        let attacked = game.combat.as_ref().is_some_and(|c| !c.declared.is_empty());
+        let passes = match self.passes() {
+            Some(Passing::UntilMine) => true,
+            Some(Passing::Turn(turn)) => turn == game.turn,
+            None => false,
+        };
+        if game.phase != Phase::EndCombat
+            || game.active != self.me
+            || !game.stack.is_empty()
+            || !attacked
+            || !game.combat_follows()
+            || self.shown_combat == Some(game.combats_over)
+            || passes
+        {
+            return false;
+        }
+        self.shown_combat = Some(game.combats_over);
         true
     }
 
@@ -387,7 +415,7 @@ impl Seat {
             self.attacked.clear();
             self.planned.clear();
             self.replay.clear();
-            (self.said, self.kept, self.early) = (None, None, None);
+            (self.said, self.kept, self.early, self.shown_combat) = (None, None, None, None);
         }
     }
 
@@ -709,7 +737,11 @@ impl Agent for Seat {
             (Question::Block(_), None) => {}
             _ => self.blocks = None,
         }
-        if d.question == Question::Priority && self.quiet(game, d) && !self.stops_for_stack(game) {
+        if d.question == Question::Priority
+            && self.quiet(game, d)
+            && !self.stops_for_stack(game)
+            && !self.stops_between_combats(game)
+        {
             self.table.watch(game, None);
             self.wait();
             return vec![0];
@@ -814,13 +846,17 @@ impl Agent for Seat {
     }
 
     /// With nothing to do but pass, the engine passes without asking: what an opponent put on the stack is shown
-    /// until it is clicked away all the same (`Settings::stack_stop`).
+    /// until it is clicked away all the same (`Settings::stack_stop`), and so is the end of a combat before another.
     fn has_priority(&mut self, game: &Game, player: PlayerId, choices: &[Choice]) -> bool {
         self.table.handed(usize::from(player.0), game);
         self.begun_anew();
         self.kept = None;
         self.passed_enough(game);
-        if player == self.me && choices.len() == 1 && !self.done() && self.stops_for_stack(game) {
+        if player == self.me
+            && choices.len() == 1
+            && !self.done()
+            && (self.stops_for_stack(game) || self.stops_between_combats(game))
+        {
             self.table.observe(game);
             let d = Decision {
                 player,
