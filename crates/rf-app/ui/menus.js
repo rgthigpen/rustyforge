@@ -255,6 +255,13 @@ window.Menus = (() => {
     go.append(el("span", "my-life", { left: "6px", top: "186px" }, String(me.life)));
     go.append(el("span", "underlined back-word", { left: "14px", top: "362px" }, "Back to the game"));
     layer.append(go);
+    if (host.mayConcede()) {
+      // on the line of "Back to the game", which is as wide as the skin's letters make it
+      const give = button("Concede", 0, 410, "underlined concede", () => ask("Concede the game?", "Concede", "Stay", () => { host.back(); host.concede(); }));
+      layer.append(give);
+      const back = go.querySelector(".back-word");
+      give.style.left = px(866 + back.offsetLeft + back.offsetWidth + 36);
+    }
     const leader = [...(me.command ?? []), ...(me.battlefield ?? [])].find((c) => c.commander && c.name);
     if (leader) {
       const ctx = { layer, lit: new Map(), at: new Map(), picture: host.picture };

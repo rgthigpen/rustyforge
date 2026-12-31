@@ -1425,6 +1425,12 @@
       if (live) b.onclick = () => takeBack();
       out.push(b);
     }
+    // given up (from the menu, or with its key), while whoever is thinking has not answered
+    if (ui.conceded && mayConcede()) {
+      const b = el("button", "corner word dim", { left: "160px", color: "var(--ink-faint)", zIndex: 1600 }, "Conceded");
+      b.disabled = true;
+      out.push(b);
+    }
     // a puzzle can be begun again at any time
     const again = ui.puzzle && !ui.over;
     if (again) {
@@ -1672,6 +1678,8 @@
   const host = {
     invoke, ui, draw: () => draw(), picture: ui.picture, look, checkedMark,
     stopWatching: () => stopWatching(),
+    mayConcede: () => mayConcede() && !ui.conceded,
+    concede: () => concede(),
     back: () => { ui.screen = null; draw(); },
     // from a sideboard to the next game: the table is cleared first, as for `nextGame`; if that fails everything is as
     // it was. With friends the game waits for them, and `words` stay until it comes
@@ -1693,6 +1701,7 @@
     nextBegins: () => {
       if (!ui.over) return;
       if (ui.board === overBoard) ui.board = null;
+      concedeOver();
       Object.assign(ui, { over: null, won: false, status: "", stopWin: null, logs: [], logTotal: 0, logSeen: 0, logFollow: true });
       ui.lastAt.clear();
     },
@@ -1760,8 +1769,42 @@
   // nothing on the table, and nothing in the log
   function clearTable() {
     ui.puzzle = null; ui.pzPanel = null;
+    concedeOver();
     ui.board = null; ui.stopWin = null; ui.ask = null; ui.over = null; ui.status = ""; ui.logs = []; ui.logTotal = 0; ui.logSeen = 0; ui.logFollow = true;
     ui.lastAt.clear();
+  }
+
+  // ---- giving up ----------------------------------------------------------------------------------------------
+
+  // whether there is a game to give up: a puzzle is left instead, and who is out of the game has nothing to give up
+  const mayConcede = () => !!ui.board && !ui.over && !ui.puzzle && !ui.watching && !ui.board.players[ui.board.me]?.lost;
+
+  function askConcede() {
+    if (!mayConcede() || ui.conceded) return;
+    ui.question = { concede: true, text: "Concede the game?", yes: "Concede", no: "Stay", go: concede };
+    draw();
+  }
+
+  // the others play on, and this window watches them. Whoever is thinking answers first: until then it says "Conceded"
+  function concede() {
+    if (!mayConcede()) return draw();
+    Object.assign(ui, { conceded: true, ask: null, stopWin: null, ways: null, many: null, ordering: null, close: null });
+    draw();
+    const failed = (e) => { ui.conceded = false; ui.status = String(e); draw(); };
+    if (window.Menus.room.in()) return invoke("concede").then((sent) => { if (sent === false) failed("The host can't be reached."); }).catch(failed);
+    // a match of a draft or sealed event on this computer counts the game itself
+    return invoke("limited_concede").catch(() => null).then((mt) => {
+      if (!mt) return invoke("concede");
+      concedeOver();
+      Object.assign(ui, { over: "You conceded.", won: false, match: mt });
+      draw();
+    }).catch(failed);
+  }
+
+  // the game that was given up, or could have been, is over
+  function concedeOver() {
+    ui.conceded = false;
+    if (ui.question?.concede) ui.question = null;
   }
 
   // the next game of a match with friends begins when its own people say so
@@ -2050,6 +2093,7 @@
   // where the look for a newer version is: checking, downloading, up to date
   listen("update_state", (e) => window.Menus.updating(e.payload));
   listen("over", (e) => {
+    concedeOver();
     ui.ask = null;
     ui.ordering = null;
     ui.lastAt.clear();
@@ -2119,6 +2163,17 @@
       if (window.Menus.key(e)) e.preventDefault();
       return;
     }
+    // nor does any key act on the table behind this question
+    if (ui.question?.concede) {
+      e.preventDefault();
+      const yes = e.key === "Enter";
+      if (e.repeat || !(yes || e.key === "Escape")) return;
+      const q = ui.question;
+      ui.question = null;
+      if (yes) q.go();
+      else draw();
+      return;
+    }
     const typing = e.target?.tagName === "INPUT";
     const name = keyName(e);
     if (!name) return;
@@ -2170,15 +2225,7 @@
       e.preventDefault();
       if (ui.over) return;
       if (ui.puzzle) { leavePuzzle(); ui.screen = "main"; window.Menus.openPuzzles(); return; }
-      // in a draft or sealed event the game is lost and the match goes on; anything else is left
-      if (window.Menus.room.in()) { invoke("concede").catch(() => {}); return; }
-      invoke("limited_concede").catch(() => null).then((mt) => {
-        ui.ask = null; ui.stops = null; ui.stopWin = null;
-        if (mt) { ui.over = "You conceded."; ui.won = false; ui.match = mt; draw(); return; }
-        invoke("quit_match").catch(() => {});
-        ui.board = null;
-        openMenu();
-      });
+      askConcede();
     }
   });
 

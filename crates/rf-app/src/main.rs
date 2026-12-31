@@ -125,10 +125,11 @@ impl Line for WindowLine {
     }
 }
 
-/// A game being played: where answers go, and the flag that ends it.
+/// A game being played: where answers go, the flag that ends it, and what its person does apart from answers.
 struct Running {
     answers: mpsc::Sender<Answer>,
     stop: Arc<AtomicBool>,
+    ctl: Arc<Ctl>,
 }
 
 /// A room that this window is in: joined by a code, or opened here (then `server` is the room, and this window's player
@@ -425,10 +426,10 @@ fn play_next(app: &AppHandle, table: &Table, world: &Arc<World>) -> Result<(), S
         *asked = None;
     }
     let (tx, rx) = mpsc::channel();
-    let stop = Arc::new(AtomicBool::new(false));
+    let (stop, ctl) = (Arc::new(AtomicBool::new(false)), Arc::new(Ctl::default()));
     let book = Arc::new(Book::default());
     *table.book.lock().map_err(error)? = Arc::clone(&book);
-    *table.game.lock().map_err(error)? = Some(Running { answers: tx, stop: Arc::clone(&stop) });
+    *table.game.lock().map_err(error)? = Some(Running { answers: tx, stop: Arc::clone(&stop), ctl: Arc::clone(&ctl) });
     let settings = table.live.lock().map(|s| s.clone()).unwrap_or_default();
     if let Ok(mut stops) = table.stops.lock() {
         *stops = GameStops::start(opponents + 1, &settings);
@@ -454,7 +455,7 @@ fn play_next(app: &AppHandle, table: &Table, world: &Arc<World>) -> Result<(), S
                         answers,
                         stops: Arc::clone(&stops),
                         settings: Arc::clone(&live),
-                        ctl: Arc::new(Ctl::default()),
+                        ctl: Arc::clone(&ctl),
                         book: Arc::clone(&book),
                     }),
                     None => Who::Computer(ais.get(i - 1).cloned().unwrap_or_else(|| "Default".to_owned())),
@@ -639,10 +640,10 @@ fn start_puzzle(app: AppHandle, table: State<'_, Table>, id: String) -> Result<V
     let settings: Settings = setup::load(&setup::settings_file());
     world.apply(&settings);
     let (tx, rx) = mpsc::channel();
-    let stop = Arc::new(AtomicBool::new(false));
+    let (stop, ctl) = (Arc::new(AtomicBool::new(false)), Arc::new(Ctl::default()));
     let book = Arc::new(Book::default());
     *table.book.lock().map_err(error)? = Arc::clone(&book);
-    *table.game.lock().map_err(error)? = Some(Running { answers: tx, stop: Arc::clone(&stop) });
+    *table.game.lock().map_err(error)? = Some(Running { answers: tx, stop: Arc::clone(&stop), ctl: Arc::clone(&ctl) });
     let settings = table.live.lock().map(|s| s.clone()).unwrap_or_default();
     if let Ok(mut stops) = table.stops.lock() {
         *stops = GameStops::start(2, &settings);
@@ -662,14 +663,7 @@ fn start_puzzle(app: AppHandle, table: State<'_, Table>, id: String) -> Result<V
         .spawn(move || {
             let line: Arc<dyn Line> = Arc::new(WindowLine { app, asked, puzzle: Some(shown) });
             let planning = live.lock().map_or(true, |s| s.planning);
-            let you = Person {
-                line: Arc::clone(&line),
-                answers: rx,
-                stops,
-                settings: Arc::clone(&live),
-                ctl: Arc::new(Ctl::default()),
-                book,
-            };
+            let you = Person { line: Arc::clone(&line), answers: rx, stops, settings: Arc::clone(&live), ctl, book };
             let name = if settings.name.trim().is_empty() { "You".to_owned() } else { settings.name.clone() };
             let entries = vec![
                 Entry { name, deck: Deck::default(), who: Who::Person(you) },
@@ -1539,11 +1533,18 @@ fn room_start(table: State<'_, Table>) -> Result<(), String> {
     tables::does(&table, Manage::Start, |r| r.start())
 }
 
-/// Gives up the game that is played in a room; the person stays and watches. False if this is not a room.
+/// Gives up the game that is played, in a room or on this computer. The others go on if there are enough of them, and
+/// the person stays and watches. False if there is none.
 #[tauri::command]
 fn concede(table: State<'_, Table>) -> Result<bool, String> {
-    let joined = table.joined.lock().map_err(error)?;
-    Ok(joined.as_ref().is_some_and(|j| j.client.concede()))
+    if let Some(j) = table.joined.lock().map_err(error)?.as_ref() {
+        return Ok(j.client.concede());
+    }
+    let game = table.game.lock().map_err(error)?;
+    if let Some(running) = game.as_ref() {
+        running.ctl.conceded.store(true, Ordering::SeqCst);
+    }
+    Ok(game.is_some())
 }
 
 /// The question that waits for an answer, if any, and the match it is in.

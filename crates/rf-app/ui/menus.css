@@ -23,7 +23,7 @@
 .foe-name { font-size: 22px; line-height: 1; }
 .foe-life { margin-top: -8px; font-size: 86px; line-height: .92; letter-spacing: -2px; }
 .my-life { font-size: 168px; line-height: 1; letter-spacing: -5px; }
-.back-word { font-size: 27px; height: auto; }
+.back-word, .concede { font-size: 27px; height: auto; }
 
 /* the setup table */
 .kinds { display: flex; align-items: baseline; gap: 22px; height: 44px; transform: rotate(calc(var(--lean) * -4deg)); transform-origin: left center; white-space: nowrap; }
