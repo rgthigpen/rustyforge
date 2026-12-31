@@ -353,6 +353,8 @@ fn duels_with_an_organiser() {
     dee.sees("refused", |r| r.you.is_some_and(|i| r.seats[i].deck_bad));
     olga.sees("three ready", |r| r.seats.iter().filter(|s| s.ready).count() == 3);
     assert_eq!(olga.manage(Manage::Start).as_deref(), Some("Not everybody has a deck."));
+    // not faster than a person: a deck that comes right after another is not taken
+    std::thread::sleep(Duration::from_millis(300));
     dee.client.deck(&deck_text(&host.world, Kind::Duel, 41));
     olga.sees("four ready", |r| r.seats.iter().filter(|s| s.ready).count() == 4);
     olga.sees("the lobby", |r| r.tour.as_ref().is_some_and(|t| t.rounds_now == 3 && !t.started));
