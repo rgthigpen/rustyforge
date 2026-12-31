@@ -8,7 +8,7 @@ use rf_engine::position::{GOAL, Puzzle, Quiet};
 use rf_engine::rules::{Phase, Zone};
 use rf_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
 
-/// Casts these cards in this order as soon as it can, aiming at the given target.
+/// Casts these cards, or plays them, in this order as soon as it can, aiming at the given target.
 struct Solver {
     casts: Vec<&'static str>,
     aim: Option<&'static str>,
@@ -19,7 +19,8 @@ impl Agent for Solver {
         let named = |id| game.card(id).rules.name.as_str();
         if d.question == Question::Priority {
             let wanted = self.casts.first().copied();
-            let found = d.choices.iter().position(|c| matches!(c, Choice::Cast(id) if Some(named(*id)) == wanted));
+            let is = |c: &Choice| matches!(c, Choice::Cast(id) | Choice::PlayLand(id) if Some(named(*id)) == wanted);
+            let found = d.choices.iter().position(is);
             if let Some(i) = found {
                 self.casts.remove(0);
                 return vec![i];
@@ -45,7 +46,7 @@ fn file(goal: &str, turns: u32, state: &str) -> String {
 /// Sets the puzzle up and plays at most `turns` turns of it.
 fn play(text: &str, solver: Solver, turns: u32) -> (Game, Outcome) {
     let puzzle = Puzzle::parse(text).expect("read");
-    let names = ["Shock", "Mountain", "Forest", "Grizzly Bears", "Test Mend"];
+    let names = ["Shock", "Mountain", "Forest", "Grizzly Bears", "Test Mend", "Moraug, Fury of Akoum"];
     let players = ["p0", "p1"].map(|n| (n.to_owned(), Vec::new())).to_vec();
     let mut game = Game::new(library(&names), players, 1, false);
     let opening = puzzle.set_up(&mut game).expect("set up");
@@ -102,6 +103,17 @@ fn a_position_is_as_the_file_says() {
     let bears = game.card(find("Grizzly Bears"));
     assert_eq!((bears.now.power, bears.now.toughness, bears.tapped, bears.settled), (4, 4, false, false));
     assert_eq!(game.card(find("Knight")).zone, Zone::Battlefield);
+}
+
+/// A puzzle begins in the middle of a turn: a combat that is added to that phase comes with what it untaps.
+#[test]
+fn a_combat_added_in_the_first_phase_untaps() {
+    let state = "turn=1\nactiveplayer=human\nactivephase=MAIN1\nhumanlife=20\nailife=20\nhumanhand=Forest\n\
+        humanbattlefield=Moraug, Fury of Akoum|Tapped\nailibrary=Forest;Forest\nhumanlibrary=Forest;Forest\n";
+    let (game, _) = play(&file("Win", 1, state), Solver { casts: vec!["Forest"], aim: None }, 1);
+    let moraug = *game.battlefield.iter().find(|id| game.card(**id).rules.name.starts_with("Moraug")).expect("there");
+    assert!(!game.card(moraug).tapped);
+    assert_eq!(game.combats_over, 2);
 }
 
 #[test]

@@ -1000,6 +1000,23 @@ fn moraug_untaps_everything_for_another_combat() {
     assert_eq!(p.life(YOU), 20 - 10 - 12, "{}", p.log());
 }
 
+/// Played before combat, the added combat comes first, and only at its beginning does anything untap: the combat of
+/// the turn follows with whoever is still untapped. With two lands there are two added ones.
+#[test]
+fn moraug_adds_a_combat_before_the_one_of_the_turn() {
+    for lands in [1, 2] {
+        let mut p = with_lands();
+        let moraug = p.field(ME, &["Moraug, Fury of Akoum", "Exploration"])[0];
+        p.hand(ME, &["Forest", "Forest"]);
+        p.moves(ME, &[&["play Forest"; 2][..lands], &["attack Moraug, Fury of Akoum"; 2][..lands]].concat());
+        p.run(1);
+        let damage = (1..=lands as i32).map(|n| 6 + n).sum::<i32>();
+        assert_eq!(p.life(YOU), 20 - damage, "{lands}: {}", p.log());
+        assert_eq!(p.game.combats_over, lands as i32 + 1);
+        assert!(p.game.card(moraug).tapped);
+    }
+}
+
 /// Only what I turn up counts.
 #[test]
 fn growing_dread_watches_what_i_turn_up() {

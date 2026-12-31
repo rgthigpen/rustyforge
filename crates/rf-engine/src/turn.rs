@@ -18,6 +18,7 @@ use crate::replace::{Attempt, Loss, What};
 use crate::rules::{CounterKind, Kw, Phase, UntapLimit, Way, Zone};
 use crate::state::Midway;
 use crate::state::{Card, CardId, Cause, Ctx, Game, PlayerId, Target, Winner};
+use crate::triggers::Delayed;
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
 
@@ -315,21 +316,21 @@ impl Game {
         self.player_event(rf_cards::TriggerType::TurnBegin, p, 0, None);
         // it goes on after the last cleanup step. Java: `PhaseHandler.advanceToNextPhase`
         let phase = self.after(Phase::Cleanup);
-        self.run_phases(io, p, phase, false, false, spells)
+        self.run_phases(io, p, (phase, Vec::new()), false, false, spells)
     }
 
-    /// Runs the phases of the turn from `phase` on. `attacked`: whether anything attacked in the current combat;
+    /// Runs the phases of the turn from `phase` on, for which `triggers` wait. `attacked`: whether anything attacked in
+    /// the current combat;
     /// `quiet`: Java: `PhaseHandler.endCombatPhaseByEffect`, what comes after it does not begin, but is just there.
     fn run_phases(
         &mut self,
         io: Io<'_, '_>,
         p: PlayerId,
-        mut phase: Phase,
+        (mut phase, mut triggers): (Phase, Vec<Delayed>),
         mut attacked: bool,
         mut quiet: bool,
         spells: Option<usize>,
     ) -> Result<(), Stop> {
-        let mut triggers = Vec::new();
         loop {
             self.phase = phase;
             let begins = &mut Attempt::about_player(p, What::Phase(phase));
@@ -359,26 +360,32 @@ impl Game {
             if self.winner.is_some() || phase == Phase::Cleanup {
                 return Ok(());
             }
-            if std::mem::take(&mut self.combat_over) {
-                (phase, quiet) = (Phase::EndCombat, true);
-            }
-            if std::mem::take(&mut self.turn_over) {
-                self.extra_phases.clear();
-                (phase, quiet) = (Phase::Cleanup, false);
-                continue;
-            }
-            let extra = self.extra_phases.iter().rposition(|(after, ..)| *after == phase);
-            (phase, triggers) = match extra.map(|i| self.extra_phases.remove(i)) {
-                Some((_, next, triggers)) => (next, triggers),
-                None => (self.after(phase), Vec::new()),
-            };
+            ((phase, triggers), quiet) = self.next_phase(phase);
         }
+    }
+
+    /// What comes after this phase, with those that were added to the turn, and what triggers only then; and whether it
+    /// is just there, because an effect ended the combat. Java: `PhaseHandler.advanceToNextPhase`
+    fn next_phase(&mut self, mut phase: Phase) -> ((Phase, Vec<Delayed>), bool) {
+        let quiet = std::mem::take(&mut self.combat_over);
+        if std::mem::take(&mut self.turn_over) {
+            self.extra_phases.clear();
+            return ((Phase::Cleanup, Vec::new()), false);
+        }
+        if quiet {
+            phase = Phase::EndCombat;
+        }
+        let extra = self.extra_phases.iter().rposition(|(after, ..)| *after == phase);
+        let next = match extra.map(|i| self.extra_phases.remove(i)) {
+            Some((_, next, triggers)) => (next, triggers),
+            None => (self.after(phase), Vec::new()),
+        };
+        (next, quiet)
     }
 
     /// For playing ahead on a copy of the game (the AI's play-outs): from a position where `who` has priority, plays on
     /// to the end of the turn, as [`Game::resume`] would have, with `who` getting priority first and nobody having
-    /// passed. Not for a position in the middle of a combat damage step, or in the middle of a resolution. Extra phases
-    /// added for the current phase are not taken.
+    /// passed. Not for a position in the middle of a combat damage step, or in the middle of a resolution.
     pub fn continue_turn(&mut self, io: Io<'_, '_>, who: PlayerId) -> Result<(), Stop> {
         self.continue_from(io, Midway::Priority(who))
     }
@@ -406,14 +413,7 @@ impl Game {
         if self.winner.is_some() || phase == Phase::Cleanup {
             return Ok(());
         }
-        let (mut next, mut quiet) = (self.after(phase), false);
-        if std::mem::take(&mut self.combat_over) {
-            (next, quiet) = (Phase::EndCombat, true);
-        }
-        if std::mem::take(&mut self.turn_over) {
-            self.extra_phases.clear();
-            (next, quiet) = (Phase::Cleanup, false);
-        }
+        let (next, quiet) = self.next_phase(phase);
         let there = |c: &crate::state::Combat| c.attacks.iter().any(|a| self.on_battlefield(a.attacker));
         let attacked = phase >= Phase::DeclareAttackers && self.combat.as_ref().is_some_and(there);
         self.run_phases(io, p, next, attacked, quiet, None)
