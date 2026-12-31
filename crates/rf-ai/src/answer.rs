@@ -22,7 +22,7 @@ use rf_engine::decide::{Choice, Decision, Paying, Question, Wanted};
 use rf_engine::rules::Pay;
 use rf_engine::state::{CardId, Game, PlayerId, Target};
 
-use crate::eval;
+use crate::{eval, number};
 
 /// What the AI has to remember between questions.
 #[derive(Clone, Debug, Default)]
@@ -754,7 +754,7 @@ pub(crate) fn protection(g: &Game, d: &Decision) -> Vec<usize> {
 
 // --- amounts ---
 
-fn numbers(d: &Decision) -> Vec<(usize, i32)> {
+pub(crate) fn numbers(d: &Decision) -> Vec<(usize, i32)> {
     d.choices
         .iter()
         .enumerate()
@@ -762,12 +762,12 @@ fn numbers(d: &Decision) -> Vec<(usize, i32)> {
         .collect()
 }
 
-fn largest(d: &Decision) -> Vec<usize> {
+pub(crate) fn largest(d: &Decision) -> Vec<usize> {
     let best = numbers(d).into_iter().max_by_key(|(i, n)| (*n, std::cmp::Reverse(*i))).map(|(i, _)| i);
     fill(d, best.into_iter().collect())
 }
 
-fn smallest(d: &Decision) -> Vec<usize> {
+pub(crate) fn smallest(d: &Decision) -> Vec<usize> {
     let best = numbers(d).into_iter().min_by_key(|(i, n)| (*n, *i)).map(|(i, _)| i);
     fill(d, best.into_iter().collect())
 }
@@ -927,6 +927,7 @@ pub fn choose(g: &Game, d: &Decision, mem: &mut Memory) -> Option<Vec<usize>> {
         Question::ScryTop => scry_order(g, d),
         Question::Arrange | Question::OrderTriggers | Question::OrderCopies => (0..most).collect(),
         Question::Mode => fill(d, (0..d.min.max(1).min(most)).collect()),
+        Question::X if g.naming.borrow().life => number::life(g, d),
         Question::X | Question::Times(_) | Question::MoreMana { .. } => largest(d),
         Question::DrawUpTo => draw_up_to(g, d),
         Question::Extra(_)
@@ -959,7 +960,6 @@ pub fn choose(g: &Game, d: &Decision, mem: &mut Memory) -> Option<Vec<usize>> {
         Question::Choose(Wanted::Colors) => colors(g, d),
         Question::Choose(Wanted::Type) => kind(g, d),
         Question::Choose(Wanted::Name) => card_name(g, d),
-        Question::Choose(Wanted::Number) => largest(d),
         Question::Choose(Wanted::Objects) => objects(g, d),
         Question::Who => {
             let players: Vec<PlayerId> =

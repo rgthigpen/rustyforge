@@ -1271,7 +1271,10 @@ impl Game {
             false
         });
         let choices = amounts.iter().copied().map(Choice::Number).collect();
-        let picked = self.ask(io, p, Question::X, Some(ctx.source.obj.id), choices, 1, 1)?;
+        self.naming.borrow_mut().life = cost.x_is_life();
+        let picked = self.ask(io, p, Question::X, Some(ctx.source.obj.id), choices, 1, 1);
+        self.naming.borrow_mut().life = false;
+        let picked = picked?;
         Ok(picked.first().map_or(0, |i| amounts[*i]))
     }
 

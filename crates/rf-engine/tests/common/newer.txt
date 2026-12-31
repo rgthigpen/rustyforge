@@ -173,3 +173,30 @@ A:AB$ ReverseTurnOrder | Cost$ T | SpellDescription$ Reverse the game's turn ord
 Name:Round of Drinks
 Types:Artifact
 A:AB$ Draw | Cost$ T | Defined$ Player | NumCards$ 1 | SpellDescription$ Each player draws a card.
+
+Name:Highest Bidder
+ManaCost:1
+Types:Sorcery
+A:SP$ ChooseNumber | Defined$ Player | Secretly$ True | Highest$ Loses | AILogic$ HighestLoseLife | SpellDescription$ Each player secretly chooses a number. Whoever chose the highest loses that much life.
+SVar:Loses:DB$ LoseLife | Defined$ Remembered | LifeAmount$ X
+SVar:X:Count$ChosenNumber
+
+Name:Higher Counters
+ManaCost:1
+Types:Sorcery
+A:SP$ ChooseNumber | Defined$ Player | Secretly$ True | Highest$ Loses | AILogic$ HighestGetCounter | SpellDescription$ Each player secretly chooses a number. Whoever chose the highest loses that much life.
+SVar:Loses:DB$ LoseLife | Defined$ Remembered | LifeAmount$ X
+SVar:X:Count$ChosenNumber
+
+Name:Lowest Bidder
+ManaCost:1
+Types:Sorcery
+A:SP$ ChooseNumber | Defined$ Player | Min$ 1 | Secretly$ True | ChooseNumberSubAbility$ Loses | AILogic$ LowestLoseLife | SpellDescription$ Each player secretly chooses a number and loses that much life.
+SVar:Loses:DB$ LoseLife | Defined$ Remembered | LifeAmount$ X
+SVar:X:Count$ChosenNumber
+
+Name:Blood for Pages
+Types:Enchantment
+T:Mode$ Phase | Phase$ End of Turn | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ Pages | TriggerDescription$ At the beginning of your end step, you may pay any amount of life. If you do, draw that many cards.
+SVar:Pages:AB$ Draw | Cost$ PayLife<X> | NumCards$ X
+SVar:X:Count$xPaid

@@ -144,6 +144,8 @@ struct ChooseNumber {
     min: Amount,
     max: Amount,
     at_random: bool,
+    /// Java: `AILogic`.
+    logic: Option<String>,
     /// None of the numbers that the source remembers.
     new: bool,
     secretly: Option<Secretly>,
@@ -515,6 +517,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 min: l.amount(r.get("Min").unwrap_or("0"))?,
                 max: l.amount(r.get("Max").unwrap_or("99"))?,
                 at_random: r.get("Random").is_some(),
+                logic: r.get("AILogic").map(str::to_owned),
                 // Java: whatever it says, what is left out are the numbers that the source remembers
                 new: r.get("RemoveChoices").is_some(),
             })
@@ -1240,7 +1243,10 @@ impl Act for ChooseNumber {
             let n = if self.at_random {
                 g.roll("ChooseNumberEffect", usize::try_from(max - min + 1).unwrap_or(1).max(1)) as i32 + min
             } else {
-                g.choose_number(io, p, ctx.source.obj.id, open.clone())?
+                g.naming.borrow_mut().logic.clone_from(&self.logic);
+                let named = g.choose_number(io, p, ctx.source.obj.id, open.clone());
+                g.naming.borrow_mut().logic = None;
+                named?
             };
             if self.secretly.is_none() {
                 g.chosen_mut(ctx).number = Some(n);

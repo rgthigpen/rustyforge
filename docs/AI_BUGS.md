@@ -174,6 +174,8 @@ bad choice has to be made.
 | Repeats actions only because they are free: moves a free equipment such as Lightning Greaves back and forth between two creatures, over and over, which gains nothing and slows the game. Seen by the user in Forge and XMage | Not traced in Java yet | Seen in play |
 | Votes against itself. For a card to exile or destroy (Council's Judgment) it takes the best one offered, its own as well, or joins the first vote, even one for its own card. It gives an opponent the extra turn of Plea for Power. Asked by an opponent's Capital Punishment first, it always votes for death, because no votes yet count as enough of them | `ComputerUtil.vote`: `Judgment`, `Always`, `DeathOrTaxes` (`tokens >= 0`) | Read in Java |
 | Blows up the table with Coercive Portal whenever there are a few opponents: it weighs its own creatures against the permanents of all opponents together, not of one | `ComputerUtil.vote`, `CarnageOrHomage` | Read in Java |
+| Pays for Plague of Vermin until 5 life are left, whatever its opponents' creatures could do next. (The Rust AI named the largest number whatever it was for, and paid all its life: a user saw it. Now it keeps half of what it started with, and more than one opponent's creatures could take; `rf_ai::number` goes by the script's `AILogic` for every such number) | `AiController.chooseNumber`, `Vermin` | Read in Java |
+| Has no number to name for Goblin Game with less than 3 life: it draws one below a third of its life, which is 0, and that throws | `AiController.chooseNumber`, `LowestLoseLife` | Read in Java |
 
 ## 8. Not explained yet
 

@@ -29,7 +29,7 @@ use rf_engine::rules::Phase;
 use rf_engine::state::{Game, Midway, PlayerId};
 
 use crate::eval::{DeckStats, Eval};
-use crate::{Ai, Pin, answer, attack, block, varies, vote};
+use crate::{Ai, Pin, answer, attack, block, number, varies, vote};
 
 /// How the play-outs are shared among the options.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,6 +170,7 @@ impl Agent for Fast {
                 None => self.simple.decide(g, d),
             },
             Question::Choose(Wanted::Vote) => vote::vote(g, d, &self.rng),
+            Question::Choose(Wanted::Number) => number::name(g, d, &self.rng),
             _ => match answer::choose(g, d, &mut self.memory) {
                 Some(answer) => answer,
                 None => self.simple.decide(g, d),

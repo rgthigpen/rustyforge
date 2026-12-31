@@ -24,6 +24,7 @@ pub mod fight;
 pub mod group;
 pub mod hidden;
 pub mod life;
+pub mod number;
 pub mod plan;
 pub mod planes;
 pub mod playout;
@@ -194,6 +195,9 @@ impl Agent for Probe {
             Some(a) => a,
             None if d.question == Question::Choose(Wanted::Vote) => {
                 vote::vote(g, d, &JavaRandom::new(i64::from(g.turn)))
+            }
+            None if d.question == Question::Choose(Wanted::Number) => {
+                number::name(g, d, &JavaRandom::new(i64::from(g.turn)))
             }
             None => self.inner.decide(g, d),
         };
@@ -1273,6 +1277,7 @@ impl Ai {
                 }
             }
             Question::Choose(Wanted::Vote) => vote::vote(g, d, &self.rng),
+            Question::Choose(Wanted::Number) => number::name(g, d, &self.rng),
             _ => {
                 let _t = prof::span("answer::choose (other)");
                 match answer::choose(g, d, &mut self.memory) {

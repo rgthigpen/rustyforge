@@ -2028,6 +2028,11 @@ impl Cost {
             || self.parts.iter().any(|p| chosen(&p.amount))
     }
 
+    /// Whether X is how much life is paid.
+    pub fn x_is_life(&self) -> bool {
+        self.parts.iter().any(|p| p.pay == Pay::Life && p.amount == Amount::Count(Box::new(Count::XPaid)))
+    }
+
     pub fn is_free(&self) -> bool {
         self.parts.is_empty()
             && self.mana.generic <= 0

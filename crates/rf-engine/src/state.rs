@@ -963,6 +963,15 @@ pub struct Voting {
     pub cast: Vec<(crate::decide::Choice, PlayerId)>,
 }
 
+/// What a number that a player names is about, as far as the AI needs to know it.
+#[derive(Clone, Debug, Default)]
+pub struct Naming {
+    /// What the script tells Forge's AI about it. Java: `AILogic`, which `AiController.chooseNumber` reads.
+    pub logic: Option<String>,
+    /// It is X, and the player pays that much life.
+    pub life: bool,
+}
+
 /// Where a play-out goes on from, and with what answer to the question that it began at.
 #[derive(Clone, Debug)]
 pub enum Midway {
@@ -1136,6 +1145,8 @@ pub struct Game {
     pub opening: Option<Vec<Unrevealed>>,
     /// The vote that is going on, for the AI. Nothing in the rules reads it.
     pub voting: Option<Voting>,
+    /// What the number is about that is being named, for the AI. Nothing in the rules reads it.
+    pub naming: std::cell::RefCell<Naming>,
     /// What a copy that is played on from a combat question answers it with (taken when it is used).
     pub midway: Option<Midway>,
     pub at_end_of_combat: Vec<PendingTrigger>,
@@ -1363,6 +1374,7 @@ impl Game {
             asking: None,
             opening: None,
             voting: None,
+            naming: std::cell::RefCell::default(),
             midway: None,
             at_end_of_combat: Vec::new(),
             leave_watches: Vec::new(),
