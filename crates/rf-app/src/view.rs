@@ -6,7 +6,7 @@ use rf_cards::CoreType;
 use rf_cards::mana::Colors;
 use rf_engine::decide::{Choice, FOR_MANA, Wanted};
 use rf_engine::describe::{RIOT, choice, extra_button, own_words, question, short_cost, shown};
-use rf_engine::rules::{Amount, CounterKind, Face, Kw, Op, Pay, Phase, Special, Way, What, Zone};
+use rf_engine::rules::{Alt, Amount, CounterKind, Face, Kw, Op, Pay, Phase, Special, Way, What, Zone};
 use rf_engine::state::{CardId, StackItem, Target};
 use rf_engine::{Decision, Game, PlayerId, Question};
 use serde_json::{Map, Value, json};
@@ -565,7 +565,11 @@ fn way(game: &Game, c: &Choice) -> Option<String> {
         let rules = &game.as_face(id, w.face).rules;
         let other = (w.face != Face::Original).then(|| rules.name.clone());
         let listed = w.alt.and_then(|i| rules.ways.get(i));
-        let alt = listed.map(|a| words(&format!("{:?}", a.alt)));
+        // a card that is cast converted goes by the name of its other side
+        let alt = listed.map(|a| match a.alt {
+            Alt::MTMtE => game.as_face(id, Face::Backside).rules.name.clone(),
+            alt => words(&format!("{alt:?}")),
+        });
         let cost = match listed {
             Some(a) => mana_text(&a.cost.mana),
             None => rules.mana_cost.as_ref().map(mana_text).unwrap_or_default(),

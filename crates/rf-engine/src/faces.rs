@@ -237,6 +237,10 @@ impl Game {
         match (way.alt, &rules.mana_cost) {
             // a way that the face as it is now does not have (it was a way of another face): its name alone
             (Some(i), _) => match rules.ways.get(i) {
+                // cast converted, it is its other side
+                Some(w) if w.alt == Alt::MTMtE => {
+                    format!("{} {}", self.as_face(id, Face::Backside).rules.name, w.cost.mana)
+                }
                 Some(w) => format!("{} with {:?}", rules.name, w.alt),
                 None => rules.name.clone(),
             },

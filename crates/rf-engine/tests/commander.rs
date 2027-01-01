@@ -287,6 +287,25 @@ fn a_ninja_commander_comes_out_of_the_command_zone() {
 }
 
 #[test]
+fn a_commander_can_be_cast_converted() {
+    let mut p = Position::new();
+    p.field(ME, &PLAINS[..6]);
+    p.game.add_commanders(ME, vec![rules("Ratchet, Field Medic")]);
+    let ratchet = p.game.player(ME).command[0];
+    p.hand(YOU, &["Murder"]);
+    p.field(YOU, &["Swamp"; 3]);
+    // it costs {1}{W}, then {2} more, which is what six lands pay for
+    let cast = "cast Ratchet, Field Medic with MTMtE";
+    p.moves(ME, &[cast, "yes", cast]);
+    p.moves(YOU, &["main1", "cast Murder", "Ratchet, Rescue Racer"]);
+    p.run(1);
+    assert_eq!((p.zone(ratchet), p.game.card(ratchet).commander_casts), (Zone::Battlefield, 2), "{}", p.log());
+    assert_eq!(p.game.name(ratchet), "Ratchet, Rescue Racer");
+    let lands = p.game.battlefield.iter().filter(|id| p.game.name(**id) == "Plains");
+    assert!(lands.into_iter().all(|id| p.game.card(*id).tapped), "{}", p.log());
+}
+
+#[test]
 fn a_ninja_attacks_already_when_it_is_noticed() {
     let mut p = Position::new();
     p.field(ME, &["Island", "Island", "Island"]);

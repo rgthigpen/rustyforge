@@ -927,6 +927,7 @@ impl AltCast {
                     | Alt::Freerunning
                     | Alt::Fuse
                     | Alt::Impending
+                    | Alt::MTMtE
                     | Alt::Mutate
                     | Alt::Offering
                     | Alt::Overload

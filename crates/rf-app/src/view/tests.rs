@@ -20,7 +20,7 @@ use rf_engine::state::{Attack, Combat, Target};
 use rf_engine::{Decision, Question};
 
 use rf_engine::log::{Entry as Line, Kind, Own, Part};
-use rf_engine::rules::Phase;
+use rf_engine::rules::{Phase, Way};
 
 use super::{ask, board, log_entries};
 
@@ -94,6 +94,21 @@ Types:Artifact
 T:Mode$ Drawn | ValidCard$ Card | TriggerZones$ Battlefield | OptionalDecider$ You | Execute$ TrigGain | TriggerDescription$ Whenever a player draws a card, you may gain 1 life.
 SVar:TrigGain:DB$ GainLife | Defined$ You | LifeAmount$ 1
 Oracle:Whenever a player draws a card, you may gain 1 life.
+
+Name:Bear That Stands
+ManaCost:3 G G
+Types:Legendary Creature Bear
+PT:5/5
+K:More Than Meets the Eye:1 G
+AlternateMode:DoubleFaced
+Oracle:More Than Meets the Eye {1}{G}
+ALTERNATE
+Name:Bear That Rolls
+ManaCost:no cost
+Colors:green
+Types:Legendary Creature Bear
+PT:3/3
+Oracle:
 ";
 
 const ME: PlayerId = PlayerId(0);
@@ -277,6 +292,21 @@ fn commanders_carry_their_tax() {
     let card = &view["players"][1]["command"][0];
     assert_eq!(card["name"], "Bear In My Hand");
     assert_eq!(card["tax"], 4);
+}
+
+#[test]
+fn a_card_cast_converted_goes_by_its_other_side() {
+    let mut game = game();
+    let library = game.library.clone();
+    game.add_commanders(ME, vec![rules(&library, "Bear That Stands")]);
+    let id = game.player(ME).command[0];
+    let converted = Way { alt: Some(0), ..Way::default() };
+    let choices = vec![Choice::Pass, Choice::Cast(id), Choice::CastAs(id, converted)];
+    let d = Decision { player: ME, question: Question::Priority, source: None, choices, min: 1, max: 1, about: None };
+    let asked = ask(&game, &d, None);
+    assert_eq!(asked["choices"][1]["way"], "Cast {3}{G}{G}");
+    assert_eq!(asked["choices"][2]["way"], "Bear That Rolls {1}{G}");
+    assert_eq!(asked["choices"][2]["text"], "Cast Bear That Rolls {1}{G}");
 }
 
 #[test]
