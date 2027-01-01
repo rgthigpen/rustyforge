@@ -6,6 +6,7 @@
   --black: #000000; --white: #ffffff; --night: #181830; --shade: #40405c; --dim: #9c9cac; --blue: #2858d0; --blue-l: #68c8f8;
   --red: #d82838; --orange: #f08020; --accent: #f8d848; --green: #38b048; --panel: #181830;
   --ink: #ffffff; --ink-soft: #ffffff; --ink-dim: #9c9cac; --ink-faint: #9c9cac; --ink-other: #ffffff; --ink-life: #ffffff; --lost: #9c9cac;
+  --effect-ink: var(--white); --effect-ground: var(--black);
   --gold: #f8d848; --ember: #f08020; --done-step: #9c9cac; --now-step: #f8d848; --later-step: #ffffff; --later-minor: #9c9cac;
   --face: "Jersey 10", monospace; --gothic: "Press Start 2P", monospace;
   --frame-W: #ffffff; --frame-U: #68c8f8; --frame-B: #9c9cac; --frame-R: #d82838; --frame-G: #38b048; --frame-M: #f8d848; --frame-A: #9c9cac; --frame-L: #804020;

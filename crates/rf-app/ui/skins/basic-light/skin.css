@@ -9,6 +9,8 @@
   --ink-faint: #515c55;
   --rule: #7b877f;
   --gold: #141a16;
+  /* an effect in the command zone: its words and what they are on */
+  --effect-ink: #f4f4ee; --effect-ground: #1d2520;
   --ember: #9c2408;
   --done-step: #515c55;
   --now-step: #0a0f0c;

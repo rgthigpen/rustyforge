@@ -11,6 +11,7 @@ use rf_cards::compile::compile;
 use rf_cards::db::{CardDb, Entry};
 use rf_cards::script::RawCard;
 use rf_cards::types::TypeLists;
+use rf_engine::describe::{at_work, effect_text};
 use rf_engine::library::Library;
 use rf_engine::rules::{CounterKind, Zone};
 use rf_engine::state::CardId;
@@ -414,4 +415,21 @@ fn everybody_acts_in_the_new_turn_order() {
         let at = |who: &str| log.find(&format!("{who} draws")).unwrap_or_else(|| panic!("nothing for {who}\n{log}"));
         assert_eq!(at("third") < at("you"), turned, "{log}");
     }
+}
+
+/// An effect says what it does, and the one token that it is about can be told from the others.
+#[test]
+fn an_effect_says_what_it_does_and_to_what() {
+    let mut p = with_lands();
+    let other = p.field(ME, &["Eager Drummer", "Grizzly Bears"])[1];
+    p.moves(ME, &["use Eager Drummer"]);
+    p.run(1);
+    let does = vec!["This creature attacks each combat if able.".to_owned()];
+    let effects = &p.game.player(ME).command;
+    assert_eq!(effects.len(), 1, "{}", p.log());
+    assert!(p.game.is_effect(effects[0]) && !p.game.is_effect(other));
+    assert_eq!(effect_text(&p.game, effects[0]), does);
+    let goblin = *p.game.battlefield.iter().find(|id| p.game.card(**id).token).expect("a token");
+    assert_eq!(at_work(&p.game, goblin), does);
+    assert!(at_work(&p.game, other).is_empty());
 }

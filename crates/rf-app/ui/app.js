@@ -1272,9 +1272,12 @@
     }
     if (c.damage) side.append(el("div", "counter-line damage", null, `Damage ${c.damage}`));
     for (const k of kept) side.append(el("div", "counter-line", null, line(k)));
+    // what is at work on it, and the abilities that something gave it
+    for (const text of [...(c.work ?? []), ...(c.gained ?? [])]) { const p = el("div", "counter-line told"); p.append(rich(text, 20)); side.append(p); }
     if (side.children.length) box.append(side);
     // what it says by the Oracle, on the other side: the picture may be an old printing or in another language
-    const text = oracleOf(c);
+    // (an effect without a picture of its own says it on its face)
+    const text = c.effect ? c.img && c.says?.join("\n") : oracleOf(c);
     if (text) box.append(window.Table.rules("closeup-rules" + (c.wide ? " wide" : ""), null, text));
     delete e.dataset.id;
     e.removeAttribute("title");

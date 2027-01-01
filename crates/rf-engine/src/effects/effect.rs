@@ -117,10 +117,15 @@ fn make_effect(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<MakeEffec
     r.get("Stackable");
     r.get("Defined");
     let mut rules = effect_rules(name);
-    rules.colors = if rules.name.starts_with("Emblem") { rules.colors } else { l.face.colors };
+    if rules.name.starts_with("Emblem") {
+        rules.emblem = r.peek("Image").map(str::to_owned);
+    } else {
+        rules.colors = l.face.colors;
+    }
     let here = || Some(vec![Zone::Command]);
     for name in names("StaticAbilities") {
         let Some(SVar::Static(s)) = l.face.svars.get(name) else { return Err(format!("static {name}")) };
+        rules.says.extend(s.params.get("Description").map(str::to_owned));
         for s in inside.static_ability(s)? {
             rules.statics.push(Arc::new(in_command_zone(s)?));
         }
@@ -236,6 +241,7 @@ pub(super) fn for_what_enters(l: Lower<'_>, name: &str) -> Lowered<Arc<CardRules
     let inside = Lower { in_effect: true, trigger: None, replacing: None, replaces_self: false, inside: 0, ..l };
     let mut rules = effect_rules("Static Effect".to_owned());
     rules.colors = l.face.colors;
+    rules.says.extend(s.params.get("Description").map(str::to_owned));
     for s in inside.static_ability(s)? {
         rules.statics.push(Arc::new(in_command_zone(s)?));
     }

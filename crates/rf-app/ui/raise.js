@@ -5,7 +5,7 @@
 
 window.Raise = (() => {
   // it grows to twice its size, but no wider than this, and by this many pixels at least (big cards)
-  const WIDEST = 360, LEAST = 14;
+  const WIDEST = 360, LEAST = 14, READ = 300;
   const W = 1440, H = 900;
   const stage = document.getElementById("stage");
   const top = document.createElement("div");
@@ -19,8 +19,9 @@ window.Raise = (() => {
 
   // how a card of this size at this place (its middle, in the stage) is shown: how many times as big, and its middle,
   // moved so that all of it is in the window; `tapped` ones lie on their side. Only arithmetic (ui/raise.test.js)
-  function place(x, y, w, h, tapped, edge = 8) {
-    const scale = Math.max(w + LEAST, Math.min(2 * w, WIDEST)) / w;
+  // An effect is made `wide` enough to be read
+  function place(x, y, w, h, tapped, edge = 8, wide = 0) {
+    const scale = Math.max(wide, w + LEAST, Math.min(2 * w, WIDEST)) / w;
     const [bw, bh] = tapped ? [h * scale, w * scale] : [w * scale, h * scale];
     const keep = (at, size, all) => (size + 2 * edge > all ? all / 2 : Math.min(all - edge - size / 2, Math.max(edge + size / 2, at)));
     return { scale, x: keep(x, bw, W), y: keep(y, bh, H) };
@@ -43,14 +44,21 @@ window.Raise = (() => {
     if (!w || !r.width) { lower(); return; }
     const turn = +(/rotate\((-?[\d.]+)deg\)/.exec(card.style.transform)?.[1] ?? 0);
     const tapped = Math.abs(turn) > 45;
-    const at = place((r.left + r.width / 2 - s.left) / k, (r.top + r.height / 2 - s.top) / k, w, h, tapped);
+    const wide = card.drawn && w < READ ? READ : 0;
+    const at = place((r.left + r.width / 2 - s.left) / k, (r.top + r.height / 2 - s.top) / k, w, h, tapped, 8, wide);
     const copy = card.cloneNode(true);
     copy.removeAttribute("title");
     copy.removeAttribute("data-id");
     Object.assign(copy.style, { left: at.x - w / 2 + "px", top: at.y - h / 2 + "px", transform: `rotate(${tapped ? 90 : 0}deg) scale(${at.scale})`, zIndex: "", opacity: "", transition: "none" });
     // it grows from where the card is, its size and its tilt; stepping on to another card only the new one grows
     const key = identity(card);
-    const sink = `translate(${(r.left + r.width / 2 - s.left) / k - at.x}px, ${(r.top + r.height / 2 - s.top) / k - at.y}px) rotate(${turn}deg) scale(1)`;
+    // drawn in that size instead of stretched, as there is more on it then
+    if (wide) {
+      copy.replaceChildren(card.drawn(wide));
+      const tall = Math.round((wide * h) / w);
+      Object.assign(copy.style, { width: wide + "px", height: tall + "px", left: at.x - wide / 2 + "px", top: at.y - tall / 2 + "px", translate: "", transform: "rotate(0deg) scale(1)" });
+    }
+    const sink = `translate(${(r.left + r.width / 2 - s.left) / k - at.x}px, ${(r.top + r.height / 2 - s.top) / k - at.y}px) rotate(${turn}deg) scale(${wide ? w / wide : 1})`;
     const grow = key !== who || !top.firstChild;
     const final = copy.style.transform;
     copy.sink = sink;

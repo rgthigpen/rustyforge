@@ -32,4 +32,9 @@ const one = (name, types, set) => pileKey(printed(name, types, set), new Map());
 assert.strictEqual(one("Mountain", "Basic Land - Mountain", "M10"), one("Mountain", "Basic Land - Mountain", "TLE"));
 assert.notStrictEqual(one("Goblin Guide", "Creature - Goblin", "M10"), one("Goblin Guide", "Creature - Goblin", "TLE"));
 assert.strictEqual(one("Goblin Guide", "Creature - Goblin", "TLE"), one("Goblin Guide", "Creature - Goblin", "TLE"));
+// a token that something is at work on, or that has what the others have not, is not lost in their pile
+const goblin = (more) => pileKey({ name: "Goblin Token", types: "Creature - Goblin", token: true, img: "t|r_1_1_goblin|", now: [1, 1], ...more }, new Map());
+assert.strictEqual(goblin({}), goblin({}));
+assert.strictEqual(goblin({ kws: ["Haste", "Flying"] }), goblin({ kws: ["Flying", "Haste"] }));
+for (const more of [{ work: ["Attacks this turn if able"] }, { gained: ["{T}: Add {R}."] }, { kws: ["Haste"] }, { colors: "R" }, { types: "Artifact Creature - Goblin" }]) assert.notStrictEqual(goblin(more), goblin({}), JSON.stringify(more));
 console.log("ok");

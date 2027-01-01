@@ -272,7 +272,7 @@ select.plain option { background: var(--k0); color: var(--ink); }
 .stopopt { font-family: var(--face); color: var(--ink-soft); }
 .stopopt.on { color: var(--gold); }
 .stopopt:not(.on):hover { color: var(--gold); }
-.sickmark { background: var(--k0); }
+.sickmark, .workmark { background: var(--k0); }
 body[data-sick=faded] .card.sick > .face { filter: saturate(.55) brightness(.82); }
 body[data-sick=grey] .card.sick > .face { filter: grayscale(1) brightness(.62); }
 .card { transition: box-shadow var(--move, .25s) ease, filter var(--move, .25s) ease; }
@@ -505,7 +505,10 @@ body { background: var(--black); color: var(--ink); font-family: var(--face); -w
 #stage .ways .way:hover { text-shadow: none; }
 .question, .stopline, .resolving-text { font-family: var(--face); }
 .log-beside { background: var(--black); border: 2px solid var(--shade); font-family: var(--face); }
-.sickmark { background: var(--black); box-shadow: 0 0 0 2px var(--accent); padding: 2px; }
+.effect-seal { color: var(--frame); }
+.sickmark, .workmark { background: var(--black); box-shadow: 0 0 0 2px var(--accent); padding: 2px; }
+.workmark { padding: 4px; border-radius: 0; }
+.counter-line.told { background: var(--black); box-shadow: 0 0 0 8px var(--black); margin-top: 20px; }
 .shape, .shape-in { background: var(--night); box-shadow: 0 0 0 4px var(--shade); }
 .shape.on { box-shadow: 0 0 0 4px var(--accent); }
 .cap, .sbox { background: var(--panel); box-shadow: 0 0 0 2px var(--black), inset 0 -4px 0 var(--black); }
@@ -570,14 +573,14 @@ body { background: var(--black); color: var(--ink); font-family: var(--face); -w
 .whose:not(.banner) { font-family: var(--whose-face, var(--gothic)); color: var(--accent); font-size: var(--whose-size) !important; }
 /* who has won lies across the step names: on a band of black */
 #stage .banner { background: var(--black); padding: 12px 0; line-height: 1; }
-#stage .card .frame, #stage .card .frame * { text-shadow: none; }
+#stage .card .frame, #stage .card .frame *, #stage .effect-text, #stage .effect-text * { text-shadow: none; }
 
 
 
 /* what is read at length is in a plain face, not a pixel one */
 @font-face { font-family: "Nunito Sans"; src: url(basic/fonts/NunitoSans.ttf) format("truetype"); font-weight: 200 1000; }
 :root { --read: "Nunito Sans", "Avenir Next", Helvetica, sans-serif; }
-.lg-row, .lg-text, .lg-row *, .log-beside, .log-beside *, .oracle, .oracle-line, .credits-text, .credits-text *, .card .frame, .card .frame *, .card .rules, .resolving-text, .order-rule, .snote, .dk-badnote, .dk-credit { font-family: var(--read) !important; }
+.lg-row, .lg-text, .lg-row *, .log-beside, .log-beside *, .oracle, .oracle-line, .credits-text, .credits-text *, .card .frame, .card .frame *, .effect, .effect-name, .effect-text, .effect-line, .card .rules, .resolving-text, .order-rule, .snote, .dk-badnote, .dk-credit { font-family: var(--read) !important; }
 .lg-turn { font-family: var(--gothic) !important; }
 #stage .lg-row, #stage .lg-row *, #stage .log-beside, #stage .log-beside *, #stage .oracle, #stage .oracle-line, #stage .credits-text *, #stage .resolving-text, #stage .order-rule, #stage .snote { text-shadow: none; -webkit-font-smoothing: antialiased; }
 /* words stay over the arrows (900) that cross them */

@@ -123,6 +123,44 @@ window.Table = (() => {
     return f;
   }
 
+  // the picture at this address over what lies in `box`; if it does not come, that is what is seen
+  function laid(box, url, cls, alt) {
+    if (!url || (failed.has(url) && Date.now() - failed.get(url) < RETRY)) return null;
+    const img = el("img", cls);
+    img.alt = alt;
+    img.draggable = false;
+    img.onerror = () => { failed.set(url, Date.now()); img.remove(); };
+    img.src = url;
+    box.append(img);
+    return img;
+  }
+
+  // an effect in the command zone, which is no card: the art of what made it, its seal, its name, and what it does
+  // where there is room to read that
+  function effectFrame(c, size, picture) {
+    const f = el("div", "effect", { borderWidth: px(Math.max(2, size * 0.022)) });
+    const colors = [...(c.colors || "")];
+    f.style.setProperty("--frame", frameColor(c));
+    f.style.setProperty("--frame-2", colors.length === 2 ? `var(--frame-${colors[1]})` : frameColor(c));
+    f.style.setProperty("--frame-1", colors.length === 2 ? `var(--frame-${colors[0]})` : frameColor(c));
+    const big = size >= 200, says = c.says ?? [];
+    if (big && says.length) f.classList.add("told");
+    const art = el("div", "effect-art");
+    if (!laid(art, c.art && picture ? picture(c.art) : null, "picture", "")) f.classList.add("artless");
+    f.append(art);
+    const seal = el("div", "effect-seal");
+    seal.insertAdjacentHTML("beforeend", window.Skin.seal);
+    f.append(seal, el("div", "effect-name", { fontSize: px(Math.max(9, size * (big ? 0.068 : 0.115))) }, c.name ?? ""));
+    if (big && says.length) {
+      const long = says.join("").length;
+      const fs = size * (long < 130 ? 0.062 : long < 230 ? 0.053 : long < 380 ? 0.044 : 0.037);
+      const text = el("div", "effect-text", { fontSize: px(fs) });
+      for (const line of says) { const p = el("div", "effect-line"); p.append(rich(line, fs)); text.append(p); }
+      f.append(text);
+    }
+    return f;
+  }
+
   // the picture of a card, or its frame while there is none
   function face(c, size, picture) {
     const box = el("div", "face");
@@ -131,16 +169,8 @@ window.Table = (() => {
       return box;
     }
     // the frame is drawn under the picture, so it shows while the picture comes and if it never does
-    box.append(frame(c, size));
-    const url = c.img && picture ? picture(c.img) : null;
-    if (url && !(failed.has(url) && Date.now() - failed.get(url) < RETRY)) {
-      const img = el("img", "picture");
-      img.alt = c.name ?? "";
-      img.draggable = false;
-      img.onerror = () => { failed.set(url, Date.now()); img.remove(); };
-      img.src = url;
-      box.append(img);
-    }
+    box.append(c.effect ? effectFrame(c, size, picture) : frame(c, size));
+    laid(box, c.img && picture ? picture(c.img) : null, "picture", c.name ?? "");
     return box;
   }
 
@@ -178,6 +208,14 @@ window.Table = (() => {
       const mark = el("span", "sickmark", { width: px(d), height: px(d) });
       mark.title = "Summoning sick";
       mark.insertAdjacentHTML("beforeend", window.Skin.hourglass);
+      e.append(mark);
+    }
+    // something is at work on this one alone, such as an effect that makes it attack: a spark on its corner
+    if (c.work?.length && !o.apart) {
+      const d = Math.max(18, Math.round(size * 0.29));
+      const mark = el("span", "workmark", { width: px(d), height: px(d) });
+      mark.title = c.work.join("\n");
+      mark.insertAdjacentHTML("beforeend", window.Skin.spark);
       e.append(mark);
     }
     if (c.damage && !o.apart) e.append(el("span", "damage", { fontSize: px(Math.max(14, size * 0.24)) }, String(c.damage)));
@@ -222,7 +260,9 @@ window.Table = (() => {
     if (mark) e.append(el("span", "mark middle" + (GLYPH[mark] ? "" : " used"), { fontSize: px(Math.max(26, size * 0.5)) }, GLYPH[mark] ?? mark));
     if (c.hidden && !c.name) e.setAttribute("aria-label", "a hidden card");
     else e.setAttribute("aria-label", c.name ?? "");
-    e.title = [c.name, ...(ctx.tips?.get(c.id) ?? [])].filter(Boolean).join("\n");
+    e.title = [c.name, ...(c.says ?? []), ...(c.work ?? []), ...(ctx.tips?.get(c.id) ?? [])].filter(Boolean).join("\n");
+    // drawn again in another size, for what has to be read (raise.js)
+    if (c.effect) e.drawn = (wide) => face(c, wide, ctx.picture);
     const act = c.id != null && !o.still ? ctx.onCard?.(c.id) : null;
     if (act) {
       e.classList.add("can");
@@ -291,7 +331,8 @@ window.Table = (() => {
   // what a permanent is and is doing, without what it fights: identical ones share it
   // lands pile whatever their art; other cards only if their pictures are the same. `img` without its printing
   const anyArt = (c) => (isLand(c) ? c.img?.split("|", 3).join("|") : c.img);
-  const baseKey = (c) => JSON.stringify([c.name, anyArt(c), c.hidden, c.tapped, c.now, c.counters, c.damage, c.sick, c.attacking, c.face_down, c.token]);
+  // what one has that the other has not parts them: a Goblin that has to attack is not lost among the others
+  const baseKey = (c) => JSON.stringify([c.name, anyArt(c), c.hidden, c.tapped, c.now, c.counters, c.damage, c.sick, c.attacking, c.face_down, c.token, c.types, c.colors, [...(c.kws ?? [])].sort(), c.work, c.gained]);
 
   // the same, with what kind of creature it blocks or is blocked by: twenty Soldiers that each block one of twenty
   // Goblins are one pile, and so are the Goblins. `byId` finds the cards of every player.
@@ -544,7 +585,7 @@ window.Table = (() => {
     }
     // commanders first; what else lies there overlaps
     const list = [...p.command].sort((a, b) => !!b.commander - !!a.commander);
-    const step = list.length > 1 ? Math.min(size * 0.5, 72 / (list.length - 1)) : 0;
+    const step = list.length > 1 ? Math.min(size * 0.5, Math.max(72, o.room ?? 0) / (list.length - 1)) : 0;
     for (const [i, c] of list.entries()) {
       card(c, size, { x: at, y, turn: -1, z: 70 - i }, ctx);
       if (c.commander) {
@@ -694,7 +735,9 @@ window.Table = (() => {
     top(ctx, p, 24, 756, 46);
     zonePile(ctx, p.graveyard, 100, 756, 46, "Graveyard", open, p.id, true);
     if (p.exile.length) zonePile(ctx, p.exile, 176, 756, 46, "Exile", open, null, true);
-    commandZone(ctx, p, 252, 756, 46, { label: true });
+    // as far apart as the hand leaves room for
+    const held = handPlaces(p.hand_cards?.length ?? 0);
+    commandZone(ctx, p, 252, 756, 46, { label: true, room: W / 2 + (held.at[0]?.x ?? 0) - held.size / 2 - 252 - 46 - 16 });
     hand(ctx, p, board);
   }
 

@@ -5,9 +5,9 @@
 use rf_cards::CoreType;
 use rf_cards::mana::Colors;
 use rf_engine::decide::{Choice, FOR_MANA, Wanted};
-use rf_engine::describe::{RIOT, choice, extra_button, own_words, question, short_cost, shown};
+use rf_engine::describe::{RIOT, at_work, choice, effect_text, extra_button, own_words, question, short_cost, shown};
 use rf_engine::rules::{Alt, Amount, CounterKind, Face, Kw, Op, Pay, Phase, Special, Way, What, Zone};
-use rf_engine::state::{CardId, StackItem, Target};
+use rf_engine::state::{CardId, Snap, StackItem, Target};
 use rf_engine::{Decision, Game, PlayerId, Question};
 use serde_json::{Map, Value, json};
 
@@ -167,7 +167,31 @@ impl<'a> Eyes<'a> {
             out.insert("face_down".into(), json!(true));
         }
         out.insert("img".into(), json!(self.image(id, down)));
+        // no card: what it does, and the art of what made it if there is no picture of it
+        if self.game.is_effect(id) {
+            out.insert("effect".into(), json!(true));
+            out.insert("says".into(), json!(effect_text(self.game, id)));
+            out.insert("img".into(), json!(effect_image(c)));
+            out.insert("art".into(), json!(c.effect_of.as_deref().and_then(|from| self.art_of(from))));
+        }
         Value::Object(out)
+    }
+
+    /// The art of the card that made an effect. Java: an effect has the picture of its host card.
+    fn art_of(&self, from: &Snap) -> Option<String> {
+        if let Some(maker) = self.game.card(from.obj.id).effect_of.as_deref() {
+            return self.art_of(maker);
+        }
+        // face down it has no name, and its effect does not tell whose it is
+        if from.rules.name.is_empty() {
+            return None;
+        }
+        let whole = &from.original;
+        let face = if from.rules.face == Face::Backside { "back" } else { "" };
+        Some(match (&whole.script, from.token) {
+            (Some(script), true) => format!("b|{script}|{face}"),
+            _ => arts::with_printing(self.arts, from.obj.id, &whole.name, format!("a|{}|{face}", whole.name)),
+        })
     }
 
     /// A permanent: its face if this player may see it, and what everybody sees of it.
@@ -204,6 +228,15 @@ impl<'a> Eyes<'a> {
         let under: Vec<Value> = c.merged.iter().filter(|m| **m != id).map(|m| self.any(*m)).collect();
         if !under.is_empty() {
             out.insert("merged".into(), json!(under));
+        }
+        // what tells it from others that look the same
+        let work = at_work(game, id);
+        if !work.is_empty() {
+            out.insert("work".into(), json!(work));
+        }
+        let gained = gained(c);
+        if !gained.is_empty() {
+            out.insert("gained".into(), json!(gained));
         }
         let kws: Vec<&str> = c.now.kws.iter().map(|k| k.name()).collect();
         if !kws.is_empty() {
@@ -388,6 +421,11 @@ impl<'a> Eyes<'a> {
     /// printing of this copy comes with it, as the window cannot know it.
     fn image(&self, id: CardId, down: bool) -> String {
         let c = self.game.card(id);
+        // an effect without a picture of its own has that of the card that made it
+        if self.game.is_effect(id) {
+            let maker = || Some(self.art_of(c.effect_of.as_deref()?)?.replacen("a|", "c|", 1).replacen("b|", "t|", 1));
+            return effect_image(c).or_else(maker).unwrap_or_else(|| image(c, down));
+        }
         arts::with_printing(self.arts, id, &c.whole.name, image(c, down))
     }
 
@@ -484,10 +522,41 @@ fn image(c: &rf_engine::state::Card, down: bool) -> String {
     } else {
         "front"
     };
-    match (&rules.script, c.token) {
+    // a dungeon is printed beside the tokens as well
+    match (&rules.script, c.token || rules.is(CoreType::Dungeon)) {
         (Some(script), true) => format!("t|{script}|{face}"),
         _ => format!("c|{}|{face}", rules.name),
     }
+}
+
+/// The picture of an emblem, the Ring and the like, which are printed beside the tokens. None for other effects.
+fn effect_image(c: &rf_engine::state::Card) -> Option<String> {
+    let name = c.printed.name.as_str();
+    let key = match name {
+        "The Monarch" => "monarch".to_owned(),
+        "The Ring" => "the_ring".to_owned(),
+        "The Initiative" => "initiative".to_owned(),
+        "City's Blessing" => "blessing".to_owned(),
+        "An Enduring Story" => "enduring_story".to_owned(),
+        "Start Your Engines!" => "speed".to_owned(),
+        "Max Speed!" => "max_speed".to_owned(),
+        "Radiation" => "radiation".to_owned(),
+        // Java: `EffectEffect`, which makes it from the name if the script does not say
+        _ if name.starts_with("Emblem") => match &c.printed.emblem {
+            Some(image) => image.to_lowercase(),
+            None => name.to_lowercase().replace(" — ", "_").replace(',', "").replace(' ', "_"),
+        },
+        _ => return None,
+    };
+    Some(format!("t|{key}|"))
+}
+
+/// The abilities that a permanent has now and not from what it is.
+fn gained(c: &rf_engine::state::Card) -> Vec<String> {
+    let (now, own) = (&c.rules, &c.printed);
+    let triggers = now.triggers.iter().filter(|t| !own.triggers.contains(t)).map(|t| &t.text);
+    let activated = now.activated.iter().filter(|a| !own.activated.contains(a)).map(|a| &a.text);
+    triggers.chain(activated).filter(|t| !t.is_empty()).map(|t| own_words(t, &now.name)).collect()
 }
 
 fn colors(c: Colors) -> String {

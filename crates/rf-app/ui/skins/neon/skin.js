@@ -227,6 +227,9 @@ ${rain.join("")}
 
   // the hourglass on a card that is not yet ready, in the box of the card's mark
   const hourglass = `<svg viewBox="0 0 30 30" width="100%" height="100%" aria-hidden="true"><path d="M10 8h10M10 22h10M11 8c0 5 8 5 8 7s-8 2-8 7M19 8c0 5-8 5-8 7s8 2 8 7" fill="none" stroke="#c9fbff" stroke-width="2" stroke-linecap="round"></path></svg>`;
+  // the seal of an effect in the command zone, and the spark on a permanent that something is at work on
+  const seal = `<svg viewBox="0 0 100 100" aria-hidden="true"><circle class="seal-disc" cx="50" cy="50" r="47"></circle><circle class="seal-ring" cx="50" cy="50" r="40"></circle><path class="seal-rays" d="M87.0 50.0L77.0 50.0M84.2 64.2L78.6 61.9M76.2 76.2L69.1 69.1M64.2 84.2L61.9 78.6M50.0 87.0L50.0 77.0M35.8 84.2L38.1 78.6M23.8 76.2L30.9 69.1M15.8 64.2L21.4 61.9M13.0 50.0L23.0 50.0M15.8 35.8L21.4 38.1M23.8 23.8L30.9 30.9M35.8 15.8L38.1 21.4M50.0 13.0L50.0 23.0M64.2 15.8L61.9 21.4M76.2 23.8L69.1 30.9M84.2 35.8L78.6 38.1"></path><path class="seal-star" d="M50 20Q53 47 80 50Q53 53 50 80Q47 53 20 50Q47 47 50 20Z"></path></svg>`;
+  const spark = `<svg viewBox="0 0 30 30" width="100%" height="100%" aria-hidden="true"><path d="M15 4L18 12 26 15 18 18 15 26 12 18 4 15 12 12Z"></path></svg>`;
 
   // the magnifying glass of a search field, `size` square; `cls` and `style` are for the layout
   const lens = (size, cls = "", style = "") => `<svg${cls ? ` class="${cls}"` : ""} width="${size}" height="${size}" viewBox="0 0 34 34" aria-hidden="true"${style ? ` style="${style}"` : ""}><circle cx="14" cy="14" r="10" fill="none" stroke-width="3"></circle><path d="M22 22l9 9" stroke-width="4" stroke-linecap="round"></path></svg>`;
@@ -276,5 +279,5 @@ ${rain.join("")}
   // the planar die, a cube showing one of its sides on the right face: the walk, the chaos spiral, or blank
   const die = (side) => `<svg viewBox="0 0 56 56" aria-hidden="true"><path d="M28 5L51 17 28 29 5 17Z" fill="#241a45" stroke="#7df9ff" stroke-width="2.5" stroke-linejoin="round"></path><path d="M5 17L28 29V53L5 41Z" fill="#120d24" stroke="#7df9ff" stroke-width="2.5" stroke-linejoin="round"></path><path d="M51 17L28 29V53L51 41Z" fill="#120d24" stroke="#7df9ff" stroke-width="2.5" stroke-linejoin="round"></path>${side === "Chaos" ? '<path d="M39 36c-2-4-7-3-7 1s6 5 8 1" fill="none" stroke="#ff4fd8" stroke-width="2.4" stroke-linecap="round"></path>' : side === "Planeswalk" ? '<path d="M39 28L43 36 39 44 35 36Z" fill="none" stroke="#7df9ff" stroke-width="2.2" stroke-linejoin="round"></path>' : '<circle cx="39.5" cy="36" r="2.4" fill="#7df9ff"></circle>'}<circle cx="16" cy="32" r="2" fill="#7df9ff"></circle><circle cx="28" cy="16.5" r="2" fill="#7df9ff"></circle></svg>`;
 
-  return { name: "neon", lines, table, slab, arrow, billet, fit, eye, handle, deckView, crown, hourglass, planeIcon, tick, die, glass: lens, ember, next, shape, foil, pack, avatar };
+  return { name: "neon", lines, table, slab, arrow, billet, fit, eye, handle, deckView, crown, hourglass, seal, spark, planeIcon, tick, die, glass: lens, ember, next, shape, foil, pack, avatar };
 })();

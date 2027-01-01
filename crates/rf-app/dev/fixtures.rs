@@ -172,6 +172,17 @@ fn main() {
         std::fs::write(file, serde_json::to_string_pretty(&list).expect("names")).expect("the index");
         return;
     }
+    // `--effects` writes only the effects in the command zone, and lists them
+    if std::env::args().any(|a| a == "--effects") {
+        let library = Library::load(&res).expect("Forge's cards");
+        let names = effects(&library, &out);
+        let file = out.join("index.json");
+        let mut list: Vec<String> =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap_or_default()).unwrap_or_default();
+        list.extend(names.into_iter().filter(|n| !list.contains(n)).collect::<Vec<_>>());
+        std::fs::write(file, serde_json::to_string_pretty(&list).expect("names")).expect("the index");
+        return;
+    }
     // `--many` writes only the attacks of many different creatures, and lists them
     if std::env::args().any(|a| a == "--many") {
         let library = Library::load(&res).expect("Forge's cards");
@@ -249,6 +260,7 @@ fn main() {
     index.extend(mana(&library, &out));
     index.extend(about(&library, &out));
     index.extend(vote(&library, &out));
+    index.extend(effects(&library, &out));
 
     // boards made by hand, such as `info-four`, which shows every kind of thing a player may know, stay listed
     let mut kept: Vec<String> = std::fs::read_dir(&out)
@@ -857,6 +869,72 @@ fn about(library: &Library, out: &Path) -> Vec<String> {
         let file = out.join(format!("{name}.json"));
         let _ = std::fs::remove_file(&file);
         let mut agents: Vec<_> = (0..players).map(|_| Box::new(Asked(file.clone())) as Box<dyn Agent>).collect();
+        let _ = game.resume(&mut agents, 6);
+        if file.exists() {
+            written.push(name.to_owned());
+        }
+    }
+    written
+}
+
+/// Does what it has listed in its first main phase, and writes down its next attack.
+struct Effects(PathBuf, Vec<&'static str>);
+
+impl Agent for Effects {
+    fn decide(&mut self, game: &Game, d: &Decision) -> Vec<usize> {
+        if d.player == PlayerId(0) && matches!(d.question, Question::Attack) && !self.0.exists() {
+            std::fs::write(&self.0, view::ask(game, d, None).to_string()).expect("the fixture");
+        }
+        if d.player == PlayerId(0) && d.question == Question::Priority && game.stack.is_empty() {
+            let text = |c: &Choice| rf_engine::describe::choice(game, c);
+            let next = self.1.first().and_then(|t| d.choices.iter().position(|c| text(c).contains(t)));
+            if let Some(i) = next {
+                self.1.remove(0);
+                return vec![i];
+            }
+        }
+        (0..d.min).collect()
+    }
+}
+
+/// Effects and emblems in the command zone, and among many Goblins one that has to attack: one opponent
+/// (`effects-1-duel`) and three (`effects-2-four`).
+fn effects(library: &Library, out: &Path) -> Vec<String> {
+    let me = PlayerId(0);
+    let find = |name: &str| library.find(name).map_err(|e| eprintln!("{name}: {e:?}")).ok();
+    let mut written = Vec::new();
+    for (name, players) in [("effects-1-duel", 2), ("effects-2-four", 4)] {
+        let forests: Vec<Arc<CardRules>> = std::iter::repeat_n(find("Forest"), 10).flatten().collect();
+        let names = ["You", "Ada", "Ben", "Cleo"].into_iter().take(players);
+        let mut game = Game::new(library.clone(), names.map(|n| (n.to_owned(), forests.clone())).collect(), 3, true);
+        (game.turn, game.phase, game.active) = (5, Phase::Main1, me);
+        game.add_commanders(me, find("Krenko, Mob Boss").into_iter().collect());
+        for p in game.player_ids().collect::<Vec<_>>() {
+            let cards: &[&str] = if p == me {
+                &["Howlsquad Heavy", "Elminster", "Chandra, Torch of Defiance", "Island", "Island", "Mountain"]
+            } else {
+                &["Forest", "Forest", "Grizzly Bears"]
+            };
+            for card in cards {
+                let Some(rules) = find(card) else { continue };
+                let walks = rules.is(CoreType::Planeswalker);
+                let id = game.place(rules, p, Zone::Battlefield);
+                if walks {
+                    game.card_mut(id).counters.push((CounterKind::Loyalty, 8));
+                }
+            }
+        }
+        for _ in 0..24 {
+            let Ok(goblin) = library.token("r_1_1_goblin") else { continue };
+            let id = game.place(goblin, me, Zone::Battlefield);
+            (game.card_mut(id).token, game.card_mut(id).settled) = (true, true);
+        }
+        find("Birthday Escape").map(|r| game.place(r, me, Zone::Hand));
+        let file = out.join(format!("{name}.json"));
+        let _ = std::fs::remove_file(&file);
+        let list = vec!["Birthday Escape", "scry 2", "emblem"];
+        let mut agents: Vec<_> =
+            (0..players).map(|_| Box::new(Effects(file.clone(), list.clone())) as Box<dyn Agent>).collect();
         let _ = game.resume(&mut agents, 6);
         if file.exists() {
             written.push(name.to_owned());

@@ -3016,6 +3016,11 @@ pub struct CardRules {
     pub oracle: String,
     /// The script of a token. Cards are found by their name.
     pub script: Option<Arc<str>>,
+    /// For something in the command zone that is no card: what its static abilities say. Its other abilities have
+    /// their own words.
+    pub says: Vec<String>,
+    /// The picture that an emblem asks for. Java: `Image$`.
+    pub emblem: Option<String>,
     /// What a spell costs if its script says something else than the card. Java goes by the script.
     pub cast_for: Option<ManaCost>,
     pub layout: Layout,

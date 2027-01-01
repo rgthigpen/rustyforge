@@ -275,6 +275,21 @@ window.Skin = (() => {
     .replace("<svg ", `<svg class="crown${on ? " on" : ""}" aria-hidden="true" `);
   const hourglass = () => bitmap(["kkkkkkkkk", "kwwwwwwwk", ".kyyyyyk.", "..kyyyk..", "...kyk...", "..kw.wk..", ".kw.y.wk.", "kwyyyyywk", "kkkkkkkkk"], { k: K, w: INK, y: GOLD }, dot(4))
     .replace("<svg ", '<svg style="width:100%;height:100%" ');
+  // the seal of an effect in the command zone, in the colour of its frame: a star in a ring
+  const seal = () => {
+    const P = new Pix(17, 17), C = "currentColor";
+    for (let y = 0; y < 17; y++) {
+      for (let x = 0; x < 17; x++) {
+        const dx = Math.abs(x - 8), dy = Math.abs(y - 8), r = Math.hypot(dx, dy);
+        const star = dx + dy <= 2 || (Math.min(dx, dy) === 0 && dx + dy <= 5);
+        if (r <= 8.5) P.rect(x, y, 1, 1, star || Math.abs(r - 7) < 0.5 ? C : K);
+      }
+    }
+    return P.svg(dot(4), 'style="width:100%;height:100%" aria-hidden="true"');
+  };
+  // the spark on a permanent that something is at work on
+  const spark = () => bitmap(["....y....", "....y....", "...yyy...", "..yywyy..", "yyywwwyyy", "..yywyy..", "...yyy...", "....y....", "....y...."], { w: INK, y: GOLD }, dot(4))
+    .replace("<svg ", '<svg style="width:100%;height:100%" ');
   const sized = (rows, colors, size, cls) => {
     const cols = rows[0].length, s = dot(size / cols);
     return bitmap(rows, colors, s).replace("<svg ", `<svg class="${cls}" `);
@@ -515,5 +530,5 @@ window.Skin = (() => {
   }).observe(document.documentElement, { childList: true, subtree: true });
 
   style();
-  return { name: T.name, lines, table, slab, arrow, billet, fit, get eye() { return eye(); }, handle, deckView, crown, get hourglass() { return hourglass(); }, planeIcon, tick, die, glass, ember, next, shape, foil, pack, avatar, Pix };
+  return { name: T.name, lines, table, slab, arrow, billet, fit, get eye() { return eye(); }, handle, deckView, crown, get hourglass() { return hourglass(); }, get seal() { return seal(); }, get spark() { return spark(); }, planeIcon, tick, die, glass, ember, next, shape, foil, pack, avatar, Pix };
 })();

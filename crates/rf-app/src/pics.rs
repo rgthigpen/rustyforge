@@ -51,9 +51,9 @@ const SECTIONS: [&str; 21] = [
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Want {
     pub token: bool,
-    /// Only the picture's art, cropped by Scryfall (`art_crop`), for the fronts of booster packs.
+    /// Only the picture's art, cropped by Scryfall (`art_crop`), for the fronts of booster packs and for effects.
     pub art: bool,
-    /// The name of a card, or the script of a token.
+    /// The name of a card, or the script of a token, or what the editions call an emblem, the Ring or the monarch.
     pub name: String,
     /// `""` for a card with one face, else `front` or `back`.
     pub face: String,
@@ -63,13 +63,14 @@ pub struct Want {
 
 impl Want {
     /// `c|name|face` or `t|script|face`, as the window writes it; `c|name|face|SET|[123]` for one printing. `a|` asks
-    /// for the art of a card only.
+    /// for the art of a card only, and `b|` for that of a token.
     pub fn parse(key: &str) -> Option<Self> {
         let mut parts = key.splitn(5, '|');
         let (token, art) = match parts.next()? {
             "c" => (false, false),
             "a" => (false, true),
             "t" => (true, false),
+            "b" => (true, true),
             _ => return None,
         };
         let name = parts.next()?.to_owned();
@@ -111,7 +112,7 @@ struct Index {
     editions: Vec<Edition>,
     /// By lower-case card name, the newest first.
     cards: HashMap<String, Vec<Print>>,
-    /// By token script, the newest first.
+    /// By token script, the newest first; emblems and the like among them.
     tokens: HashMap<String, Vec<Print>>,
 }
 
@@ -253,6 +254,11 @@ fn parse_edition(text: &str) -> (Edition, Vec<(String, String)>, Vec<(String, St
         } else if section == "tokens" {
             if let Some((number, script)) = numbered(line) {
                 tokens.push((number.to_owned(), script.to_owned()));
+            }
+        } else if section == "other" {
+            // emblems, the Ring, the monarch: on the same cards as the tokens
+            if let Some((number, name)) = numbered(line) {
+                tokens.push((number.to_owned(), name.to_lowercase()));
             }
         } else if SECTIONS.contains(&section.as_str())
             && let Some((number, rest)) = numbered(line)
@@ -511,10 +517,11 @@ impl Pics {
             let first = prints.first()?;
             let edition = &index.editions[first.edition];
             let file = self.dir.join("tokens").join(file_name(&edition.code)).join(format!(
-                "{}_{}{}.jpg",
+                "{}_{}{}{}.jpg",
                 file_name(&first.number),
                 file_name(&want.name),
-                if want.face == "back" { "_back" } else { "" }
+                if want.face == "back" { "_back" } else { "" },
+                if want.art { "_art" } else { "" }
             ));
             (file, prints)
         } else {
@@ -745,6 +752,7 @@ mod tests {
             Want::parse("c|Lightning Bolt||M11|[149]").and_then(|w| w.set),
             Some(("M11".to_owned(), "[149]".to_owned()))
         );
+        assert_eq!(Want::parse("b|w_1_1_soldier|").map(|w| (w.art, w.token)), Some((true, true)));
         assert_eq!(Want::parse("x|y|"), None);
         assert_eq!(Want::parse("c|y|sideways"), None);
     }
@@ -806,6 +814,12 @@ mod tests {
             "c|Smallpox||SOA|3",
             "c|Thoughtseize|",
             "c|Lightning Bolt|",
+            "t|the_ring|",
+            "t|speed|",
+            "t|monarch|",
+            "t|emblem_chandra_torch_of_defiance|",
+            "a|Elminster|",
+            "b|r_1_1_goblin|",
         ] {
             let want = Want::parse(key).expect("key");
             let (file, urls) = pics.plan(&want).expect("plan");

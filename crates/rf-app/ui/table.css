@@ -33,6 +33,29 @@ html, body { margin: 0; height: 100%; overflow: hidden; }
 .card .cost { display: flex; gap: 1px; flex: none; }
 .card .art { flex: 1 1 0; min-height: 0; border-radius: 2px; }
 .card .type { padding: 0 3px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* an effect in the command zone: the art of what made it, fading into the dark plate that its words are on */
+.effect { position: absolute; inset: 0; box-sizing: border-box; overflow: hidden; border: solid var(--black); border-radius: inherit;
+  color: var(--effect-ink); background: var(--effect-ground); }
+.effect.artless::before { content: ""; position: absolute; inset: 0; opacity: .45; background: radial-gradient(110% 70% at 50% 30%, var(--frame), transparent 80%); }
+.effect::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; border: solid; border-width: inherit;
+  border-color: var(--frame-1) var(--frame-2) var(--frame-2) var(--frame-1); }
+.effect-art { position: absolute; left: 0; right: 0; top: 0; height: 100%; }
+.effect-art > img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.effect:not(.told) .effect-art::after { content: ""; position: absolute; inset: 0; background: linear-gradient(transparent 45%, var(--effect-ground) 82%); }
+.told .effect-art { height: 50%; -webkit-mask-image: linear-gradient(var(--black) 70%, transparent); mask-image: linear-gradient(var(--black) 70%, transparent); }
+.effect-seal { position: absolute; left: 50%; top: 62%; width: 30%; transform: translate(-50%, -50%); }
+.effect-seal svg { display: block; width: 100%; }
+.told .effect-seal { top: 47%; width: 19%; }
+.artless .effect-seal { top: 38%; width: 62%; }
+.artless.told .effect-seal { top: 25%; width: 42%; }
+.seal-disc { fill: var(--effect-ground); }
+.seal-ring, .seal-rays { fill: none; stroke: var(--frame); stroke-width: 3; }
+.seal-star { fill: var(--frame); }
+.effect-name { position: absolute; left: 5%; right: 5%; bottom: 5%; text-align: center; font-weight: 700; line-height: 1.1;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.told .effect-name { bottom: auto; top: 55.5%; -webkit-line-clamp: 1; }
+.effect-text { position: absolute; left: 7%; right: 7%; top: 63.5%; bottom: 4%; overflow: hidden; line-height: 1.22; text-align: left; }
+.effect-line + .effect-line { margin-top: .35em; }
 .card .pt { position: absolute; right: 3%; bottom: 2.5%; box-sizing: border-box; text-align: center; font-weight: 700; }
 .card .damage { position: absolute; left: 6%; bottom: 4%; font-weight: 800; }
 .card .counters { position: absolute; left: 4%; top: 22%; display: flex; flex-direction: column; gap: 2px; }
@@ -66,6 +89,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; }
 .stopopt { display: flex; align-items: center; gap: 14px; font-size: 30px; line-height: 1; white-space: nowrap; }
 .sickmark { position: absolute; right: -6px; top: -6px; display: none; box-sizing: border-box; border-radius: 50%; pointer-events: none; z-index: 5; }
 body[data-sick=marked] .card .sickmark { display: block; }
+/* something is at work on this one alone */
+.workmark { position: absolute; left: -6px; top: -6px; box-sizing: border-box; border-radius: 50%; z-index: 5; }
+.workmark path { fill: var(--gold); }
+.card .eye ~ .workmark, .card:has(> .eye) .workmark { top: 24px; }
 .tag { position: absolute; width: 150px; text-align: center; white-space: nowrap; pointer-events: none; }
 .ways { position: absolute; display: flex; flex-direction: column; gap: 2px; pointer-events: auto; }
 .way { white-space: nowrap; text-align: left; padding: 0 6px !important; }
@@ -151,6 +178,7 @@ body { --tt: 100ms; }
 .closeup-rules { left: 60px; top: 170px; width: 424px; max-height: 560px; line-height: 1.3; }
 .closeup-rules.wide { top: 250px; width: 350px; max-height: 480px; }
 .closeup-counters { position: absolute; left: 960px; top: 170px; width: 300px; text-align: left; font-size: 26px; line-height: 1.5; }
+.counter-line.told { font-size: 22px; line-height: 1.25; margin-top: .4em; }
 .closeup-acts { position: absolute; left: 960px; bottom: 170px; width: 300px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
 .closeup-acts .act, .closeup-acts .second { position: relative; right: auto; bottom: auto; }
 .closeup-acts .second { height: auto; min-height: 36px; line-height: 1.2; }

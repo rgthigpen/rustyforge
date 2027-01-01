@@ -65,7 +65,7 @@ window.__TAURI__ = {
   core: {
     // ?avatars: the art of a card is stood in for by a drawing whose colours come from its name
     convertFileSrc: (key, protocol) => {
-      if ((key.startsWith("a|") && params.has("avatars")) || (key.startsWith("c|") && params.has("art"))) {
+      if ((/^[ab]\|/.test(key) && (params.has("avatars") || params.has("art"))) || (key.startsWith("c|") && params.has("art"))) {
         let h = 0;
         for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) % 360;
         const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="150"><rect width="200" height="150" fill="hsl(${h},55%,45%)"/><circle cx="${60 + (h % 80)}" cy="70" r="46" fill="hsl(${(h + 120) % 360},70%,65%)"/><path d="M0 150L70 60 130 110 200 40V150Z" fill="hsl(${(h + 200) % 360},40%,25%)"/></svg>`;

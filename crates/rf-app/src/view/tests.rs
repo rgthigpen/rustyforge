@@ -717,3 +717,26 @@ fn commander_damage_says_whose_commander_dealt_it() {
     assert_eq!((&damage(0)["by"], &damage(0)["n"]), (&json!(1), &json!(6)));
     assert_eq!((&damage(1)["by"], &damage(1)["n"]), (&json!(0), &json!(14)));
 }
+
+/// An effect is no card: the window gets what it does and the art of what made it, but not what is face down.
+#[test]
+fn an_effect_comes_with_its_words_and_the_art_of_its_maker() {
+    let mut game = game();
+    let bear = game.player(ME).hand[0];
+    let morph = game.battlefield[0];
+    let words = "Bears can't be blocked.";
+    for maker in [bear, morph] {
+        let rules = CardRules { name: "An Effect".into(), says: vec![words.into()], ..CardRules::default() };
+        let id = game.place(Arc::new(rules), ME, Zone::Command);
+        let from = game.snap(maker);
+        game.card_mut(id).effect_of = Some(from);
+    }
+    for who in [ME, THEM] {
+        let view = board(&game, who, None);
+        let me = view["players"].as_array().expect("players").iter().find(|p| p["id"] == json!(ME.0)).expect("me");
+        let [known, hidden] = [0, 1].map(|n| &me["command"][n]);
+        assert_eq!((&known["effect"], &known["says"]), (&json!(true), &json!([words])), "{known}");
+        assert_eq!((&known["img"], &known["art"]), (&json!(null), &json!("a|Bear In My Hand|")), "{known}");
+        assert_eq!((&hidden["img"], &hidden["art"]), (&json!(null), &json!(null)), "{hidden}");
+    }
+}

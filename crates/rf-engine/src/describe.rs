@@ -6,7 +6,7 @@ use rf_cards::mana::ManaSymbol;
 
 use crate::decide::{Choice, Decision, Paying, Question, Wanted};
 use crate::rules::{Amount, Cost, Count, CounterKind, Extra, Owners, Part, Pay, Pip, Said, Stored, What, Zone};
-use crate::state::{CardId, Game};
+use crate::state::{CardId, Game, Target};
 
 /// A card in a hand: its name and mana cost.
 pub fn in_hand(game: &Game, id: CardId) -> String {
@@ -501,6 +501,80 @@ fn unless_question(text: &str, paid: bool, switched: bool, cost: Option<&str>) -
 /// Java: `SpellAbility.toUnsuppressedString`, `Trigger.toString`.
 pub fn own_words(text: &str, name: &str) -> String {
     crate::log::in_own_words(text, name).replace("ORIGINALHOST", name)
+}
+
+/// What something in the command zone that is no card does, a line for each of its abilities: an effect, an emblem, or
+/// the Ring. Java: the descriptions that `EffectEffect` leaves on the card it makes.
+pub fn effect_text(game: &Game, id: CardId) -> Vec<String> {
+    let c = game.card(id);
+    let rules = &c.printed;
+    let maker = c.effect_of.as_ref().map_or(rules.name.as_str(), |s| s.rules.name.as_str());
+    let maker = if maker.is_empty() { "this card" } else { maker };
+    let triggers = rules.triggers.iter().map(|t| &t.text);
+    let replacements = rules.replacements.iter().map(|r| &r.text);
+    let activated = rules.activated.iter().map(|a| &a.text);
+    let mut out: Vec<String> = Vec::new();
+    let mut add = |text: &str| {
+        let mut text = own_words(&text.replace("EFFECTSOURCE", maker), maker).trim().to_owned();
+        // what the shield has left
+        if let Some(n) = c.shield.filter(|_| text.contains("the next damage")) {
+            text = text.replace("the next damage", &format!("the next {n} damage"));
+        }
+        // the number that was settled as it was made
+        let has_x = text.split(|c: char| !c.is_alphanumeric()).any(|w| w == "X");
+        if let Some(n) = c.chosen.number.filter(|_| has_x) {
+            text += &format!(" (X is {n}.)");
+        }
+        if !text.is_empty() && !out.contains(&text) {
+            out.push(text);
+        }
+    };
+    rules.says.iter().chain(triggers).chain(replacements).chain(activated).for_each(|t| add(t));
+    // one that says nothing for itself does what the spell or ability says that made it
+    if let Some(by) = c.made_by.as_ref().filter(|_| out.is_empty()) {
+        let text = own_words(&by.text.replace("EFFECTSOURCE", maker), maker);
+        out.extend(Some(text.trim().to_owned()).filter(|t| !t.is_empty()));
+    }
+    let speed = game.player(c.owner).standing.speed;
+    if c.effect_of.is_none() && speed > 0 && matches!(rules.name.as_str(), "Start Your Engines!" | "Max Speed!") {
+        out.insert(0, format!("Your speed is {speed}."));
+    }
+    out
+}
+
+/// What is at work on this permanent alone and is not on it to be seen, such as an effect that makes it attack or what
+/// happens to it at the end of the turn. Two tokens that are the same otherwise differ by this.
+pub fn at_work(game: &Game, id: CardId) -> Vec<String> {
+    let c = game.card(id);
+    let me = Target::Card(game.obj(id));
+    let mut out: Vec<String> = Vec::new();
+    let mut add = |text: String| {
+        if !text.is_empty() && !out.contains(&text) {
+            out.push(text);
+        }
+    };
+    let words = [
+        (c.marks.ring_bearer, "Ring-bearer"),
+        (c.now.goaded_by != 0, "Goaded"),
+        (c.marks.suspected, "Suspected"),
+        (!c.detained.is_empty(), "Detained"),
+        (!c.exerted_by.is_empty(), "Won't untap in its controller's next untap step"),
+        (c.monstrous, "Monstrous"),
+        (c.renowned, "Renowned"),
+    ];
+    words.iter().filter(|(is, _)| *is).for_each(|(_, word)| add((*word).to_owned()));
+    if let Some(p) = c.must_attack {
+        add(format!("Attacks {} this turn if able", game.player(p).name));
+    }
+    for effect in game.players.iter().flat_map(|p| &p.command) {
+        if game.card(*effect).effect_of.is_some() && game.card(*effect).remembered.contains(&me) {
+            effect_text(game, *effect).into_iter().for_each(&mut add);
+        }
+    }
+    for d in game.delayed.iter().filter(|d| d.from.recalled.contains(&me)) {
+        add(own_words(&d.trigger.text, &d.from.source.rules.name).trim().to_owned());
+    }
+    out
 }
 
 /// What a decision asks, and the card that asks it.

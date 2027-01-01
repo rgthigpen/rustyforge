@@ -56,7 +56,10 @@ const IRRADIATED: &str = "Mode$ Phase | Phase$ Main1 | ValidPlayer$ You | Trigge
 cards. For each nonland card milled this way, you lose 1 life and a rad counter.";
 
 const BLESSING: &str = "Name:City's Blessing";
+const BLESSED: &str = "You have the city's blessing for the rest of the game.";
 const STORY: &str = "Name:An Enduring Story";
+const STORIED: &str = "You have an enduring story for the rest of the game.";
+const BEARER: &str = "Your Ring-bearer is legendary and can't be blocked by creatures with greater power.";
 /// Only shows where the counter is.
 const SPROCKETS: &str = "Name:Contraption Sprockets";
 
@@ -121,11 +124,18 @@ fn rules(script: &str, extra: Option<(&str, Arc<dyn Act>)>) -> Arc<CardRules> {
     Arc::new(rules)
 }
 
+/// The same with words for what the rules of the game say about it.
+fn saying(words: &str, rules: Arc<CardRules>) -> Arc<CardRules> {
+    let mut rules = Arc::unwrap_or_clone(rules);
+    rules.says.push(words.to_owned());
+    Arc::new(rules)
+}
+
 fn ring(level: usize) -> Arc<CardRules> {
     static LEVELS: OnceLock<Vec<Arc<CardRules>>> = OnceLock::new();
     let levels = LEVELS.get_or_init(|| {
         let blocked = |n| (n >= 3).then(|| (BLOCKED, named::doom()));
-        (1..=RING.len()).map(|n| rules(&RING[..n].join("\n"), blocked(n))).collect()
+        (1..=RING.len()).map(|n| saying(BEARER, rules(&RING[..n].join("\n"), blocked(n)))).collect()
     });
     Arc::clone(&levels[level.clamp(1, levels.len()) - 1])
 }
@@ -136,12 +146,12 @@ fn fixed(kind: Fixed) -> Arc<CardRules> {
     let all = RULES.get_or_init(|| {
         [
             rules(MONARCH, None),
-            rules(BLESSING, None),
+            saying(BLESSED, rules(BLESSING, None)),
             rules(SPEED, Some((FASTER, named::faster()))),
             rules(MAX_SPEED, None),
             rules(RADIATION, Some((IRRADIATED, named::irradiate()))),
             rules(SPROCKETS, None),
-            rules(STORY, None),
+            saying(STORIED, rules(STORY, None)),
         ]
     });
     Arc::clone(&all[kind as usize])
@@ -239,6 +249,12 @@ impl Game {
             card.zone = Zone::Command;
             self.player_mut(p).command.push(id);
         }
+    }
+
+    /// Whether this is something in the command zone that is no card: an effect, an emblem, or what stands for
+    /// something that a player is or has.
+    pub fn is_effect(&self, id: CardId) -> bool {
+        self.card(id).effect_of.is_some() || self.is_designation(id)
     }
 
     /// Whether this is the object that stands for something a player is or has.

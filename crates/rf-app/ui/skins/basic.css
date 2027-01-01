@@ -324,7 +324,7 @@ select.plain option { background: var(--field); color: var(--ink); }
 .stops-text { font-size: .8em; }
 .stopopt { font-family: var(--face); font-weight: 500; color: var(--ink-soft); }
 .stopopt.on { color: var(--ink); font-weight: 700; }
-.sickmark { background: var(--table); box-shadow: 0 0 0 1.5px var(--ink); }
+.sickmark, .workmark { background: var(--table); box-shadow: 0 0 0 1.5px var(--ink); }
 body[data-sick=faded] .card.sick > .face { filter: saturate(.55) brightness(.8); }
 /* summoning sick as "grey" is grey too: it keeps its full light, and says so, so that it is not taken for unplayable */
 body[data-sick=grey] .card.sick > .face { filter: grayscale(1); }

@@ -76,6 +76,9 @@ window.Skin = (() => {
   const handle = (pulled) => `<svg width="84" height="44" viewBox="0 0 84 44" class="handle" aria-hidden="true"><path class="grip" d="M4 6H80V38H4Z" stroke-width="1.5"></path><path class="arrow" d="${pulled ? "M30 28L42 16 54 28" : "M30 16L42 28 54 16"}" stroke-width="3"></path></svg>`;
   const crown = (on) => `<svg width="44" height="44" viewBox="0 0 44 44" class="crown${on ? " on" : ""}" aria-hidden="true"><circle class="disc" cx="22" cy="22" r="15" stroke-width="1.5"></circle><path class="cr" d="M13 28L12 16 18 21 22 13 26 21 32 16 31 28Z"></path></svg>`;
   const hourglass = `<svg viewBox="0 0 30 30" width="100%" height="100%" aria-hidden="true"><path d="M10 8h10M10 22h10M11 8c0 5 8 5 8 7s-8 2-8 7M19 8c0 5-8 5-8 7s8 2 8 7" fill="none" style="stroke:var(--ink)" stroke-width="2"></path></svg>`;
+  // the seal of an effect in the command zone, and the spark on a permanent that something is at work on
+  const seal = `<svg viewBox="0 0 100 100" aria-hidden="true"><circle class="seal-disc" cx="50" cy="50" r="47"></circle><circle class="seal-ring" cx="50" cy="50" r="40"></circle><path class="seal-rays" d="M87.0 50.0L77.0 50.0M84.2 64.2L78.6 61.9M76.2 76.2L69.1 69.1M64.2 84.2L61.9 78.6M50.0 87.0L50.0 77.0M35.8 84.2L38.1 78.6M23.8 76.2L30.9 69.1M15.8 64.2L21.4 61.9M13.0 50.0L23.0 50.0M15.8 35.8L21.4 38.1M23.8 23.8L30.9 30.9M35.8 15.8L38.1 21.4M50.0 13.0L50.0 23.0M64.2 15.8L61.9 21.4M76.2 23.8L69.1 30.9M84.2 35.8L78.6 38.1"></path><path class="seal-star" d="M50 20Q53 47 80 50Q53 53 50 80Q47 53 20 50Q47 47 50 20Z"></path></svg>`;
+  const spark = `<svg viewBox="0 0 30 30" width="100%" height="100%" aria-hidden="true"><path d="M15 4L18 12 26 15 18 18 15 26 12 18 4 15 12 12Z"></path></svg>`;
   // the mark in the deck builder that swaps piles for every card by itself (`apart` is what shows now): it draws the other
   const deckView = (apart) => {
     const box = ([x, y, h, w]) => `<rect x="${x}" y="${y}" width="${w}" height="${h}"/>`;
@@ -120,5 +123,5 @@ window.Skin = (() => {
   // the planar die: a flat cube
   const die = (side) => `<svg viewBox="0 0 56 56" aria-hidden="true"><path d="M28 5L51 17 28 29 5 17Z" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"></path><path d="M5 17L28 29V53L5 41Z" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"></path><path d="M51 17L28 29V53L51 41Z" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"></path>${side === "Chaos" ? '<path d="M39 36c-2-4-7-3-7 1s6 5 8 1" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"></path>' : side === "Planeswalk" ? '<path d="M39 28L43 36 39 44 35 36Z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"></path>' : '<circle cx="39.5" cy="36" r="2.4" fill="currentColor"></circle>'}<circle cx="16" cy="32" r="2" fill="currentColor"></circle><circle cx="28" cy="16.5" r="2" fill="currentColor"></circle></svg>`;
 
-  return { name: "basic", lines, table, slab, arrow, billet, fit, eye, handle, deckView, crown, hourglass, planeIcon, tick, die, glass: lens, ember, next, shape, foil, pack, avatar };
+  return { name: "basic", lines, table, slab, arrow, billet, fit, eye, handle, deckView, crown, hourglass, seal, spark, planeIcon, tick, die, glass: lens, ember, next, shape, foil, pack, avatar };
 })();

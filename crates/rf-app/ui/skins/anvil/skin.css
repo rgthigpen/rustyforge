@@ -13,6 +13,8 @@
   --ink-dim: #b9b4ac;
   --ink-faint: #8d8478;
   --gold: #ffe3a0;
+  /* an effect in the command zone: its words and what they are on */
+  --effect-ink: #efe9df; --effect-ground: #16181c;
   --ember: #ff9d4d;
   --done-step: #f0a17a;
   --now-step: #fff0c4;
@@ -393,7 +395,7 @@ select.plain option { background: #1b1d20; color: var(--ink); }
 .stopopt.on { color: var(--gold); font-weight: 700; text-shadow: 0 0 10px rgba(255, 140, 26, .45), 0 2px 3px #000; }
 .stopopt:not(.on):hover { color: var(--gold); }
 /* summoning sickness: faded, grey, or marked with an hourglass */
-.sickmark { background: #2b2f33; box-shadow: 0 0 0 2px #0b0c0e, 0 3px 5px rgba(0, 0, 0, .8); }
+.sickmark, .workmark { background: #2b2f33; box-shadow: 0 0 0 2px #0b0c0e, 0 3px 5px rgba(0, 0, 0, .8); }
 body[data-sick=faded] .card.sick > .face { filter: saturate(.55) brightness(.82); }
 body[data-sick=grey] .card.sick > .face { filter: grayscale(1) brightness(.62); }
 /* the speed of what moves on the table (the settings) */
