@@ -11,6 +11,7 @@ use rf_app::deckgen::{self, Pool};
 use rf_app::decks::Deck;
 use rf_app::formats::Kind;
 use rf_app::online::bot::{self, Options, Report};
+use rf_app::online::event_msg::State;
 use rf_app::online::net::Link;
 use rf_app::online::room::{Config, Server};
 use rf_app::online::table::Spy;
@@ -494,4 +495,14 @@ pub fn outsiders_board(view: &serde_json::Value) {
         assert!(p["hand_cards"].as_array().is_some_and(Vec::is_empty), "a hand: {p}");
         assert!(p["seen"].as_array().is_some_and(Vec::is_empty), "seen: {p}");
     }
+}
+
+/// Picks any card of the pack, but the first commander if this is a Commander draft and the pool has none: by chance one
+/// pool in 80 had none, and then its player could build no deck and the event never began.
+pub fn any_pick(world: &World, s: &State, rng: &JavaRandom) -> Option<usize> {
+    let pack = s.drafting.as_ref().map(|d| &d.pack).filter(|pack| !pack.is_empty())?;
+    let leads = |name: &str| world.can_play(name) && world.cards.get(name).is_some_and(|r| r.can_be_commander());
+    let lacks = s.commander && !s.pool.iter().any(|c| leads(&c.name));
+    let first = pack.iter().position(|c| lacks && leads(&c.name));
+    Some(first.unwrap_or_else(|| rng.below(pack.len())))
 }

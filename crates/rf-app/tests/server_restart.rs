@@ -736,10 +736,9 @@ fn act(p: &Player, hub: &Arc<Hub>, rng: &JavaRandom, builds: bool) {
     let me = s.you as usize;
     match s.stage {
         Stage::Draft => {
-            let n = s.drafting.as_ref().map_or(0, |d| d.pack.len());
-            if n > 0 {
+            if let Some(at) = any_pick(&hub.limited.world, &s, rng) {
                 // the server may be gone while it is said
-                let _ = x.pick(&id, rng.below(n), s.pool.len());
+                let _ = x.pick(&id, at, s.pool.len());
             }
         }
         Stage::Build | Stage::Rounds if builds && !event_client::playing(&s) && !s.people[me].ready => {
@@ -820,7 +819,9 @@ fn events_are_killed_in_building_and_in_a_round() {
     // into the first round: one of the three has no opponent
     let playing = |p: &Player| p.state().is_some_and(|s| s.stage == Stage::Rounds && event_client::playing(&s));
     let in_game = |p: &Player| playing(p) && p.got().asks > 0;
+    let end = Instant::now() + Duration::from_secs(240);
     until("a round", || {
+        assert!(Instant::now() < end, "no round: {}", all());
         for p in &everybody {
             act(p, &hub, &rng, true);
         }

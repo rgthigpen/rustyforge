@@ -309,11 +309,7 @@ impl Robot {
 
     fn pick(&mut self) -> bool {
         let Some(s) = self.state().filter(|s| s.stage == Stage::Draft) else { return false };
-        let n = s.drafting.as_ref().map_or(0, |d| d.pack.len());
-        if n == 0 {
-            return false;
-        }
-        let at = self.rng.below(n);
+        let Some(at) = self.screens(|x| any_pick(&x.hub.limited.world, &s, &self.rng)) else { return false };
         let id = event_client::id_of(&s);
         self.screens(|x| x.pick(&id, at, s.pool.len())).expect("a pick");
         true
