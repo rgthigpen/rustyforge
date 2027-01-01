@@ -1141,18 +1141,45 @@
   }
 
   function lookAt(c) {
-    ui.close = { id: c.id, c: { ...c, tapped: false } };
+    ui.close = { id: c.id, c: { ...c, tapped: false }, on: ui.screen ? window.Menus.state.screen : null };
     draw();
   }
 
+  // the Oracle texts that were asked for, by the picture of the card: null while one is on its way or if there is none
+  const oracle = new Map();
+  const pictureOf = (c) => (c.name ? c.img || `c|${c.name}|` : null);
+  function oracleOf(c) {
+    const key = pictureOf(c);
+    if (!key) return null;
+    if (!oracle.has(key)) {
+      oracle.set(key, null);
+      invoke("card_text", { img: key }).then((text) => {
+        oracle.set(key, text ?? null);
+        if (text && ui.close && pictureOf(closeCard()) === key) draw();
+      }).catch(() => oracle.delete(key));
+    }
+    return oracle.get(key);
+  }
+  const closeCard = () => faceOf({ card: ui.close.id }) ?? ui.close.c;
+
   // a right click on any card whose face can be seen, wherever it is drawn, looks at it closely
   stage.addEventListener("contextmenu", (e) => {
-    if (ui.screen) return;
+    if (ui.screen) return lookOnScreen(e);
     e.preventDefault();
     const c = e.target.closest?.(".card")?.card;
     // a face-down permanent too: its back, with what everybody knows of it
     if (c?.name || (c?.hidden && c.face_down)) lookAt(c);
   });
+
+  // the same on the screens of the menus, for a card that has no closer look of its own there (the deck builder's has).
+  // What can be clicked may lie over the card that it shows
+  function lookOnScreen(e) {
+    if (e.defaultPrevented || e.target.closest?.(".dk-over, .closeup")) return;
+    const on = e.target.closest?.(".card") ?? (e.target.closest?.(".deck-spot") && document.elementsFromPoint(e.clientX, e.clientY).map((x) => x.closest(".card")).find(Boolean));
+    if (!on?.card?.name) return;
+    e.preventDefault();
+    lookAt(on.card);
+  }
 
   // ---- dragging a card to the battlefield plays it, as a click on it does ------------------------------------------
 
@@ -1219,7 +1246,7 @@
     box.onclick = shut;
     const size = 400;
     const ctx = { layer: box, at: new Map(), lit: new Map(), marks: new Map(), tips: new Map(), picture: ui.picture, onCard: null };
-    const c = faceOf({ card: ui.close.id }) ?? ui.close.c;
+    const c = closeCard();
     const e = window.Table.card({ ...c, tapped: false, sick: false }, size, { x: 720 - size * (c.wide ? 0.7 : 0.5), y: 450 - size * (c.wide ? 0.5 : 0.7), upright: true, still: true, apart: true }, ctx);
     // its counters, beside it, where they hide none of its text
     const line = (k) => (k.kind === "P1P1" ? `+1/+1 ×${k.n}` : k.kind === "M1M1" ? `−1/−1 ×${k.n}` : `${k.kind.slice(0, 1)}${k.kind.slice(1).toLowerCase().replace(/_/g, " ")} ${k.n}`);
@@ -1246,6 +1273,9 @@
     if (c.damage) side.append(el("div", "counter-line damage", null, `Damage ${c.damage}`));
     for (const k of kept) side.append(el("div", "counter-line", null, line(k)));
     if (side.children.length) box.append(side);
+    // what it says by the Oracle, on the other side: the picture may be an old printing or in another language
+    const text = oracleOf(c);
+    if (text) box.append(window.Table.rules("closeup-rules" + (c.wide ? " wide" : ""), null, text));
     delete e.dataset.id;
     e.removeAttribute("title");
     e.classList.add("big");
@@ -1267,6 +1297,8 @@
     }
     return [box];
   }
+
+  const fitClose = () => window.Table.fitRules(stage.querySelector(".closeup-rules"), 24);
 
   // the questions that are a menu next to a card, and the card: the one that asks, or whose mana abilities are offered
   const hasMenu = (a) => ["mana", "menu"].includes(shape(a));
@@ -1924,10 +1956,13 @@
 
   function drawScreen() {
     if (ui.screen) {
-      ui.close = null;
       before = null;
       ui.arrowsSeen = null;
+      // a card looked at closely stays as long as the screen does
+      if (ui.close && ui.close.on !== window.Menus.state.screen) ui.close = null;
       window.Menus.draw(stage, host);
+      stage.append(...closeUp());
+      fitClose();
       window.Motion.screen(stage, window.Menus.state.screen);
       return;
     }
@@ -1942,6 +1977,7 @@
     aim.replaceChildren();
     const spread = spreadView();
     stage.append(aim, ...(spread ? [spread] : []), askPanel(), ...waysOf(), ...corner(), ...closeUp());
+    fitClose();
     placeWays(drawn);
     if (ui.over) {
       // who won, struck across the table
@@ -2160,6 +2196,11 @@
       return;
     }
     if (ui.screen) {
+      if (ui.close) {
+        e.preventDefault();
+        if (e.key === "Escape" || e.key === "Enter" || keyName(e) === (settings().keys?.back ?? KEYS.back)) { ui.close = null; draw(); }
+        return;
+      }
       if (window.Menus.key(e)) e.preventDefault();
       return;
     }

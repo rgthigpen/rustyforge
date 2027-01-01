@@ -416,6 +416,24 @@ pub fn detail(ix: &Index, name: &str) -> Option<Value> {
     Some(v)
 }
 
+/// The Oracle text of the card or token that a picture shows, by what the window asks the picture with (`Want`): all
+/// its faces, the one that is shown first. `None` if it has no text.
+pub fn text(library: &rf_engine::Library, img: &str) -> Option<String> {
+    let want = crate::pics::Want::parse(img)?;
+    let token = |name: &str| library.tokens.values().find(|e| e.card.name().eq_ignore_ascii_case(name));
+    let entry = if want.token {
+        library.tokens.get(&want.name)
+    } else {
+        library.cards.get(&want.name).or_else(|| token(&want.name))
+    }?;
+    let mut faces: Vec<_> = entry.card.faces.iter().map(|(_, f)| f.oracle.replace("\\n", "\n")).collect();
+    if want.face == "back" && faces.len() > 1 {
+        faces.rotate_left(1);
+    }
+    faces.retain(|t| !t.trim().is_empty());
+    (!faces.is_empty()).then(|| faces.join("\n//\n"))
+}
+
 /// A file name for a deck name, in RustyForge's folder, that no other deck has.
 fn file_for(dir: &Path, name: &str) -> String {
     let base: String =

@@ -58,12 +58,13 @@ body { background: var(--room); color: var(--ink); font-family: var(--face); }
 .act[disabled] { filter: grayscale(1) brightness(.6); }
 .closeup { background: var(--closeup); }
 .closeup .card.big { box-shadow: 0 0 0 3px #0b0c0e, 0 18px 60px rgba(0, 0, 0, .8); }
-.closeup-counters { font-family: var(--face); color: var(--ink); text-shadow: var(--shadow); }
+.closeup-counters, .closeup-rules { font-family: var(--face); color: var(--ink); text-shadow: var(--shadow); }
+.closeup-rules { background: var(--closeup); box-shadow: 0 0 24px 20px var(--closeup); }
 .closeup-counters .pt { display: inline-block; padding: 0 10px; color: #14120d; background: var(--pt-paper); text-shadow: none; }
 .closeup-counters .pt.up { background: var(--pt-up); color: #fff; }
 .closeup-counters .pt.down { background: var(--pt-down); color: #fff; }
 .closeup-counters .damage { color: #ff6a3d; }
-.spane::-webkit-scrollbar-thumb { background: var(--thumb); }
+.spane::-webkit-scrollbar-thumb, .oracle::-webkit-scrollbar-thumb { background: var(--thumb); }
 .underlined.on { text-decoration-color: var(--cast-mark); }
 .lm-art { border-color: var(--black); }
 

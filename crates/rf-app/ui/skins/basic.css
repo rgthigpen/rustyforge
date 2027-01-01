@@ -45,12 +45,12 @@ body { background: var(--room); color: var(--ink); font-family: var(--face); }
 .act[disabled] > svg rect, .billet.not-yet > svg rect { fill: none !important; stroke: var(--rule); stroke-width: 3; }
 .closeup { background: var(--closeup); }
 .closeup .card.big { box-shadow: 0 0 0 1px var(--card-edge); }
-.closeup-counters { font-family: var(--face); color: var(--ink); }
+.closeup-counters, .closeup-rules { font-family: var(--face); color: var(--ink); }
 .closeup-counters .pt { display: inline-block; padding: 0 10px; color: #14120d; background: var(--pt-paper); }
 .closeup-counters .pt.up { background: var(--pt-up); color: #fff; }
 .closeup-counters .pt.down { background: var(--pt-down); color: #fff; }
 .closeup-counters .damage { color: var(--ember); }
-.spane::-webkit-scrollbar-thumb { background: var(--thumb); }
+.spane::-webkit-scrollbar-thumb, .oracle::-webkit-scrollbar-thumb { background: var(--thumb); }
 .underlined.on { text-decoration-color: var(--cast-mark); }
 .lm-art { border-color: var(--black); }
 

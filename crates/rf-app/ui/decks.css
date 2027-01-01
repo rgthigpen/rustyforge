@@ -112,7 +112,7 @@
 .dk-gem { font-family: Mana; font-size: 15px; }
 .dk-formats { display: flex; flex-wrap: wrap; column-gap: 30px; row-gap: 6px; }
 .dk-legal { font-size: 34px; line-height: 1.3; white-space: nowrap; }
-.dk-rules { font-size: 19px; line-height: 1.3; white-space: pre-wrap; max-height: 130px; overflow: hidden; }
+.dk-rules { font-size: 19px; line-height: 1.3; }
 
 /* advanced search */
 .dk-adv-title { margin: 0; font-size: 50px; line-height: 1; }

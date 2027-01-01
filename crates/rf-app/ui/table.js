@@ -69,6 +69,28 @@ window.Table = (() => {
     return span;
   }
 
+  // the Oracle text of a card, with a line between its faces, in a box of this class and place. `fitRules` has to be
+  // called once it is on the page
+  function rules(cls, style, text) {
+    const box = el("div", "oracle " + cls, style);
+    for (const line of text.split("\n")) {
+      if (line === "//") box.append(el("div", "oracle-face"));
+      else if (line.trim()) { const p = el("div", "oracle-line"); p.append(rich(line, 18)); box.append(p); }
+    }
+    return box;
+  }
+
+  // a long text is set smaller until it fits its box, and one that does not fit at the smallest size scrolls
+  function fitRules(box, most, least = 16) {
+    if (!box) return;
+    const room = parseFloat(getComputedStyle(box).maxHeight);
+    for (let size = most; size >= least; size -= 1) {
+      box.style.fontSize = px(size);
+      if (box.scrollHeight <= room) return;
+    }
+    box.classList.add("long");
+  }
+
   // ---- cards ------------------------------------------------------------------------------------------------
 
   // pictures that did not come, and when: asked for again after a while (Scryfall may only have been busy)
@@ -1158,5 +1180,5 @@ window.Table = (() => {
     return ctx;
   }
 
-  return { draw, rich, pip, card, turned, symbols, GLYPH, el, px, pileKey, cardsOf, handPlaces, STEPS, SPELLED, defaultStops };
+  return { draw, rich, rules, fitRules, pip, card, turned, symbols, GLYPH, el, px, pileKey, cardsOf, handPlaces, STEPS, SPELLED, defaultStops };
 })();

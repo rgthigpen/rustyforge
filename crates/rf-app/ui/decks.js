@@ -1714,7 +1714,11 @@ window.Decks = (() => {
       fm.append(w);
     }
     L.append(fm);
-    if (c.text) L.append(el("div", "dk-rules", { left: "454px", top: s.lim ? "60px" : "690px", width: "690px" }, c.text.replace(/\n\/\/\n/g, "\n—\n")));
+    if (c.text) {
+      const e = window.Table.rules("dk-rules", { left: "454px", top: s.lim ? "60px" : "690px", width: "690px", maxHeight: s.lim ? "780px" : "190px" }, c.text);
+      L.append(e);
+      window.Table.fitRules(e, 19);
+    }
     L.append(button("Close", 1168, 836, "underlined", closeLook, { width: "268px", textAlign: "center" }));
   }
 

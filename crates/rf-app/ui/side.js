@@ -222,7 +222,11 @@ window.Side = (() => {
     card(L, c, 300, 60, 56, -1.5).classList.add("dk-big");
     const shown = d.printings?.find((p) => p.img === c.img) ?? d.printings?.[d.default ?? 0];
     L.append(el("div", "dk-credit", { left: "62px", top: "492px", width: "340px" }, [shown?.artist, shown ? `${shown.set} ${shown.number}` : ""].filter(Boolean).join(" · ")));
-    if (d.text) L.append(el("div", "dk-rules", { left: "454px", top: "60px", width: "690px" }, d.text.replace(/\n\/\/\n/g, "\n—\n")));
+    if (d.text) {
+      const e = window.Table.rules("dk-rules", { left: "454px", top: "60px", width: "690px", maxHeight: "780px" }, d.text);
+      L.append(e);
+      window.Table.fitRules(e, 19);
+    }
     L.append(window.Menus.button("Close", 1168, 836, "underlined", closeLook, { width: "268px", textAlign: "center" }));
   }
 

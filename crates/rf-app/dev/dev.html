@@ -127,7 +127,14 @@ window.__TAURI__ = {
       }
       if (cmd === "card_detail") {
         const all = await fx("detail");
-        return all[args.name] ?? window.__limitedDetail(args.name, { ...all["Lightning Bolt"], name: args.name });
+        const d = all[args.name] ?? await window.__limitedDetail(args.name, { ...all["Lightning Bolt"], name: args.name });
+        return params.get("oracle") === "long" ? { ...d, text: Array(9).fill(d.text).join("\n//\n") } : d;
+      }
+      // the Oracle text of a card looked at closely: the fixture's, or made up. ?oracle=long: one that has to scroll
+      if (cmd === "card_text") {
+        const name = args.img.split("|")[1], made = `When ${name} enters, draw a card.\n{2}{G/W}, {T}: Put a +1/+1 counter on target creature. (This is not the real text.)`;
+        if (params.get("oracle") === "long") return Array(9).fill(made).join("\n//\n");
+        return (await fx("detail"))[name]?.text ?? made;
       }
       // ?upgrade=slow (no answer yet) | none | fail; else the better cards of Boros Burn (dev/decks/upgrades.json)
       if (cmd === "deck_upgrades" || cmd === "deck_upgrade_rows") {

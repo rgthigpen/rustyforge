@@ -1898,6 +1898,12 @@ fn card_detail(table: State<'_, Table>, name: String) -> Result<Value, String> {
     builder::detail(world.index(), &name).ok_or_else(|| format!("No card called {name}"))
 }
 
+/// The Oracle text of a card or token, by its picture's key. Nothing if it has none.
+#[tauri::command(async)]
+fn card_text(table: State<'_, Table>, img: String) -> Result<Option<String>, String> {
+    Ok(builder::text(&world(&table)?.library, &img))
+}
+
 /// A deck to build: one that exists by its id, or a new one (`new:duel:Modern`).
 #[tauri::command(async)]
 fn deck_open(table: State<'_, Table>, id: String) -> Result<Draft, String> {
@@ -2211,6 +2217,7 @@ fn main() {
             search_cards,
             builder_lists,
             card_detail,
+            card_text,
             deck_open,
             deck_check,
             deck_upgrades,

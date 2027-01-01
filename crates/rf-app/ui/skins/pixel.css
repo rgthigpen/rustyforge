@@ -6,12 +6,14 @@ body { background: var(--room); color: var(--ink); font-family: var(--face); }
 .pipglyph { color: var(--pip-ink); }
 .act[disabled] { filter: grayscale(1) brightness(.6); }
 .closeup { background: var(--closeup); }
-.closeup-counters { font-family: var(--face); color: var(--ink); }
+.closeup-counters, .closeup-rules { font-family: var(--face); color: var(--ink); }
+/* the table shows through the veil between its blocks: what is read there lies on a plate */
+.closeup-rules { background: var(--black); box-shadow: 0 0 0 16px var(--black), 0 0 0 20px var(--shade); }
 .closeup-counters .pt { display: inline-block; padding: 0 10px; color: var(--k0); background: var(--pt-paper); }
 .closeup-counters .pt.up { background: var(--pt-up); color: var(--k1); }
 .closeup-counters .pt.down { background: var(--pt-down); color: var(--k1); }
 .closeup-counters .damage { color: var(--k2); }
-.spane::-webkit-scrollbar-thumb { background: var(--thumb); }
+.spane::-webkit-scrollbar-thumb, .oracle::-webkit-scrollbar-thumb { background: var(--thumb); }
 .underlined.on { text-decoration-color: var(--cast-mark); }
 .lm-art { border-color: var(--black); }
 .life { font-family: var(--gothic); }
@@ -575,9 +577,9 @@ body { background: var(--black); color: var(--ink); font-family: var(--face); -w
 /* what is read at length is in a plain face, not a pixel one */
 @font-face { font-family: "Nunito Sans"; src: url(basic/fonts/NunitoSans.ttf) format("truetype"); font-weight: 200 1000; }
 :root { --read: "Nunito Sans", "Avenir Next", Helvetica, sans-serif; }
-.lg-row, .lg-text, .lg-row *, .log-beside, .log-beside *, .dk-rules, .credits-text, .credits-text *, .card .frame, .card .frame *, .card .rules, .resolving-text, .order-rule, .snote, .dk-badnote, .dk-credit { font-family: var(--read) !important; }
+.lg-row, .lg-text, .lg-row *, .log-beside, .log-beside *, .oracle, .oracle-line, .credits-text, .credits-text *, .card .frame, .card .frame *, .card .rules, .resolving-text, .order-rule, .snote, .dk-badnote, .dk-credit { font-family: var(--read) !important; }
 .lg-turn { font-family: var(--gothic) !important; }
-#stage .lg-row, #stage .lg-row *, #stage .log-beside, #stage .log-beside *, #stage .dk-rules, #stage .credits-text *, #stage .resolving-text, #stage .order-rule, #stage .snote { text-shadow: none; -webkit-font-smoothing: antialiased; }
+#stage .lg-row, #stage .lg-row *, #stage .log-beside, #stage .log-beside *, #stage .oracle, #stage .oracle-line, #stage .credits-text *, #stage .resolving-text, #stage .order-rule, #stage .snote { text-shadow: none; -webkit-font-smoothing: antialiased; }
 /* words stay over the arrows (900) that cross them */
 .whose:not(.banner), .stopline, .stack-word, .layer > .word[style*="z-index: 400"], .layer > [style*="z-index: 300"] { z-index: 905 !important; }
 /* an arrow may run under them, and a pack's name over the white of its crimp: a black edge keeps them readable */

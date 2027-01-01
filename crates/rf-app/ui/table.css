@@ -147,11 +147,20 @@ body { --tt: 100ms; }
 /* a card looked at closely: big in the middle over the table, its actions beside it */
 .closeup { position: absolute; inset: 0; }
 /* both on the right of the card (which is 400 wide at 520-920, 170-730 high): what is on it level with its top, what
-   can be done with it level with its bottom, clear of the table's words on the left */
+   can be done with it level with its bottom. Its Oracle text is on the left, as high as the card at most */
+.closeup-rules { left: 60px; top: 170px; width: 424px; max-height: 560px; line-height: 1.3; }
+.closeup-rules.wide { top: 250px; width: 350px; max-height: 480px; }
 .closeup-counters { position: absolute; left: 960px; top: 170px; width: 300px; text-align: left; font-size: 26px; line-height: 1.5; }
 .closeup-acts { position: absolute; left: 960px; bottom: 170px; width: 300px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
 .closeup-acts .act, .closeup-acts .second { position: relative; right: auto; bottom: auto; }
 .closeup-acts .second { height: auto; min-height: 36px; line-height: 1.2; }
+/* the Oracle text of a card (`Table.rules`): a line of its own for each ability, and a rule between two faces */
+.oracle { position: absolute; box-sizing: border-box; text-align: left; overflow: hidden; }
+.oracle-line + .oracle-line { margin-top: .45em; }
+.oracle-face { width: 90px; margin: .7em 0; border-top: 2px solid; opacity: .6; }
+.oracle.long { overflow-y: auto; padding-right: 12px; pointer-events: auto !important; }
+.oracle.long::-webkit-scrollbar { width: 10px; }
+.oracle.long::-webkit-scrollbar-thumb { border-radius: 5px; }
 /* a card that is dragged to the battlefield to play it */
 .card.dragged { position: fixed; pointer-events: none; z-index: 3000; opacity: .9; transition: none; }
 .plane-die { width: 64px; height: 64px; }
