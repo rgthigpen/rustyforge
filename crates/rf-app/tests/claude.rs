@@ -631,6 +631,78 @@ fn every_trouble_lets_the_built_in_ai_step_in_and_claude_goes_on() {
     assert_eq!(stand.calls(), 1);
 }
 
+/// An attack that the rules refuse is declared again, with the reason, twice; then the built-in AI declares.
+#[test]
+fn a_refused_attack_is_declared_again() {
+    let Some(world) = world() else { return };
+    let setting = setting(&world, Kind::Duel, &REAL_NAMES[..2], 22, Vec::new());
+    let stand = Stand::new(9);
+    let mut seat = setting.seat(0, access(stand.clone(), None), false);
+    let (one, two) = (setting.game.player(PlayerId(0)).library[0], setting.game.player(PlayerId(0)).library[1]);
+    let whom = rf_engine::state::Target::Player(PlayerId(1));
+    let d = Decision {
+        question: Question::Attack,
+        choices: vec![Choice::Attack(one, whom), Choice::Attack(two, whom)],
+        min: 0,
+        max: 2,
+        ..may()
+    };
+    let why = rf_engine::decide::Refusal::MayNotAttack(one);
+    assert!(d.allows(&seat.decide(&setting.game, &d)));
+    for k in 2..=3 {
+        assert_eq!(seat.refused(&setting.game, &why), Then::AskAgain);
+        assert!(d.allows(&seat.decide(&setting.game, &d)));
+        assert_eq!(stand.calls(), k);
+        assert!(last_text(stand.requests.lock().unwrap().last().unwrap()).contains("The rules refused"));
+        assert_eq!(setting.note(0), None);
+    }
+    // the built-in AI's turn, whose refusals are its own
+    assert_eq!(seat.refused(&setting.game, &why), Then::AskAgain);
+    assert!(d.allows(&seat.decide(&setting.game, &d)));
+    assert!(setting.note(0).is_some());
+    assert_eq!(seat.refused(&setting.game, &why), Then::Change);
+    assert_eq!(stand.calls(), 3);
+}
+
+// --- a room on the internet ---
+
+/// People and Claude in a room: the people are sent nothing hidden, take answers back, and their check of the host's
+/// record finds the match fine.
+#[test]
+fn a_room_with_claude_is_found_fine() {
+    use support::watchdog::Watchdog;
+    let Some(world) = world() else { return };
+    for (kind, people, seed) in
+        [(Kind::Duel, vec!["Ann"], 1), (Kind::Duel, vec!["Ann"], 2), (Kind::Commander, vec!["Ann", "Bo"], 3)]
+    {
+        let stand = Stand::rough(seed as u64 * 613);
+        let dog = Arc::new(Watchdog::new(&world, vec![true; people.len()]));
+        let cfg = rf_app::online::room::Config {
+            claude: Some(access(stand.clone(), None)),
+            open_lists: seed == 3,
+            ..support::config(kind, people.len(), &[claude::NAME], 1, Some(dog.clone()))
+        };
+        let (reports, _server) = support::play(
+            &world,
+            cfg,
+            &people,
+            seed,
+            |_, o| {
+                o.world = Some(Arc::clone(&world));
+                o.undo_every = Some(9);
+            },
+            |_, _| {},
+        );
+        eprintln!("{kind:?} {seed}: {} requests", stand.calls());
+        assert!(stand.calls() > 0);
+        assert!(dog.bad().is_empty(), "{:#?}", dog.bad());
+        for r in &reports {
+            let c = r.checked.first().unwrap_or_else(|| panic!("{}: {}", r.name, r.ended));
+            assert!(c.fine == 1 && c.wrong.is_empty() && c.unknown == 0, "{kind:?} {seed} {}: {c:?}", r.name);
+        }
+    }
+}
+
 // --- leaving the game while Claude thinks ---
 
 #[test]

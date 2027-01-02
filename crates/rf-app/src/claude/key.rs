@@ -34,10 +34,25 @@ pub fn open(file: &Path) -> Option<Access> {
 
 /// [`open`], with the key tried where `talk` sends it, for the tests.
 pub fn open_with(file: &Path, talk: impl FnOnce(String) -> Https) -> Option<Access> {
-    let kept = read(file)?;
+    if !file.exists() {
+        return None;
+    }
+    // only whoever made the file can want to know, and never the key
+    let refused = |why: &str| eprintln!("{}: {why}", file.display());
+    let Some(kept) = read(file) else {
+        refused("not read: it has to be {\"key\": \"...\"}, and may have \"model\" and \"dollars\"");
+        return None;
+    };
     let talk = talk(kept.key);
-    let models = talk.models(PATIENCE).ok()?;
+    let models = match talk.models(PATIENCE) {
+        Ok(models) => models,
+        Err(trouble) => {
+            refused(trouble.text());
+            return None;
+        }
+    };
     if !models.contains(&kept.model) {
+        refused(&format!("this key has no model {}", kept.model));
         return None;
     }
     Some(Access { talk: Arc::new(talk), model: kept.model, dollars: kept.dollars })
@@ -77,7 +92,8 @@ fn keep_to_the_owner(_file: &std::fs::File) {}
 /// Fields that are not known are passed over. A value that makes no sense spoils the file: a limit that was meant is not
 /// to be dropped.
 fn parse(text: &str) -> Option<Kept> {
-    let json: Value = serde_json::from_str(text).ok()?;
+    // (an editor of Windows may put a mark before the text)
+    let json: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
     let key = json["key"].as_str()?.trim();
     if key.is_empty() || key.len() > MOST_KEY || !key.bytes().all(|b| b.is_ascii_graphic()) {
         return None;
@@ -107,6 +123,7 @@ mod tests {
         assert_eq!((k.key.as_str(), k.model.as_str(), k.dollars), ("abc", MODEL, None));
         let k = parse(r#"{"key": " abc\n", "model": "claude-haiku-5-5", "dollars": 2}"#).unwrap();
         assert_eq!((k.key.as_str(), k.model.as_str(), k.dollars), ("abc", "claude-haiku-5-5", Some(2.0)));
+        assert!(parse("\u{feff}{\"key\": \"abc\"}").is_some());
         for bad in [
             "",
             "[]",

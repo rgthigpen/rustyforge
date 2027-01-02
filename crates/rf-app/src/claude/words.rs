@@ -36,7 +36,8 @@ after you. You see what a player in your seat may see: your own hand, everything
 exile and on the stack, and cards that were shown to you. A creature's size is what it is now. \"3x\" before a \
 permanent means three that are the same. The top of the stack is listed last and resolves first. The mana for what you \
 cast is paid for you from your untapped sources, so you don't choose it. Passing priority lets the top of the stack \
-resolve, or moves the game on.\n\
+resolve, or moves the game on. In your first main phase passing leads to combat, where you are asked separately what \
+attacks, and after combat you have a second main phase. In your second main phase passing ends your turn.\n\
 \n\
 Answering: your answer is JSON. Put the numbers of the choices you take into `picks`, in the order you want if the \
 question asks for an order; for blocks put pairs into `blocks` and leave `picks` empty, otherwise leave `blocks` \
