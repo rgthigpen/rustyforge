@@ -50,10 +50,14 @@ window.Decks = (() => {
     stats: { on: false, seed: 1, drawn: 0, rise: false },
     // the better cards from strictly-better.com, in place of the piles: asked only when the person clicks Upgrade (upgrade.js)
     up: null,
+    // Claude's advice (advice.js): whether its window is up, and what "Undo the advice" gives back
+    advice: false, undo: null,
   };
   // nothing asked yet; a question still on its way is forgotten (`n` goes on)
   const freshUp = () => ({ on: false, state: "idle", answer: null, key: "", shape: "", base: null, pick: null, rows: {}, off: 0, n: (s.up?.n ?? 0) + 1 });
   s.up = freshUp();
+  const adviser = window.Advice.asker((draft) => host.invoke("deck_advice", { draft }), () => s.advice, () => paintAdvice());
+  const dropAdvice = () => { adviser.forget(); s.advice = false; s.undo = null; };
   let host = null;
   let nodes = {};
   // the grid of the results while they are pulled down (`paintGrid`)
@@ -93,6 +97,8 @@ window.Decks = (() => {
     s.cube = null;
     s.busy = true;
     s.status = ""; s.wrote = "";
+    dropAdvice();
+    window.Menus.askClaude();
     window.Menus.state.screen = "decks";
     host.draw();
     if (!s.lists.sets.length) host.invoke("builder_lists").then((l) => { s.lists = l; }).catch(() => {});
@@ -396,6 +402,7 @@ window.Decks = (() => {
     if (s.look) paintLook();
     if (s.adv) paintAdvanced();
     if (s.ask) paintAsk();
+    paintAdvice();
   }
 
   // the search box: clearly a box to search in, with a magnifier and a caret
@@ -814,6 +821,8 @@ window.Decks = (() => {
       window.Cube.paint(L);
       return;
     }
+    // "Undo the advice" is there until the deck is changed in any other way
+    if (s.undo && window.Advice.lines(s.draft) !== s.undo.after) s.undo = null;
     const was = pileCards(L);
     L.replaceChildren();
     const d = s.draft;
@@ -879,7 +888,14 @@ window.Decks = (() => {
     if (dirty()) L.append(billet(v?.readOnly ? "Save a copy" : "Save", bx, by, bw, v?.readOnly ? 36 : 60, save));
     else L.append(el("div", "dk-saved", { left: px(bx - 6), top: px(by + 30), width: px(bw + 6) }, "Saved"));
     L.append(button("Save as…", bx - 6, 768, "underlined dk-saveas", saveAs, { width: px(bw + 6), textAlign: "center" }));
-    if (s.wrote) L.append(el("div", "dk-wrote", { left: px(bx - 6), top: px(804), width: px(bw + 6) }, `Saved to ${s.wrote}`));
+    // only with a key that works; where the deck was saved to then goes under "Try it"
+    const advice = window.Menus.state.claude && !s.lim && window.Advice.offers(d);
+    if (advice) L.append(button(s.undo ? "Undo the advice" : "Give advice on this deck", 1170, 803, "underlined dk-advice", s.undo ? undoAdvice : openAdvice));
+    if (s.wrote) {
+      const w = el("div", "dk-wrote" + (advice ? " low" : ""), { left: px(bx - 6), top: px(advice ? 880 : 804), width: px(bw + 6) }, `Saved to ${s.wrote}`);
+      if (advice) w.title = s.wrote;
+      L.append(w);
+    }
     L.append(button("Try it", bx - 6, 836, "underlined dk-try", tryIt, { width: px(bw + 6), textAlign: "center" }));
     if (cmd) commandZone(L);
     if (upOn) upgradeView(L); else if (apart()) spread(L); else piles(L);
@@ -1478,6 +1494,168 @@ window.Decks = (() => {
     if (cur.n > 1) L.append(button("Swap one", 690, 836 + dy, "underlined dk-up-link", () => swap(1)));
   }
 
+  // ---- Claude's advice: a window over the builder ----------------------------------------------------------------
+
+  function openAdvice() {
+    s.advice = true;
+    s.types = false;
+    adviser.ask(s.draft);
+    paintDeck();
+    paintAdvice();
+  }
+
+  function closeAdvice() {
+    s.advice = false;
+    // a close look that is still on its way does not open over the builder
+    looking += 1;
+    paintAdvice();
+  }
+
+  const picked = (a) => a.answer.changes.map((_, i) => i).filter((i) => !a.off.has(i));
+  const advised = (a, which) => window.Advice.apply(s.draft, a.answer.changes, a.answer.cards, which);
+
+  function takeAdvice() {
+    const a = adviser.now, which = picked(a);
+    if (!which.length) return;
+    const before = JSON.stringify({ main: s.draft.main, side: s.draft.side, commander: s.draft.commander });
+    Object.assign(s.draft, advised(a, which));
+    s.undo = { before, after: window.Advice.lines(s.draft) };
+    closeAdvice();
+    changed();
+  }
+
+  function undoAdvice() {
+    Object.assign(s.draft, JSON.parse(s.undo.before));
+    s.undo = null;
+    changed();
+  }
+
+  // drawn over everything in the builder; while a card is looked at closely from it, it is out of the way
+  function paintAdvice() {
+    nodes.veil?.remove();
+    nodes.veil = null;
+    const under = nodes.layer, stage = under?.parentNode;
+    if (under) under.inert = false;
+    const a = adviser.now;
+    if (!s.advice || !a || s.look || !s.draft || !stage || window.Menus.state.screen !== "decks") return;
+    under.inert = true;
+    const veil = el("div", "overlay veil ad-veil", { zIndex: 2000 }), inner = el("div", "inner");
+    veil.append(inner);
+    veil.setAttribute("role", "dialog");
+    veil.setAttribute("aria-modal", "true");
+    veil.setAttribute("aria-label", "Advice for your deck");
+    const controls = el("div", "layer menus decks ad-controls");
+    const shut = el("button", "close second", { position: "absolute", right: "40px", top: "24px", left: "auto", bottom: "auto", width: "auto" }, "Close");
+    shut.onclick = closeAdvice;
+    inner.append(el("div", "panel-title ad-title", null, "Advice for your deck"), shut);
+    let rows = null;
+    if (a.state === "asking") {
+      const dots = el("div", "thinking ad-dots" + (window.Skin.lines.grid ? " square" : "") + (window.Motion.on() ? "" : " still"));
+      dots.style.setProperty("--at", `-${Date.now() % 1200}ms`);
+      dots.setAttribute("aria-hidden", "true");
+      dots.append(el("i"), el("i"), el("i"));
+      const said = el("div", "word ad-mid", null, "Claude is reading your deck");
+      said.setAttribute("role", "status");
+      inner.append(said, dots);
+    } else if (a.state === "failed") {
+      const said = el("div", "word ad-mid bad", null, a.error);
+      said.setAttribute("role", "alert");
+      inner.append(said);
+      controls.append(button("Try again", 620, 520, "underlined ad-again", () => { adviser.retry(s.draft); paintAdvice(); }));
+    } else {
+      const says = el("div", "ad-says");
+      says.tabIndex = 0;
+      for (const p of a.answer.says) says.append(el("p", "word", null, p));
+      inner.append(says);
+      if (a.answer.changes.length) rows = adviceRows(a, inner, controls);
+    }
+    inner.append(controls);
+    // a click beside what is shown closes it, as on the other windows
+    veil.onclick = (e) => { if (e.target === veil || e.target === inner || e.target === rows) closeAdvice(); };
+    stage.append(veil);
+    nodes.veil = veil;
+    // where it was scrolled to, and stays so when it is drawn again
+    [inner.querySelector(".ad-says"), rows].forEach((box, k) => {
+      if (!box) return;
+      box.scrollTop = a.scroll[k];
+      box.onscroll = () => { a.scroll[k] = box.scrollTop; };
+    });
+  }
+
+  // the changes, each with its box to tick, and what they make of the deck's count
+  function adviceRows(a, inner, controls) {
+    const { changes, cards } = a.answer;
+    const few = changes.length <= 3, size = few ? 104 : 78;
+    inner.append(el("div", "ad-line"));
+    const rows = el("div", "ad-rows");
+    const info = (name) => cards[name] ?? { name, img: `c|${name}|` };
+    const total = el("div", "word ad-total");
+    const to = el("span", "ad-to");
+    total.append(`${window.Advice.count(s.draft)} → `, to, " cards");
+    total.setAttribute("aria-live", "polite");
+    const grid = !!window.Skin.lines.grid;
+    const f = window.Skin.fit("Change the deck", grid ? 30 : 34);
+    f.w += 30;
+    f.h = Math.max(f.h, 60);
+    const go = el("button", "billet", { left: px(1392 - f.w), top: px(842 - f.h / 2), width: px(f.w), height: px(f.h), fontSize: px(grid ? 30 : 34), lineHeight: px(f.h) });
+    go.insertAdjacentHTML("beforeend", window.Skin.billet(f.w, f.h));
+    go.append(el("span", null, null, "Change the deck"));
+    go.onclick = takeAdvice;
+    const tally = () => {
+      const which = picked(a);
+      to.textContent = String(window.Advice.count(advised(a, which)));
+      go.disabled = !which.length;
+      go.classList.toggle("not-yet", !which.length);
+    };
+    changes.forEach((c, i) => {
+      const row = el("div", "ad-row" + (a.off.has(i) ? " off" : ""), { minHeight: px(few ? 184 : 136) });
+      const what = el("label", "ad-what");
+      const box = el("input", "ad-tick");
+      box.type = "checkbox";
+      box.checked = !a.off.has(i);
+      box.onchange = () => {
+        if (box.checked) a.off.delete(i); else a.off.add(i);
+        row.classList.toggle("off", !box.checked);
+        tally();
+      };
+      what.append(box, el("span", "ad-name", null, c.title), el("span", "ad-why", null, c.why));
+      row.append(what, adviceFan(window.Advice.side(c.out), window.Advice.side(c.in), size, info));
+      rows.append(row);
+    });
+    inner.append(rows, total);
+    controls.append(go);
+    tally();
+    return rows;
+  }
+
+  // the cards of one change: what goes out, dimmed, an arrow, what comes in; each different card once
+  function adviceFan(out, come, size, info) {
+    const plan = window.Advice.fan(out.cards.length, come.cards.length, size, 480);
+    const h = Math.round(plan.size * 1.4);
+    const fan = el("div", "ad-fan", { height: px(h + 10) });
+    const group = (side, x0, sign, cls) => {
+      if (!side.cards.length) return;
+      let taken = -99, up = false;
+      side.cards.forEach((c, k) => {
+        const x = x0 + Math.round(k * plan.step);
+        card(fan, info(c.name), plan.size, x, 8, 0, { z: 10 + k, title: c.name, look2: () => lookAt(c.name) }).classList.add(cls);
+        // how many, if more than one, and where if not in the main deck
+        const text = [c.count > 1 ? c.count : "", c.place === "main" ? "" : c.place].filter(Boolean).join(" ");
+        if (!text) return;
+        // two that would lie on each other go one above the other
+        up = x < taken && !up;
+        taken = x + 10 + String(text).length * 10;
+        fan.append(el("div", "ad-n", { left: px(x + 2), top: px(8 + h - (up ? 42 : 22)), zIndex: 100 + k }, String(text)));
+      });
+      const total = sign + side.count;
+      fan.append(el("div", "ad-badge " + cls, { left: px(x0 - 12), top: "0px", width: px(total.length > 2 ? 40 : 32) }, total));
+    };
+    group(out, 0, "−", "ad-out");
+    if (out.cards.length && come.cards.length) fan.insertAdjacentHTML("beforeend", window.Skin.next(`left:${px(plan.arrow)};top:${px(8 + Math.round(plan.size * 0.7) - 14)}`));
+    group(come, plan.in, "+", "ad-in");
+    return fan;
+  }
+
   // ---- save, try, leave ------------------------------------------------------------------------------------------
 
   function save() {
@@ -1521,6 +1699,7 @@ window.Decks = (() => {
   }
 
   function really() {
+    dropAdvice();
     const id = s.draft?.id;
     s.ask = null;
     s.lim = null;
@@ -1584,7 +1763,8 @@ window.Decks = (() => {
       let lit = line ? Copies.on(s.draft, name, line.which, line) : null;
       if (lit && line.nth != null) lit = [lit[line.nth]];
       if (lit?.length === copies.length) lit = null;
-      s.look = { card: c, pick, page: Math.floor(pick / 16), take, copies, lit };
+      // `only`: looked at from the advice, where nothing of the deck is changed
+      s.look = { card: c, pick, page: Math.floor(pick / 16), take, copies, lit, only: s.advice };
       paintLook(where ?? true);
     }).catch((e) => { s.status = String(e); paintPanel(); });
   }
@@ -1595,6 +1775,7 @@ window.Decks = (() => {
     if (nodes.over?.firstChild && window.Motion.on()) fadeAway(window.Motion.copy(nodes.over), 0, 110);
     if (nodes.over) nodes.over.replaceChildren();
     paintResults();
+    paintAdvice();
   }
 
   // `opening`: the look was just asked for, and the card grows from `opening` (where it was, if that is known)
@@ -1644,7 +1825,8 @@ window.Decks = (() => {
       row.append(less, el("div", "dk-step-n" + (n ? " on" : ""), { fontSize: px(size) }, String(n)), more);
       L.append(row);
     };
-    if (building()) limitedStepper(L, c);
+    if (s.look.only) { /* the deck is not changed from the advice */ }
+    else if (building()) limitedStepper(L, c);
     else if (cubing()) stepper("Cube", "main", 548, 84);
     else if (!s.lim) {
       stepper("Deck", "main", 548, 84);
@@ -1662,7 +1844,7 @@ window.Decks = (() => {
     if (!c.playable && !cubing()) L.append(el("div", "dk-badnote", { left: "62px", top: "760px", width: "340px" }, "can't be played yet"));
     if (!s.lim) L.append(el("div", "dk-tag", { left: "454px", top: "24px" }, "printing"));
     // which copies the next printing is for: all of them, or one
-    const many = s.lim || cubing() ? 0 : s.look.copies.length;
+    const many = s.lim || cubing() || s.look.only ? 0 : s.look.copies.length;
     if (many > 1) {
       const row = el("div", "dk-copies", { left: "546px", top: "14px" });
       row.setAttribute("role", "group");
@@ -1692,7 +1874,7 @@ window.Decks = (() => {
         onclick: () => {
           s.look.pick = i;
           const inDeck = [...s.draft.main, ...s.draft.side, ...s.draft.commander].some((l) => l.name === c.name);
-          if (inDeck) choosePrint(c.name, p);
+          if (inDeck && !s.look.only) choosePrint(c.name, p);
           paintLook();
         },
       });
@@ -1720,6 +1902,7 @@ window.Decks = (() => {
       window.Table.fitRules(e, 19);
     }
     L.append(button("Close", 1168, 836, "underlined", closeLook, { width: "268px", textAlign: "center" }));
+    paintAdvice();
   }
 
   // ---- advanced search: a window laid out like Scryfall's that writes the query --------------------------------------
@@ -1865,6 +2048,7 @@ window.Decks = (() => {
   // a dropped file, by the app's drag-and-drop event
   function dropped(paths) {
     if (!s.draft || s.lim || !paths?.length) return;
+    if (s.advice) closeAdvice();
     if (!s.imp || s.imp.tab !== "import") s.imp = { tab: "import", text: "", source: "pasted", read: null, style: "dck", out: "", note: "" };
     host.invoke("read_deck_file", { path: paths[0] }).then((f) => readText(f.text, "from " + f.name)).catch((e) => { s.imp.note = String(e); host.draw(); });
   }
@@ -2105,6 +2289,7 @@ window.Decks = (() => {
   const fresh = (name) => ({ id: null, name, kind: "duel", format: "Any", main: [], side: [], commander: [], meta: [], extra: [], limited: true });
 
   function clearScreen() {
+    dropAdvice();
     Object.assign(s, { look: null, adv: null, imp: null, armed: null, page: 0, mode: {}, ask: null, types: false, by: "mv", q: "", busy: false, status: "", found: null, view: null, cube: null });
     s.stats.on = false;
     grid = null;
@@ -2700,6 +2885,11 @@ window.Decks = (() => {
       if (e.key === "Escape") { s.ask = null; nodes.over?.replaceChildren(); return true; }
       if (e.key === "Enter") { const a = s.ask; s.ask = null; a.go(); return true; }
       return true;
+    }
+    // its boxes and buttons take the other keys themselves
+    if (s.advice && !s.look) {
+      if (e.key === "Escape") { closeAdvice(); return true; }
+      return false;
     }
     if (s.adv) {
       if (e.key === "Escape") { closeAdvanced(); return true; }
