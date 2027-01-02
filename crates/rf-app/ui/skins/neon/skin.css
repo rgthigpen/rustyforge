@@ -690,3 +690,5 @@ button.kind.variant.armed { opacity: 1; color: #ff4fd8; text-decoration: underli
 #stage .layer.srv .billet:not(:disabled):focus-visible { outline: 2px solid var(--gold); outline-offset: 5px; }
 /* and what is chosen already, which shows no other change */
 #stage .layer.srv button:is([aria-pressed="true"], [aria-checked="true"]):focus-visible { outline: 2px solid var(--gold); outline-offset: 5px; }
+/* a deck that is looked through is many small things: the table behind it is all but gone */
+.veil.deck-veil { background: color-mix(in srgb, #000 88%, transparent); }

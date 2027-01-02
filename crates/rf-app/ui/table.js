@@ -1239,7 +1239,7 @@ window.Table = (() => {
   // the deck of player `p` (`{ commander, main }`, each card with its `count`) in piles by mana value; `mine` if it is
   // the deck of whoever looks
   function deckViewer(list, mine, p, picture, close) {
-    const veil = el("div", "overlay veil", { zIndex: 2000 });
+    const veil = el("div", "overlay veil deck-veil", { zIndex: 2000 });
     const inner = el("div", "inner");
     veil.append(inner);
     const ctx = { layer: inner, at: new Map(), lit: new Map(), picture };
