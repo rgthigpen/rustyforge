@@ -820,7 +820,7 @@ mod tests {
         let said = stack(&json!({ "stack": [charm] }), &labels, &scrub);
         assert_eq!(
             said,
-            "The stack, the top last:\n  1. Opponent: the spell Izzet Charm, chosen: \"Draw a card.\" and \"Tap it.\"\n"
+            "The stack, the top last:\n  1. Opponent 1: the spell Izzet Charm, chosen: \"Draw a card.\" and \"Tap it.\"\n"
         );
     }
 
