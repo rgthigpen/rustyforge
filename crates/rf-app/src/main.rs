@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::thread;
 
 use rf_app::builder::{self, Draft};
+use rf_app::claude::advice::{Conversation, Word};
 use rf_app::claude::{self, Access};
 use rf_app::deckio;
 use rf_app::decks::Deck;
@@ -78,6 +79,8 @@ struct Table {
     book: Arc<Mutex<Arc<Book>>>,
     /// The way to Claude, once the key was tried at the start: `None` inside if there is none that works.
     claude: Arc<OnceLock<Option<Arc<Access>>>>,
+    /// What was last said with Claude about a deck in the builder, by the page's number.
+    advice: Mutex<Option<(u64, Conversation)>>,
     /// The decks of the game here by seat, if its decklists are public.
     lists: Mutex<Option<Vec<Deck>>>,
 }
@@ -1994,12 +1997,27 @@ fn deck_upgrade_rows(table: State<'_, Table>, draft: Draft, id: String) -> Resul
     rf_app::upgrade::explain(&world, &draft, &id, &rf_app::upgrade::Client::site())
 }
 
-/// Claude's advice on the deck as it is now. Takes as long as Claude does.
+/// What Claude says to `word` about the deck as it is now. `talk` is the page's number of the conversation, a higher one
+/// for each: a new number begins with Claude's advice, and `word` is what the player wants. Takes as long as Claude does.
 #[tauri::command(async)]
-fn deck_advice(table: State<'_, Table>, draft: Draft) -> Result<Value, String> {
+fn deck_advice(table: State<'_, Table>, draft: Draft, talk: u64, word: Word) -> Result<Value, String> {
     let access = table.claude().ok_or("Claude isn't ready.")?;
     let world = world(&table)?;
-    claude::advice::advise(&world, world.index(), &access, &draft)
+    // taken out for as long as Claude takes, so that nothing waits for it
+    let kept = table.advice.lock().map_err(error)?.take_if(|(n, _)| *n == talk);
+    let (result, now) = match kept {
+        Some((_, mut c)) => (c.go_on(&world, world.index(), &access, &draft, &word), Some(c)),
+        None => match claude::advice::advise(&world, world.index(), &access, &draft, &word.text) {
+            Ok((answer, c)) => (Ok(answer), Some(c)),
+            Err(why) => (Err(why), None),
+        },
+    };
+    let mut place = table.advice.lock().map_err(error)?;
+    // the player may have begun another one
+    if let Some(c) = now.filter(|_| place.as_ref().is_none_or(|(n, _)| *n < talk)) {
+        *place = Some((talk, c));
+    }
+    result
 }
 
 /// Saves the deck into RustyForge's folder; a deck from elsewhere becomes a copy there. Its id, and every deck.
@@ -2223,6 +2241,7 @@ fn main() {
                 saved: Arc::default(),
                 book: Arc::default(),
                 claude: Arc::clone(&claude),
+                advice: Mutex::default(),
                 lists: Mutex::default(),
                 event: Arc::default(),
                 remote: Arc::default(),

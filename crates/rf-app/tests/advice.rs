@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rf_app::builder::Draft;
-use rf_app::claude::advice::{advise, promises};
+use rf_app::claude::advice::{Conversation, Word, advise, promises};
 use rf_app::claude::api::{Talk, Trouble};
 use rf_app::claude::{self, Access};
 use rf_app::decks::Line;
@@ -108,7 +108,7 @@ fn goblins() -> Draft {
 /// Asks, and holds the answer to the promises.
 fn ask(world: &World, draft: &Draft, script: Vec<Result<Value, Trouble>>) -> (Result<Value, String>, Arc<Stand>) {
     let (stand, access) = stand(script);
-    let result = advise(world, world.index(), &access, draft);
+    let result = advise(world, world.index(), &access, draft, "").map(|(answer, _)| answer);
     if let Ok(answer) = &result {
         promises(world, world.index(), draft, answer).unwrap_or_else(|e| panic!("{e}: {answer}"));
     }
@@ -394,4 +394,134 @@ fn pools_and_cubes_get_no_advice() {
         assert!(result.is_err());
         assert_eq!(stand.asked(), 0);
     }
+}
+
+// --- talking on ---
+
+/// A conversation that has begun: the Burn deck, and Shock for Skewer the Critics on the screen.
+fn begun(w: &World, wish: &str, script: Vec<Result<Value, Trouble>>) -> (Conversation, Arc<Stand>, Access) {
+    let swap = change(&[("Shock", 4, "main")], &[("Skewer the Critics", 4, "main")]);
+    let (stand, access) = stand([vec![first(vec![swap]), keep()], script].concat());
+    let (_, talk) = advise(w, w.index(), &access, &burn(), wish).unwrap();
+    (talk, stand, access)
+}
+
+fn word(text: &str, left: &[usize], off: &[usize]) -> Word {
+    Word { text: text.to_owned(), left: left.to_vec(), off: off.to_vec() }
+}
+
+/// That every request has all of the one before it, word for word, and only adds to it.
+fn only_grows(stand: &Stand) {
+    let bare = |m: &Value| {
+        let mut m = m.clone();
+        for block in m["content"].as_array_mut().unwrap() {
+            block.as_object_mut().unwrap().remove("cache_control");
+        }
+        m
+    };
+    let requests = stand.requests.lock().unwrap();
+    for two in requests.windows(2) {
+        let [a, b] = [&two[0], &two[1]].map(|r| r["messages"].as_array().unwrap().iter().map(bare).collect::<Vec<_>>());
+        assert!(b.starts_with(&a), "{a:?}\n{b:?}");
+        let roles: Vec<&str> = b.iter().map(|m| m["role"].as_str().unwrap()).collect();
+        assert!(roles.chunks(2).all(|r| r[0] == "user" && r.get(1).is_none_or(|a| *a == "assistant")), "{roles:?}");
+    }
+}
+
+#[test]
+fn what_is_wanted_goes_with_the_first_question() {
+    let Some(w) = support::world() else { return };
+    let (_, stand, _) = begun(&w, "  More creatures, please. ", Vec::new());
+    assert!(stand.told(0).ends_with("in their words:\nMore creatures, please.\n"), "{}", stand.told(0));
+    let (_, stand, _) = begun(&w, "  ", Vec::new());
+    assert!(!stand.told(0).contains("in their words"), "{}", stand.told(0));
+}
+
+#[test]
+fn a_reply_leaves_the_changes_or_makes_new_ones() {
+    let Some(w) = support::world() else { return };
+    let other = change(&[("Lava Spike", 4, "main")], &[("Boros Charm", 4, "main")]);
+    let back = change(&[("Shock", 4, "main")], &[("Skewer the Critics", 4, "main")]);
+    let script = vec![
+        said(true, &["Because it costs less."], Vec::new()),
+        said(false, &["Then the Charm."], vec![other]),
+        keep(),
+        said(false, &["Back to Skewer."], vec![back]),
+    ];
+    let (mut talk, stand, access) = begun(&w, "", script);
+    let reply = talk.go_on(&w, w.index(), &access, &burn(), &word("Why Skewer?", &[0], &[])).unwrap();
+    assert_eq!(reply, json!({ "says": ["Because it costs less."], "changes": [], "cards": {}, "kept": true }));
+    let told = stand.told(2);
+    assert!(told.contains("1. Better cards. Out: 4 Shock (main). In: 4 Skewer the Critics (main).\n"), "{told}");
+    assert!(told.contains("The owner writes:\nWhy Skewer?\n") && !told.contains("took its tick off"), "{told}");
+    assert!(!told.contains("has changed the deck"), "{told}");
+
+    let reply = talk.go_on(&w, w.index(), &access, &burn(), &word("I don't like it.", &[0], &[0])).unwrap();
+    promises(&w, w.index(), &burn(), &reply).unwrap();
+    assert_eq!((&reply["says"], total(&reply, "in")), (&json!(["Then the Charm."]), of(&[("Boros Charm", 4)])));
+    assert!(reply.get("kept").is_none());
+    assert!(stand.told(3).contains("(main). The owner took its tick off"), "{}", stand.told(3));
+    assert!(stand.told(4).contains("Boros Charm {R}{W}"), "{}", stand.told(4));
+
+    // what Claude knows already, with nothing wrong, is not looked at twice
+    let reply = talk.go_on(&w, w.index(), &access, &burn(), &word("Skewer after all.", &[0], &[])).unwrap();
+    assert_eq!(total(&reply, "in"), of(&[("Skewer the Critics", 4)]));
+    assert!(stand.told(5).contains("In: 4 Boros Charm (main)"), "{}", stand.told(5));
+    assert_eq!(stand.asked(), 6);
+    only_grows(&stand);
+}
+
+#[test]
+fn a_changed_deck_is_told_anew_and_the_answer_fits_it() {
+    let Some(w) = support::world() else { return };
+    let mut now = burn();
+    now.main[2] = Line::new(4, "Skewer the Critics");
+    let gone = change(&[("Shock", 4, "main")], &[("Boros Charm", 4, "main")]);
+    let fits = change(&[("Lava Spike", 4, "main")], &[("Boros Charm", 4, "main")]);
+    let script =
+        vec![said(false, &["No."], vec![gone]), said(false, &["Yes."], vec![fits]), said(true, &["Fine."], vec![])];
+    let (mut talk, stand, access) = begun(&w, "", script);
+    let reply = talk.go_on(&w, w.index(), &access, &now, &word("And now?", &[], &[])).unwrap();
+    promises(&w, w.index(), &now, &reply).unwrap();
+    assert_eq!(total(&reply, "out"), of(&[("Lava Spike", 4)]));
+    let told = stand.told(2);
+    assert!(told.contains("This is the deck now:") && told.contains("\n4 Skewer the Critics\n"), "{told}");
+    assert!(told.contains("There are no changes on the owner's screen now."), "{told}");
+    assert!(!told.contains("Lightning Bolt {R}"), "its rules were told: {told}");
+    assert!(stand.told(3).contains("only 0 Shock"), "{}", stand.told(3));
+    // only the printings and the order are others: the same deck
+    now.main.reverse();
+    talk.go_on(&w, w.index(), &access, &now, &word("Good?", &[0], &[])).unwrap();
+    assert!(!stand.told(4).contains("deck now"), "{}", stand.told(4));
+    only_grows(&stand);
+}
+
+#[test]
+fn a_reply_that_fails_leaves_the_conversation_as_it_was() {
+    let Some(w) = support::world() else { return };
+    let unfit = change(&[("Shock", 4, "main")], &[("Black Lotus", 4, "main")]);
+    let script = vec![
+        Err(Trouble::Credit),
+        Ok(message("end_turn", "what?")),
+        said(true, &[], Vec::new()),
+        said(false, &["Lotus."], vec![unfit.clone()]),
+        said(false, &["Lotus!"], vec![unfit]),
+        said(true, &["Here I am."], Vec::new()),
+    ];
+    let (mut talk, stand, access) = begun(&w, "", script);
+    for why in [
+        "There is no credit left for Claude.",
+        "Claude's answer couldn't be read.",
+        "Claude's answer couldn't be read.",
+        "Claude's advice didn't fit this deck.",
+    ] {
+        let failed = talk.go_on(&w, w.index(), &access, &burn(), &word("Hello?", &[0], &[]));
+        assert_eq!(failed.unwrap_err(), why);
+    }
+    let reply = talk.go_on(&w, w.index(), &access, &burn(), &word("Hello?", &[0], &[])).unwrap();
+    assert_eq!(reply["says"], json!(["Here I am."]));
+    let requests = stand.requests.lock().unwrap();
+    let all: Vec<usize> = requests.iter().map(|r| r["messages"].as_array().unwrap().len()).collect();
+    assert_eq!(all, [1, 3, 5, 5, 5, 5, 7, 5]);
+    assert_eq!(requests[2], requests[7]);
 }
