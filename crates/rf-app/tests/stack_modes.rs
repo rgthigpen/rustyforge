@@ -21,11 +21,16 @@ struct Chooser {
 }
 
 impl Agent for Chooser {
-    fn decide(&mut self, game: &Game, d: &Decision) -> Vec<usize> {
+    // also called when there is nothing to do but pass, which nobody is asked about
+    fn has_priority(&mut self, game: &Game, _: PlayerId, _: &[Choice]) -> bool {
         if !game.stack.is_empty() {
             let mut seen = self.seen.lock().unwrap();
             seen.extend((0..2).map(|p| (p, view::board(game, PlayerId(p), None)["stack"][0].clone())));
         }
+        false
+    }
+
+    fn decide(&mut self, game: &Game, d: &Decision) -> Vec<usize> {
         match d.question {
             Question::Priority if game.stack.is_empty() => {
                 let cast = d.choices.iter().position(|c| matches!(c, Choice::Cast(_)));
@@ -47,7 +52,7 @@ fn modes(world: &World, card: &str, spell: bool, wanted: &'static [&'static str]
     let decks = ["Ann", "Ben"].map(|n| (n.to_owned(), vec![rules("Forest"); 20])).to_vec();
     let mut game = Game::new(world.library.clone(), decks, 3, true);
     (game.turn, game.phase, game.active) = (4, Phase::Upkeep, PlayerId(0));
-    for land in ["Plains", "Island", "Swamp", "Mountain", "Forest", "Plains", "Island"] {
+    for land in ["Plains", "Island", "Swamp", "Mountain", "Forest", "Island", "Island"] {
         game.place(rules(land), PlayerId(0), Zone::Battlefield);
     }
     for creature in ["Hill Giant", "Grizzly Bears"] {
