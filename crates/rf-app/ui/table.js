@@ -686,7 +686,7 @@ window.Table = (() => {
     // beside the picture; without one it follows the name
     const pictured = !!window.Avatar.of(p.name);
     const who = el(ctx.onPlayer?.(p.id) ? "button" : "div", null, { position: "absolute", left: px(x0 + 26), top: px(ny), color: fg, zIndex: 300 });
-    const named = el("span", "word", { position: "static", display: "block", font: "600 25px/1 var(--face)" }, p.name);
+    const named = el("span", "word", { position: "static", display: "block", width: "max-content", font: "600 25px/1 var(--face)" }, p.name);
     if (ctx.thinking === p.id && !pictured) named.append(dots("after"));
     who.append(named);
     const line = el("span", null, { display: "flex", alignItems: "baseline", gap: "5px" });
@@ -931,7 +931,6 @@ window.Table = (() => {
     }
   }
 
-  // a stud: a hole in the steel, or a drop of molten metal in it where play stops
   // three dots that pulse one after the other, while Claude thinks for a seat. They keep their time over drawings
   function dots(beside) {
     const e = el("span", "thinking" + (window.Skin.lines.grid ? " square" : "") + (window.Motion?.on() === false ? " still" : "") + (beside ? " " + beside : ""));
@@ -966,6 +965,7 @@ window.Table = (() => {
     document.fonts?.load(`${s.fontWeight} 30px ${s.fontFamily}`, w.textContent).then(run, () => {});
   }
 
+  // a stud: a hole in the steel, or a drop of molten metal in it where play stops
   function stud(on, d) {
     return el("span", "stud" + (on ? " on" : ""), { width: px(d), height: px(d) });
   }
