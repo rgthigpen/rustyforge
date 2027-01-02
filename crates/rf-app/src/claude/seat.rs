@@ -9,9 +9,9 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use rf_ai::fight::{Fighter, can_destroy};
@@ -70,6 +70,8 @@ pub struct Wiring {
     /// The game is to end at once.
     pub stop: Arc<AtomicBool>,
     pub arts: Arts,
+    /// What this game cost so far, in dollars: one sum for all of its seats.
+    pub spent: Arc<Mutex<f64>>,
     /// The built-in AI, for what Claude is not asked and can't answer.
     pub helper: Box<dyn Agent>,
 }
@@ -157,8 +159,6 @@ pub struct ClaudeSeat {
     helper_plays: bool,
     /// Why the key or the account does not work, and how many decisions were passed over since.
     broken: Option<(&'static str, u32)>,
-    /// What this game cost so far, in dollars.
-    spent: f64,
     generation: u32,
 }
 
@@ -280,7 +280,6 @@ impl ClaudeSeat {
             give_way: false,
             helper_plays: false,
             broken: None,
-            spent: 0.0,
             generation,
         }
     }
@@ -314,7 +313,7 @@ impl ClaudeSeat {
     }
 
     fn over_limit(&self) -> bool {
-        self.w.access.dollars.is_some_and(|limit| self.spent >= limit)
+        self.w.access.dollars.is_some_and(|limit| *self.w.spent.lock().unwrap_or_else(PoisonError::into_inner) >= limit)
     }
 
     /// What to do with priority without asking, if that is so: the number of "Pass".
@@ -632,7 +631,8 @@ impl ClaudeSeat {
         loop {
             let message = self.wait(game, &flight)?;
             self.broken = None;
-            self.spent += words::cost(&self.w.access.model, &message["usage"]);
+            *self.w.spent.lock().unwrap_or_else(PoisonError::into_inner) +=
+                words::cost(&self.w.access.model, &message["usage"]);
             let answer = words::read(&message).map_err(Miss::Failed)?;
             // as it came, thinking and all
             built.chat.messages.push(json!({ "role": "assistant", "content": message["content"] }));

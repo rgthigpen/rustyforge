@@ -435,6 +435,7 @@ struct Setting {
     table: Arc<Table>,
     undo: Arc<Undo>,
     arts: rf_app::view::Arts,
+    spent: Arc<Mutex<f64>>,
     stop: Arc<AtomicBool>,
 }
 
@@ -455,7 +456,7 @@ fn setting(world: &World, kind: Kind, names: &[&str], seed: i64, persons: Vec<Op
     let persons = if persons.is_empty() { names.iter().map(|_| None).collect() } else { persons };
     let table = Arc::new(Table::local(seats, persons, &arts));
     table.seats_claude();
-    Setting { game, players, table, undo: Arc::default(), arts, stop: Arc::default() }
+    Setting { game, players, table, undo: Arc::default(), arts, spent: Arc::default(), stop: Arc::default() }
 }
 
 impl Setting {
@@ -469,6 +470,7 @@ impl Setting {
             undo: Arc::clone(&self.undo),
             stop: Arc::clone(&self.stop),
             arts: Arc::clone(&self.arts),
+            spent: Arc::clone(&self.spent),
             helper: Box::new(Simple::default()),
         })
     }
@@ -628,6 +630,12 @@ fn every_trouble_lets_the_built_in_ai_step_in_and_claude_goes_on() {
     for _ in 0..3 {
         assert_eq!(seat.ask().as_deref(), Some("The limit for this game is reached."));
     }
+    assert_eq!(stand.calls(), 1);
+    // which all seats of the game have together
+    let mut other = setting.seat(1, access(stand.clone(), Some(1.0)), false);
+    let d = Decision { player: PlayerId(1), ..may() };
+    assert!(d.allows(&other.decide(&setting.game, &d)));
+    assert_eq!(setting.note(1).as_deref(), Some("The limit for this game is reached."));
     assert_eq!(stand.calls(), 1);
 }
 

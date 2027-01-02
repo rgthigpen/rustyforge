@@ -235,6 +235,7 @@ pub fn play_recorded(
     });
     let people: Vec<bool> = entries.iter().map(|e| matches!(e.who, Who::Person(_))).collect();
     let mut agents: Vec<Box<dyn Agent>> = Vec::new();
+    let spent = Arc::default();
     for (i, e) in entries.into_iter().enumerate() {
         let me = PlayerId(i as u8);
         agents.push(match e.who {
@@ -267,6 +268,7 @@ pub fn play_recorded(
                         undo: Arc::clone(&undo),
                         stop: Arc::clone(&stop),
                         arts: Arc::clone(&arts),
+                        spent: Arc::clone(&spent),
                         helper: inner,
                     })));
                     continue;

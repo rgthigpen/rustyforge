@@ -27,7 +27,7 @@ pub const MODEL: &str = "claude-sonnet-5-6";
 pub struct Access {
     pub talk: Arc<dyn Talk>,
     pub model: String,
-    /// The most that one game may cost, in dollars, if there is a limit.
+    /// The most that one game may cost, in dollars, if there is a limit: all of its seats together.
     pub dollars: Option<f64>,
 }
 
