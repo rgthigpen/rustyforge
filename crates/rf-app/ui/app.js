@@ -259,6 +259,7 @@
         return () => {
           if (window.Mana.lines(list).length === 1) return reply([list[0].i]);
           ui.ways = ui.ways === id ? null : id;
+          ui.zone = null;
           draw();
         };
       };
@@ -1046,12 +1047,15 @@
       hover(b, c.card);
       return b;
     };
-    // the table is how to act: a choice that is a card or a player drawn there gets no word of its own
+    // the table is how to act: a choice that is a card or a player drawn there gets no word of its own, nor does one in
+    // a pile there, which is lit for it and opens
+    const piled = new Set([...stage.querySelectorAll(".zone-top")].flatMap((e) => e.pile));
     const ACTS = ["play", "cast", "activate", "special", "mana"];
     const clickable = (c) =>
       c.player != null || c.item != null ||
       // the planar die is a button of its own, drawn next to the plane (the dice of the others are not offered words)
       (c.card != null && ACTS.includes(c.kind) && !!ui.board?.planes?.dice?.includes(c.card)) ||
+      (a.priority && ACTS.includes(c.kind) && piled.has(c.card)) ||
       (c.card != null && (a.priority ? ACTS.includes(c.kind) : c.kind === "card") && !!stage.querySelector(`.card[data-id="${c.card}"]`));
     if (t?.confirm) {
       // what it is, and do it or not: what it taps and triggers is marked on the table
@@ -1367,7 +1371,7 @@
     let w = e?.offsetWidth || 90, h = e?.offsetHeight || 126;
     // a tapped card lies on its side
     if (Math.abs(parseFloat(e?.style.transform.match(/rotate\(([-\d.]+)deg/)?.[1] ?? 0)) > 45) [w, h] = [h, w];
-    return { x: at[0], y: at[1], w, h };
+    return { x: at[0], y: at[1], w, h, pile: !!e?.classList.contains("zone-top") };
   }
 
   // what is written where a menu may go, as rectangles of the table: the steps, the words beside the stack, and the
@@ -1400,7 +1404,7 @@
     const board = ui.play?.board ?? ui.board;
     const corner = ui.menuLines > 0 && ctx.resolving?.id === box.of;
     const stacked = [...(board?.stack ?? []).map((it) => it.card), board?.resolving?.card, ui.play?.ghost?.card].some((c) => c?.id === box.of);
-    let card = (corner ? { ...ctx.resolving, w: 150, h: 210 } : null) ?? (mine.has(box.of) || stacked ? cardRect(box.of, ctx) : null) ?? ui.lastAt.get(box.of);
+    let card = (corner ? { ...ctx.resolving, w: 150, h: 210 } : null) ?? (mine.has(box.of) || stacked || ui.ways === box.of ? cardRect(box.of, ctx) : null) ?? ui.lastAt.get(box.of);
     if (!card) {
       card = { x: 720, y: 450, w: 0, h: 0 };
       const name = window.Table.cardsOf(ui.board ?? { players: [] }).get(box.of)?.name ?? ui.ask?.source?.name;

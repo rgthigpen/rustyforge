@@ -263,7 +263,8 @@ window.Table = (() => {
     e.title = [c.name, ...(c.says ?? []), ...(c.work ?? []), ...(ctx.tips?.get(c.id) ?? [])].filter(Boolean).join("\n");
     // drawn again in another size, for what has to be read (raise.js)
     if (c.effect) e.drawn = (wide) => face(c, wide, ctx.picture);
-    const act = c.id != null && !o.still ? ctx.onCard?.(c.id) : null;
+    // (the top of a pile stands for the pile: a click opens it, and the card is chosen there)
+    const act = c.id != null && !o.still && !o.pile ? ctx.onCard?.(c.id) : null;
     if (act) {
       e.classList.add("can");
       e.onclick = (ev) => { ev.stopPropagation(); act(c.id, ev, c); };
@@ -556,11 +557,13 @@ window.Table = (() => {
 
   // a pile in a zone: its top card, if any, and how many there are
   function zonePile(ctx, cards, x, y, size, label, open, pid, small) {
-    // what may be cast from there lies on top, else the newest
-    const last = cards.find((c) => ctx.lit.get(c.id) === "usable") ?? cards[cards.length - 1];
+    // what is being used from there lies on top, else what may be, else the newest: a pile with something to do is lit
+    const first = (look) => cards.find((c) => ctx.lit.get(c.id) === look);
+    const last = first("target") ?? first("usable") ?? cards[cards.length - 1];
     if (last) {
-      const e = card(last, size, { x, y, turn: (cards.length * 7) % 9 - 4, z: 55, onclick: open }, ctx);
-      e.classList.add("zone-top");
+      const e = card(last, size, { x, y, turn: (cards.length * 7) % 9 - 4, z: 55, pile: true, onclick: open }, ctx);
+      e.classList.add("zone-top", "can");
+      e.pile = cards.map((c) => c.id);
     }
     if (small) {
       // small: the name under the pile and the count on its corner

@@ -55,6 +55,8 @@ for (const card of [{ x: 300, y: 500, w: 90, h: 126 }, { x: 1400, y: 640, w: 90,
 // the menu keeps off what is written beside its card, on the other side if need be
 const words = { left: 910, top: 380, w: 320, h: 190 };
 const beside = { x: 850, y: 500, w: 90, h: 126 };
+// over a small pile beside the hand it lies right on it, clear of the life total
+assert.deepStrictEqual(place({ x: 123, y: 788, w: 46, h: 64, pile: true }, { w: 68, h: 86 }), { left: 89, top: 662 });
 const at = place(beside, menu, [words]);
 assert.ok(at.left + menu.w <= beside.x - beside.w / 2, JSON.stringify(at));
 // with no side free it goes over the card
