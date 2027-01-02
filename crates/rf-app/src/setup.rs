@@ -119,6 +119,8 @@ pub struct Setup {
     pub planechase: bool,
     /// With Planechase: one planar deck for the whole table.
     pub communal: bool,
+    /// Everybody may look up every deck. It counts only while Claude sits at the table (`claude::NAME`).
+    pub open_lists: bool,
     pub you: Seat,
     /// The opponents' seats, across the table: one, or three for the games with more players.
     pub seats: Vec<Seat>,
@@ -135,6 +137,7 @@ impl Default for Setup {
             games: 1,
             planechase: false,
             communal: false,
+            open_lists: false,
             you: seat("", "random:colors"),
             seats: NAMES.iter().map(|n| seat(n, "random:colors")).collect(),
         }

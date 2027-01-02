@@ -17,7 +17,7 @@ use crate::seat::Reply;
 use crate::setup::{Settings, StopSet};
 
 /// The version of these messages.
-pub const PROTOCOL: u32 = 12;
+pub const PROTOCOL: u32 = 13;
 
 /// A client may send this many messages that are not understood or not allowed; the next one drops it.
 pub const MOST_BAD: u32 = 36;
@@ -76,6 +76,9 @@ pub enum ToHost {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         of: Option<u32>,
     },
+    /// Asks for the deck of the player in seat `seat` of the game. Answered with `ToClient::List` only at a table whose
+    /// decklists are public (`RoomView::open_lists`) while the person's match is played, and at most as often as `Log`.
+    List { seat: usize },
     /// The hash of this person's number for the shuffle of deal `deal`, in hex: the answer to `ToClient::Deal`, by itself.
     Seal { deal: u32, seal: String },
     /// The number: the answer to `ToClient::Seals`, by itself.
@@ -113,6 +116,8 @@ pub enum ToClient {
     Watch { watch: Value },
     /// Entries of the game's log, as the person reads them: `from`, `total` and `entries`.
     Log { log: Value },
+    /// The deck of the player in seat `seat` of the game, asked for with `ToHost::List` (`builder::list`).
+    List { seat: usize, list: Value },
     /// Who is away now, by seat in the game, for somebody who is asked and so is not sent a `Watch`.
     Absent { away: Vec<usize> },
     /// Somebody asks to take an answer back, by name; `None` when the asking is over. Answered with `Vote`.
@@ -290,6 +295,9 @@ pub struct RoomView {
     /// With Planechase: one planar deck for the table.
     #[serde(default)]
     pub communal: bool,
+    /// Everybody may look up every deck: only ever true while Claude sits at the table.
+    #[serde(default)]
+    pub open_lists: bool,
     /// Games in the match, and how many are played; wins by seat.
     pub games: u32,
     pub played: u32,

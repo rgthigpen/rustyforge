@@ -41,6 +41,8 @@ pub enum Event {
     Over(Value),
     /// Entries of the game's log: `from`, `total` and `entries`.
     Log(Value),
+    /// A deck that was asked for (`ToHost::List`): `seat` and `list`.
+    List(Value),
     Verdict {
         ok: bool,
         short: Option<String>,
@@ -187,6 +189,11 @@ impl Client {
         self.send(&ToHost::Log { from, of: None })
     }
 
+    /// Asks for the deck of the player in this seat of the game; the answer comes as `Event::List`.
+    pub fn list(&self, seat: usize) -> bool {
+        self.send(&ToHost::List { seat })
+    }
+
     /// The same for the match of this number, which this person watches or watched.
     pub fn watched_log(&self, id: u32, from: u32) -> bool {
         self.send(&ToHost::Log { from, of: Some(id) })
@@ -317,6 +324,7 @@ impl Reader {
                         ToClient::Undo { by } => Event::Undo(by),
                         ToClient::Over { over } => Event::Over(over),
                         ToClient::Log { log } => Event::Log(log),
+                        ToClient::List { seat, list } => Event::List(serde_json::json!({ "seat": seat, "list": list })),
                         ToClient::Verdict { ok, short, long } => Event::Verdict { ok, short, long },
                         ToClient::Yours { brought, now } => Event::Yours { brought, now },
                         ToClient::Gone { why } => Event::Gone(why),

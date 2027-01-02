@@ -441,7 +441,7 @@ fn hash_ask(ask: &Value) -> Hash {
     if let Some(a) = ask.as_object_mut() {
         for key in [
             "q", "n", "at", "stops", "refusal", "refused", "undo", "away", "picked", "planned", "declared", "trying",
-            "board", "claude",
+            "board", "claude", "lists",
         ] {
             a.remove(key);
         }

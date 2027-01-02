@@ -59,6 +59,9 @@ async function catalogNow() {
   if (params.get("picks")) c.setup.you.planes = { from: "picked", picked: planeNames.slice(0, +params.get("picks")) };
   if (params.has("walks") || params.has("deckplanes")) c.setup.you.deck = c.decks[0].id;
   if (params.get("avatar")) c.settings.avatar = params.get("avatar");
+  // ?claude: the key for Claude works, and Claude has the first and third seat; ?publiclists: decklists are public
+  if (params.has("claude")) for (const i of [0, 2]) if (c.setup.seats[i]) c.setup.seats[i].ai = "Claude";
+  if (params.has("publiclists")) c.setup.open_lists = true;
   return c;
 }
 window.__TAURI__ = {
@@ -82,6 +85,12 @@ window.__TAURI__ = {
       if (cmd === "problems") {
         const format = args.kind === "duel" || args.kind === "ffa" ? args.format : "Any";
         return fetch(`menus/problems-${args.kind}-${format}.json`).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+      }
+      if (cmd === "claude_ready") return params.has("claude");
+      // a deck to look through (with ?publiclists at the table): the Commander deck that the builder's fixtures have
+      if (cmd === "decklist") {
+        const d = (await fetch("decks/check.json").then((r) => r.json())).commander;
+        return { seat: args.seat, list: { commander: d.commander, main: d.main } };
       }
       if (cmd === "game_log") {
         const a = await shot;
@@ -158,7 +167,12 @@ window.__TAURI__ = {
         // ?menu: the menus, with no game being played
         if (params.has("menu")) return null;
         const a = await shot;
-        return "question" in a ? a : { ...a, question: "", priority: false, choices: [], min: 0, max: 0 };
+        const told = "question" in a ? a : { ...a, question: "", priority: false, choices: [], min: 0, max: 0 };
+        // ?thinking=1: Claude thinks for that seat; ?steppedin=1: the built-in AI decided for it; ?publiclists
+        const seat = (name) => (params.get(name) == null ? null : +params.get(name));
+        const note = seat("steppedin");
+        const claude = { thinking: seat("thinking"), steppedIn: note == null ? [] : [[note, "Claude took too long."]] };
+        return { ...told, claude, ...(params.has("publiclists") ? { lists: true } : {}) };
       }
       return null;
     },
@@ -174,6 +188,7 @@ window.__TAURI__ = {
 <script src="../ui/settings.js"></script>
 <script src="../ui/update.js"></script>
 <script src="../ui/online.js"></script>
+<script src="../ui/lists.js"></script>
 <script src="../ui/planes.js"></script>
 <script src="../ui/tour.js"></script>
 <script src="../ui/servers.js"></script>

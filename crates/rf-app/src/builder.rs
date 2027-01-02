@@ -434,6 +434,34 @@ pub fn text(library: &rf_engine::Library, img: &str) -> Option<String> {
     (!faces.is_empty()).then(|| faces.join("\n//\n"))
 }
 
+/// A deck as the players may look it up when decklists are public: its commanders and main deck, one entry for each
+/// name with how many there are (`count`). The sideboard is nobody else's.
+pub fn list(world: &World, deck: &Deck) -> Value {
+    let ix = world.index();
+    let cards = |lines: &[Line]| -> Vec<Value> {
+        let mut out: Vec<(String, Value, usize)> = Vec::new();
+        for l in lines {
+            let name = l.name.to_lowercase();
+            if let Some(had) = out.iter_mut().find(|(n, _, _)| *n == name) {
+                had.2 += l.count;
+                continue;
+            }
+            let card = match ix.get(&l.name) {
+                Some(it) => ix.card_json(it, printing(ix, l)),
+                None => json!({ "name": l.name, "img": format!("c|{}|", l.name), "types": "", "colors": "", "mv": 0 }),
+            };
+            out.push((name, card, l.count));
+        }
+        out.into_iter()
+            .map(|(_, mut card, n)| {
+                card["count"] = json!(n);
+                card
+            })
+            .collect()
+    };
+    json!({ "commander": cards(&deck.commander), "main": cards(&deck.main) })
+}
+
 /// A file name for a deck name, in RustyForge's folder, that no other deck has.
 fn file_for(dir: &Path, name: &str) -> String {
     let base: String =

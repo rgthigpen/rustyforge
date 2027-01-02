@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::thread;
 
 use rf_app::builder::{self, Draft};
+use rf_app::claude::{self, Access};
 use rf_app::deckio;
 use rf_app::decks::Deck;
 use rf_app::formats::Kind;
@@ -75,6 +76,17 @@ struct Table {
     yours: Arc<Yours>,
     /// What the player at this window was told of the log of the game here, which stays until the next game begins.
     book: Arc<Mutex<Arc<Book>>>,
+    /// The way to Claude, once the key was tried at the start: `None` inside if there is none that works.
+    claude: Arc<OnceLock<Option<Arc<Access>>>>,
+    /// The decks of the game here by seat, if its decklists are public.
+    lists: Mutex<Option<Vec<Deck>>>,
+}
+
+impl Table {
+    /// The way to Claude, if its key works.
+    fn claude(&self) -> Option<Arc<Access>> {
+        self.claude.get().cloned().flatten()
+    }
 }
 
 /// The window as a person's line: questions and the end of the game go to the page, and the last of them is kept for a
@@ -151,8 +163,10 @@ struct Match {
     brought: Deck,
     /// A game is over, and the next one has not begun.
     between: bool,
-    /// Which computer player sits in each seat after the window's, `Default` or `Simple`.
+    /// Which computer player sits in each seat after the window's: `Default`, `Simple` or `claude::NAME`.
     ais: Vec<String>,
+    /// The setup says that the decklists are public; it counts only if Claude plays.
+    open_lists: bool,
     games: u32,
     played: u32,
     /// Games won, by seat; the window's player first.
@@ -387,6 +401,7 @@ fn start(app: AppHandle, table: State<'_, Table>, setup: Setup, seed: Option<i64
         brought,
         between: false,
         ais,
+        open_lists: setup.open_lists,
         games,
         played: 0,
         wins,
@@ -415,12 +430,16 @@ fn next_game(app: AppHandle, table: State<'_, Table>) -> Result<(), String> {
 
 /// Plays the next game of the match in its own thread.
 fn play_next(app: &AppHandle, table: &Table, world: &Arc<World>) -> Result<(), String> {
-    let (kind, planechase, players, ais, seed) = {
+    let (kind, planechase, players, ais, seed, claude, open_lists) = {
         let mut m = table.matchup.lock().map_err(error)?;
         let m = m.as_mut().ok_or("No match")?;
         m.between = false;
-        (m.kind, m.planechase, m.players.clone(), m.ais.clone(), m.seed + i64::from(m.played))
+        // Claude plays no match of an event
+        let claude = table.claude().filter(|_| m.link.is_none() && !m.pod && m.ais.iter().any(|a| a == claude::NAME));
+        let open = m.open_lists && claude.is_some();
+        (m.kind, m.planechase, m.players.clone(), m.ais.clone(), m.seed + i64::from(m.played), claude, open)
     };
+    *table.lists.lock().map_err(error)? = open_lists.then(|| players.iter().map(|(_, d)| d.clone()).collect());
     let opponents = players.len() - 1;
     if let Ok(mut asked) = table.asked.lock() {
         *asked = None;
@@ -475,8 +494,8 @@ fn play_next(app: &AppHandle, table: &Table, world: &Arc<World>) -> Result<(), S
                 key: None,
                 mulligan: None,
                 puzzle: None,
-                claude: None,
-                open_lists: false,
+                claude,
+                open_lists,
             };
             let finished = match runner::play(&world, plan) {
                 Ok(Some(f)) => f,
@@ -811,6 +830,25 @@ fn game_log(table: State<'_, Table>, from: u32) -> Result<Option<Value>, String>
     Ok(Some(book.chunk(from as usize)))
 }
 
+/// The deck of the player in this seat of the game, to look through, if the decklists are public. In a room on the
+/// internet the host answers with a `list` event, and this returns nothing.
+#[tauri::command(async)]
+fn decklist(table: State<'_, Table>, seat: usize) -> Result<Option<Value>, String> {
+    if let Some(j) = table.joined.lock().map_err(error)?.as_ref() {
+        return if j.client.list(seat) { Ok(None) } else { Err("The host can't be reached.".to_owned()) };
+    }
+    let deck = table.lists.lock().map_err(error)?.as_ref().and_then(|l| l.get(seat).cloned());
+    let Some(deck) = deck else { return Ok(None) };
+    let world = world(&table)?;
+    Ok(Some(json!({ "seat": seat, "list": builder::list(&world, &deck) })))
+}
+
+/// Whether the key for Claude was found to work. False while it is still tried.
+#[tauri::command]
+fn claude_ready(table: State<'_, Table>) -> bool {
+    table.claude().is_some()
+}
+
 /// Passes until the next turn, unless something is on the stack.
 #[tauri::command]
 fn pass_turn(table: State<'_, Table>, q: u64) -> Result<(), String> {
@@ -855,6 +893,9 @@ fn leave(table: State<'_, Table>) {
     }
     if let Ok(mut asked) = table.asked.lock() {
         *asked = None;
+    }
+    if let Ok(mut lists) = table.lists.lock() {
+        *lists = None;
     }
 }
 
@@ -927,6 +968,9 @@ fn page_gets(app: &AppHandle, asked: &Arc<Mutex<Option<Value>>>, ctx: &Ctx, ev: 
             keep(json!({ "over": o["text"], "won": o["won"], "board": o["view"], "match": o["match"] }));
             let _ =
                 app.emit("over", json!({ "text": o["text"], "won": o["won"], "view": o["view"], "match": o["match"] }));
+        }
+        Event::List(list) => {
+            let _ = app.emit("list", list);
         }
         Event::Log(l) => {
             let _ = app.emit("log", l);
@@ -1251,6 +1295,7 @@ fn online_host(
     communal: Option<bool>,
     server: Option<String>,
     tournament: Option<OpenTour>,
+    open_lists: Option<bool>,
 ) -> Result<String, String> {
     leave(table.clone());
     if let Some(server) = server {
@@ -1276,8 +1321,8 @@ fn online_host(
         settings: settings.clone(),
         spy: None,
         key: None,
-        claude: None,
-        open_lists: false,
+        claude: table.claude(),
+        open_lists: open_lists.unwrap_or(false),
     };
     let net = client::open_host(seats - 1, false, world.version())?;
     let server = Server::start(world, Some(net), cfg, None)?;
@@ -1486,6 +1531,12 @@ fn room_communal(table: State<'_, Table>, on: bool) -> Result<(), String> {
 #[tauri::command(async)]
 fn room_games(table: State<'_, Table>, games: u32) -> Result<(), String> {
     tables::does(&table, Manage::Games { games }, |r| r.set_games(games))
+}
+
+/// Public or private decklists, at a table that this window hosts itself.
+#[tauri::command(async)]
+fn room_lists(table: State<'_, Table>, on: bool) -> Result<(), String> {
+    hosting(&table, |r| r.set_open_lists(on))
 }
 
 /// What a seat is: `open`, `nobody`, or `computer` with its AI and a deck (an id of the catalog; none for one made when
@@ -1748,6 +1799,7 @@ fn limited_play(app: AppHandle, table: State<'_, Table>, id: String) -> Result<(
             between: false,
             players: setup.players,
             ais: vec!["Default".to_owned(); others],
+            open_lists: false,
             games: 1,
             played: 0,
             seed: fresh_seed(),
@@ -1767,6 +1819,7 @@ fn limited_play(app: AppHandle, table: State<'_, Table>, id: String) -> Result<(
         between: false,
         players: vec![setup.you, setup.foe],
         ais: vec!["Default".to_owned()],
+        open_lists: false,
         games: 3,
         played: 0,
         wins: vec![0, 0],
@@ -2137,6 +2190,14 @@ fn main() {
             }
         })
         .setup(move |app| {
+            // the key is tried beside the start: it asks Anthropic
+            let claude: Arc<OnceLock<Option<Arc<Access>>>> = Arc::default();
+            let (found, told) = (Arc::clone(&claude), app.handle().clone());
+            let tried = thread::Builder::new().name("claude".into()).spawn(move || {
+                let _ = found.set(claude::key::open(&claude::key::file()).map(Arc::new));
+                let _ = told.emit("claude", ());
+            });
+            drop(tried);
             app.manage(update::Updates::default());
             update::watch(app.handle(), updating);
             app.manage(Table {
@@ -2153,6 +2214,8 @@ fn main() {
                 room: Arc::default(),
                 saved: Arc::default(),
                 book: Arc::default(),
+                claude: Arc::clone(&claude),
+                lists: Mutex::default(),
                 event: Arc::default(),
                 remote: Arc::default(),
                 yours: Arc::default(),
@@ -2183,6 +2246,8 @@ fn main() {
             pass_turn,
             resolve_stack,
             game_log,
+            decklist,
+            claude_ready,
             leave,
             quit_match,
             update_ready,
@@ -2215,6 +2280,7 @@ fn main() {
             room_planechase,
             room_communal,
             room_games,
+            room_lists,
             room_seat,
             room_remove,
             room_remove_player,

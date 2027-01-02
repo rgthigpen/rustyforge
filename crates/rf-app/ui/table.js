@@ -536,9 +536,12 @@ window.Table = (() => {
   }
 
   function library(ctx, p, x, y, w, turn) {
-    const e = el("div", "library", { left: px(x), top: px(y), width: px(w), height: px(w * 1.4), fontSize: px(w * 0.52), transform: `rotate(${turned(turn)}deg)`, zIndex: 50 }, String(p.library));
-    e.setAttribute("role", "img");
-    e.setAttribute("aria-label", `${p.me ? "Your" : p.name + "'s"} library, ${p.library} cards`);
+    // with public decklists a click looks through the deck; it reacts to the mouse as the piles of the menus do
+    const open = ctx.openDeck;
+    const e = el(open ? "button" : "div", "library" + (open ? " deck-spot" : ""), { left: px(x), top: px(y), width: px(w), height: px(w * 1.4), fontSize: px(w * 0.52), textAlign: "center", transform: `rotate(${turned(turn)}deg)`, zIndex: 50 }, String(p.library));
+    if (open) e.onclick = () => open(p.id);
+    else e.setAttribute("role", "img");
+    e.setAttribute("aria-label", `${p.me ? "Your" : p.name + "'s"} library, ${p.library} cards` + (open ? ", look at the deck" : ""));
     // where a card that is drawn from it, or put on the table from it, comes from (motion.js)
     e.dataset.library = p.id;
     ctx.layer.append(e);
@@ -548,7 +551,7 @@ window.Table = (() => {
   function top(ctx, p, x, y, size) {
     if (!p.top) return;
     const mine = p.top.to === "you";
-    card(p.top, size, { x: x - (mine ? 10 : 0), y: y - (mine ? 38 : 4), turn: mine ? -9 : 1.5, z: 60, eye: mine }, ctx);
+    card(p.top, size, { x: x - (mine ? 10 : 0), y: y - (mine ? 38 : 4), turn: mine ? -9 : 1.5, z: 60, eye: mine, onclick: ctx.openDeck && (() => ctx.openDeck(p.id)) }, ctx);
   }
 
   // a pile in a zone: its top card, if any, and how many there are
@@ -644,8 +647,10 @@ window.Table = (() => {
       const life = el("div", "life", { right: px(W - 1126), top: px(-14), textAlign: "right", fontSize: "150px", fontWeight: 700, color: p.lost ? "var(--lost)" : "var(--ink-dim)", zIndex: 30 }, String(p.life));
       ctx.layer.append(lifeTotal(ctx, life, p.id));
       ctx.lives.set(p.id, [1080, 80]);
-      word(ctx, p.name, 936, 148, { size: 25, weight: 600, fg }).style.width = "190px";
-      ctx.layer.lastChild.style.textAlign = "right";
+      const name = word(ctx, p.name, 936, 148, { size: 25, weight: 600, fg });
+      Object.assign(name.style, { width: "190px", textAlign: "right" });
+      // just left of the name, however wide that is written
+      if (ctx.thinking === p.id) name.prepend(dots("before"));
       avatar(ctx, p, 46, 1136, 136);
       awayMark(ctx, p, ctx.stacked ? 840 : 936, 178, true);
       const hit = dealt(ctx, p, 30);
@@ -676,9 +681,14 @@ window.Table = (() => {
     // and not over the words "Exile" under the graveyard
     const ny = Math.max(ny0 - Math.max(0, Math.min(48, ny0 - 172)), p.exile.length ? 162 : 0);
     // a button only while this player can be chosen
-    avatar(ctx, p, 32, x0 + 26 + Math.min(120, 14 * [...p.name].length + 12), ny - 4);
+    const faceAt = x0 + 26 + Math.min(120, 14 * [...p.name].length + 12);
+    avatar(ctx, p, 32, faceAt, ny - 4);
+    // beside the picture; without one it follows the name
+    const pictured = !!window.Avatar.of(p.name);
     const who = el(ctx.onPlayer?.(p.id) ? "button" : "div", null, { position: "absolute", left: px(x0 + 26), top: px(ny), color: fg, zIndex: 300 });
-    who.append(el("span", "word", { position: "static", display: "block", font: "600 25px/1 var(--face)" }, p.name));
+    const named = el("span", "word", { position: "static", display: "block", font: "600 25px/1 var(--face)" }, p.name);
+    if (ctx.thinking === p.id && !pictured) named.append(dots("after"));
+    who.append(named);
     const line = el("span", null, { display: "flex", alignItems: "baseline", gap: "5px" });
     line.append(el("span", "life", { position: "static", display: "block", marginTop: "-10px", fontSize: "96px", fontWeight: 700, letterSpacing: "-2px" }, String(p.life)));
     const hit = dealt(ctx, p, 24, true);
@@ -688,6 +698,12 @@ window.Table = (() => {
     who.append(line);
     who.setAttribute("aria-label", `${p.name}, ${p.life} life` + (hit ? `, ${hit.title.replaceAll("\n", ", ")}` : ""));
     ctx.layer.append(lifeTotal(ctx, who, p.id));
+    // beside the picture, and clear of a name that is written past it
+    if (ctx.thinking === p.id && pictured) {
+      const d = dots();
+      Object.assign(d.style, { position: "absolute", left: px(Math.max(faceAt + 40, x0 + 34 + named.offsetWidth)), top: px(ny + 8), zIndex: 310 });
+      ctx.layer.append(d);
+    }
     ctx.lives.set(p.id, [x0 + 62, ny + 56]);
     // (clear of the life, however wide a skin writes it)
     awayMark(ctx, p, x0 + 136, ny + 2);
@@ -916,6 +932,40 @@ window.Table = (() => {
   }
 
   // a stud: a hole in the steel, or a drop of molten metal in it where play stops
+  // three dots that pulse one after the other, while Claude thinks for a seat. They keep their time over drawings
+  function dots(beside) {
+    const e = el("span", "thinking" + (window.Skin.lines.grid ? " square" : "") + (window.Motion?.on() === false ? " still" : "") + (beside ? " " + beside : ""));
+    e.style.setProperty("--at", `-${Date.now() % 1200}ms`);
+    e.setAttribute("aria-hidden", "true");
+    e.append(el("i"), el("i"), el("i"));
+    return e;
+  }
+
+  // "Ada is thinking…" on one line in `room`: set smaller, and a name that is still too long is cut short
+  function fitThinking(w, room) {
+    const name = w.firstChild;
+    const run = () => {
+      if (!w.isConnected) return;
+      name.style.maxWidth = "";
+      w.classList.remove("narrow");
+      const shrink = () => {
+        w.style.removeProperty("font-size");
+        let size = parseFloat(getComputedStyle(w).fontSize) || 30;
+        const set = () => w.style.setProperty("font-size", px(size), "important");
+        set();
+        while (size > 16 && w.offsetWidth > room) { size -= 1; set(); }
+      };
+      shrink();
+      // a skin whose words for this are very wide has a narrower face for a long name (8-bit)
+      if (w.offsetWidth > room) { w.classList.add("narrow"); shrink(); }
+      if (w.offsetWidth > room) name.style.maxWidth = px(Math.max(24, room - (w.offsetWidth - name.offsetWidth)));
+    };
+    run();
+    // again once the skin's font is there
+    const s = getComputedStyle(w);
+    document.fonts?.load(`${s.fontWeight} 30px ${s.fontFamily}`, w.textContent).then(run, () => {});
+  }
+
   function stud(on, d) {
     return el("span", "stud" + (on ? " on" : ""), { width: px(d), height: px(d) });
   }
@@ -929,6 +979,12 @@ window.Table = (() => {
     const box = el("div", "stopline", { left: px(x), top: px(y), width: px(w), fontSize: px(o.size ?? 16), textAlign: o.align ?? "right", zIndex: 700 });
     const text = el("div", "stops-text", o.lines ? { WebkitLineClamp: String(o.lines) } : null, named.length ? "stops: " + named.join(" \u00b7 ") : "no stops");
     text.title = named.length ? STEPS.filter((_, i) => set[i]).map((st) => st[2]).join(", ") : "";
+    const why = ctx.steppedIn?.get(p.id);
+    if (why != null) {
+      text.textContent = "Built-in AI";
+      text.title = why;
+      text.classList.add("stepped");
+    }
     const edit = el("button", "stops-edit", null, "stop on\u2026");
     edit.setAttribute("aria-label", `Choose where to stop on ${p.name ?? "their"}'s turns`);
     edit.onclick = (e) => { e.stopPropagation(); ctx.onStopWindow?.(p.id); };
@@ -982,8 +1038,16 @@ window.Table = (() => {
     const w = el(goal ? "button" : "div", "whose" + (goal ? " pz-ask" : ""), { left: "24px", top: px(g.crackY(24) + (g.multi ? 52 : -68)), fontSize: "30px", fontWeight: 700, transform: `rotate(${rot}deg)`, zIndex: 20 }, goal ? goal.text : whose);
     ctx.layer.append(w);
     if (goal) w.onclick = goal.show;
+    const thinker = ctx.thinking == null ? null : board.players[ctx.thinking];
     // left of the first card, whoever it names: under the steps with several opponents, whose cards reach the crack
-    window.Puzzles.fit(w, g.multi ? 264 : 164, g.multi);
+    if (thinker) {
+      w.replaceChildren(el("span", "thinking-name", null, thinker.name), el("span", null, null, " is thinking\u2026"));
+      // the pixel skins snap text to their font's sizes: these two keep the size of the whole
+      for (const part of w.children) part.dataset.px = "1";
+      w.title = `${thinker.name} is thinking`;
+      w.classList.add("thinks");
+      fitThinking(w, g.multi ? 264 : 172);
+    } else window.Puzzles.fit(w, g.multi ? 264 : 164, g.multi);
     const set = board.watching ? [] : ctx.stopsOf?.(active.id) ?? defaultStops(active.id === board.me);
     const who = mineTurn ? "your turns" : `${active.name}'s turns`;
     STEPS.forEach(([name, big, long], i) => {
@@ -1170,6 +1234,40 @@ window.Table = (() => {
     return veil;
   }
 
+  // ---- looking through a deck, when decklists are public ---------------------------------------------------------
+
+  // the deck of player `p` (`{ commander, main }`, each card with its `count`) in piles by mana value; `mine` if it is
+  // the deck of whoever looks
+  function deckViewer(list, mine, p, picture, close) {
+    const veil = el("div", "overlay veil", { zIndex: 2000 });
+    const inner = el("div", "inner");
+    veil.append(inner);
+    const ctx = { layer: inner, at: new Map(), lit: new Map(), picture };
+    const head = el("div", "panel-title deck-title", { position: "absolute", left: "64px", top: "40px", fontSize: "40px", fontWeight: 600, whiteSpace: "nowrap" });
+    head.append(el("span", "deck-whose", null, mine ? "Your" : `${p.name}'s`), " deck ", el("span", null, { color: "var(--gold)" }, String(window.Lists.total(list))));
+    inner.append(head);
+    const cols = window.Lists.columns(list), size = 116;
+    const { step, dy } = window.Lists.spacing(cols, size);
+    cols.forEach((col, i) => {
+      const x = 64 + i * step;
+      if (col.title) {
+        const h = el("div", "word", { position: "absolute", left: px(x), top: "108px", fontSize: "22px", color: "var(--ink-other)", whiteSpace: "nowrap" }, col.title + " ");
+        if (col.count != null) h.append(el("span", null, { color: "var(--gold)" }, String(col.count)));
+        inner.append(h);
+      }
+      col.cards.forEach((c, k) => {
+        const y = 146 + k * dy;
+        card({ name: c.name, img: c.img, colors: c.colors, types: c.types, cost: c.cost }, size, { x, y, turn: 0, z: 10 + k, bare: true }, ctx);
+        if (c.count > 1) inner.append(el("div", "pip cold deck-copies", { position: "absolute", left: px(x - 14), top: px(y - 2), width: "30px", height: "26px", background: "var(--pip-C)", zIndex: 60 + k, fontWeight: 700, fontSize: "17px" }, String(c.count)));
+      });
+    });
+    const shut = el("button", "close second", { position: "absolute", right: "40px", top: "24px", left: "auto", bottom: "auto", width: "auto" }, "Close");
+    shut.onclick = close;
+    inner.append(shut);
+    veil.onclick = (e) => { if (e.target === veil || e.target === inner) close(); };
+    return veil;
+  }
+
   // ---- all of it ------------------------------------------------------------------------------------------------
 
   // every permanent by its id
@@ -1204,6 +1302,7 @@ window.Table = (() => {
       layer, at: new Map(), boxes: new Map(), covered: new Map(), lives: new Map(), stackAt: [], arrows: [], laid: 0, ask: ui.ask, picture: ui.picture, openZone: ui.openZone,
       lit: play.lit ?? lights(ui.ask), marks: play.marks, litPlayers: play.litPlayers, playerTips: play.playerTips, onCard: play.onCard, onPlayer: play.onPlayer, ghost: play.ghost, tips: play.tips,
       extraArrows: play.arrows, eachAttack: ui.eachAttack, menuLines: ui.menuLines, arrowsSeen: ui.arrowsSeen, byId: cardsOf(board), onItem: play.onItem, litItems: play.litItems,
+      openDeck: board && !board.watching && ui.lists ? ui.openDeck : null, ...window.Lists.said(board?.watching ? null : ui.claude),
       me: board?.me, watching: board?.watching, awayText: ui.awayText, onRemove: ui.onRemove, canRemove: ui.canRemove, goal: ui.goal, stopsOf: ui.stopsOf, onStop: ui.onStop, onStopWindow: ui.openStops, scale: ui.scale ?? 1,
     };
     if (board) {
@@ -1223,5 +1322,5 @@ window.Table = (() => {
     return ctx;
   }
 
-  return { draw, rich, rules, fitRules, pip, card, turned, symbols, GLYPH, el, px, pileKey, cardsOf, handPlaces, STEPS, SPELLED, defaultStops };
+  return { draw, deckViewer, rich, rules, fitRules, pip, card, turned, symbols, GLYPH, el, px, pileKey, cardsOf, handPlaces, STEPS, SPELLED, defaultStops };
 })();

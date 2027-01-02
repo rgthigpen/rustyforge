@@ -295,7 +295,7 @@ pub fn run(link: Arc<dyn Link>, mut o: Options) -> Report {
             Event::Away => {}
             // a bot does not watch, and plays in no draft
             Event::Matches(_) | Event::Spectating { .. } | Event::Spectated(_) | Event::Audience(_) => {}
-            Event::Limited(_) | Event::Tour(_) | Event::Yours { .. } => {}
+            Event::Limited(_) | Event::Tour(_) | Event::Yours { .. } | Event::List(_) => {}
             Event::Checked(c) => report.checked.push(c),
             Event::Managed { error, .. } => {
                 if let Some(e) = error {
@@ -328,6 +328,7 @@ fn describe(ev: &Event) -> String {
         Event::Undo(by) => json!({ "undo": by }).to_string(),
         Event::Over(o) => json!({ "over": o }).to_string(),
         Event::Log(l) => json!({ "log": l }).to_string(),
+        Event::List(l) => json!({ "list": l }).to_string(),
         Event::Verdict { ok, short, long } => {
             json!({ "verdict": { "ok": ok, "short": short, "long": long } }).to_string()
         }

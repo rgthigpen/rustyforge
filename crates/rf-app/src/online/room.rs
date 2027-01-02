@@ -158,8 +158,11 @@ pub(super) struct Person {
     /// What they are told of the log of the game that is played, or of the last one.
     book: Arc<Book>,
     last_log: Option<Instant>,
+    last_list: Option<Instant>,
     /// How often they asked for it too soon, less the times they did not: a few are a slow connection.
     log_rush: u32,
+    /// The same for decklists.
+    list_rush: u32,
     last_deck: Option<Instant>,
     /// Said goodbye, or was dropped: gone when the game is over.
     pub(super) leaving: bool,
@@ -489,6 +492,7 @@ impl Room {
             format: self.cfg.format.clone(),
             planechase: planechase.on(),
             communal: planechase == crate::setup::Planechase::Communal,
+            open_lists: self.lists_open(),
             games: own.map_or(self.cfg.games, |m| m.games),
             played: mine.map_or(0, |m| m.played),
             wins: mine.map_or_else(|| vec![0; order.len()], |m| m.wins.clone()),
@@ -757,7 +761,9 @@ impl Room {
             answers: None,
             book: Arc::default(),
             last_log: None,
+            last_list: None,
             log_rush: 0,
+            list_rush: 0,
             last_deck: None,
             leaving: false,
             watching: None,
@@ -810,7 +816,14 @@ impl Room {
         }
         let Some(m) = proto::read(bytes) else { return self.strike(key) };
         // the game's journal has the answers; the rest of what is said may change the room
-        if !matches!(m, ToHost::Answer { .. } | ToHost::Log { .. } | ToHost::Seal { .. } | ToHost::Share { .. }) {
+        if !matches!(
+            m,
+            ToHost::Answer { .. }
+                | ToHost::Log { .. }
+                | ToHost::List { .. }
+                | ToHost::Seal { .. }
+                | ToHost::Share { .. }
+        ) {
             self.touch();
         }
         match m {
@@ -909,6 +922,7 @@ impl Room {
                 };
                 p.line.tell(&ToClient::Log { log });
             }
+            ToHost::List { seat } => self.send_list(key, seat),
             ToHost::Seal { deal, seal } => self.seal(key, deal, &seal),
             ToHost::Share { deal, share } => self.share(key, deal, &share),
             ToHost::Concede => {
@@ -941,6 +955,62 @@ impl Room {
                 }
             }
         }
+    }
+
+    /// A deck of the game that the person plays in, if the decklists are public.
+    fn send_list(&mut self, key: Key, seat: usize) {
+        let Some(p) = self.people.get_mut(&key) else { return };
+        if p.last_list.is_some_and(|t| t.elapsed() < LOG_EVERY) {
+            p.list_rush += 1;
+            if p.list_rush > 20 {
+                self.strike(key);
+            }
+            return;
+        }
+        p.list_rush = p.list_rush.saturating_sub(1);
+        p.last_list = Some(Instant::now());
+        let Some(m) = self.match_of(key).map(|i| &self.matches[i]) else { return };
+        if m.phase != Phase::Playing || !self.lists_open() {
+            return;
+        }
+        let (Some(deck), Some(p)) = (m.lists.get(seat), self.people.get(&key)) else { return };
+        let list = crate::builder::list(&self.world, deck);
+        p.line.tell(&ToClient::List { seat, list });
+    }
+
+    /// The seats that Claude has.
+    fn claude_seats(&self) -> usize {
+        self.seats.iter().filter(|s| matches!(s, Slot::Computer { ai, .. } if ai == crate::claude::NAME)).count()
+    }
+
+    /// Whether everybody may look up every deck: the host said so, and Claude sits at the table. Not in the matches of
+    /// a draft, a sealed event or a tournament.
+    fn lists_open(&self) -> bool {
+        let ordinary = !self.set && self.event.is_none() && self.tour.is_none();
+        ordinary && self.cfg.open_lists && self.cfg.claude.is_some() && self.claude_seats() > 0
+    }
+
+    /// Something changed that people were told before they said they were ready: nobody is ready any more.
+    fn nobody_ready(&mut self) {
+        for p in self.people.values_mut() {
+            p.ready = false;
+        }
+    }
+
+    /// Makes the decklists public or private. Only a table that may seat Claude has the choice.
+    pub fn set_open_lists(&mut self, open: bool) -> Result<(), String> {
+        self.in_lobby()?;
+        if self.cfg.claude.is_none() {
+            return Err("Not at this table.".into());
+        }
+        if self.cfg.open_lists != open {
+            self.cfg.open_lists = open;
+            if self.claude_seats() > 0 {
+                self.nobody_ready();
+            }
+            self.broadcast();
+        }
+        Ok(())
     }
 
     /// The person plays the next game with the deck that `deck` makes of the name of theirs, and is ready for it.
@@ -1437,8 +1507,12 @@ impl Room {
     /// The seat waits for somebody to come.
     pub fn open_seat(&mut self, seat: usize) -> Result<(), String> {
         self.seat_free(seat)?;
+        let claude = self.claude_seats();
         self.seats[seat] = Slot::Open;
         self.computer_decks[seat] = None;
+        if claude != self.claude_seats() {
+            self.nobody_ready();
+        }
         self.broadcast();
         Ok(())
     }
@@ -1446,8 +1520,12 @@ impl Room {
     /// The seat stays empty.
     pub fn seat_nobody(&mut self, seat: usize) -> Result<(), String> {
         self.seat_free(seat)?;
+        let claude = self.claude_seats();
         self.seats[seat] = Slot::Nobody;
         self.computer_decks[seat] = None;
+        if claude != self.claude_seats() {
+            self.nobody_ready();
+        }
         self.broadcast();
         Ok(())
     }
@@ -1456,6 +1534,10 @@ impl Room {
     /// begins.
     pub fn seat_computer(&mut self, seat: usize, ai: &str, deck: Option<&str>) -> Result<(), String> {
         self.seat_free(seat)?;
+        // Claude sits only where the table has the way to it
+        if ai == crate::claude::NAME && self.cfg.claude.is_none() {
+            return Err("No such computer player.".into());
+        }
         let deck = match deck {
             Some(text) => Some(self.check_deck(text).map_err(|(short, long)| format!("{short}: {long}"))?),
             None => None,
@@ -1468,8 +1550,12 @@ impl Room {
             Slot::Computer { avatar, .. } => avatar.clone(),
             _ => self.world.random_card(),
         };
+        let claude = self.claude_seats();
         self.seats[seat] = Slot::Computer { ai: ai.to_owned(), name, avatar };
         self.computer_decks[seat] = deck;
+        if claude != self.claude_seats() {
+            self.nobody_ready();
+        }
         self.broadcast();
         Ok(())
     }
@@ -1764,6 +1850,7 @@ impl Room {
             };
             entries.push(entry);
         }
+        let lists = if self.lists_open() { entries.iter().map(|e| e.deck.clone()).collect() } else { Vec::new() };
         let planechase = self.matches[i].planechase;
         if planechase.on() {
             let decks: Vec<(String, Deck)> = entries.iter().map(|e| (e.name.clone(), e.deck.clone())).collect();
@@ -1772,6 +1859,7 @@ impl Room {
         let m = &mut self.matches[i];
         m.names = order.iter().map(|s| names[*s].clone()).collect();
         m.playing = order;
+        m.lists = lists;
         m.stop = Arc::new(AtomicBool::new(false));
         for p in self.people.values_mut() {
             if p.seat.is_some_and(|s| m.has(s)) {

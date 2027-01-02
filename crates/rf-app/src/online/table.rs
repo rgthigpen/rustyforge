@@ -102,6 +102,8 @@ pub struct Table {
     undo: Option<Arc<Undo>>,
     /// `None` if Claude does not play here.
     claude: Mutex<Option<Claude>>,
+    /// Everybody may look up every deck, and each message to a person says so (`lists`).
+    lists: AtomicBool,
 }
 
 impl Watcher {
@@ -145,6 +147,7 @@ impl Table {
             gallery: None,
             undo: None,
             claude: Mutex::default(),
+            lists: AtomicBool::new(false),
         }
     }
 
@@ -176,6 +179,7 @@ impl Table {
             gallery: None,
             undo: None,
             claude: Mutex::default(),
+            lists: AtomicBool::new(false),
         }
     }
 
@@ -199,6 +203,15 @@ impl Table {
         if let Ok(mut c) = self.claude.lock() {
             c.get_or_insert_default();
         }
+    }
+
+    /// The decklists of this game are public.
+    pub fn opens_lists(&self) {
+        self.lists.store(true, Ordering::SeqCst);
+    }
+
+    pub fn lists_open(&self) -> bool {
+        self.lists.load(Ordering::SeqCst)
     }
 
     /// Claude begins to think for this seat, or nobody does any longer. Everybody sees it with the next
@@ -540,6 +553,9 @@ impl Table {
         if let Some(claude) = self.claude_said(game) {
             message["claude"] = claude;
         }
+        if self.lists_open() {
+            message["lists"] = json!(true);
+        }
         let soon = sent.at.is_some_and(|t| t.elapsed() < EVERY);
         if soon {
             // too soon: it goes a little later, as it is now, unless something newer or a question comes first
@@ -588,7 +604,6 @@ impl Table {
         sent.at = Some(Instant::now());
         drop(sent);
         self.spied(i, game, &message, "watch");
-        let mut message = message;
         if let Some(at) = self.place() {
             message["at"] = at.into();
         }

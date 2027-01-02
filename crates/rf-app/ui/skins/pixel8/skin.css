@@ -77,3 +77,5 @@
 #stage .pipglyph, #stage .pip, #stage .dk-mark { filter: drop-shadow(2px 2px 0 var(--black)); }
 /* the deck builder's figures: the percentage is placed for digits this wide */
 .dk-st-n { font-size: 16px !important; }
+/* "Ada is thinking…" where the wide face has no room for the name */
+.whose.narrow:not(.banner) { font-family: var(--face); --whose-size: 30px; }

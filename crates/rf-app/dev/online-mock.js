@@ -4,6 +4,7 @@
 // who is not ready, with the table full, a duel, computers in the seats; a guest's, with a deck that does not fit, who is
 // ready; between two games; four players with 24-character names). At the table (`?f=four-003-t7-priority`):
 // `&online=away` (Mara is away; `&host` for the host's window), `&online=cut` (your connection) and `&online=gone`.
+// `&claude` has Claude in the computers' seats of a room, and `&publiclists` public decklists.
 "use strict";
 (() => {
   const params = new URLSearchParams(location.search);
@@ -48,6 +49,8 @@
     const [host, v] = ROOMS[mode] ?? [];
     if (v) {
       if (params.has("kind")) v.kind = params.get("kind");
+      if (params.has("claude")) for (const s of v.seats) if (s.who === "computer") s.ai = "Claude";
+      v.open_lists = params.has("publiclists");
       M.room.resume(v, { host, code: "K7MQ2XRD4B", table: "Robin" });
       if (mode === "bad") M.room.verdict({ ok: false, short: "Not a Commander deck", long: "" });
       if (params.has("copied")) { M.state.room.copied = true; M.host().draw(); }

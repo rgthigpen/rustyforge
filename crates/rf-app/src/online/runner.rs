@@ -255,6 +255,9 @@ pub fn play_recorded(
                 let inner = computer(&ai, own, planning);
                 if let Some(access) = claude.as_ref().filter(|_| ai == claude::NAME) {
                     table.seats_claude();
+                    if open_lists {
+                        table.opens_lists();
+                    }
                     agents.push(Box::new(ClaudeSeat::new(claude::seat::Wiring {
                         access: Arc::clone(access),
                         me,

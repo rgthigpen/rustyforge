@@ -171,6 +171,28 @@ body[data-sick=marked] .card .sickmark { display: block; }
 body { --tt: 100ms; }
 @media (prefers-reduced-motion: reduce) { body { --tt: 0s !important; } }
 
+/* three dots beside the picture of a player for whom Claude thinks, one after the other; they stand still where
+   motion is off */
+.thinking { display: inline-flex; align-items: center; gap: 4px; vertical-align: middle; pointer-events: none; }
+.thinking.before { margin-right: 10px; }
+.thinking.after { margin-left: 8px; }
+.thinking > i { width: 8px; height: 8px; border-radius: 50%; background: var(--gold); animation: thinking 1.2s ease-in-out var(--at, 0s) infinite; }
+.thinking > i:nth-child(2) { opacity: .6; animation-delay: calc(var(--at, 0s) + .2s); }
+.thinking > i:nth-child(3) { opacity: .25; animation-delay: calc(var(--at, 0s) + .4s); }
+.thinking.square > i { border-radius: 0; }
+.thinking.still > i { animation: none; }
+@media (prefers-reduced-motion: reduce) { .thinking > i { animation: none; } }
+@keyframes thinking { 0%, 60%, 100% { opacity: .25; } 20% { opacity: 1; } }
+.whose.thinks { display: flex; align-items: baseline; }
+.thinking-name { overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.thinks > span:last-child { white-space: pre; }
+/* the built-in AI made a decision of Claude's, said in place of the stops */
+.stops-text.stepped { color: var(--ember); font-size: 18px; font-weight: 700; }
+/* the number of a card with several copies, in a deck that is looked through */
+.deck-copies { font-family: var(--face); }
+/* a library that can be looked through is a button like any deck (`deck-spot`) */
+button.library { padding: 0; cursor: pointer; }
+
 /* a card looked at closely: big in the middle over the table, its actions beside it */
 .closeup { position: absolute; inset: 0; }
 /* both on the right of the card (which is 400 wide at 520-920, 170-730 high): what is on it level with its top, what

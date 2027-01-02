@@ -11,6 +11,11 @@
     board: null,
     ask: null,
     zone: null,
+    // public decklists: the last message said they are (`lists`), and the deck that is looked at, { seat, list }
+    lists: false,
+    deck: null,
+    // what the last message said of Claude's seats (`claude`)
+    claude: null,
     stopWin: null,
     picks: [],
     // combat: whom the creatures that are clicked attack; the blocks declared so far, as [blocker, attacker]; the
@@ -76,6 +81,12 @@
     },
     openZone: (pid) => { ui.zone = pid; draw(); },
     closeZone: () => { ui.zone = null; draw(); },
+    // the deck of a player is asked for each time, and shown when it is there
+    openDeck: (pid) => {
+      ui.deck = { seat: pid, list: null };
+      invoke("decklist", { seat: pid }).then((chunk) => { if (chunk) gotList(chunk); }).catch(() => {});
+    },
+    closeDeck: () => { ui.deck = null; draw(); },
     // the window of an opponent's stops
     openStops: (pid) => { ui.stopWin = pid; draw(); },
     closeStops: () => { ui.stopWin = null; draw(); },
@@ -122,6 +133,7 @@
     ui.ordering = null;
     ui.close = null;
     ui.zone = null;
+    ui.deck = null;
     ui.peek = false;
     draw();
     invoke(command, args).catch((e) => { ui.status = String(e); draw(); });
@@ -1318,7 +1330,7 @@
     let id, list;
     if (asked) {
       // not over what was opened to be looked at
-      if (ui.zone != null || ui.close || ui.stopWin != null || ui.log) return [];
+      if (ui.zone != null || ui.deck || ui.close || ui.stopWin != null || ui.log) return [];
       id = askedCard(a);
       if (shape(a) === "menu") list = window.Looks.menuLines(a);
       else list = a.wanted === "Ability" ? window.Mana.lines(a.choices) : window.Mana.asked(a.choices);
@@ -1480,6 +1492,36 @@
   // takes back the last answer, if the question says it may be
   function takeBack() {
     if (ui.ask?.undo === "free" || ui.ask?.undo === "ask") sent("undo");
+  }
+
+  // ---- the deck of a player, with public decklists -----------------------------------------------------------------
+
+  function gotList({ seat, list }) {
+    if (ui.deck?.seat !== seat) return;
+    ui.deck.list = list;
+    draw();
+  }
+
+  // made once for a list and kept over the drawings, so that its pictures stay
+  let deckMade = null;
+  function deckWindow() {
+    const p = ui.board.players[ui.deck.seat];
+    if (!p) return [];
+    if (deckMade?.list !== ui.deck.list) {
+      const veil = window.Table.deckViewer(ui.deck.list, p.id === ui.board.me, p, ui.picture, ui.closeDeck);
+      veil.dataset.win = "deck";
+      deckMade = { list: ui.deck.list, veil };
+    }
+    return [deckMade.veil];
+  }
+
+  // a name too long for the title is set smaller
+  function fitDeckTitle() {
+    const head = stage.querySelector(".deck-title");
+    if (!head) return;
+    let size = 40;
+    head.style.fontSize = px(size);
+    while (head.offsetWidth > 1180 && size > 18) head.style.fontSize = px((size -= 2));
   }
 
   function overlay(build) {
@@ -1805,7 +1847,7 @@
   function clearTable() {
     ui.puzzle = null; ui.pzPanel = null;
     concedeOver();
-    ui.board = null; ui.stopWin = null; ui.ask = null; ui.over = null; ui.status = ""; ui.logs = []; ui.logTotal = 0; ui.logSeen = 0; ui.logFollow = true;
+    ui.board = null; ui.stopWin = null; ui.deck = null; ui.claude = null; ui.lists = false; ui.ask = null; ui.over = null; ui.status = ""; ui.logs = []; ui.logTotal = 0; ui.logSeen = 0; ui.logFollow = true;
     ui.lastAt.clear();
   }
 
@@ -1979,7 +2021,9 @@
     if (turns) stage.append(el("div", "mword away-text tour-turns", { left: "26px", top: "306px" }, turns));
     aim.replaceChildren();
     const spread = spreadView();
-    stage.append(aim, ...(spread ? [spread] : []), askPanel(), ...waysOf(), ...corner(), ...closeUp());
+    const deck = ui.deck?.list && ui.lists && ui.board ? deckWindow() : [];
+    stage.append(aim, ...(spread ? [spread] : []), askPanel(), ...waysOf(), ...corner(), ...deck, ...closeUp());
+    fitDeckTitle();
     fitClose();
     placeWays(drawn);
     if (ui.over) {
@@ -2009,6 +2053,7 @@
     ui.ways = null;
     ui.ordering = null;
     const who = w.waiting?.name;
+    said(w);
     const away = who != null && (w.away ?? []).includes(w.waiting.id);
     wantLog(w.board);
     setAway(w.away);
@@ -2018,6 +2063,13 @@
     ui.board = { ...(ui.watching ? window.Online.backs(w.board) : w.board), watching: !!ui.watching, waiting: who == null ? null : away ? `${who} is away` : `Waiting for ${who}` };
     ui.status = "";
     draw();
+  }
+
+  // what a message says of Claude's seats and of public decklists: what it does not say is no longer so
+  function said(message) {
+    ui.claude = message.claude ?? null;
+    ui.lists = !!message.lists;
+    if (!ui.lists) ui.deck = null;
   }
 
   // another game has begun: the check of the match before is done with, unless nobody has seen what is wrong
@@ -2031,6 +2083,7 @@
     checkedPast();
     setAway(a.away);
     ui.ask = a;
+    said(a);
     setPuzzle(a.puzzle);
     ui.board = a.board;
     wantLog(a.board);
@@ -2099,6 +2152,9 @@
   });
   // entries of the log that a room's host sent
   listen("log", (e) => gotLog(e.payload));
+  // a deck that a room's host sent, and that the key for Claude has been tried
+  listen("list", (e) => gotList(e.payload));
+  listen("claude", () => window.Menus.askClaude());
   // the room: who sits where (menus.js draws the table before a game and between games)
   listen("room", (e) => { ui.puzzle = null; ui.pzPanel = null; window.Menus.room.room(e.payload); });
   listen("welcome", (e) => window.Menus.room.welcome(e.payload));
@@ -2134,6 +2190,7 @@
   listen("over", (e) => {
     concedeOver();
     ui.ask = null;
+    said({});
     ui.ordering = null;
     ui.lastAt.clear();
     ui.board = e.payload.view;
@@ -2234,7 +2291,7 @@
       else scroll.scrollTop = e.key === "Home" ? 0 : scroll.scrollHeight;
       return;
     }
-    if (does("molten") && ui.log) return;
+    if (does("molten") && (ui.log || ui.deck)) return;
     if (does("molten")) {
       // the window that orders cards, and the first line of a menu of two things, unless a button has the keys itself
       const free = !ui.close && !e.target.closest?.("button");
@@ -2247,6 +2304,7 @@
       else if (ui.peek) { ui.peek = false; draw(); }
       else if (ui.ordering) { ui.ordering = null; draw(); }
       else if (ui.ways != null) { ui.ways = null; draw(); }
+      else if (ui.deck) ui.closeDeck();
       else if (ui.stopWin != null) ui.closeStops();
       else if (ui.zone != null) ui.closeZone();
       else if (ui.log) { ui.log = false; draw(); }

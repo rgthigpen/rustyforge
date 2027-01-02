@@ -401,6 +401,18 @@ fn a_room_of_an_app_takes_no_orders() {
     assert!(ann.got.lock().unwrap().managed.is_empty());
 }
 
+/// Claude plays only at a table that its key's owner hosts from the app: a server has none, whoever asks it.
+#[test]
+fn a_server_seats_no_claude() {
+    let _limit = limit("claude", 120);
+    let Some(host) = Host::new(Limits::default()) else { return eprintln!("no cards here") };
+    let opened = host.open(table(Kind::Duel, 1)).expect("a table");
+    let ann = Hand::new(host.dial(&opened.table, "Ann").expect("joined"), Some(opened.owner.clone()), false, 1);
+    ann.sees("her table", |r| r.yours);
+    assert!(ann.manage(Manage::Computer { seat: 1, ai: "Claude".into(), deck: None }).is_some());
+    assert!(ann.room().seats.iter().all(|s| s.ai.as_deref() != Some("Claude")));
+}
+
 #[test]
 fn who_stays_away_can_be_taken_out_and_nobody_else() {
     let _limit = limit("away", 400);

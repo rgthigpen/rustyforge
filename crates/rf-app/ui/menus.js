@@ -24,6 +24,8 @@ window.Menus = (() => {
     ask: null,
     status: "",
     loading: true,
+    // the key for Claude works (`claude_ready`): only then is there anything of it on the screens
+    claude: false,
     // the version that was downloaded and waits for a restart, if any
     update: null,
     // where the look for a newer version is (update.js `doing`)
@@ -76,8 +78,15 @@ window.Menus = (() => {
     for (const seat of [m.setup.you, ...m.setup.seats]) fitSeat(seat);
   }
 
+  // asked again until it is so: the key may still be on its way to being tried
+  function askClaude() {
+    if (m.claude) return;
+    host.invoke("claude_ready").then((yes) => { if (yes && !m.claude) { m.claude = true; host.draw(); } }).catch(() => {});
+  }
+
   function load(h) {
     host = h;
+    askClaude();
     host.invoke("update_ready").then((v) => { m.update = v; host.draw(); }).catch(() => {});
     host.invoke("update_status").then((s) => { m.updating = s; host.draw(); }).catch(() => {});
     host.invoke("catalog").then((c) => {
@@ -471,12 +480,20 @@ window.Menus = (() => {
     } else {
       if (fault) layer.append(word(fault[0], 564, 708, "ember", { title: fault[1] }));
       layer.append(billet("Start", 1168, 706, 268, 66, start));
+      const opponents = s.seats.slice(0, many() ? 3 : 1);
+      if (m.claude && window.Lists.atSetup(opponents)) listsWord(layer, s.open_lists, () => { s.open_lists = !s.open_lists; save(); host.draw(); });
       layer.append(button(MATCH[s.games] ?? "One game", 1168, 836, "underlined match", () => {
         s.games = s.games === 1 ? 3 : s.games === 3 ? 5 : 1; save(); host.draw();
       }, { width: "268px", textAlign: "center" }));
       layer.append(button("Back", 24, 838, "corner", () => { m.screen = "main"; host.draw(); }));
     }
     if (m.status) layer.append(word(m.status, 560, 760, "ember small wrap"));
+  }
+
+  // public or private decklists, left of the number of games, while Claude sits at the table
+  const listsName = (open) => (open ? "Public decklists" : "Private decklists");
+  function listsWord(layer, open, change) {
+    layer.append(button(listsName(open), 880, 836, "underlined match", change, { width: "268px", textAlign: "center" }));
   }
 
   function problemOf(id) {
@@ -505,6 +522,7 @@ window.Menus = (() => {
       return;
     }
     computerSeat(layer, seat, sx, k, one, {
+      typed: () => save(),
       pick: () => openPicker(i),
       // somebody has to be across the table
       leave: !one && { text: "×", label: "Empty this seat", go: () => { if (m.setup.seats.filter((x) => x.seated).length > 1) { seat.seated = false; save(); host.draw(); } } },
@@ -520,12 +538,23 @@ window.Menus = (() => {
     if (face === undefined || face === "") ensureAvatar(seat, o);
     const nx = seatAvatar(layer, face, sx, one ? 26 : 18, one);
     layer.append(nameWord(seat.name, nx, one ? 26 : 18, one, "engraved seat-name", sx));
-    if (o.leave) {
+    // who plays the seat, where there is a choice, and beside it what empties it
+    const typed = m.claude && o.typed;
+    if (o.leave || typed) {
       const ai = el("div", "ai", { left: px(sx + 2), top: px(one ? 146 : 84) });
-      const leave = el("button", o.leave.text === "×" ? "leave" : "underlined", null, o.leave.text);
-      leave.setAttribute("aria-label", o.leave.label);
-      leave.onclick = o.leave.go;
-      ai.append(leave);
+      if (typed) {
+        const claude = seat.ai === window.Lists.CLAUDE;
+        const b = el("button", "underlined", o.leave ? { marginRight: "14px" } : null, claude ? "Claude" : "Computer");
+        b.setAttribute("aria-label", `${seat.name} is played by ${claude ? "Claude" : "the computer"}. Change it`);
+        b.onclick = () => { seat.ai = claude ? "Default" : window.Lists.CLAUDE; o.typed(); host.draw(); };
+        ai.append(b);
+      }
+      if (o.leave) {
+        const leave = el("button", o.leave.text === "×" ? "leave" : "underlined", null, o.leave.text);
+        leave.setAttribute("aria-label", o.leave.label);
+        leave.onclick = o.leave.go;
+        ai.append(leave);
+      }
       layer.append(ai);
     }
     const d = deckById(seat.deck);
@@ -710,6 +739,8 @@ window.Menus = (() => {
           pick: () => openPicker("r" + i),
           avatar: seat.avatar ?? "",
           changed: () => pushComputer(i),
+          // a server's table has no way to Claude
+          typed: !view.server && !view.limited ? () => pushComputer(i) : null,
           leave: { text: "Open the seat", label: `Open the seat of ${seat.name}`, go: () => roomDo("room_seat", seatArgs(i, "open")) },
         });
         return;
@@ -735,7 +766,7 @@ window.Menus = (() => {
     if (seat.who === "computer") layer.append(el("div", "unknown", { ...spot, lineHeight: spot.height, fontSize: px(Math.round(size * 0.62)) }, "?"));
     else layer.append(el("div", "pile", spot));
     if (kind === "ready") layer.append(el("div", "edge", spot));
-    const status = { ready: ["ready", "status gold"], away: ["away", "status ember"], choosing: [between ? "not ready" : "choosing a deck", "status"], computer: ["computer", "status"] }[kind];
+    const status = { ready: ["ready", "status gold"], away: ["away", "status ember"], choosing: [between ? "not ready" : "choosing a deck", "status"], computer: [seat.ai === window.Lists.CLAUDE ? "Claude" : "computer", "status"] }[kind];
     if (status) {
       const said = word(status[0], tx, ty + 4, status[1]);
       layer.append(kind === "away" ? awayWord(said, seat) : said);
@@ -845,6 +876,7 @@ window.Menus = (() => {
       layer.append(word(codeLabel(R), 972, 470, "from"));
       layer.append(codeWord(R, 500));
       copyButton(layer, 968, 584);
+      if (m.claude && !view.server && window.Lists.inRoom(view.seats)) listsWord(layer, view.open_lists, () => roomDo("room_lists", { on: !view.open_lists }));
       layer.append(button(MATCH[view.games] ?? "One game", 1168, 836, "underlined match", () => roomDo("room_games", { games: view.games === 1 ? 3 : view.games === 3 ? 5 : 1 }), { width: "268px", textAlign: "center" }));
       const w = Online().waitingFor(view, ok);
       if (w.start) layer.append(billet("Start", 1130, 690, 290, 66, roomEnter));
@@ -853,6 +885,12 @@ window.Menus = (() => {
     }
     if (view.serverName) layer.append(word(view.serverName, 972, 450, "from"));
     if (!between) layer.append(word(MATCH[view.games] ?? "One game", 972, 476, "from match-word"));
+    // what a person is to know before they say they are ready
+    if (window.Lists.inRoom(view.seats)) {
+      const top = between ? 476 : 510;
+      layer.append(word(listsName(view.open_lists), 972, top, "from match-word"));
+      layer.append(word("What Claude sees goes to Anthropic", 972, top + 34, "from match-word"));
+    }
     const label = between ? "Next" : "Ready";
     if (!me?.ready) {
       if (ok && !fault) layer.append(billet(label, 1130, 690, 290, 66, roomEnter));
@@ -963,7 +1001,7 @@ window.Menus = (() => {
     return goTo("online_host_limited", { ...what, server: window.Servers.state.chosen }, true);
   };
   const join = () => goTo("online_join", { code: m.online.address || m.online.code }, false);
-  const hostIt = () => goTo("online_host", { kind: m.setup.kind, format: m.setup.format, games: m.setup.games, planechase: !!m.setup.planechase, communal: !!m.setup.communal, server: window.Servers.state.chosen }, true);
+  const hostIt = () => goTo("online_host", { kind: m.setup.kind, format: m.setup.format, games: m.setup.games, planechase: !!m.setup.planechase, communal: !!m.setup.communal, server: window.Servers.state.chosen, openLists: !!m.setup.open_lists }, true);
   const openTournament = () => { m.screen = "online"; return goTo("online_host", window.Servers.asked(), true); };
   // whether what was typed or pasted is enough to join with
   const canJoin = () => (m.online.address ? Online().wholeAddress(Online().address(m.online.address)) : Online().whole(m.online.code));
@@ -1611,7 +1649,7 @@ window.Menus = (() => {
     if (m.screen === "online") onlineScreen(layer, stage);
     else if (m.screen === "server" && window.Servers.state.form) window.Servers.form(layer, stage, serverParts());
     else if (m.screen === "toursetup") window.Servers.tourSetup(layer, stage, serverParts(), m.catalog?.formats.more ?? []);
-    else if (m.screen === "setup" && m.setup) setupTable(layer, stage);
+    else if (m.screen === "setup" && m.setup) { askClaude(); setupTable(layer, stage); }
     else if (m.screen === "picker" && m.pick) picker(layer, stage);
     else if (m.screen === "planes" && m.planes) planesScreen(layer, stage);
     else if (m.screen.startsWith("settings") && m.settings) window.Settings.draw(layer, stage, api);
@@ -1691,5 +1729,5 @@ window.Menus = (() => {
   // where the look for a newer version is (`update_state`)
   const updating = (s) => { m.updating = s; host?.draw(); };
 
-  return { draw, key, load, button, billet, updated, updating, ask, leaveFirst, openPuzzles, questionLayer, room: roomApi, state: m, openSetup, tryDeck, toDecks, build, host: () => host, limited: () => window.Limited.open(host) };
+  return { draw, key, load, askClaude, button, billet, updated, updating, ask, leaveFirst, openPuzzles, questionLayer, room: roomApi, state: m, openSetup, tryDeck, toDecks, build, host: () => host, limited: () => window.Limited.open(host) };
 })();
