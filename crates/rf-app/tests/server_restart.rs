@@ -605,10 +605,11 @@ fn an_answer_from_before_the_restart_is_taken_back_by_asking() {
         assert!(ann.got().checked.is_empty(), "the match ended without one");
         ann.does.hold.load(Ordering::SeqCst)
     });
-    let asked = bo.got().undo_asked;
+    let (asked, asks) = (bo.got().undo_asked, ann.got().asks);
     server.restart(&[&ann, &bo]);
     ann.does.stops_at_undo.store(false, Ordering::SeqCst);
-    until("the question again", || ann.got().open.is_some());
+    // not the one from before, which she still has: until the game is there again, what she answers is lost
+    until("the question again", || ann.got().asks > asks);
     assert_eq!(ann.got().open.unwrap()["undo"], "ask");
     ann.does.takes_back.store(true, Ordering::SeqCst);
     ann.holds(false);
