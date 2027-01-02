@@ -3,8 +3,10 @@
 //!
 //! [`key`] reads the key file and tries the key, [`api`] sends one request and says what went wrong, [`words`] writes what
 //! Claude is told and reads what it answers, and [`seat`] is the player: it asks at the decisions that matter and has
-//! the built-in AI make all others, and those that Claude can't.
+//! the built-in AI make all others, and those that Claude can't. [`advice`] is apart from the games: it has Claude look
+//! at a deck in the builder.
 
+pub mod advice;
 pub mod api;
 pub mod key;
 pub mod seat;

@@ -1994,6 +1994,14 @@ fn deck_upgrade_rows(table: State<'_, Table>, draft: Draft, id: String) -> Resul
     rf_app::upgrade::explain(&world, &draft, &id, &rf_app::upgrade::Client::site())
 }
 
+/// Claude's advice on the deck as it is now. Takes as long as Claude does.
+#[tauri::command(async)]
+fn deck_advice(table: State<'_, Table>, draft: Draft) -> Result<Value, String> {
+    let access = table.claude().ok_or("Claude isn't ready.")?;
+    let world = world(&table)?;
+    claude::advice::advise(&world, world.index(), &access, &draft)
+}
+
 /// Saves the deck into RustyForge's folder; a deck from elsewhere becomes a copy there. Its id, and every deck.
 #[tauri::command(async)]
 fn deck_save(table: State<'_, Table>, draft: Draft) -> Result<Value, String> {
@@ -2296,6 +2304,7 @@ fn main() {
             deck_check,
             deck_upgrades,
             deck_upgrade_rows,
+            deck_advice,
             deck_save,
             deck_delete,
             deck_import,

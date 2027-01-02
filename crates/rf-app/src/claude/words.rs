@@ -200,7 +200,7 @@ fn listed(deck: &Deck) -> impl Iterator<Item = (&'static str, &[Line])> {
 }
 
 /// One card's rules in one line.
-fn card_line(rules: &CardRules) -> String {
+pub(crate) fn card_line(rules: &CardRules) -> String {
     let mut out = rules.name.clone();
     if let Some(cost) = &rules.mana_cost {
         let _ = write!(out, " {cost}");
@@ -719,21 +719,26 @@ pub struct Answer {
 
 const UNREADABLE: &str = "Claude's answer couldn't be read.";
 
-/// Reads a message that came back. The error says why it holds no answer, for the player at the table.
-pub fn read(message: &Value) -> Result<Answer, &'static str> {
+/// The text of a message that came back whole. The error says why there is none, for the player.
+pub(crate) fn text_of(message: &Value) -> Result<&str, &'static str> {
     match message["stop_reason"].as_str() {
         Some("end_turn") => {}
         Some("refusal") => return Err("Claude declined to answer."),
         Some("max_tokens") => return Err("Claude's answer was cut off."),
         _ => return Err(UNREADABLE),
     }
-    let text = message["content"]
+    message["content"]
         .as_array()
         .into_iter()
         .flatten()
         .find(|b| b["type"] == "text")
         .and_then(|b| b["text"].as_str())
-        .ok_or(UNREADABLE)?;
+        .ok_or(UNREADABLE)
+}
+
+/// Reads a message that came back. The error says why it holds no answer, for the player at the table.
+pub fn read(message: &Value) -> Result<Answer, &'static str> {
+    let text = text_of(message)?;
     let answer: Value = serde_json::from_str(text).map_err(|_| UNREADABLE)?;
     let number = |v: &Value| {
         if !v.is_i64() && !v.is_u64() {

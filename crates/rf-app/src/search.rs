@@ -487,6 +487,12 @@ impl Index {
         })
     }
 
+    /// A card by the name of any of its faces, also one that [`Index::find`] does not know it by.
+    pub fn find_face(&self, name: &str) -> Option<usize> {
+        let key = name.trim().to_lowercase();
+        self.items.iter().position(|it| it.names.contains(&key))
+    }
+
     /// A card by a name that only some of its printings have, and the newest of those.
     pub fn find_other(&self, name: &str) -> Option<(usize, Option<&Printing>)> {
         let o = self.other_names.get(&name.trim().to_lowercase())?;
