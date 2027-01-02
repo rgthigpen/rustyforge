@@ -21,11 +21,16 @@ struct Chooser {
 }
 
 impl Agent for Chooser {
-    fn decide(&mut self, game: &Game, d: &Decision) -> Vec<usize> {
+    // also called when there is nothing to do but pass, which nobody is asked about
+    fn has_priority(&mut self, game: &Game, _: PlayerId, _: &[Choice]) -> bool {
         if !game.stack.is_empty() {
             let mut seen = self.seen.lock().unwrap();
             seen.extend((0..2).map(|p| (p, view::board(game, PlayerId(p), None)["stack"][0].clone())));
         }
+        false
+    }
+
+    fn decide(&mut self, game: &Game, d: &Decision) -> Vec<usize> {
         match d.question {
             Question::Priority if game.stack.is_empty() => {
                 let cast = d.choices.iter().position(|c| matches!(c, Choice::Cast(_)));
