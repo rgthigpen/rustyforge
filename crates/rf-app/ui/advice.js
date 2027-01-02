@@ -56,7 +56,9 @@ window.Advice = (() => {
           const card = cards?.[name];
           const print = had ? { set: had.set, art: had.art } : card?.set ? { set: card.set, art: `[${card.number}]` } : { set: null, art: null };
           line = { name, count: 0, ...print };
-          list.push(line);
+          // an Oathbreaker deck's `commander` is the Oathbreaker first and its signature spell after it
+          if (d.kind === "oathbreaker" && place === "commander" && /\bPlaneswalker\b/.test(card?.types ?? "")) list.unshift(line);
+          else list.push(line);
         }
         line.count += n;
       }

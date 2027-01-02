@@ -47,6 +47,14 @@ const cmd = A.apply({ main: [L(1, "New Lead", "Z", "[3]")], side: [], commander:
 assert.deepStrictEqual(cmd.commander, [L(1, "New Lead", "Z", "[3]")]);
 assert.deepStrictEqual(cmd.main, [L(1, "Old")]);
 
+// an Oathbreaker stays before its signature spell, whichever of them is new
+const oath = { kind: "oathbreaker", main: [], side: [], commander: [L(1, "Old Walker"), L(1, "Old Spell")] };
+const types = { "New Walker": { types: "Legendary Planeswalker - Jace" }, "New Spell": { types: "Instant" } };
+const swap = (gone, come) => A.apply(oath, [{ out: gone.map((n) => E(1, n, "commander")), in: come.map((n) => E(1, n, "commander")) }], types).commander.map((l) => l.name);
+assert.deepStrictEqual(swap(["Old Walker"], ["New Walker"]), ["New Walker", "Old Spell"]);
+assert.deepStrictEqual(swap(["Old Spell"], ["New Spell"]), ["Old Walker", "New Spell"]);
+assert.deepStrictEqual(swap(["Old Walker", "Old Spell"], ["New Spell", "New Walker"]), ["New Walker", "New Spell"]);
+
 // each different card once
 assert.deepStrictEqual(A.side([E(2, "A"), E(1, "B"), E(3, "A"), E(1, "A", "side")]), { cards: [E(5, "A"), E(1, "B"), E(1, "A", "side")], count: 7 });
 
