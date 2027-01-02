@@ -141,7 +141,10 @@ impl Stand {
 impl Talk for Stand {
     fn send(&self, body: &Value, _most: Duration) -> Result<Value, Trouble> {
         self.requests.lock().unwrap().push(body.clone());
-        let text = last_text(body).to_owned();
+        // after a complaint the question is still the one before it
+        let users = body["messages"].as_array().expect("messages").iter().rev().filter(|m| m["role"] == "user");
+        let question = users.filter_map(|m| m["content"][0]["text"].as_str()).find(|t| !t.starts_with("That does not"));
+        let text = question.expect("a question").to_owned();
         let next = self.script.lock().unwrap().pop_front();
         let tokens = if self.tokens == 0 { 10 } else { self.tokens };
         let wrong = json!({ "picks": [99_999], "blocks": [{ "blocker": 99, "attacker": 99 }], "note": "" }).to_string();
