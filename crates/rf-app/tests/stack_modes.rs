@@ -52,7 +52,7 @@ fn modes(world: &World, card: &str, spell: bool, wanted: &'static [&'static str]
     let decks = ["Ann", "Ben"].map(|n| (n.to_owned(), vec![rules("Forest"); 20])).to_vec();
     let mut game = Game::new(world.library.clone(), decks, 3, true);
     (game.turn, game.phase, game.active) = (4, Phase::Upkeep, PlayerId(0));
-    for land in ["Plains", "Island", "Swamp", "Mountain", "Forest", "Plains", "Island"] {
+    for land in ["Plains", "Island", "Swamp", "Mountain", "Forest", "Island", "Island"] {
         game.place(rules(land), PlayerId(0), Zone::Battlefield);
     }
     for creature in ["Hill Giant", "Grizzly Bears"] {
