@@ -588,7 +588,6 @@ impl Table {
         sent.at = Some(Instant::now());
         drop(sent);
         self.spied(i, game, &message, "watch");
-        let mut message = message;
         if let Some(at) = self.place() {
             message["at"] = at.into();
         }
