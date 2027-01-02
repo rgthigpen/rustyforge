@@ -368,13 +368,21 @@ fn a_commander_may_be_suggested_where_there_is_none() {
 }
 
 #[test]
-fn only_five_changes_are_kept() {
+fn nothing_is_cut_however_much_it_is() {
     let Some(w) = support::world() else { return };
     let names = ["Skullclamp", "Sol Ring", "Goblin Chieftain", "Goblin Warchief", "Impact Tremors", "Goblin Matron"];
     let six: Vec<Value> = names.iter().map(|n| change(&[("Mountain", 1, "main")], &[(n, 1, "main")])).collect();
-    let (result, stand) = ask(&w, &goblins(), vec![first(six), keep()]);
-    assert_eq!(result.unwrap()["changes"].as_array().unwrap().len(), 5);
-    assert!(stand.told(1).contains("Only 5 changes"), "{}", stand.told(1));
+    let mut six = six;
+    let text = "This sentence is one of very many. ".repeat(200).trim_end().to_owned();
+    six[0]["title"] = json!(text);
+    six[0]["why"] = json!(text);
+    let says = vec![text.as_str(); 9];
+    let (result, stand) = ask(&w, &goblins(), vec![said(false, &says, six), keep()]);
+    let answer = result.unwrap();
+    assert_eq!(answer["changes"].as_array().unwrap().len(), 6);
+    assert_eq!((&answer["changes"][0]["title"], &answer["changes"][0]["why"]), (&json!(text), &json!(text)));
+    assert_eq!(answer["says"], json!(says));
+    assert_eq!(stand.asked(), 2);
 }
 
 #[test]

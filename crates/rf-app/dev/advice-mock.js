@@ -43,17 +43,19 @@ window.__advice = (() => {
     change("Smoother mana", "Two lands that make both colors instead of two Mountains, so Boros Charm and Helix are never stuck in your hand.", "2 Mountain", "2 Battlefield Forge"),
   ]);
 
-  // the longest there can be: five paragraphs, five changes with long reasons, 32 different cards coming in and many going out
+  // far more than fits without scrolling: nine paragraphs, seven changes with long reasons, 32 different cards coming in and many going out
   const long = (d) => {
     const said = "Your deck has a good idea at its heart, and I would keep that idea while giving it far more support than it has now, because at the moment too many of your draws do nothing on their own, and the ones that do something are often stuck waiting for the right color of mana to show up.";
     const why = "This is the change that matters most. Without it the rest hardly counts, because you will often sit with a full hand and nothing you can cast until turn five or six. With it you start on time, keep up with the table, and still have something to do late in the game.";
     const coming = Array.from({ length: 32 }, (_, i) => `1 Vampire of the ${i + 1}th Night`);
     const going = d.main.slice(0, 7).map((l) => `${l.count} ${l.name}`);
-    return answer(Array(5).fill(said), [
+    return answer(Array(9).fill(said), [
       change("A great many more creatures for the early and middle turns", why, going.slice(0, 4).join(";"), coming.join(";")),
       change("Lands, and then yet more lands that make every color you need", why, going.slice(4).join(";"), "3 Plains;2 Mountain;2 Command Tower"),
-      change("Answers", why, "", "1 Path to Exile;1 Terminate;1 Chaos Warp"),
+      change("Answers", Array(3).fill(why).join(" "), "", "1 Path to Exile;1 Terminate;1 Chaos Warp"),
       change("Cards in hand", why, "", "2 Skullclamp"),
+      change("More answers", why, "", "1 Lightning Helix"),
+      change("And a finisher to end the game with", why, "", "1 Sol Ring"),
       { title: "A sideboard for the matches that are left over", why, out: [], in: move("3 Swords to Plowshares", "side") },
     ]);
   };

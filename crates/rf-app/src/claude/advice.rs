@@ -26,11 +26,6 @@ const WAITS: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(3)];
 const MOST_WAIT: Duration = Duration::from_secs(20);
 const MOST_TOKENS: u32 = 32_000;
 
-const MOST_CHANGES: usize = 5;
-const MOST_PARAGRAPHS: usize = 5;
-const TITLE: usize = 60;
-const WHY: usize = 500;
-const PARAGRAPH: usize = 900;
 /// The most copies that one entry of an answer can name.
 const MOST_COPIES: u64 = 250;
 
@@ -46,12 +41,11 @@ their favorite cards; mana and lands that suit the costs; the mana curve; intera
 already complete, change as little as helps. If the deck is fine as it is, say so and make no changes. The commander \
 stays; only if there is none and the game needs one may you suggest one, in place `commander`.\n\
 \n\
-Answering: your answer is JSON. Settle `changes` first: at most 5 groups of cards, each with one purpose. A group has \
+Answering: your answer is JSON. Settle `changes` first: groups of cards, each with one purpose, seldom more than five. A group has \
 the cards that go `out` and come `in`, by their exact names, with how many and in which `place` (main, side or \
-commander), a short `title`, and a `why` of one to three sentences about what these cards do for THIS deck. The deck must \
+commander), a short `title`, and a `why` of a few sentences about what these cards do for THIS deck. The deck must \
 have the right number of cards after all of them. Only take out cards that are in the deck. Only bring in cards that are \
-legal where the deck is played. Then write `says`, which the owner reads first: two to four paragraphs of two to four \
-sentences each, on what the deck does well, what holds it back, and how the changes help it. `keep` is false in your \
+legal where the deck is played. Then write `says`, which the owner reads first: a few short paragraphs on what the deck does well, what holds it back, and how the changes help it. `keep` is false in your \
 first answer.\n\
 \n\
 How to write: the way an experienced friend would say it, in complete, correct, natural sentences that follow from one \
@@ -158,16 +152,9 @@ struct Proposed {
     into: Vec<(String, usize, String)>,
 }
 
-/// A text on one line without marks of markdown. One that is too long ends with a whole sentence, or else a whole word.
-fn bounded(text: &str, most: usize) -> String {
-    let text = text.replace(['*', '`'], "").split_whitespace().collect::<Vec<_>>().join(" ");
-    let Some((end, _)) = text.char_indices().nth(most) else { return text };
-    let cut = &text[..end];
-    let sentence = [". ", "! ", "? "].iter().filter_map(|e| cut.rfind(e)).max().map(|at| &cut[..=at]);
-    match sentence.or_else(|| cut.rsplit_once(' ').map(|(whole, _)| whole)) {
-        Some(whole) => whole.to_owned(),
-        None => cut.to_owned(),
-    }
+/// A text on one line without marks of markdown. However long it is, all of it is shown: the window scrolls.
+fn plain(text: &str) -> String {
+    text.replace(['*', '`'], "").split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn parse(message: &Value) -> Result<Said, &'static str> {
@@ -187,18 +174,18 @@ fn parse(message: &Value) -> Result<Said, &'static str> {
     };
     let mut changes = Vec::new();
     for c in answer["changes"].as_array().ok_or(UNREADABLE)? {
-        let title = bounded(c["title"].as_str().ok_or(UNREADABLE)?, TITLE);
+        let title = plain(c["title"].as_str().ok_or(UNREADABLE)?);
         changes.push(Proposed {
             title: if title.is_empty() { "A change".to_owned() } else { title },
-            why: bounded(c["why"].as_str().ok_or(UNREADABLE)?, WHY),
+            why: plain(c["why"].as_str().ok_or(UNREADABLE)?),
             out: list(&c["out"])?,
             into: list(&c["in"])?,
         });
     }
     let says = answer["says"].as_array().ok_or(UNREADABLE)?;
     let says = says.iter().filter_map(Value::as_str).flat_map(|s| s.split("\n\n"));
-    let says = says.map(|s| bounded(s, PARAGRAPH)).filter(|s| !s.is_empty());
-    Ok(Said { keep: answer["keep"].as_bool().ok_or(UNREADABLE)?, says: says.take(MOST_PARAGRAPHS).collect(), changes })
+    let says = says.map(plain).filter(|s| !s.is_empty());
+    Ok(Said { keep: answer["keep"].as_bool().ok_or(UNREADABLE)?, says: says.collect(), changes })
 }
 
 // --- cards and places ---
@@ -317,11 +304,8 @@ fn named(world: &World, ix: &Index, d: &Draft, before: &Checked, said: &Said, wr
     let may_remove = leaderless || bad_leader;
     let may_add = may_remove || (kind == Kind::Oathbreaker && d.commander.len() < 2);
     let mut taken: Cards = Cards::new();
-    if said.changes.len() > MOST_CHANGES {
-        wrong.push(format!("Only {MOST_CHANGES} changes can be shown; the rest were dropped."));
-    }
     let mut changes = Vec::new();
-    for proposed in said.changes.iter().take(MOST_CHANGES) {
+    for proposed in &said.changes {
         let mut change = Change { title: proposed.title.clone(), why: proposed.why.clone(), ..Change::default() };
         let place_of = |place: &str| PLACES.iter().position(|p| *p == place).filter(|p| *p < 2 || kind.commander());
         for (name, count, place) in &proposed.out {
@@ -704,10 +688,9 @@ pub fn advise(world: &World, ix: &Index, access: &Access, draft: &Draft) -> Resu
 pub fn promises(world: &World, ix: &Index, draft: &Draft, answer: &Value) -> Result<(), String> {
     let ensure = |ok: bool, what: String| if ok { Ok(()) } else { Err(what) };
     let says = answer["says"].as_array().ok_or("no says")?;
-    ensure((1..=MOST_PARAGRAPHS).contains(&says.len()), format!("{} paragraphs", says.len()))?;
+    ensure(!says.is_empty(), "no paragraph".to_owned())?;
     ensure(says.iter().all(|s| s.as_str().is_some_and(|s| !s.is_empty())), "an empty paragraph".to_owned())?;
     let changes = answer["changes"].as_array().ok_or("no changes")?;
-    ensure(changes.len() <= MOST_CHANGES, format!("{} changes", changes.len()))?;
     let mut all = Vec::new();
     let mut taken = Cards::new();
     for c in changes {
@@ -748,11 +731,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_long_text_ends_with_a_whole_sentence() {
-        assert_eq!(bounded("  A **fine**\nstart. ", 60), "A fine start.");
-        assert_eq!(bounded("It is fast. It hits hard. It never stops.", 30), "It is fast. It hits hard.");
-        assert_eq!(bounded("Lands for all the colors", 15), "Lands for all");
-        assert_eq!(bounded("\u{e9}\u{e9}\u{e9}\u{e9}", 2), "\u{e9}\u{e9}");
+    fn a_text_is_plain_and_whole() {
+        assert_eq!(plain("  A **fine**\nstart. "), "A fine start.");
     }
 
     #[test]
