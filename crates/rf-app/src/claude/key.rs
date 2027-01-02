@@ -26,8 +26,8 @@ pub fn file() -> PathBuf {
     crate::decks::app_dir().join("claude.json")
 }
 
-/// Reads the key file and tries the key. `None` if there is none or it does not work: nobody is told, because nothing
-/// of this shows without a key.
+/// Reads the key file and tries the key. `None` if there is none or it does not work: the game shows nothing of
+/// that, only the program's console says why.
 pub fn open(file: &Path) -> Option<Access> {
     open_with(file, Https::new)
 }
