@@ -163,6 +163,8 @@ fn everybody_decides_about_their_hand_at_the_same_time_and_unseen() {
         key: Some([7; 32]),
         mulligan: None,
         puzzle: None,
+        claude: None,
+        open_lists: false,
     };
     let game = std::thread::Builder::new().stack_size(64 << 20).spawn(move || play(&world, plan).map(|_| ())).unwrap();
     let [mut a, mut b, mut c] = <[Player; 3]>::try_from(players).ok().unwrap();

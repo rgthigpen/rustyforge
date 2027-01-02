@@ -393,6 +393,8 @@ fn nothing_stops_the_pass_in_whole_games() {
                 key: None,
                 mulligan: None,
                 puzzle: None,
+                claude: None,
+                open_lists: false,
             };
             let _ = runner::play(&world, plan);
             std::mem::take(&mut *told.lock().unwrap())

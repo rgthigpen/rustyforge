@@ -148,6 +148,8 @@ fn an_answer_taken_back_comes_back_as_it_was() {
             key: None,
             mulligan: None,
             puzzle: None,
+            claude: None,
+            open_lists: false,
         };
         let w = Arc::clone(&world);
         let big = std::thread::Builder::new().stack_size(64 << 20).spawn(move || play(&w, plan).map(|f| f.is_some()));
@@ -244,6 +246,8 @@ fn play_local(
         key: None,
         mulligan: None,
         puzzle: None,
+        claude: None,
+        open_lists: false,
     };
     let big = std::thread::Builder::new().stack_size(64 << 20).spawn(move || play(&world, plan).map(|f| f.is_some()));
     big.unwrap().join().unwrap() == Ok(true)

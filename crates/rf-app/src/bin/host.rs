@@ -81,6 +81,8 @@ fn main() {
         settings,
         spy: None,
         key: None,
+        claude: None,
+        open_lists: false,
     };
     let server = match Server::start(world, Some(host), cfg, Some(notes_tx)) {
         Ok(s) => s,

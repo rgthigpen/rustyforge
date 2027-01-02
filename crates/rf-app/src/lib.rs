@@ -3,6 +3,7 @@
 
 pub mod builder;
 pub mod cards;
+pub mod claude;
 pub mod deckgen;
 pub mod deckio;
 pub mod decks;

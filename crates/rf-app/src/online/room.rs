@@ -63,6 +63,10 @@ pub struct Config {
     pub spy: Option<Arc<dyn super::table::Spy>>,
     /// Plays every game from this key (tests).
     pub key: Option<[u8; 32]>,
+    /// The way to Claude, if it may be seated here: only at a table that its key's owner hosts from the app.
+    pub claude: Option<Arc<crate::claude::Access>>,
+    /// Everybody at the table may look up every deck of the match. Said in the [`RoomView`] before anyone is ready.
+    pub open_lists: bool,
 }
 
 /// What a seat holds.
@@ -1794,6 +1798,8 @@ impl Room {
             key: None,
             mulligan: Some(mulligan),
             puzzle: None,
+            claude: self.cfg.claude.clone(),
+            open_lists: self.cfg.open_lists,
         };
         self.deals += 1;
         let secret = super::chance::key();

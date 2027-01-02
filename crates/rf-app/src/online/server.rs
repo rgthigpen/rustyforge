@@ -345,6 +345,8 @@ impl Tables {
             settings: self.settings.clone(),
             spy: None,
             key: None,
+            claude: None,
+            open_lists: false,
         };
         let (cfg, event) = match &ask.event {
             None => {

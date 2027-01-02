@@ -75,6 +75,8 @@ pub fn config(kind: Kind, people: usize, computers: &[&str], games: u32, spy: Op
         settings,
         spy,
         key: None,
+        claude: None,
+        open_lists: false,
     }
 }
 

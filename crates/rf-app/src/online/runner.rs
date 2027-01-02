@@ -14,6 +14,8 @@ use serde_json::Value;
 use super::chance;
 use super::gallery::Gallery;
 use super::table::{Table, Watched};
+use crate::claude::seat::ClaudeSeat;
+use crate::claude::{self, Access};
 use crate::decks::Deck;
 use crate::formats::Kind;
 use crate::seat::{Answer, Ctl, Line, Over, Seat, Wiring};
@@ -37,7 +39,7 @@ pub struct Person {
 
 pub enum Who {
     Person(Person),
-    /// The computer player of this name (`setup::AIS`).
+    /// The computer player of this name (`setup::AIS`, or `claude::NAME`).
     Computer(String),
 }
 
@@ -69,6 +71,10 @@ pub struct Plan {
     pub mulligan: Option<Mulligan>,
     /// A puzzle: the game is set up from it and played from there. The decks of the players are not used.
     pub puzzle: Option<Arc<Puzzle>>,
+    /// The way to Claude, for the seats that it plays. Without it the built-in AI has them.
+    pub claude: Option<Arc<Access>>,
+    /// Everybody may look up every deck.
+    pub open_lists: bool,
 }
 
 /// What everybody is told of the end of a game, and who won it.
@@ -184,7 +190,8 @@ pub fn play_recorded(
     gallery: Option<Arc<Gallery>>,
     undo: Arc<Undo>,
 ) -> Result<Option<Finished>, String> {
-    let Plan { kind, entries, seed, online, planning, planechase, live, stop, spy, key, mulligan, puzzle } = plan;
+    let Plan { kind, entries, seed, online, planning, planechase, live, stop, spy, key, mulligan, puzzle, .. } = plan;
+    let (claude, open_lists) = (plan.claude, plan.open_lists);
     let players: Vec<(String, Deck)> = entries.iter().map(|e| (e.name.clone(), e.deck.clone())).collect();
     // the same chance each time the game is begun anew to take an answer back (`crate::undo`): online a fresh key
     let key = key.or_else(|| online.then(chance::key));
@@ -246,6 +253,21 @@ pub fn play_recorded(
             Who::Computer(ai) => {
                 let own = if online { chance::seed() } else { seed.wrapping_add(i as i64) };
                 let inner = computer(&ai, own, planning);
+                if let Some(access) = claude.as_ref().filter(|_| ai == claude::NAME) {
+                    table.seats_claude();
+                    agents.push(Box::new(ClaudeSeat::new(claude::seat::Wiring {
+                        access: Arc::clone(access),
+                        me,
+                        decks: players.clone(),
+                        open: open_lists,
+                        table: Arc::clone(&table),
+                        undo: Arc::clone(&undo),
+                        stop: Arc::clone(&stop),
+                        arts: Arc::clone(&arts),
+                        helper: inner,
+                    })));
+                    continue;
+                }
                 let paced = Paced { inner, live: Arc::clone(&live), stop: Arc::clone(&stop) };
                 Box::new(Watched { inner: Box::new(paced), table: Arc::clone(&table), me })
             }

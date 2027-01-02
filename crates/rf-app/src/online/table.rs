@@ -6,6 +6,7 @@
 //! computers do shows the same way, in a game on this computer's window as on the internet, so that the window follows
 //! the turn (which step it is) also when nobody asks it anything.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -70,6 +71,15 @@ struct Sent {
     closed: bool,
 }
 
+/// What the people at the table see of the seats that Claude plays.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Claude {
+    /// Who thinks now.
+    thinking: Option<u8>,
+    /// Where the built-in AI made the last decision instead, and why, in a sentence: by seat.
+    stepped_in: BTreeMap<u8, String>,
+}
+
 pub struct Table {
     names: Vec<String>,
     views: Vec<Mutex<Viewer>>,
@@ -90,6 +100,8 @@ pub struct Table {
     /// The journal of the game: each message says where in it it belongs (`at`), which stays on this computer
     /// (`net::Remote`).
     undo: Option<Arc<Undo>>,
+    /// `None` if Claude does not play here.
+    claude: Mutex<Option<Claude>>,
 }
 
 impl Watcher {
@@ -121,7 +133,19 @@ impl Table {
         let watchers =
             persons.into_iter().map(|p| p.map(|(line, ctl, _)| Watcher { line, ctl, sent: Arc::default() })).collect();
         let (asked, stale) = (Mutex::new(None), AtomicBool::new(false));
-        Self { keeps, watchers, names, views, asked, stale, names_who: false, spy: None, gallery: None, undo: None }
+        Self {
+            keeps,
+            watchers,
+            names,
+            views,
+            asked,
+            stale,
+            names_who: false,
+            spy: None,
+            gallery: None,
+            undo: None,
+            claude: Mutex::default(),
+        }
     }
 
     /// A game over the internet: each person has their own numbers and watches. `persons` is the line and control of
@@ -140,7 +164,19 @@ impl Table {
         let watchers =
             persons.into_iter().map(|p| p.map(|(line, ctl, _)| Watcher { line, ctl, sent: Arc::default() })).collect();
         let (asked, stale) = (Mutex::new(None), AtomicBool::new(false));
-        Self { names, views, keeps, watchers, asked, stale, names_who: true, spy, gallery: None, undo: None }
+        Self {
+            names,
+            views,
+            keeps,
+            watchers,
+            asked,
+            stale,
+            names_who: true,
+            spy,
+            gallery: None,
+            undo: None,
+            claude: Mutex::default(),
+        }
     }
 
     /// The same table, and what goes on at it can be watched from `gallery`.
@@ -156,6 +192,52 @@ impl Table {
     pub fn following(mut self, undo: Arc<Undo>) -> Self {
         self.undo = Some(undo);
         self
+    }
+
+    /// Claude plays at this table.
+    pub fn seats_claude(&self) {
+        if let Ok(mut c) = self.claude.lock() {
+            c.get_or_insert_default();
+        }
+    }
+
+    /// Claude begins to think for this seat, or nobody does any longer. Everybody sees it with the next
+    /// [`Table::watch`].
+    pub fn claude_thinks(&self, seat: Option<PlayerId>) {
+        if let Ok(mut c) = self.claude.lock()
+            && let Some(c) = c.as_mut()
+        {
+            c.thinking = seat.map(|p| p.0);
+        }
+    }
+
+    /// The built-in AI decided for this seat of Claude's, and why; or Claude did (`None`).
+    pub fn claude_replaced(&self, seat: PlayerId, why: Option<&str>) {
+        if let Ok(mut c) = self.claude.lock()
+            && let Some(c) = c.as_mut()
+        {
+            match why {
+                Some(why) => c.stepped_in.insert(seat.0, why.to_owned()),
+                None => c.stepped_in.remove(&seat.0),
+            };
+        }
+    }
+
+    /// What a message to the people at the table says of Claude's seats (`claude`): who is `thinking` (a seat or null)
+    /// and where the built-in AI `steppedIn` (`[seat, why]` each). Not before everybody has kept their opening hand,
+    /// because nobody is told who still thinks about theirs. Nothing at a table without Claude.
+    pub fn claude_said(&self, game: &Game) -> Option<Value> {
+        let c = self.claude.lock().ok()?.clone()?;
+        let thinking = c.thinking.filter(|_| game.opening.is_none());
+        let stepped: Vec<Value> = c.stepped_in.iter().map(|(seat, why)| json!([seat, why])).collect();
+        Some(json!({ "thinking": thinking, "steppedIn": stepped }))
+    }
+
+    /// Whether somebody gave the game up and the engine has not seen it yet: nobody should think on.
+    pub fn given_up(&self, game: &Game) -> bool {
+        self.watchers.iter().enumerate().any(|(i, w)| {
+            w.as_ref().is_some_and(|w| w.ctl.conceded.load(Ordering::SeqCst)) && !game.player(PlayerId(i as u8)).lost
+        })
     }
 
     /// Where in the journal the game is.
@@ -454,7 +536,10 @@ impl Table {
         let away = self.away_list();
         let waiting = self.waits_for(game, asked.filter(|_| self.names_who), Some(i));
         let board = self.view(PlayerId(i as u8)).board(game, asked);
-        let message = json!({ "board": board, "waiting": waiting, "away": away });
+        let mut message = json!({ "board": board, "waiting": waiting, "away": away });
+        if let Some(claude) = self.claude_said(game) {
+            message["claude"] = claude;
+        }
         let soon = sent.at.is_some_and(|t| t.elapsed() < EVERY);
         if soon {
             // too soon: it goes a little later, as it is now, unless something newer or a question comes first

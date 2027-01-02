@@ -350,6 +350,8 @@ impl Room {
             key: Some(key),
             mulligan: Some(mulligan),
             puzzle: None,
+            claude: None,
+            open_lists: false,
         };
         let undo = Undo::resumed(read.tape, log);
         if let Some(turns) = read.last_turn {
@@ -483,6 +485,8 @@ impl Room {
                 Some(k) => Some(unhex(&k)?),
                 None => None,
             },
+            claude: None,
+            open_lists: false,
         };
         let table = match s.table {
             Some(t) => Some(owning::Table::restored(t)?),

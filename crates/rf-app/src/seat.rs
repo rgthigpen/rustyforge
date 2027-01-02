@@ -506,6 +506,9 @@ impl Seat {
         if !away.is_empty() {
             ask["away"] = json!(away);
         }
+        if let Some(claude) = table.claude_said(game) {
+            ask["claude"] = claude;
+        }
         match self.undo.verdict(game, self.me, self.online && self.table.can_ask(self.me, &self.out)) {
             Verdict::Free => ask["undo"] = json!("free"),
             Verdict::Ask => ask["undo"] = json!("ask"),

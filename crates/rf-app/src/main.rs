@@ -475,6 +475,8 @@ fn play_next(app: &AppHandle, table: &Table, world: &Arc<World>) -> Result<(), S
                 key: None,
                 mulligan: None,
                 puzzle: None,
+                claude: None,
+                open_lists: false,
             };
             let finished = match runner::play(&world, plan) {
                 Ok(Some(f)) => f,
@@ -682,6 +684,8 @@ fn start_puzzle(app: AppHandle, table: State<'_, Table>, id: String) -> Result<V
                 key: None,
                 mulligan: None,
                 puzzle: Some(puzzle),
+                claude: None,
+                open_lists: false,
             };
             let said = |over: Over| line.over(over);
             let finished = match runner::play(&world, plan) {
@@ -1272,6 +1276,8 @@ fn online_host(
         settings: settings.clone(),
         spy: None,
         key: None,
+        claude: None,
+        open_lists: false,
     };
     let net = client::open_host(seats - 1, false, world.version())?;
     let server = Server::start(world, Some(net), cfg, None)?;
@@ -1324,6 +1330,8 @@ fn online_host_limited(
         settings: settings.clone(),
         spy: None,
         key: None,
+        claude: None,
+        open_lists: false,
     };
     let net = client::open_host(pod - 1, false, world.version())?;
     let server = Server::start(world, Some(net), cfg, None)?;

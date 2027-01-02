@@ -95,6 +95,8 @@ fn taking_back_begins_the_same_puzzle() {
         key: None,
         mulligan: None,
         puzzle: Some(puzzle),
+        claude: None,
+        open_lists: false,
     };
     let big = std::thread::Builder::new().stack_size(64 << 20);
     let playing = big.spawn(move || play(&world, plan).map(|f| f.map(|f| f.winner))).unwrap();

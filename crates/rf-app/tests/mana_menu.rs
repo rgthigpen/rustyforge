@@ -288,6 +288,8 @@ fn play_lands(
         key: None,
         mulligan: None,
         puzzle: None,
+        claude: None,
+        open_lists: false,
     };
     let w = Arc::clone(world);
     let big = std::thread::Builder::new().stack_size(64 << 20).spawn(move || play(&w, plan).map(|_| ()));
