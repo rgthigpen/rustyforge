@@ -237,6 +237,33 @@ fn a_correction_is_taken_and_nothing_left_is_said() {
 }
 
 #[test]
+fn the_words_are_written_anew_when_something_is_left_out() {
+    let Some(w) = support::world() else { return };
+    let titled = |title: &str, mut c: Value| {
+        c["title"] = json!(title);
+        c
+    };
+    let good = change(&[("Shock", 4, "main")], &[("Skewer the Critics", 4, "main")]);
+    let bad = change(&[("Lava Spike", 4, "main")], &[("Black Lotus", 4, "main")]);
+    let both = || said(false, &["The Lotus is fast."], vec![good.clone(), bad.clone()]);
+    let words = |changes| said(false, &["Skewer hits hard."], changes);
+    let (result, stand) = ask(&w, &burn(), vec![both(), both(), words(vec![titled("More burn", good.clone())])]);
+    let answer = result.unwrap();
+    assert_eq!((&answer["says"], &answer["changes"][0]["title"]), (&json!(["Skewer hits hard."]), &json!("More burn")));
+    assert!(stand.told(2).contains("Out: 4 Shock (main). In: 4 Skewer the Critics (main)."), "{}", stand.told(2));
+    assert!(!stand.told(2).contains("Lotus"), "{}", stand.told(2));
+    // words for other changes, or none: the old ones stay
+    for third in [words(vec![good.clone(), bad.clone()]), keep(), Err(Trouble::Busy(None)), Err(Trouble::Key)] {
+        let answer = ask(&w, &burn(), vec![both(), both(), third]).0.unwrap();
+        assert_eq!(answer["says"], json!(["The Lotus is fast."]));
+        assert_eq!(total(&answer, "in"), of(&[("Skewer the Critics", 4)]));
+    }
+    // and nothing more is asked when all of it fits
+    let (_, stand) = ask(&w, &burn(), vec![first(vec![good]), keep()]);
+    assert_eq!(stand.asked(), 2);
+}
+
+#[test]
 fn the_first_answer_stands_if_the_second_request_fails() {
     let Some(w) = support::world() else { return };
     let swap = change(&[("Shock", 4, "main")], &[("Skewer the Critics", 4, "main")]);
