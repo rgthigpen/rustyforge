@@ -40,6 +40,9 @@ assert.deepStrictEqual(all.main, [
 ]);
 assert.deepStrictEqual(all.side, deck().side);
 assert.strictEqual(A.count(all), 16);
+// a line that spells its card in another way
+assert.deepStrictEqual(
+  A.apply({ main: [L(3, "Fire")] }, [{ out: [E(2, "Fire // Ice")], in: [] }], { "Fire // Ice": { also: ["Fire"] } }).main, [L(1, "Fire")]);
 const some = A.apply(d, changes, cards, [0]);
 assert.deepStrictEqual(some.main.map((l) => [l.name, l.count]), [["Mountain", 6], ["Mountain", 2], ["Skullcrack", 4]]);
 assert.deepStrictEqual(A.apply(d, changes, cards, []).main, deck().main);

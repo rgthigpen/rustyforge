@@ -31,6 +31,8 @@ window.Advice = (() => {
   // the deck's three lists with the changes of `picked` made: all that goes out first. A card that has a line where it
   // goes keeps its printing, as one that comes from another part of the deck does; a new one has the usual printing
   function apply(d, changes, cards, picked = changes.map((_, i) => i)) {
+    // a deck's file may spell a card in another way than the app does (`also`), by its first face only for one
+    const same = (l, name) => l.name === name || !!cards?.[name]?.also?.includes(l.name);
     const out = Object.fromEntries(PLACES.map((p) => [p, (d[p] ?? []).map((l) => ({ ...l }))]));
     const chosen = changes.filter((_, i) => picked.includes(i));
     for (const c of chosen) {
@@ -39,7 +41,7 @@ window.Advice = (() => {
         const list = out[place];
         // a card may be on several lines, one for each printing: the last ones go first
         for (let i = list.length - 1; i >= 0 && left > 0; i -= 1) {
-          if (list[i].name !== name) continue;
+          if (!same(list[i], name)) continue;
           const k = Math.min(left, list[i].count);
           list[i].count -= k;
           left -= k;
@@ -50,9 +52,9 @@ window.Advice = (() => {
     for (const c of chosen) {
       for (const { name, count: n, place } of c.in) {
         const list = out[place];
-        let line = list.findLast((l) => l.name === name);
+        let line = list.findLast((l) => same(l, name));
         if (!line) {
-          const had = PLACES.flatMap((p) => d[p] ?? []).find((l) => l.name === name);
+          const had = PLACES.flatMap((p) => d[p] ?? []).find((l) => same(l, name));
           const card = cards?.[name];
           const print = had ? { set: had.set, art: had.art } : card?.set ? { set: card.set, art: `[${card.number}]` } : { set: null, art: null };
           line = { name, count: 0, ...print };

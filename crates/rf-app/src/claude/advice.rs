@@ -474,10 +474,17 @@ fn answer(world: &World, ix: &Index, d: &Draft, before: &Checked, said: &Said) -
                 .map(|((place, name), count)| {
                     if !cards.contains_key(name) {
                         let own = d.main.iter().chain(&d.side).chain(&d.commander).find(|l| spelled(ix, &l.name) == *name);
-                        let card = ix.get(name).map_or_else(
+                        let mut card = ix.get(name).map_or_else(
                             || json!({ "name": name, "img": format!("c|{name}|"), "kind": "other", "mv": 0, "playable": false }),
                             |it| ix.card_json(it, own.and_then(|l| builder::printing(ix, l))),
                         );
+                        // how else the deck's own lines spell it
+                        let all = d.main.iter().chain(&d.side).chain(&d.commander);
+                        let also: BTreeSet<&str> =
+                            all.map(|l| l.name.as_str()).filter(|n| n != name && spelled(ix, n) == *name).collect();
+                        if !also.is_empty() {
+                            card["also"] = json!(also);
+                        }
                         cards.insert(name.clone(), card);
                     }
                     json!({ "name": name, "count": count, "place": PLACES[*place] })

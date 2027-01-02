@@ -174,6 +174,12 @@ fn faces_are_names_too() {
     let swap = change(&[("Shock", 2, "main")], &[("insectile aberration", 1, "main"), ("Ice", 1, "main")]);
     let answer = ask(&w, &draft, vec![first(vec![swap]), keep()]).0.unwrap();
     assert_eq!(total(&answer, "in"), of(&[("Delver of Secrets", 1), ("Fire // Ice", 1)]));
+    // and the page is told of a line that has only one
+    draft.main.push(Line::new(1, "Fire"));
+    let gone = change(&[("Fire // Ice", 1, "main")], &[]);
+    let answer = ask(&w, &draft, vec![first(vec![gone]), keep()]).0.unwrap();
+    assert_eq!(total(&answer, "out"), of(&[("Fire // Ice", 1)]));
+    assert_eq!(answer["cards"]["Fire // Ice"]["also"], json!(["Fire"]));
 }
 
 #[test]
