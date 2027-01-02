@@ -597,3 +597,8 @@ body { background: var(--black); color: var(--ink); font-family: var(--face); -w
 
 .pz-panel { padding: 24px 28px 28px; box-sizing: border-box; background: var(--black); box-shadow: 0 0 0 4px var(--shade); }
 .pz-ask { font-family: var(--face) !important; }
+
+/* Claude's advice on a deck: how many go out and come in, square */
+.ad-badge, .ad-n { border-radius: 0; color: var(--black); background: var(--white); text-shadow: none; box-shadow: 0 0 0 2px var(--black); }
+.ad-badge.ad-out { background: var(--red); color: var(--white); }
+#stage .ad-badge, #stage .ad-n { text-shadow: none; }
