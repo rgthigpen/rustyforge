@@ -497,4 +497,5 @@ button.kind.variant.armed { opacity: 1; font-weight: 700; text-decoration: under
 /* Claude's advice on a deck: how many go out and come in; what is behind the window is all but gone */
 .ad-badge, .ad-n { color: #14120d; text-shadow: none; box-shadow: var(--cold-glow); }
 .ad-badge.ad-out { background: var(--ember); color: #fff; }
+.ad-says > .ad-you { text-shadow: none; }
 .veil.ad-veil { background: color-mix(in srgb, var(--table) 95%, transparent); }

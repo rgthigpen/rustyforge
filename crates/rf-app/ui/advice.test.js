@@ -16,10 +16,6 @@ assert.ok(!A.offers(null));
 assert.strictEqual(A.count(deck()), 12);
 assert.strictEqual(A.count({ main: [L(36, "Swamp")], commander: [L(1, "Edgar Markov")], side: [L(5, "X")] }), 37);
 
-// what a question is about
-assert.strictEqual(A.about(deck()), A.about({ ...deck(), name: "Other", main: [L(2, "Skullcrack"), L(8, "Mountain"), L(2, "Phlage")] }));
-assert.notStrictEqual(A.about(deck()), A.about({ ...deck(), format: "Legacy" }));
-assert.notStrictEqual(A.about(deck()), A.about({ ...deck(), side: [] }));
 assert.notStrictEqual(A.lines(deck()), A.lines({ ...deck(), main: [...deck().main].reverse() }));
 
 // the changes
@@ -58,6 +54,15 @@ assert.deepStrictEqual(swap(["Old Walker"], ["New Walker"]), ["New Walker", "Old
 assert.deepStrictEqual(swap(["Old Spell"], ["New Spell"]), ["Old Walker", "New Spell"]);
 assert.deepStrictEqual(swap(["Old Walker", "Old Spell"], ["New Spell", "New Walker"]), ["New Walker", "New Spell"]);
 
+// which changes still fit the deck: those before come first, and one that was made does not come again
+const stand = (d, made) => A.standing(d, changes, cards, made && new Set(made));
+assert.deepStrictEqual(stand(deck()), [0, 1, 2]);
+assert.deepStrictEqual(stand(deck(), [2]), [0, 1]);
+assert.deepStrictEqual(stand({ ...deck(), main: [L(1, "Phlage"), L(2, "Mountain"), L(1, "Mountain")] }), [1, 2]);
+assert.deepStrictEqual(stand({ ...deck(), ...A.apply(d, changes, cards, [0]) }, [0]), [1, 2]);
+assert.deepStrictEqual(A.standing({ main: [L(3, "Mountain")] }, [{ out: [E(2, "Mountain")] }, { out: [E(1, "Mountain"), E(1, "Mountain")] }, { out: [E(1, "Mountain")] }], {}), [0, 2]);
+assert.deepStrictEqual(A.standing({ main: [L(3, "Fire")] }, [{ out: [E(3, "Fire // Ice")] }], { "Fire // Ice": { also: ["Fire"] } }), [0]);
+
 // each different card once
 assert.deepStrictEqual(A.side([E(2, "A"), E(1, "B"), E(3, "A"), E(1, "A", "side")]), { cards: [E(5, "A"), E(1, "B"), E(1, "A", "side")], count: 7 });
 
@@ -70,74 +75,78 @@ for (const [o, i, size] of [[1, 24, 78], [0, 32, 78], [1, 6, 78], [20, 20, 78], 
 }
 assert.strictEqual(A.fan(0, 32, 78, 480).size, 78);
 
-// one question at a time, and never without a click
+// the conversation: nothing goes without a click, and one message at a time
 (async () => {
   const sent = [];
-  let up = true, told = 0;
-  const q = A.asker((draft) => new Promise((ok, no) => sent.push({ draft, ok, no })), () => up, () => told++);
+  let told = 0;
+  const t = A.talker((m) => new Promise((ok, no) => sent.push({ ...m, ok, no })), () => told++, () => 100);
   const tick = () => new Promise((r) => setImmediate(r));
-  const one = deck(), two = { ...deck(), side: [] };
-  q.ask(one);
-  q.ask(one);
+  const say = (d, text) => { t.now.text = text; return t.say(d); };
+  const one = deck();
+  const answer = (says, more = {}) => ({ says: [says], changes, cards, ...more });
+  t.open();
+  assert.deepStrictEqual([t.now.state, sent.length], ["wish", 0]);
+  assert.ok(say(one, "  Faster. "));
+  assert.deepStrictEqual([sent[0].word, sent[0].talk, t.now.text, t.now.lines], [{ text: "Faster.", left: [], off: [] }, 100, "", [{ you: true, text: ["Faster."] }]]);
+  assert.ok(!say(one, "And more"), "not while one is on its way");
+  assert.strictEqual(t.now.text, "And more", "it stays in the box");
+  t.open();
   assert.strictEqual(sent.length, 1);
-  assert.strictEqual(q.now.state, "asking");
-  sent[0].ok("a");
+  sent[0].ok(answer("A."));
   await tick();
-  assert.deepStrictEqual([q.now.state, q.now.answer, told], ["ready", "a", 1]);
-  q.ask(one);
-  assert.strictEqual(sent.length, 1, "kept while the deck is as it was");
+  assert.deepStrictEqual([t.now.state, t.now.answer.changes.length, t.now.lines.length, told], ["ready", 3, 2, 1]);
+  assert.ok(!say(one, "  "), "nothing to say");
 
-  // a deck changed since is asked anew, and one that fails says so
-  q.ask(two);
-  assert.strictEqual(sent.length, 2);
-  sent[1].no("Claude is busy.");
+  // Claude hears what is still there and what has no tick; a reply that keeps the changes keeps the ticks
+  t.now.off.add(1);
+  t.now.made.add(2);
+  say(one, "Why?");
+  assert.deepStrictEqual(sent[1].word, { text: "Why?", left: [0, 1], off: [1] });
+  sent[1].ok({ says: ["So."], changes: [], cards: {}, kept: true });
   await tick();
-  assert.deepStrictEqual([q.now.state, q.now.error], ["failed", "Claude is busy."]);
-  q.ask(two);
-  assert.strictEqual(sent.length, 2, "no second try without Try again");
-  q.retry(two);
-  assert.strictEqual(sent.length, 3);
+  assert.deepStrictEqual([t.now.answer.changes.length, [...t.now.off], [...t.now.made]], [3, [1], [2]]);
 
-  // changed while it is on its way: the next question waits for the answer, then goes if the window is up
-  q.ask(one);
-  assert.strictEqual(sent.length, 3);
-  sent[2].ok("old");
+  // what failed goes again, alone or with what is written next
+  say(one, "Smaller.");
+  sent[2].no("Claude is busy.");
   await tick();
-  assert.strictEqual(sent.length, 4);
-  assert.strictEqual(q.now.state, "asking");
+  assert.deepStrictEqual([t.now.state, t.now.error], ["failed", "Claude is busy."]);
+  t.retry(one);
+  t.retry(one);
+  assert.deepStrictEqual([sent.length, sent[3].word.text, t.now.error], [4, "Smaller.", ""]);
+  sent[3].no("Claude is busy.");
+  await tick();
+  say(one, "Much.");
+  assert.strictEqual(sent[4].word.text, "Smaller.\n\nMuch.");
+  sent[4].ok(answer("B.", { changes: changes.slice(0, 1) }));
+  await tick();
+  assert.deepStrictEqual([t.now.answer.changes.length, t.now.off.size, t.now.made.size, t.now.failed], [1, 0, 0, ""]);
+  assert.deepStrictEqual(t.now.lines.map((l) => l.text[0]), ["Faster.", "A.", "Why?", "So.", "Smaller.", "Much.", "B."]);
 
-  // there and back while it is on its way: the answer that comes is the one for this deck
-  q.ask(two);
-  q.ask(one);
-  sent[3].ok("one");
-  await tick();
-  assert.deepStrictEqual([q.now.answer, sent.length], ["one", 4]);
+  // started over: the old one is there until the new one begins, without a wish too
+  const old = t.now;
+  t.over();
+  assert.deepStrictEqual([t.now.state, t.now.lines.length, t.now.before], ["wish", 0, old]);
+  t.back();
+  assert.strictEqual(t.now, old);
+  t.over();
+  assert.ok(say(one, ""));
+  assert.deepStrictEqual([sent[5].word.text, t.now.lines.length, t.now.before], ["", 0, null]);
+  assert.ok(sent[5].talk > sent[4].talk);
 
-  // with the window shut nothing more is sent until the button is clicked again
-  q.ask(two);
-  q.ask(one);
-  q.ask({ ...two, format: "Legacy" });
-  up = false;
-  sent[4].ok("stale");
+  // what is on its way for a conversation that is no more is dropped
+  const before = told;
+  t.forget();
+  sent[5].ok(answer("late"));
   await tick();
-  assert.strictEqual(sent.length, 5);
-  q.ask({ ...two, format: "Legacy" });
-  assert.strictEqual(sent.length, 6);
-
-  // the deck is left: the answer on its way is dropped, and the next deck's question goes after it
-  q.forget();
-  up = false;
-  sent[5].ok("left");
+  assert.deepStrictEqual([t.now, told], [null, before]);
+  t.open();
+  say(one, "");
+  t.over();
+  say(one, "New.");
+  sent[6].no("late");
   await tick();
-  assert.strictEqual(q.now, null);
-  up = true;
-  q.ask(one);
-  q.forget();
-  q.ask(one);
-  sent[6].ok("of the deck that was left");
-  await tick();
-  assert.strictEqual(q.now.state, "asking");
-  assert.strictEqual(sent.length, 8);
+  assert.deepStrictEqual([t.now.state, t.now.lines.length], ["asking", 1]);
   console.log("advice ok");
 })().catch((e) => {
   console.error(e);

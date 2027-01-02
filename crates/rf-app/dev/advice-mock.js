@@ -1,5 +1,6 @@
 // What the page without the app answers to `deck_advice`: the two samples of the drawings (a Commander deck that is
-// short of cards, and a Burn deck), and with &advice=slow|fail|none|long the other cases. The words are made up.
+// short of cards, and a Burn deck), and with &advice=slow|fail|none|long the other cases. Every later message gets the
+// other changes of the drawings, one with a question mark only words, and "fail" in it none. The words are made up.
 "use strict";
 
 window.__advice = (() => {
@@ -60,12 +61,36 @@ window.__advice = (() => {
     ]);
   };
 
-  return (draft, mode) => {
-    const commander = draft.kind !== "duel";
+  const big = () => answer([
+    "That suits Edgar too. He still gives you a small Vampire whenever you cast a big one, so you get blockers while you set up.",
+    "I took out the cheap Vampires and put in fewer, stronger ones, with more lands to pay for them. Your colors can't counter spells, so I added more removal instead.",
+    "Should I lean further into clearing the table, or is this about the right amount?",
+  ], [
+    change("Lands for a slower deck", "Your Vampires cost more now, so there are 38 lands. Most of them make two colors.", "18 Swamp",
+      "10 Plains;11 Mountain;1 Battlefield Forge;1 Sacred Foundry;1 Godless Shrine;1 Blood Crypt;1 Command Tower"),
+    change("Big Vampires", "Each of these takes over the game if nobody deals with it, and Edgar makes them bigger.", "",
+      "2 Rabid Bloodsucker;2 Nightdrinker Moroii;2 Sengir, the Dark Baron;2 Astarion, the Decadent;2 Anowon, the Ruin Sage;2 Felisa, Fang of Silverquill;2 Butcher of Malakir;2 Bloodthirsty Conqueror"),
+    change("Control of the table", "White, black and red can't counter spells, so these deal with a threat once it lands.", "1 Counterspell",
+      "3 Path to Exile;3 Chaos Warp;3 Terminate;3 Anguished Unmaking;3 Toxic Deluge;3 Swords to Plowshares"),
+    change("Cards in hand", "A long game is won by whoever still has cards. These pay you a little every turn.", "",
+      "3 Read the Bones;3 Vanquisher's Banner;2 Phyrexian Arena;2 Skullclamp"),
+    change("Mana for the big turns", "These bring your five and six mana Vampires out a turn or two sooner.", "",
+      "2 Sol Talisman;2 Commander's Sphere;2 Mind Stone;2 Orzhov Signet;2 Rakdos Signet;2 Arcane Signet"),
+  ]);
+  const less = () => answer(["Then let's leave your lands alone. The other two changes matter more anyway."], burn().changes.slice(0, 2));
+
+  let talk = null;
+  return ({ draft, talk: number, word }, mode) => {
+    const commander = draft.kind !== "duel", more = number === talk;
+    if (/\bfail\b/.test(word.text)) return new Promise((_, no) => setTimeout(() => no("Claude is busy."), 50));
+    const later = (made) => new Promise((done) => setTimeout(() => done(made), mode === "slow" ? 4000 : 50));
+    if (more && word.text.includes("?")) return later({ says: ["Because it does more for its mana than what it replaces. I'd keep it, but the deck works without it too."], changes: [], cards: {}, kept: true });
+    if (more && mode !== "long") return later(commander ? big() : less());
+    talk = number;
     const made = () => (mode === "long" ? long(draft) : commander ? vampires() : burn());
     if (mode === "fail") return Promise.reject("Claude is busy.");
     if (mode === "none") return Promise.resolve({ says: ["This deck is in good shape: its colors, its curve and its lands fit each other.", "I would change nothing."], changes: [], cards: {} });
     // &advice=slow: after a few seconds
-    return new Promise((done) => setTimeout(() => done(made()), mode === "slow" ? 4000 : 50));
+    return later(made());
   };
 })();

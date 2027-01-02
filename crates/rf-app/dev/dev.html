@@ -88,7 +88,7 @@ window.__TAURI__ = {
       }
       if (cmd === "claude_ready") return params.has("claude");
       // the advice of the drawings, from dev/advice-mock.js
-      if (cmd === "deck_advice") return window.__advice(args.draft, params.get("advice"));
+      if (cmd === "deck_advice") return window.__advice(args, params.get("advice"));
       // a deck to look through (with ?publiclists at the table): the Commander deck that the builder's fixtures have
       if (cmd === "decklist") {
         const d = (await fetch("decks/check.json").then((r) => r.json())).commander;

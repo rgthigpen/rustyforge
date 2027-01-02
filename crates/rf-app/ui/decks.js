@@ -56,7 +56,7 @@ window.Decks = (() => {
   // nothing asked yet; a question still on its way is forgotten (`n` goes on)
   const freshUp = () => ({ on: false, state: "idle", answer: null, key: "", shape: "", base: null, pick: null, rows: {}, off: 0, n: (s.up?.n ?? 0) + 1 });
   s.up = freshUp();
-  const adviser = window.Advice.asker((draft) => host.invoke("deck_advice", { draft }), () => s.advice, () => paintAdvice());
+  const adviser = window.Advice.talker((m) => host.invoke("deck_advice", m), () => paintAdvice());
   const dropAdvice = () => { adviser.forget(); s.advice = false; s.undo = null; };
   let host = null;
   let nodes = {};
@@ -890,7 +890,11 @@ window.Decks = (() => {
     L.append(button("Save as…", bx - 6, 768, "underlined dk-saveas", saveAs, { width: px(bw + 6), textAlign: "center" }));
     // only with a key that works; where the deck was saved to then goes under "Try it"
     const advice = window.Menus.state.claude && !s.lim && window.Advice.offers(d);
-    if (advice) L.append(button(s.undo ? "Undo the advice" : "Give advice on this deck", 1170, 803, "underlined dk-advice", s.undo ? undoAdvice : openAdvice));
+    if (advice && s.undo) {
+      const both = el("div", "dk-advised");
+      both.append(button("Undo advice", 0, 0, "underlined dk-advice", undoAdvice), button("Talk on", 0, 0, "underlined dk-advice", openAdvice));
+      L.append(both);
+    } else if (advice) L.append(button("Give advice on this deck", 1170, 803, "underlined dk-advice", openAdvice));
     if (s.wrote) {
       const w = el("div", "dk-wrote" + (advice ? " low" : ""), { left: px(bx - 6), top: px(advice ? 880 : 804), width: px(bw + 6) }, `Saved to ${s.wrote}`);
       if (advice) w.title = s.wrote;
@@ -1499,7 +1503,7 @@ window.Decks = (() => {
   function openAdvice() {
     s.advice = true;
     s.types = false;
-    adviser.ask(s.draft);
+    adviser.open();
     paintDeck();
     paintAdvice();
   }
@@ -1511,7 +1515,8 @@ window.Decks = (() => {
     paintAdvice();
   }
 
-  const picked = (a) => a.answer.changes.map((_, i) => i).filter((i) => !a.off.has(i));
+  const standing = (a) => window.Advice.standing(s.draft, a.answer.changes, a.answer.cards, a.made);
+  const picked = (a) => standing(a).filter((i) => !a.off.has(i));
   const advised = (a, which) => window.Advice.apply(s.draft, a.answer.changes, a.answer.cards, which);
 
   function takeAdvice() {
@@ -1519,19 +1524,46 @@ window.Decks = (() => {
     if (!which.length) return;
     const before = JSON.stringify({ main: s.draft.main, side: s.draft.side, commander: s.draft.commander });
     Object.assign(s.draft, advised(a, which));
-    s.undo = { before, after: window.Advice.lines(s.draft) };
+    which.forEach((i) => a.made.add(i));
+    s.undo = { before, after: window.Advice.lines(s.draft), made: a.made, which };
     closeAdvice();
     changed();
   }
 
   function undoAdvice() {
     Object.assign(s.draft, JSON.parse(s.undo.before));
+    // and they can be made again
+    s.undo.which.forEach((i) => s.undo.made.delete(i));
     s.undo = null;
     changed();
   }
 
+  // what stands in the box goes to Claude
+  function tellClaude() {
+    if (adviser.say(s.draft)) paintAdvice();
+  }
+
+  // the box to write to Claude in: Enter sends, Shift+Enter begins a new line
+  function adviceBox(a, cls, words) {
+    const box = el("textarea", "ad-write " + cls);
+    box.value = a.text;
+    box.maxLength = 4000;
+    box.placeholder = words;
+    box.setAttribute("aria-label", words || "What do you want from this deck?");
+    box.spellcheck = false;
+    box.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+      e.preventDefault();
+      tellClaude();
+    });
+    return box;
+  }
+
   // drawn over everything in the builder; while a card is looked at closely from it, it is out of the way
   function paintAdvice() {
+    // what is being written goes on where it was
+    const wrote = nodes.veil?.querySelector(".ad-write");
+    const at = wrote && document.activeElement === wrote ? [wrote.selectionStart, wrote.selectionEnd] : null;
     nodes.veil?.remove();
     nodes.veil = null;
     const under = nodes.layer, stage = under?.parentNode;
@@ -1545,47 +1577,91 @@ window.Decks = (() => {
     veil.setAttribute("aria-modal", "true");
     veil.setAttribute("aria-label", "Advice for your deck");
     const controls = el("div", "layer menus decks ad-controls");
-    const shut = el("button", "close second", { position: "absolute", right: "40px", top: "24px", left: "auto", bottom: "auto", width: "auto" }, "Close");
-    shut.onclick = closeAdvice;
-    inner.append(el("div", "panel-title ad-title", null, "Advice for your deck"), shut);
-    let rows = null;
-    if (a.state === "asking") {
-      const dots = el("div", "thinking ad-dots" + (window.Skin.lines.grid ? " square" : "") + (window.Motion.on() ? "" : " still"));
-      dots.style.setProperty("--at", `-${Date.now() % 1200}ms`);
-      dots.setAttribute("aria-hidden", "true");
-      dots.append(el("i"), el("i"), el("i"));
-      const said = el("div", "word ad-mid", null, "Claude is reading your deck");
-      said.setAttribute("role", "status");
-      inner.append(said, dots);
-    } else if (a.state === "failed") {
-      const said = el("div", "word ad-mid bad", null, a.error);
-      said.setAttribute("role", "alert");
+    const top = el("div", "ad-top");
+    const link = (text, go) => { const b = el("button", "close second", { position: "static", width: "auto" }, text); b.onclick = go; top.append(b); };
+    if (a.state === "wish" && a.before) link("Back", () => { adviser.back(); paintAdvice(); });
+    if (a.lines.some((l) => l.you)) link("Start over", () => { adviser.over(); paintAdvice(); });
+    link("Close", closeAdvice);
+    inner.append(el("div", "panel-title ad-title", null, "Advice for your deck"), top);
+    const dots = () => {
+      const d = el("div", "thinking ad-dots" + (window.Skin.lines.grid ? " square" : "") + (window.Motion.on() ? "" : " still"));
+      d.style.setProperty("--at", `-${Date.now() % 1200}ms`);
+      d.setAttribute("aria-hidden", "true");
+      d.append(el("i"), el("i"), el("i"));
+      return d;
+    };
+    const again = () => { adviser.retry(s.draft); paintAdvice(); };
+    let rows = null, says = null, box = null;
+    if (a.state === "wish") {
+      inner.append(el("div", "word ad-mid ad-wish", null, "What do you want from this deck?"));
+      box = adviceBox(a, "first", "");
+      box.oninput = () => { a.text = box.value; };
+      controls.append(box, adviceGo("Get advice", 546, (w) => 720 - w / 2, tellClaude));
+    } else if (!a.answer) {
+      const asking = a.state === "asking";
+      const said = el("div", "word ad-mid" + (asking ? "" : " bad"), null, asking ? "Claude is reading your deck" : a.error);
+      said.setAttribute("role", asking ? "status" : "alert");
       inner.append(said);
-      controls.append(button("Try again", 620, 520, "underlined ad-again", () => { adviser.retry(s.draft); paintAdvice(); }));
+      if (asking) inner.append(dots()); else controls.append(button("Try again", 620, 520, "underlined ad-again", again));
     } else {
-      const says = el("div", "ad-says");
+      says = el("div", "ad-says");
       says.tabIndex = 0;
-      for (const p of a.answer.says) says.append(el("p", "word", null, p));
+      says.setAttribute("role", "log");
+      for (const l of a.lines) for (const p of l.text) says.append(el("p", "word" + (l.you ? " ad-you" : ""), null, p));
+      if (a.state === "asking") {
+        const d = dots();
+        d.classList.add("small");
+        says.append(d);
+      } else if (a.state === "failed") {
+        says.append(el("p", "word ad-bad", null, a.error), button("Try again", 0, 0, "underlined ad-retry", again));
+      }
       inner.append(says);
-      if (a.answer.changes.length) rows = adviceRows(a, inner, controls);
+      if (standing(a).length) {
+        rows = adviceRows(a, inner, controls);
+        // the old changes, until Claude has answered
+        if (a.state === "asking") for (const e of [rows, inner.querySelector(".ad-total"), controls.querySelector(".billet")]) { e.classList.add("ad-old"); e.inert = true; }
+      }
+      box = adviceBox(a, "more", "Tell Claude what you want");
+      const send = button("Send", 388, 812, "underlined ad-send", tellClaude);
+      const ready = () => { send.disabled = a.state === "asking" || !a.text.trim(); };
+      box.oninput = () => { a.text = box.value; ready(); };
+      ready();
+      controls.append(box, send);
     }
     inner.append(controls);
-    // a click beside what is shown closes it, as on the other windows
-    veil.onclick = (e) => { if (e.target === veil || e.target === inner || e.target === rows) closeAdvice(); };
+    // a click beside what is shown closes it, as on the other windows; not while something is written
+    veil.onclick = (e) => { if ((e.target === veil || e.target === inner || e.target === rows) && !a.text.trim()) closeAdvice(); };
     stage.append(veil);
     nodes.veil = veil;
-    // where it was scrolled to, and stays so when it is drawn again
-    [inner.querySelector(".ad-says"), rows].forEach((box, k) => {
-      if (!box) return;
-      box.scrollTop = a.scroll[k];
-      box.onscroll = () => { a.scroll[k] = box.scrollTop; };
+    if (box && (at || a.state === "wish")) {
+      box.focus();
+      box.setSelectionRange(...(at ?? [box.value.length, box.value.length]).map((n) => Math.min(n, box.value.length)));
+    }
+    // where it was scrolled to, and stays so when it is drawn again; what is new begins with what the player wrote last
+    [says, rows].forEach((col, k) => {
+      if (!col) return;
+      col.scrollTop = a.scroll[k] ?? [...col.querySelectorAll(".ad-you")].at(-1)?.offsetTop ?? 0;
+      col.onscroll = () => { a.scroll[k] = col.scrollTop; };
     });
+  }
+
+  // a billet of the window, `y` its top; `x` tells its left from its width
+  function adviceGo(text, y, x, onclick) {
+    const grid = !!window.Skin.lines.grid, size = grid ? 30 : 34;
+    const f = window.Skin.fit(text, size);
+    f.w += 30;
+    f.h = Math.max(f.h, 60);
+    const go = el("button", "billet", { left: px(x(f.w)), top: px(y), width: px(f.w), height: px(f.h), fontSize: px(size), lineHeight: px(f.h) });
+    go.insertAdjacentHTML("beforeend", window.Skin.billet(f.w, f.h));
+    go.append(el("span", null, null, text));
+    go.onclick = onclick;
+    return go;
   }
 
   // the changes, each with its box to tick, and what they make of the deck's count
   function adviceRows(a, inner, controls) {
     const { changes, cards } = a.answer;
-    const few = changes.length <= 3, size = few ? 104 : 78;
+    const shown = standing(a), few = shown.length <= 3, size = few ? 104 : 78;
     inner.append(el("div", "ad-line"));
     const rows = el("div", "ad-rows");
     const info = (name) => cards[name] ?? { name, img: `c|${name}|` };
@@ -1593,21 +1669,15 @@ window.Decks = (() => {
     const to = el("span", "ad-to");
     total.append(`${window.Advice.count(s.draft)} → `, to, " cards");
     total.setAttribute("aria-live", "polite");
-    const grid = !!window.Skin.lines.grid;
-    const f = window.Skin.fit("Change the deck", grid ? 30 : 34);
-    f.w += 30;
-    f.h = Math.max(f.h, 60);
-    const go = el("button", "billet", { left: px(1392 - f.w), top: px(842 - f.h / 2), width: px(f.w), height: px(f.h), fontSize: px(grid ? 30 : 34), lineHeight: px(f.h) });
-    go.insertAdjacentHTML("beforeend", window.Skin.billet(f.w, f.h));
-    go.append(el("span", null, null, "Change the deck"));
-    go.onclick = takeAdvice;
+    const go = adviceGo("Change the deck", 812, (w) => 1392 - w, takeAdvice);
     const tally = () => {
       const which = picked(a);
       to.textContent = String(window.Advice.count(advised(a, which)));
       go.disabled = !which.length;
       go.classList.toggle("not-yet", !which.length);
     };
-    changes.forEach((c, i) => {
+    shown.forEach((i) => {
+      const c = changes[i];
       const row = el("div", "ad-row" + (a.off.has(i) ? " off" : ""), { minHeight: px(few ? 184 : 136) });
       const what = el("label", "ad-what");
       const box = el("input", "ad-tick");
