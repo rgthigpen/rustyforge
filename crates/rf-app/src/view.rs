@@ -469,6 +469,9 @@ impl<'a> Eyes<'a> {
         };
         let targets: Vec<Value> = targets_of(item).map(|t| self.target(t)).collect();
         let text = (item.spell.is_none() && self.knows(source)).then(|| own_words(&item.text, self.game.name(source)));
+        let known = item.spell.is_some() || self.knows(source);
+        let modes = if known { item.modes() } else { Vec::new() };
+        let modes: Vec<String> = modes.into_iter().map(|m| own_words(m, self.game.name(source))).collect();
         json!({
             "i": i,
             "who": item.ctx.you.0,
@@ -476,6 +479,7 @@ impl<'a> Eyes<'a> {
             "trigger": item.trigger.is_some(),
             "card": card,
             "text": text,
+            "modes": modes,
             "targets": targets,
         })
     }

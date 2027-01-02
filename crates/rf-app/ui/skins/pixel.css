@@ -580,9 +580,9 @@ body { background: var(--black); color: var(--ink); font-family: var(--face); -w
 /* what is read at length is in a plain face, not a pixel one */
 @font-face { font-family: "Nunito Sans"; src: url(basic/fonts/NunitoSans.ttf) format("truetype"); font-weight: 200 1000; }
 :root { --read: "Nunito Sans", "Avenir Next", Helvetica, sans-serif; }
-.lg-row, .lg-text, .lg-row *, .log-beside, .log-beside *, .oracle, .oracle-line, .credits-text, .credits-text *, .card .frame, .card .frame *, .effect, .effect-name, .effect-text, .effect-line, .card .rules, .resolving-text, .order-rule, .snote, .dk-badnote, .dk-credit { font-family: var(--read) !important; }
+.lg-row, .lg-text, .lg-row *, .log-beside, .log-beside *, .oracle, .oracle-line, .credits-text, .credits-text *, .card .frame, .card .frame *, .effect, .effect-name, .effect-text, .effect-line, .card .rules, .stack-says, .order-rule, .snote, .dk-badnote, .dk-credit { font-family: var(--read) !important; }
 .lg-turn { font-family: var(--gothic) !important; }
-#stage .lg-row, #stage .lg-row *, #stage .log-beside, #stage .log-beside *, #stage .oracle, #stage .oracle-line, #stage .credits-text *, #stage .resolving-text, #stage .order-rule, #stage .snote { text-shadow: none; -webkit-font-smoothing: antialiased; }
+#stage .lg-row, #stage .lg-row *, #stage .log-beside, #stage .log-beside *, #stage .oracle, #stage .oracle-line, #stage .credits-text *, #stage .stack-says, #stage .order-rule, #stage .snote { text-shadow: none; -webkit-font-smoothing: antialiased; }
 /* words stay over the arrows (900) that cross them */
 .whose:not(.banner), .stopline, .stack-word, .layer > .word[style*="z-index: 400"], .layer > [style*="z-index: 300"] { z-index: 905 !important; }
 /* an arrow may run under them, and a pack's name over the white of its crimp: a black edge keeps them readable */
@@ -597,3 +597,4 @@ body { background: var(--black); color: var(--ink); font-family: var(--face); -w
 
 .pz-panel { padding: 24px 28px 28px; box-sizing: border-box; background: var(--black); box-shadow: 0 0 0 4px var(--shade); }
 .pz-ask { font-family: var(--face) !important; }
+#stage .stack-says { background: var(--black); text-shadow: none !important; }

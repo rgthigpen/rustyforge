@@ -450,15 +450,21 @@ pub(crate) fn in_own_words(text: &str, name: &str) -> String {
     text.replace("CARDNAME", name).replace("NICKNAME", crate::lower::nickname(name))
 }
 
+/// The modes that were chosen for a spell or ability, as they are printed. One that was chosen twice is there twice.
+pub(crate) fn modes(steps: &[Step]) -> Vec<&str> {
+    let mut chosen = Vec::new();
+    for step in steps {
+        let Op::Charm { modes, .. } = &step.effect.op else { continue };
+        let of = |s: &Step| modes.iter().find(|(e, _)| Arc::ptr_eq(e, &s.effect)).map(|(_, text)| text.trim());
+        chosen.extend(steps.iter().filter_map(of));
+    }
+    chosen
+}
+
 /// The text of a spell or ability with the modes that were chosen for it, in place of all that there are to choose from:
 /// "When Ravager Wurm enters: Destroy target land". Nothing to add to a spell without modes.
 pub(crate) fn with_modes(text: &str, steps: &[Step]) -> String {
-    let mut chosen: Vec<&str> = Vec::new();
-    for step in steps {
-        let Op::Charm { modes, .. } = &step.effect.op else { continue };
-        let of = |s: &Step| modes.iter().find(|(e, _)| Arc::ptr_eq(e, &s.effect)).map(|(_, text)| text.as_str());
-        chosen.extend(steps.iter().filter_map(of).map(|t| t.trim().trim_end_matches('.')));
-    }
+    let chosen: Vec<&str> = modes(steps).into_iter().map(|t| t.trim_end_matches('.')).collect();
     if chosen.is_empty() {
         return text.to_owned();
     }
