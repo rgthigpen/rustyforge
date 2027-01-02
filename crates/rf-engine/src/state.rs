@@ -819,6 +819,11 @@ pub struct PendingTrigger {
 }
 
 impl StackItem {
+    /// The modes that were chosen for it, as they are printed. One that was chosen twice is there twice.
+    pub fn modes(&self) -> Vec<&str> {
+        crate::log::modes(&self.steps)
+    }
+
     /// The one other card that a triggered ability is about, such as the creature that died.
     pub fn subject(&self) -> Option<CardId> {
         let cause = self.trigger.as_ref().and(self.ctx.cause.as_ref())?;

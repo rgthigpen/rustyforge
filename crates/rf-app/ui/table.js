@@ -871,14 +871,40 @@ window.Table = (() => {
     const several = items.length > 1 && !res && !ghost && ctx.ask?.priority;
     const most = Math.min(35, n > 1 ? Math.max(0, room) / (n - 1) : 35);
     const step = several ? Math.min(most, Math.max(22, (440 - first) / (n - 1))) : most;
+    // the modes that were chosen for a spell or ability stand under its name: those of one that lies under others move
+    // what is above it down, as far as there is room, and otherwise they are in the line with its name
+    const modesOf = (it) => {
+      const times = new Map();
+      for (const m of it.modes ?? []) times.set(m, (times.get(m) ?? 0) + 1);
+      return [...times].map(([m, k]) => (k > 1 ? `${m} (\u00d7${k})` : m));
+    };
+    const under = items.filter((it, i) => i < n - 1 && it.modes?.length);
+    const free = (several ? Math.max(440 - first, step * (n - 1)) : room) - step * (n - 1);
+    const lines = under.length ? Math.max(0, Math.min(3, Math.floor(free / (20 * under.length)))) : 0;
+    // how many lines each takes, with about as many letters as fit in one
+    const tall = (modes) => modes.reduce((k, m) => k + Math.ceil(m.length / 22), 0);
+    const below = (it) => (under.includes(it) ? Math.min(lines, tall(modesOf(it))) : 0);
+    const says = (y, text, most, dim) => {
+      const e = el("div", "word stack-word stack-says" + (dim ? " resolving-text" : ""), { right: px(208), left: "auto", top: px(y), zIndex: 760 });
+      for (const t of text) {
+        const line = el("div", null, { WebkitLineClamp: String(most) });
+        line.append(rich(t, 16));
+        e.append(line);
+      }
+      e.title = text.join("\n");
+      ctx.layer.append(e);
+    };
+    const whole = (y, modes) => says(y + 32, modes, tall(modes) <= 9 ? 9 : Math.max(2, Math.floor(9 / modes.length)));
     const label = (y, who, what) => {
       // at most as wide as the room that the opponent's stops leave it; a long aim is cut with dots
       const e = el("div", "word stack-word", { right: px(208), left: "auto", top: px(y + 3), height: "30px", maxWidth: "190px", display: "flex", gap: "9px", fontSize: "21px", fontWeight: 600, zIndex: 760 });
       e.append(el("span", null, { color: "var(--ink-dim)", flex: "none" }, who), el("span", null, { color: "var(--gold)", minWidth: "0", overflow: "hidden", textOverflow: "ellipsis" }, what));
+      if (what.length > 16) e.title = what;
       ctx.layer.append(e);
     };
+    let down = 0;
     items.forEach((it, i) => {
-      const y = first + i * step;
+      const y = first + i * step + down;
       const isTop = i === items.length - 1;
       ctx.stackAt[i] = [1320, y + 60];
       // an ability on the stack that a question offers is picked here: one of several of a card is told by where it is
@@ -891,7 +917,13 @@ window.Table = (() => {
         e.onclick = (ev) => { ev.stopPropagation(); act(i, ev); };
       }
       const aims = it.targets.map(aimName);
-      label(y, name(it.who), aims.length ? "at " + aims.join(", ") : it.spell ? "" : it.trigger ? "trigger" : "ability");
+      const what = aims.length ? "at " + aims.join(", ") : it.spell ? "" : it.trigger ? "trigger" : "ability";
+      const modes = modesOf(it), its = below(it);
+      const beside = modes.length && i < n - 1 && !its;
+      label(y, name(it.who), beside ? [aims.length ? what : "", modes.join("; ")].filter(Boolean).join(": ") : what);
+      if (its) says(y + Math.max(24, step - 5), its < modes.length ? [modes.join("; ")] : modes, Math.max(1, Math.floor(its / modes.length)));
+      else if (modes.length && !beside) whole(y, modes);
+      down += its * 20;
       if (isTop && !ghost && !res) {
         for (const t of it.targets) {
           const to = aimAt(ctx, t);
@@ -900,7 +932,7 @@ window.Table = (() => {
       }
     });
     if (res) {
-      const y = first + items.length * step;
+      const y = first + items.length * step + down;
       ctx.stackAt[items.length] = [1320, y + 60];
       const e = card(res.card, 150, { x: 1246, y, turn: 0, look: "target", z: 750, upright: true, still: true }, ctx);
       e.classList.add("resolving");
@@ -908,11 +940,9 @@ window.Table = (() => {
       const aims = res.targets.map(aimName);
       label(y, name(res.who), aims.length ? "resolving, at " + aims.join(", ") : "resolving");
       // what it does, beside it: small, a few lines, unless the question says it already
-      if (res.text && !ctx.ask?.question?.includes(res.text)) {
-        const said = el("div", "word stack-word resolving-text", { right: px(208), left: "auto", top: px(y + 40), width: "190px", whiteSpace: "normal", fontSize: "17px", lineHeight: "20px", display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: "3", overflow: "hidden", zIndex: 760, textAlign: "right" }, res.text);
-        said.title = res.text;
-        ctx.layer.append(said);
-      }
+      const modes = modesOf(res);
+      if (modes.length) whole(y, modes);
+      else if (res.text && !ctx.ask?.question?.includes(res.text)) says(y + 32, [res.text], 3, true);
       // the card it is about, such as the one that was sacrificed
       if (res.about) ctx.resolving.about = { left: 1262, top: Math.min(y + 222, lowest), w: 117, h: 147 };
       if (res.about) card(res.about, 105, { x: 1268, y: Math.min(y + 222, lowest), turn: -1.5, look: "pay", z: 755, upright: true, still: true }, ctx);
@@ -922,7 +952,7 @@ window.Table = (() => {
       }
     }
     if (ghost) {
-      const y = first + (items.length + (res ? 1 : 0)) * step;
+      const y = first + (items.length + (res ? 1 : 0)) * step + down;
       if (ghost.card) card(ghost.card, 150, { x: 1246, y, turn: 0, look: "target", z: 760, upright: true, still: true }, ctx);
       ctx.ghostAt = [1250, y + 60];
       const aims = (ghost.targets ?? []).map(aimName);

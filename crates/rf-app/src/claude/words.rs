@@ -550,6 +550,11 @@ fn stack_item(item: &Value, labels: &[String], names: &BTreeMap<u64, String>, sc
     if let Some(text) = item["text"].as_str().filter(|t| !t.is_empty()) {
         let _ = write!(out, " \"{}\"", scrub.text(text));
     }
+    let modes: Vec<String> =
+        item["modes"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|m| scrub.text(m)).collect();
+    if !modes.is_empty() {
+        let _ = write!(out, ", chosen: \"{}\"", modes.join("\" and \""));
+    }
     let targets: Vec<String> =
         item["targets"].as_array().into_iter().flatten().map(|t| target(t, labels, names)).collect();
     if !targets.is_empty() {
@@ -805,6 +810,18 @@ mod tests {
             "You and You's Anchor, Opponent 1 (Opponent 2) casts Lightning Bolt. Bolts."
         );
         assert_eq!(scrub.text("déjà-ann: Opponent"), "déjà-You: Opponent");
+    }
+
+    #[test]
+    fn the_stack_says_the_modes() {
+        let labels = labels(2, 0);
+        let scrub = Scrub::new(["Ann", "Ben"].into_iter(), &labels);
+        let charm = json!({ "who": 1, "spell": true, "card": { "name": "Izzet Charm" }, "targets": [], "modes": ["Draw a card.", "Tap it."] });
+        let said = stack(&json!({ "stack": [charm] }), &labels, &scrub);
+        assert_eq!(
+            said,
+            "The stack, the top last:\n  1. Opponent: the spell Izzet Charm, chosen: \"Draw a card.\" and \"Tap it.\"\n"
+        );
     }
 
     #[test]

@@ -238,3 +238,9 @@ button.library { padding: 0; cursor: pointer; }
 .checked.late { top: 24px; pointer-events: auto; cursor: pointer; }
 .checked.of-event { box-sizing: border-box; left: 392px; top: 606px; width: 436px; transform: none; font-size: 20px; }
 .checked.of-event.bad .checked-head { font-size: 24px; }
+
+/* the modes that were chosen for what is on the stack, and what resolves, beside its card: on a ground of its own, since the
+   steps and cards may lie there too */
+.stack-says { z-index: 906 !important; box-sizing: border-box; max-width: 190px; padding: 2px 6px 4px; background: color-mix(in srgb, var(--room) 86%, transparent); font-size: 17px; line-height: 20px; white-space: normal; text-align: right; }
+.stack-says > div { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
+.stack-says > div + div { margin-top: 3px; }
