@@ -545,7 +545,7 @@ impl Seat {
     }
 
     /// The answer to the engine's question about one creature, from the blocks declared on the table.
-    fn blocked(plan: &[(CardId, CardId)], d: &Decision) -> Vec<usize> {
+    pub(crate) fn blocked(plan: &[(CardId, CardId)], d: &Decision) -> Vec<usize> {
         let Question::Block(id) = d.question else { return Vec::new() };
         let mut out: Vec<usize> = (0..d.choices.len())
             .filter(|i| matches!(d.choices[*i], Choice::Card(a) if plan.contains(&(id, a))))
